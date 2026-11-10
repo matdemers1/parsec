@@ -6,6 +6,8 @@ import { Hono, type Context } from "hono";
 import { sql } from "../db/index.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
+import { baseplatePieces, generateFile, isGenerated } from "../domain/generate.ts";
+import { binHeight, binPath, cellsIn, CELL, FILL_LAYOUTS, fillLayout, unitsUnder, type FillLayout } from "../domain/gridfinity.ts";
 import { printKitNewProject } from "../domain/kitprint.ts";
 import { libraryFor, libraryPath, libraryPreview, libraryThumb, previewPath, thumbPath, visibleLibraries, type Library } from "../domain/library.ts";
 import { NotFound } from "../domain/projects.ts";
@@ -55,6 +57,25 @@ const typeOf = (path: string) => CONTENT[path.split(".").pop()!.toLowerCase()] ?
 const ascii = (s: string) => s.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'");
 const disposition = (kind: "attachment" | "inline", name: string) => `${kind}; filename="${ascii(name)}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 
+const fileView = (f: FileRow) => ({
+  id: f.id,
+  path: f.path,
+  type: f.type,
+  title: f.title,
+  kind: f.kind,
+  family: f.family,
+  depth: f.depth,
+  height: f.height,
+  part: f.part,
+  variant: f.variant,
+  supports: f.supports,
+  tpu: f.tpu,
+  bytes: Number(f.bytes),
+  tris: f.tris,
+  size: f.size_x === null ? null : [f.size_x, f.size_y, f.size_z],
+  bodies: f.bodies,
+});
+
 export function libraryRoutes() {
   const r = new Hono<Env>();
   const lib = (c: Context<Env>) => libraryFor(sql, c.get("userId"), param(c, "lib"));
@@ -67,7 +88,7 @@ export function libraryRoutes() {
     const counts = new Map(
       (await sql<{ library_id: number; n: number; bytes: number }[]>`select library_id, count(*)::int as n, sum(bytes)::float as bytes from library_files group by library_id`).map((x) => [x.library_id, x]),
     );
-    return c.json(libs.map((l) => ({ slug: l.slug, name: l.name, source: l.source, mine: l.owner_id === c.get("userId"), files: counts.get(l.id)?.n ?? 0, bytes: counts.get(l.id)?.bytes ?? 0, indexedAt: l.indexed_at })));
+    return c.json(libs.map((l) => ({ slug: l.slug, name: l.name, source: l.source, profile: l.profile, mine: l.owner_id === c.get("userId"), files: counts.get(l.id)?.n ?? 0, bytes: counts.get(l.id)?.bytes ?? 0, indexedAt: l.indexed_at })));
   });
 
   /** Every file with what the index knows, and the printers to check fits against: yours, or the owner's if you have none. */
@@ -85,26 +106,12 @@ export function libraryRoutes() {
       indexedAt: l.indexed_at,
       // Kits (PARSEC-T-10.5): whether recipes can build them here, and the filament for each colour role.
       recipes: !!RECIPES[l.profile],
+      // Generated libraries (PARSEC-P-11) make files to order.
+      profile: l.profile,
+      generated: isGenerated(l),
       colours: libraryColours(l),
       printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name, bed: { x: p.bed_x, y: p.bed_y, z: p.bed_z } })),
-      files: files.map((f) => ({
-        id: f.id,
-        path: f.path,
-        type: f.type,
-        title: f.title,
-        kind: f.kind,
-        family: f.family,
-        depth: f.depth,
-        height: f.height,
-        part: f.part,
-        variant: f.variant,
-        supports: f.supports,
-        tpu: f.tpu,
-        bytes: Number(f.bytes),
-        tris: f.tris,
-        size: f.size_x === null ? null : [f.size_x, f.size_y, f.size_z],
-        bodies: f.bodies,
-      })),
+      files: files.map(fileView),
     });
   });
 
@@ -116,6 +123,110 @@ export function libraryRoutes() {
     if (!existsSync(thumbPath(l, f)) && (f.tris ?? Infinity) > LIVE_THUMB_TRIS) return c.json({ error: "thumbnail not made yet" }, 404);
     const path = libraryThumb(l, f);
     return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers: { "Content-Type": "image/png", "Cache-Control": PRIVATE } });
+  });
+
+  /**
+   * Make a file to order in a generated library (PARSEC-T-11.3): a bin, or a baseplate cut into pieces that fit the
+   * biggest bed you have (the owner's, if you have no printers). Anyone who can see the library can; each file is
+   * made once and shared. Returns the files with how many of each.
+   */
+  const generateInput = z.union([
+    z.object({
+      bin: z.object({
+        w: z.number().int().min(1).max(12), d: z.number().int().min(1).max(12), h: z.number().min(1).max(30).multipleOf(0.5),
+        divx: z.number().int().min(0).max(12).optional(), divy: z.number().int().min(0).max(12).optional(),
+        scoop: z.boolean().optional(), tabs: z.boolean().optional(), lip: z.boolean().optional(), holes: z.enum(["refined", "magnets", "none"]).optional(),
+      }),
+    }),
+    z.object({
+      plate: z.object({
+        w: z.number().int().min(1).max(40), d: z.number().int().min(1).max(40),
+        fit: z.tuple([z.number().min(42).max(2000), z.number().min(42).max(2000)]).optional(),
+        style: z.enum(["thin", "weighted", "skeletonized"]).optional(), magnets: z.boolean().optional(),
+      }),
+    }),
+  ]);
+  r.post("/libraries/:lib/generate", requireUser, async (c) => {
+    const l = await lib(c);
+    if (!isGenerated(l)) return c.json({ error: "this library's files aren't generated" }, 400);
+    const b = generateInput.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    let want: { path: string; qty: number }[];
+    let note: string | null = null;
+    if ("bin" in b.data) want = [{ path: binPath(b.data.bin), qty: 1 }];
+    else {
+      const [bed] = await sql<{ x: number; y: number }[]>`
+        select bed_x as x, bed_y as y from printers where owner_id = ${c.get("userId")!} or owner_id = ${l.owner_id}
+        order by (owner_id = ${c.get("userId")!}) desc, bed_x * bed_y desc limit 1`;
+      const plan = baseplatePieces(b.data.plate, bed ?? { x: 256, y: 256 });
+      want = plan.pieces;
+      if (plan.cut[0] * plan.cut[1] > 1) note = `Cut into ${plan.cut[0] * plan.cut[1]} pieces to fit your bed${plan.leftover ? `; ${Math.round(plan.leftover[0])} × ${Math.round(plan.leftover[1])} mm of the floor is left round the grid` : ""}.`;
+    }
+    const files = [];
+    for (const w of want) {
+      const id = await generateFile(sql, l, w.path);
+      files.push({ ...fileView(await fileOf(l, id)), qty: w.qty });
+    }
+    return c.json({ files, note });
+  });
+
+  /**
+   * Bins to fill a VAULT drawer (PARSEC-T-11.4): the drawer's Gridfinity grid from VAULT's own baseplate, the tallest
+   * bin its box takes, laid out one of a few ways; the files are made and returned as a kit recipe to save.
+   */
+  const fillInput = z.object({
+    vault: z.string().min(1).max(60),
+    family: z.enum(["S", "M", "L"]),
+    depth: z.number().int().min(3).max(7),
+    height: z.enum(["1F", "2F", "4F"]),
+    layout: z.enum(Object.keys(FILL_LAYOUTS) as [FillLayout, ...FillLayout[]]),
+    h: z.number().int().min(1).max(30).optional(),
+    lip: z.boolean().optional(),
+    holes: z.enum(["refined", "magnets", "none"]).optional(),
+    split: z.number().int().min(1).max(4).optional(),
+  });
+  r.post("/libraries/:lib/fill", requireUser, async (c) => {
+    const l = await lib(c);
+    if (!isGenerated(l)) return c.json({ error: "this library's files aren't generated" }, 400);
+    const b = fillInput.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const o = b.data;
+    const vault = await libraryFor(sql, c.get("userId"), o.vault);
+    const [plate] = await sql<{ size_x: number; size_y: number }[]>`
+      select size_x, size_y from library_files where library_id = ${vault.id} and kind = 'drawer' and title = ${`${o.family}${o.depth} Baseplate`} and size_x is not null
+      order by size_z limit 1`;
+    const [box] = await sql<{ size_z: number }[]>`
+      select size_z from library_files where library_id = ${vault.id} and kind = 'drawer' and title = ${`${o.family}${o.depth} Box ${o.height}`} and size_z is not null limit 1`;
+    if (!plate || !box) return c.json({ error: `${o.vault} has no ${o.family}${o.depth} baseplate or ${o.height} box to measure` }, 404);
+    const W = cellsIn(plate.size_x), D = cellsIn(plate.size_y);
+    const lip = o.lip ?? true;
+    const most = unitsUnder(box.size_z, lip);
+    const h = Math.min(o.h ?? most, most);
+    const checks = [
+      `Height from the ${o.height} box (${box.size_z.toFixed(1)} mm): ${h} units, ${binHeight(h, lip).toFixed(1)} mm${lip ? " with the stacking lip" : ""}. Print one and try it in the drawer before a set.`,
+      "The bins sit on the drawer's own Gridfinity baseplate: tick \"Gridfinity baseplate\" in the VAULT drawer kit.",
+    ];
+    if (o.h && o.h > most) checks.unshift(`${o.h} units won't fit under the drawer above; this uses ${most}.`);
+    const spare = plate.size_x - W * CELL;
+    if (spare > 10) checks.push(`The baseplate is ${plate.size_x.toFixed(0)} mm across: ${W} cells, with ${spare.toFixed(0)} mm left beside them.`);
+    const items = [];
+    for (const f of fillLayout(W, D, o.layout)) {
+      // Long bins can be split into compartments along their length.
+      const long = Math.max(f.w, f.d);
+      const div = o.split && o.split > 1 && long >= o.split ? o.split : 1;
+      const path = binPath({ w: f.w, d: f.d, h, lip, holes: o.holes ?? "refined", ...(div > 1 ? (f.w >= f.d ? { divx: div, divy: 1 } : { divx: 1, divy: div }) : {}) });
+      const row = await fileOf(l, await generateFile(sql, l, path));
+      items.push({ fileId: row.id, title: row.title, qty: f.qty, role: "body" as const, why: `${f.w}×${f.d} cells${f.qty > 1 ? `, ${f.qty} of them` : ""}` });
+    }
+    return c.json({
+      name: `${o.family}${o.depth} ${o.height} drawer bins: ${FILL_LAYOUTS[o.layout].toLowerCase()}`,
+      grid: [W, D],
+      units: h,
+      items,
+      hardware: [],
+      checks,
+      missing: [],
+    });
   });
 
   /** The light copy for the 3D view (PARSEC-T-10.4), in the indexer's binary format (src/domain/preview.ts). */

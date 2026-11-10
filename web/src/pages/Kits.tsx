@@ -15,14 +15,14 @@ import { mb } from "./Library.tsx";
  * open in an editor: counts, colour roles, files, hardware, and the checks the recipe couldn't settle.
  */
 
-interface RecipeItem {
+export interface RecipeItem {
   fileId: number;
   title: string;
   qty: number;
   role: Role;
   why?: string;
 }
-interface Recipe {
+export interface Recipe {
   name: string;
   items: RecipeItem[];
   hardware: { item: string; qty: number }[];
@@ -66,7 +66,7 @@ const ROOF_NAMES: Record<DrawerRoof, string> = { grid: "Grid roof (with handle)"
 
 const useFilaments = () => useQuery({ queryKey: ["filaments-all"], queryFn: () => api<Filament[]>("/api/filaments"), staleTime: Infinity });
 
-function Thumb({ slug, id, size = 44 }: { slug: string; id: number; size?: number }) {
+export function Thumb({ slug, id, size = 44 }: { slug: string; id: number; size?: number }) {
   return (
     <img src={`/api/libraries/${slug}/files/${id}/thumb.png`} alt="" loading="lazy" width={size} height={size} className="shrink-0 rounded-lg bg-bg2 object-contain" style={{ width: size, height: size }} onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
   );
@@ -260,7 +260,7 @@ function MakeKit({ lib }: { lib: LibraryData }) {
   );
 }
 
-function ItemList({ slug, items, files, colours, filaments, edit }: { slug: string; items: RecipeItem[]; files: Map<number, LibFile>; colours: Record<Role, string>; filaments: Filament[]; edit?: { qty: (id: number, n: number) => void; role: (id: number, r: Role) => void; remove: (id: number) => void } }) {
+export function ItemList({ slug, items, files, colours, filaments, edit }: { slug: string; items: RecipeItem[]; files: Map<number, LibFile>; colours: Record<Role, string>; filaments: Filament[]; edit?: { qty: (id: number, n: number) => void; role: (id: number, r: Role) => void; remove: (id: number) => void } }) {
   const pieces = items.reduce((a, i) => a + i.qty, 0);
   return (
     <div className="space-y-1">
@@ -321,7 +321,7 @@ function Hardware({ hardware }: { hardware: { item: string; qty: number }[] }) {
   );
 }
 
-function Checks({ checks, onDone }: { checks: string[]; onDone?: (i: number) => void }) {
+export function Checks({ checks, onDone }: { checks: string[]; onDone?: (i: number) => void }) {
   if (!checks.length) return null;
   return (
     <div className="space-y-1 rounded-xl border border-warn/40 bg-warn/10 p-2 text-sm">

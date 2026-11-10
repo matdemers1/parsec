@@ -8,6 +8,8 @@ import { ensureRender, plate3mf } from "../domain/assets.ts";
 import { loadSteps, renderPages } from "../domain/booklet.ts";
 import { importCatalogue } from "../domain/catalogue.ts";
 import { projectBySlug, projectDirs, type Project } from "../domain/projects.ts";
+import { createGeneratedLibrary, generateFile } from "../domain/generate.ts";
+import { GRIDFINITY_SOURCE, standardCatalog } from "../domain/gridfinity.ts";
 import { createLibrary, indexLibrary, libraryArt, libraryRoot, type Library } from "../domain/library.ts";
 import { plan } from "../domain/planner.ts";
 import { attachOutlines, colourMap, projectModel, replan, seedFilaments, type PlateRow } from "../domain/service.ts";
@@ -26,7 +28,9 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   library add <slug> <dir> <profile> <name…>   register a folder under LIBRARY_DIR as a model library, owned by the admin
                               (profile: 'vault-ussa', or '' to list by folder only)
   library index <slug>        read and measure every file (again only what changed), then make thumbnails and 3D previews
-  library thumbs <slug>       make any missing thumbnails and 3D previews`;
+  library thumbs <slug>       make any missing thumbnails and 3D previews
+  library gridfinity <slug> <name…>   make a generated Gridfinity library (bins and baseplates), owned by the admin
+  library generate <slug>     make the generated library's standard catalog (needs the scad service)`;
 
 async function project(): Promise<Project> {
   const p = await projectBySlug(sql, process.env.PARSEC_PROJECT ?? config.defaultProject);
@@ -115,8 +119,26 @@ async function main() {
         console.log(`library ${lib.slug} -> ${libraryRoot(lib)}`);
         break;
       }
+      if (sub === "gridfinity") {
+        const [admin] = await sql<{ id: string }[]>`select id from users where is_admin order by created_at limit 1`;
+        if (!admin) throw new Error("no admin account yet");
+        const lib = await createGeneratedLibrary(sql, admin.id, { slug, name: rest.join(" ") || "Gridfinity", source: GRIDFINITY_SOURCE });
+        console.log(`library ${lib.slug} -> ${libraryRoot(lib)}`);
+        break;
+      }
       const [lib] = await sql<Library[]>`select * from libraries where slug = ${slug}`;
       if (!lib) throw new Error(`no library ${slug}`);
+      if (sub === "generate") {
+        const t = Date.now();
+        const paths = standardCatalog();
+        for (const [i, path] of paths.entries()) {
+          await generateFile(sql, lib, path);
+          if ((i + 1) % 20 === 0) console.log(`${i + 1}/${paths.length} made`);
+        }
+        await sql`update libraries set indexed_at = now() where id = ${lib.id}`;
+        console.log(`${paths.length} files in ${Math.round((Date.now() - t) / 1000)} s`);
+        break;
+      }
       if (sub === "index") {
         const t = Date.now();
         console.log(JSON.stringify({ ...(await indexLibrary(sql, lib)), seconds: Math.round((Date.now() - t) / 1000) }));

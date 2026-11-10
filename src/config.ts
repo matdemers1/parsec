@@ -22,6 +22,8 @@ export const config = {
   projectsDir: process.env.PROJECTS_DIR ?? "./tmp/projects",
   // Purchased model libraries (PARSEC-REQ-030): one folder each, read-only. On Nebula: /tank/parsec/library.
   libraryDir: process.env.LIBRARY_DIR ?? "./tmp/library",
+  /** OpenSCAD for generated libraries (PARSEC-T-11.1): scad/ on Nebula's internal network. */
+  scadUrl: process.env.SCAD_URL ?? "http://127.0.0.1:8797",
   /** The project the site's root shows. */
   defaultProject: process.env.DEFAULT_PROJECT ?? "freighter",
   d3auth: {

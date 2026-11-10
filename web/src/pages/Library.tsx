@@ -50,12 +50,16 @@ export interface LibraryData {
   colours: Record<"body" | "dark" | "accent", string>;
   printers: LibPrinter[];
   files: LibFile[];
+  /** Generated libraries (P-11) make files to order. */
+  profile: string;
+  generated: boolean;
 }
 
-interface LibrarySummary {
+export interface LibrarySummary {
   slug: string;
   name: string;
   source: string;
+  profile: string;
   mine: boolean;
   files: number;
   bytes: number;

@@ -36,6 +36,7 @@ services:
       PROJECTS_DIR: /projects
       LIBRARY_DIR: /library
       SLICER_URL: http://slicer:8796
+      SCAD_URL: http://scad:8797
       # One at a time: a big library part takes most of the slicer's memory (PARSEC-T-10.3).
       SLICE_CONCURRENCY: ${SLICE_CONCURRENCY:-1}
       SLICE_MAX_TRIS: ${SLICE_MAX_TRIS:-2000000}
@@ -76,6 +77,21 @@ services:
     tmpfs: [/tmp, /home/slicer]
     # Bambu Studio needs ~1.1 GB per million triangles; parts over SLICE_MAX_TRIS are estimated, not sliced.
     mem_limit: 3g
+
+  # OpenSCAD behind a tiny HTTP wrapper (scad/), for generated libraries such as Gridfinity (PARSEC-T-11.1). The
+  # generator's source is mounted read-only from /tank/parsec/generators; internal network only, like the slicer.
+  scad:
+    build: ./scad
+    image: parsec-scad:dev.2026-10-26
+    restart: unless-stopped
+    environment:
+      SCAD_JOBS: 2
+    networks: [slicing]
+    read_only: true
+    tmpfs: [/tmp, /home/scad]
+    volumes:
+      - ${GENERATORS_DIR:-/tank/parsec/generators}/gridfinity-rebuilt-openscad:/gen:ro
+    mem_limit: 1g
 
   # Nightly compressed dump to tank (the live database sits on the NVMe); keeps 30 days.
   backup:

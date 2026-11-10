@@ -1,4 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -7,6 +9,8 @@ import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
 import { createLibrary, indexLibrary, libraryThumb, parseVault, type Library } from "../src/domain/library.ts";
 import { seedFilaments } from "../src/domain/service.ts";
+import { createGeneratedLibrary } from "../src/domain/generate.ts";
+import { binPath, cellsIn, FILL_LAYOUTS, fillLayout, GRIDFINITY_SOURCE, platePath, readName, standardCatalog, unitsUnder, type BinOptions, type FillLayout } from "../src/domain/gridfinity.ts";
 import { decimate, encodePreview } from "../src/domain/preview.ts";
 import { resolveVault, type VaultFile } from "../src/domain/vault.ts";
 import { decodePreview } from "../src/shared/preview.ts";
@@ -338,6 +342,63 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     expect(await j(req("/api/p/print-office-storage/kits", "owner"))).toMatchObject([{ name: "Test drawer", count: 2, status: "waiting" }]);
   });
 
+  it("a generated Gridfinity library: files made to order, once, indexed like any other (T-11.2, T-11.3)", async () => {
+    // A stand-in for the scad service: a box the size the request asks for, and a log of what was asked.
+    const asked: { model: string; params: Record<string, number | boolean> }[] = [];
+    const server = createServer((rq, rs) => {
+      let raw = "";
+      rq.on("data", (ch) => (raw += ch));
+      rq.on("end", () => {
+        const b = JSON.parse(raw);
+        asked.push(b);
+        const p = b.params;
+        const stl = writeStl(box(p.gridx * 42 - 0.5, p.gridy * 42 - 0.5, b.model === "bin" ? p.gridz * 7 + (p.include_lip ? 4.4 : 0) : 5));
+        rs.writeHead(200, { "Content-Type": "model/stl" }).end(stl);
+      });
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    const was = config.scadUrl;
+    config.scadUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const [owner] = await sql<{ id: string }[]>`select id from users where email = 'owner@vault.test'`;
+      await createGeneratedLibrary(sql, owner.id, { slug: "gridfinity", name: "Gridfinity", source: GRIDFINITY_SOURCE });
+      const d = await j(req("/api/libraries/gridfinity", "owner"));
+      expect(d).toMatchObject({ generated: true, profile: "gridfinity", files: [] });
+      // A 3 × 2 bin, 6 units, two compartments: named the short side first, made once however often it's asked for.
+      const one = await j(req("/api/libraries/gridfinity/generate", "owner", { method: "POST", json: { bin: { w: 3, d: 2, h: 6, divx: 2, divy: 1 } } }));
+      expect(one.files[0]).toMatchObject({ title: "Bin 2x3x6 - 1x2 compartments", kind: "bin", family: "2x3", height: "6u", qty: 1 });
+      expect(asked.at(-1)).toMatchObject({ model: "bin", params: { gridx: 2, gridy: 3, gridz: 6, divx: 1, divy: 2, include_lip: true, refined_holes: true } });
+      await j(req("/api/libraries/gridfinity/generate", "owner", { method: "POST", json: { bin: { w: 2, d: 3, h: 6, divx: 1, divy: 2 } } }));
+      expect(asked.length).toBe(1);
+      expect((await req(`/api/libraries/gridfinity/files/${one.files[0].id}/preview.bin`, "owner")).status).toBe(200);
+      // Out of range, or not generated here: refused before anything is made.
+      expect((await req("/api/libraries/gridfinity/generate", "owner", { method: "POST", json: { bin: { w: 40, d: 2, h: 6 } } })).status).toBe(400);
+      expect((await req("/api/libraries/vault/generate", "owner", { method: "POST", json: { bin: { w: 1, d: 1, h: 3 } } })).status).toBe(400);
+      expect((await req("/api/libraries/gridfinity/generate", "stranger", { method: "POST", json: { bin: { w: 1, d: 1, h: 3 } } })).status).toBe(404);
+      // A 10 × 4 baseplate is cut to fit the biggest bed (the H2S, 8 cells along its long side): two 5 × 4 pieces.
+      const plate = await j(req("/api/libraries/gridfinity/generate", "owner", { method: "POST", json: { plate: { w: 10, d: 4 } } }));
+      expect(plate.files.map((f: { title: string; qty: number }) => [f.title, f.qty])).toEqual([["Baseplate 4x5", 2]]);
+      expect(plate.note).toContain("2 pieces");
+
+      // Bins to fill a VAULT S3 1F drawer: its grid from VAULT's own baseplate, its height from the box.
+      await sql`insert into library_files (library_id, path, type, title, kind, family, depth, height, part, bytes, size_x, size_y, size_z) values
+        (${lib.id}, 'x/S3 Baseplate.stl', 'stl', 'S3 Baseplate', 'drawer', 'S', 3, null, 'Baseplate', 1, 125.8, 134, 4),
+        (${lib.id}, 'y/S3 Baseplate.stl', 'stl', 'S3 Baseplate', 'drawer', 'S', 3, null, 'Baseplate', 1, 154.8, 140.9, 29.4),
+        (${lib.id}, 'z/S3 Box 1F.stl', 'stl', 'S3 Box 1F', 'drawer', 'S', 3, '1F', 'Box', 1, 134.2, 143.8, 37.5)`;
+      const fill = await j(req("/api/libraries/gridfinity/fill", "owner", { method: "POST", json: { vault: "vault", family: "S", depth: 3, height: "1F", layout: "pairs" } }));
+      expect(fill).toMatchObject({ grid: [3, 3], units: 4 });
+      expect(fill.items.map((i: { title: string; qty: number }) => [i.title, i.qty])).toEqual([["Bin 2x2x4", 1], ["Bin 1x3x4", 1], ["Bin 1x2x4", 1]]);
+      expect(fill.checks[0]).toContain("4 units");
+      // Saved as a kit in the Gridfinity library, it prints like any other.
+      const kit = await j(req("/api/libraries/gridfinity/kits", "owner", { method: "POST", json: { name: fill.name, items: fill.items.map(({ fileId, qty, role }: { fileId: number; qty: number; role: string }) => ({ fileId, qty, role })) } }));
+      const made = await j(req(`/api/libraries/gridfinity/kits/${kit.id}/new-project`, "owner", { method: "POST", json: { name: "Drawer bins", count: 3, start: false } }));
+      expect(made).toMatchObject({ sections: 3 });
+    } finally {
+      config.scadUrl = was;
+      server.close();
+    }
+  });
+
 });
 
 describe("VAULT recipes (PARSEC-T-10.5)", () => {
@@ -417,5 +478,29 @@ describe("VAULT recipes (PARSEC-T-10.5)", () => {
 
   it("names what the library doesn't have instead of leaving it out quietly", () => {
     expect(resolveVault(files, { type: "drawer", family: "M", depth: 4, height: "1F", roof: "bowl" }).missing).toEqual(expect.arrayContaining(["M4 Module 1F", "M4 Box 1F", "M4 Bowl Roof"]));
+  });
+});
+
+describe("Gridfinity names and layouts (PARSEC-P-11)", () => {
+  it("a file's name gives back exactly what it was made from", () => {
+    for (const o of [{ w: 2, d: 3, h: 6 }, { w: 4, d: 1, h: 4.5, divx: 3, divy: 1, scoop: false, tabs: false, lip: false, holes: "magnets" as const }, { w: 2, d: 2, h: 3, divx: 0, divy: 0, holes: "none" as const }]) {
+      const r = readName(binPath(o));
+      expect(r?.model).toBe("bin");
+      expect(binPath(r!.o as BinOptions)).toBe(binPath(o));
+    }
+    expect(readName(platePath({ w: 5, d: 3, magnets: true, fit: [250, 140] }))).toMatchObject({ model: "baseplate", o: { w: 3, d: 5, magnets: true, fit: [140, 250] } });
+    expect(readName("Bins/2x2/../../etc/passwd.stl")).toBeNull();
+    const cat = standardCatalog();
+    expect(new Set(cat).size).toBe(cat.length);
+    expect(cat.every((p) => readName(p))).toBe(true);
+  });
+
+  it("every fill layout covers the drawer's grid exactly", () => {
+    for (const [W, D] of [[3, 3], [3, 4], [5, 7], [6, 6], [1, 1]])
+      for (const layout of Object.keys(FILL_LAYOUTS) as FillLayout[])
+        expect(fillLayout(W, D, layout).reduce((a, b) => a + b.w * b.d * b.qty, 0)).toBe(W * D);
+    expect(cellsIn(125.8)).toBe(3);
+    expect(cellsIn(290.4)).toBe(6);
+    expect([37.5, 85.5, 181.5].map((h) => unitsUnder(h))).toEqual([4, 11, 24]);
   });
 });
