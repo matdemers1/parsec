@@ -186,6 +186,11 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   printing one preset, then the next. kit_prints became groups (migration 015: status waiting|printing, started_at).
   attachNeeds leaves waiting groups' pieces out and gives each started group a batch number in start order; the
   planner sorts by batch and never puts two batches on one plate. The kit page can make the project too.
+- **Gridfinity (P-11), 2026-11-10:** the owner asked for Gridfinity bins as another library and picked generating
+  them (over collecting pre-made models), with all four: drawer fills, a standard catalog, any size on demand and
+  baseplates. gridfinity-rebuilt-openscad is MIT (Kenneth Hodson); Gridfinity itself is MIT (Zack Freedman). The
+  OpenSCAD dev build's Manifold backend renders a bin in 0.1–0.4 s. VAULT drawer grids: S 3 cells across, M 5, L 6
+  (38 mm spare), depth = cells front to back; boxes 37.5 / 85.5 / 181.5 mm take 4 / 11 / 24-unit bins with the lip.
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.

@@ -104,6 +104,15 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   bed, in the colour it'll print in on a kit. It draws a light copy (at most about 60k triangles, under 1 MB) made
   by the indexer with quadric vertex clustering (`src/domain/preview.ts`), so edges stay sharp; the server only
   makes copies of small files itself. Plain WebGL, no 3D library (`web/src/components/ModelView.tsx`).
+- **Gridfinity** (P-11, a generated library): bins and baseplates made by
+  [gridfinity-rebuilt-openscad](https://github.com/kennetek/gridfinity-rebuilt-openscad) (MIT, pinned at 910e22d,
+  in /tank/parsec/generators) through the `scad` service (scad/: the official OpenSCAD dev image, pinned, behind an
+  allow-listed parameter wrapper). Files are made the first time anyone asks and kept under DATA_DIR; the name carries
+  the parameters (`Bins/2x3/Bin 2x3x6 - 1x2 compartments.stl`), so indexing, previews, kits and downloads work as for
+  VAULT. Files tab: **Make any size** (bins: cells, units, compartments, scoop, tabs, lip, holes; baseplates: cells or
+  a floor in mm, cut into pieces that fit your biggest bed). Kits tab: **Fill a VAULT drawer** (grid from VAULT's
+  own drawer baseplate, height from its box, five layouts), saved as a kit to add as a group. Set up with
+  `parsec library gridfinity <slug> <name>` and `parsec library generate <slug>` (117 standard files).
 - **Who sees it**: its owner, and members of projects it's attached to (project Settings → Model libraries). Everyone
   else, signed out or not, gets a 404; nothing is cached publicly.
 

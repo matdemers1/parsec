@@ -5,6 +5,7 @@ import { Empty, Spinner } from "../components/bits.tsx";
 import { ModelDialog } from "../components/ModelView.tsx";
 import { api } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
+import { MakeGridfinity } from "./Gridfinity.tsx";
 import { KitsTab } from "./Kits.tsx";
 
 /**
@@ -76,6 +77,15 @@ const KINDS: [string, string][] = [
   ["modification", "Modifications"],
 ];
 const FAMILIES = ["S", "M", "L", "L²", "XL", "XL²"];
+const GRIDFINITY_KINDS: [string, string][] = [
+  ["bin", "Bins"],
+  ["baseplate", "Baseplates"],
+];
+/** "2x3" by area, then width. */
+const byArea = (a: string, b: string) => {
+  const [aw, ad] = a.split("x").map(Number), [bw, bd] = b.split("x").map(Number);
+  return aw * ad - bw * bd || aw - bw;
+};
 const PAGE = 60;
 
 export function LibraryIndex() {
@@ -119,7 +129,13 @@ export default function Library() {
   const d = q.data;
   const models = useMemo(() => d?.files.filter((f) => f.type === "stl") ?? [], [d]);
   const docs = useMemo(() => d?.files.filter((f) => f.type === "doc") ?? [], [d]);
-  const inKind = models.filter((f) => f.kind === kind);
+  const gf = d?.profile === "gridfinity";
+  const kinds = gf ? GRIDFINITY_KINDS : KINDS;
+  // The kind shown: the one picked, if this library has it.
+  const k = kinds.some(([x]) => x === kind) ? kind : kinds[0][0];
+  const inKind = models.filter((f) => f.kind === k);
+  const families = gf ? [...new Set(inKind.map((f) => f.family).filter(Boolean) as string[])].sort(byArea) : FAMILIES.filter((f) => inKind.some((x) => x.family === f));
+  const heights = gf ? [...new Set(inKind.map((f) => f.height).filter(Boolean) as string[])].sort((a, b) => parseFloat(a) - parseFloat(b)) : ["1F", "2F", "4F"];
   const parts = [...new Set(inKind.map((f) => f.part).filter(Boolean))].sort() as string[];
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   const list = inKind.filter(
@@ -146,7 +162,7 @@ export default function Library() {
       {label}
     </button>
   );
-  const zipUrl = `/api/libraries/${d.slug}/zip?ids=${[...picked].join(",")}&name=${encodeURIComponent(text || part || kind)}`;
+  const zipUrl = `/api/libraries/${d.slug}/zip?ids=${[...picked].join(",")}&name=${encodeURIComponent(text || part || k)}`;
 
   return (
     <div className="space-y-4 pb-24">
@@ -187,21 +203,26 @@ export default function Library() {
         </details>
       )}
 
+      {tab === "files" && d.generated && <MakeGridfinity lib={d} />}
       {tab === "files" && (
         <>
       <div className="card space-y-3 p-3">
         <div className="flex flex-wrap gap-1.5">
-          {KINDS.map(([k, label]) => chip(kind === k, `${label} ${models.filter((f) => f.kind === k).length}`, reset(() => (setKind(k), setPart("")))))}
+          {kinds.map(([x, label]) => chip(k === x, `${label} ${models.filter((f) => f.kind === x).length}`, reset(() => (setKind(x), setPart(""), setFamily(null), setHeight(null)))))}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="label w-14">Size</span>
-          {FAMILIES.filter((f) => inKind.some((x) => x.family === f)).map((f) => chip(family === f, f, reset(() => setFamily(family === f ? null : f))))}
+          {families.map((f) => chip(family === f, gf ? f.replace("x", "×") : f, reset(() => setFamily(family === f ? null : f))))}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="label w-14">Depth</span>
-          {[3, 4, 5, 6, 7].map((n) => chip(depth === n, String(n), reset(() => setDepth(depth === n ? null : n))))}
-          <span className="label ml-3">Height</span>
-          {["1F", "2F", "4F"].map((h) => chip(height === h, h, reset(() => setHeight(height === h ? null : h))))}
+          {!gf && (
+            <>
+              <span className="label w-14">Depth</span>
+              {[3, 4, 5, 6, 7].map((n) => chip(depth === n, String(n), reset(() => setDepth(depth === n ? null : n))))}
+            </>
+          )}
+          {heights.length > 0 && <span className={`label ${gf ? "w-14" : "ml-3"}`}>Height</span>}
+          {heights.map((h) => chip(height === h, h, reset(() => setHeight(height === h ? null : h))))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <select className="input !w-auto py-1" value={part} onChange={(e) => (setPart(e.target.value), setShown(PAGE))} aria-label="Part">

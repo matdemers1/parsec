@@ -88,7 +88,7 @@ services:
       SCAD_JOBS: 2
     networks: [slicing]
     read_only: true
-    tmpfs: [/tmp, /home/scad]
+    tmpfs: [/tmp]
     volumes:
       - ${GENERATORS_DIR:-/tank/parsec/generators}/gridfinity-rebuilt-openscad:/gen:ro
     mem_limit: 1g

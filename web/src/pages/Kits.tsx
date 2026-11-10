@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { FAMILIES, fillName, fillsFor, heightsFor, roofsFor, type DrawerRoof, type RecipeOptions, type Role } from "../../../src/domain/vault.ts";
 import { Empty, Spinner, Swatch } from "../components/bits.tsx";
 import { ModelDialog } from "../components/ModelView.tsx";
+import { FillDrawer } from "./Gridfinity.tsx";
 import { api, type ProjectListItem } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
 import type { LibraryData, LibFile } from "./Library.tsx";
@@ -94,7 +95,7 @@ export function KitsTab({ lib }: { lib: LibraryData }) {
   const kits = useQuery({ queryKey: ["kits", lib.slug], queryFn: () => api<KitSummary[]>(`/api/libraries/${lib.slug}/kits`) });
   return (
     <div className="space-y-4">
-      {lib.recipes ? <MakeKit lib={lib} /> : <Empty>This library has no recipes; build kits by hand from its files.</Empty>}
+      {lib.recipes ? <MakeKit lib={lib} /> : lib.generated ? <FillDrawer lib={lib} /> : <Empty>This library has no recipes; build kits by hand from its files.</Empty>}
       <section className="space-y-2">
         <h2 className="label">Saved kits</h2>
         {!kits.data ? (
