@@ -4,9 +4,9 @@ import { config } from "../config.ts";
 import { migrate, sql } from "../db/index.ts";
 import { upsertOwner } from "../auth/login.ts";
 import { bootstrap } from "../boot.ts";
-import { ensureRender } from "../domain/assets.ts";
+import { ensureRender, plate3mf } from "../domain/assets.ts";
 import { importCatalogue } from "../domain/catalogue.ts";
-import { replan, seedFilaments } from "../domain/service.ts";
+import { replan, seedFilaments, type PlateRow } from "../domain/service.ts";
 import { SEED_DIR } from "../routes/api.ts";
 
 const USAGE = `parsec <command>
@@ -15,6 +15,7 @@ const USAGE = `parsec <command>
   owner <email> [file]        create the owner or reset their password; the new password is written to
                               [file] (mode 600) or PARSEC_OWNER_PASSWORD is used. There is no sign-up route.
   renders                     pre-render every part thumbnail
+  plate3mf <printer> <seq> <out>   write one plate's 3MF (as the owner download would) to <out>
   bootstrap                   what the server does on first boot`;
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -46,6 +47,15 @@ async function main() {
       let n = 0;
       for (const r of rows) if (ensureRender(config.filesDir, config.dataDir, r.elem, r.stl, r.hex ?? "#888888")) n++;
       console.log(`${n} renders in ${config.dataDir}/renders`);
+      break;
+    }
+    case "plate3mf": {
+      const [printer, seq, out] = args;
+      const [p] = await sql<PlateRow[]>`select * from plates where printer = ${printer} and seq = ${Number(seq)}`;
+      if (!p) throw new Error(`no plate ${printer} #${seq}`);
+      const f = await plate3mf(sql, p, { filesDir: config.filesDir, dataDir: config.dataDir, seedDir: SEED_DIR, bedType: process.env.BED_TYPE ?? "Textured PEI Plate" });
+      writeFileSync(out, f.bytes());
+      console.log(`${f.name}: ${p.pieces} pieces, ${p.preset}, ${p.filament_code} -> ${out}`);
       break;
     }
     case "bootstrap":

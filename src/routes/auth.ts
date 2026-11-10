@@ -6,6 +6,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
 import * as login from "../auth/login.ts";
+import { verifyPassword } from "../auth/passwords.ts";
 import { OidcError, resolveIdentity, TX_COOKIE, type OidcClient } from "../auth/oidc.ts";
 import * as sessions from "../auth/sessions.ts";
 
@@ -96,6 +97,20 @@ export function authRoutes(oidc: () => OidcClient | null) {
       select u.email, u.display_name, c.totp_confirmed_at as totp, (select count(*)::int from identities i where i.user_id = u.id) as linked
       from users u left join credentials c on c.user_id = u.id where u.id = ${userId}`;
     return c.json({ authenticated: true, user: { email: u.email, displayName: u.display_name }, totpEnrolled: u.totp !== null, d3AuthLinked: u.linked > 0, oidcAvailable: oidc() !== null });
+  });
+
+  r.post("/password", requireOwner, async (c) => {
+    const body = z.object({ current: z.string().min(1).max(1024), next: z.string().min(12).max(1024) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "the new password needs at least 12 characters" }, 400);
+    const userId = c.get("userId")!;
+    const [row] = await sql<{ email: string; hash: string }[]>`select u.email, c.password_hash as hash from users u join credentials c on c.user_id = u.id where u.id = ${userId}`;
+    if (!(await verifyPassword(row.hash, body.data.current, config.pepper))) return c.json({ error: "the current password is wrong" }, 400);
+    // upsertOwner ends every session, this one included; issue a fresh one so the owner stays signed in here.
+    await login.upsertOwner(deps, row.email, body.data.next);
+    const s = await sessions.issue(sql, userId, "password", { ip: clientIp(c), userAgent: c.req.header("user-agent") });
+    sessions.writeSessionCookie(c, s.token, config.secure);
+    await sql`insert into events (user_id, action) values (${userId}, 'password_changed')`;
+    return c.body(null, 204);
   });
 
   r.post("/totp/enrol", requireOwner, async (c) => {

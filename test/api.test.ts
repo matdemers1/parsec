@@ -62,6 +62,7 @@ describe("logged out (PARSEC-REQ-016, PARSEC-REQ-005)", () => {
       ["POST", "/api/colours/confirm"],
       ["PATCH", "/api/settings", { scale: 3 }],
       ["POST", "/api/auth/totp/enrol"],
+      ["POST", "/api/auth/password", { current: "x", next: "yyyyyyyyyyyyy" }],
     ];
     for (const [method, path, json] of calls) expect((await req(path, { method, json })).status, `${method} ${path}`).toBe(401);
   });

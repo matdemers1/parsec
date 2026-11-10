@@ -117,6 +117,7 @@ function Security({ totpEnrolled, linked, oidc }: { totpEnrolled: boolean; linke
           <button className="btn-primary">Turn on</button>
         </form>
       )}
+      <PasswordForm />
       <div className="text-sm">
         Sign in with D3 Auth: {linked ? <b className="text-good">linked</b> : oidc ? <a className="font-semibold text-teal" href="/auth/oidc/start?link=1">Link my D3 Auth account</a> : <span className="text-muted">not set up yet (the client has to be registered in the D3 Auth console)</span>}
       </div>
@@ -158,5 +159,31 @@ function Activity() {
         ))}
       </ul>
     </section>
+  );
+}
+
+function PasswordForm() {
+  const toast = useToast();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  return (
+    <form
+      className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        try {
+          await api("/api/auth/password", { method: "POST", json: { current, next } });
+          toast({ text: "Password changed. Other sessions were signed out.", tone: "good" });
+          setCurrent("");
+          setNext("");
+        } catch (err) {
+          toast({ text: (err as Error).message, tone: "bad" });
+        }
+      }}
+    >
+      <input className="input" type="password" autoComplete="current-password" placeholder="Current password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
+      <input className="input" type="password" autoComplete="new-password" placeholder="New password (12+ characters)" minLength={12} value={next} onChange={(e) => setNext(e.target.value)} required />
+      <button className="btn-ghost">Change password</button>
+    </form>
   );
 }
