@@ -8,6 +8,7 @@ import { ensureRender, plate3mf } from "../domain/assets.ts";
 import { loadSteps, renderPages } from "../domain/booklet.ts";
 import { importCatalogue } from "../domain/catalogue.ts";
 import { projectBySlug, projectDirs, type Project } from "../domain/projects.ts";
+import { createLibrary, indexLibrary, libraryRoot, libraryThumb, type Library } from "../domain/library.ts";
 import { plan } from "../domain/planner.ts";
 import { attachOutlines, colourMap, projectModel, replan, seedFilaments, type PlateRow } from "../domain/service.ts";
 import { SEED_DIR } from "../routes/api.ts";
@@ -21,7 +22,11 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   booklet                     load the step map and render the step pages to WebP (owner-only images)
   plate3mf <printer> <seq> <out>   write one plate's 3MF (as the download would) to <out>; printer is its code
   bootstrap                   what the server does on first boot
-  nest-bench                  plan the project both ways, box packer and outline nesting, and compare (writes nothing)`;
+  nest-bench                  plan the project both ways, box packer and outline nesting, and compare (writes nothing)
+  library add <slug> <dir> <profile> <name…>   register a folder under LIBRARY_DIR as a model library, owned by the admin
+                              (profile: 'vault-ussa', or '' to list by folder only)
+  library index <slug>        read and measure every file (again only what changed), then render the thumbnails
+  library thumbs <slug>       render any missing thumbnails`;
 
 async function project(): Promise<Project> {
   const p = await projectBySlug(sql, process.env.PARSEC_PROJECT ?? config.defaultProject);
@@ -98,6 +103,33 @@ async function main() {
       const box = run("box");
       const outline = run("outline");
       console.log(JSON.stringify({ project: p.slug, parts: parts.length, outlinesMs: Math.round(outlinesMs), box, outline, fewerPlates: box.plates - outline.plates }));
+      break;
+    }
+    case "library": {
+      const [sub, slug, ...rest] = args;
+      if (sub === "add") {
+        const [dir, profile, ...name] = rest;
+        const [admin] = await sql<{ id: string }[]>`select id from users where is_admin order by created_at limit 1`;
+        if (!admin) throw new Error("no admin account yet");
+        const lib = await createLibrary(sql, admin.id, { slug, dir, profile: profile === "''" ? "" : profile, name: name.join(" ") || slug });
+        console.log(`library ${lib.slug} -> ${libraryRoot(lib)}`);
+        break;
+      }
+      const [lib] = await sql<Library[]>`select * from libraries where slug = ${slug}`;
+      if (!lib) throw new Error(`no library ${slug}`);
+      if (sub === "index") {
+        const t = Date.now();
+        console.log(JSON.stringify({ ...(await indexLibrary(sql, lib)), seconds: Math.round((Date.now() - t) / 1000) }));
+      }
+      if (sub === "index" || sub === "thumbs") {
+        const files = await sql<{ id: number; path: string; mtime: Date | null }[]>`select id, path, mtime from library_files where library_id = ${lib.id} and type = 'stl' order by bytes`;
+        const t = Date.now();
+        for (const [i, f] of files.entries()) {
+          libraryThumb(lib, f);
+          if ((i + 1) % 50 === 0) console.log(`${i + 1}/${files.length} thumbnails`);
+        }
+        console.log(`${files.length} thumbnails in ${Math.round((Date.now() - t) / 1000)} s`);
+      } else if (sub !== "index") throw new Error("library add|index|thumbs");
       break;
     }
     case "bootstrap":

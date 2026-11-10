@@ -76,6 +76,9 @@ export function Layout() {
   const signOut = useSignOut();
   const loc = useLocation();
   const { to, falcon, isOwner, canEdit, info, slug } = useProject();
+  // Model libraries you own or reach through a project (PARSEC-REQ-030).
+  const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<unknown[]>("/api/libraries"), enabled: signedIn, staleTime: 5 * 60_000 });
+  const hasLibrary = (libs.data?.length ?? 0) > 0;
   // Account-level pages (/projects, /account) sit outside any project: their nav points at the default project.
   const NAV = [
     { to: to("/"), label: "Progress", end: true },
@@ -107,6 +110,11 @@ export function Layout() {
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {signedIn ? (
               <>
+                {hasLibrary && (
+                  <Link to="/library" className="btn-ghost min-h-[40px] px-3 text-sm">
+                    Library
+                  </Link>
+                )}
                 <Link to="/account" className="btn-ghost min-h-[40px] px-3 text-sm" title={session?.user?.email}>
                   Account
                 </Link>

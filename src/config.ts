@@ -20,6 +20,8 @@ export const config = {
   dataDir: process.env.DATA_DIR ?? "./tmp/data",
   /** Writable: every other project's uploads and data, one folder per project id (PARSEC-T-5.5). */
   projectsDir: process.env.PROJECTS_DIR ?? "./tmp/projects",
+  // Purchased model libraries (PARSEC-REQ-030): one folder each, read-only. On Nebula: /tank/parsec/library.
+  libraryDir: process.env.LIBRARY_DIR ?? "./tmp/library",
   /** The project the site's root shows. */
   defaultProject: process.env.DEFAULT_PROJECT ?? "freighter",
   d3auth: {

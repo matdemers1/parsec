@@ -52,6 +52,8 @@ export interface ProjectInfo {
   role: Role | null;
   isDefault: boolean;
   printers: PrinterProfile[];
+  /** Model libraries the project uses; its members can browse them (P-10). */
+  libraries: { slug: string; name: string }[];
 }
 
 export interface ProjectListItem {

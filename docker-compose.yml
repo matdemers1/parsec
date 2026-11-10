@@ -34,6 +34,7 @@ services:
       FILES_DIR: /files
       DATA_DIR: /data
       PROJECTS_DIR: /projects
+      LIBRARY_DIR: /library
       SLICER_URL: http://slicer:8796
       SLICE_CONCURRENCY: ${SLICE_CONCURRENCY:-2}
       PORT: "8795"
@@ -43,6 +44,8 @@ services:
       - ${FILES_DIR:-/tank/parsec/source}:/files:ro
       - ${APP_DATA_DIR:-/tank/parsec/app}:/data
       - ${PROJECTS_DATA_DIR:-/tank/parsec/projects}:/projects
+      # Purchased model libraries (PARSEC-REQ-030): read-only to the app.
+      - ${LIBRARY_DATA_DIR:-/tank/parsec/library}:/library:ro
     depends_on:
       postgres:
         condition: service_healthy

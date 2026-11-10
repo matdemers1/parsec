@@ -19,6 +19,7 @@ export default function Settings() {
       <h1 className="font-display text-3xl font-bold">Settings</h1>
       <ProjectCard />
       <PrintersCard />
+      <LibrariesCard />
       <People />
       <Build />
       {info.kind === "falcon" && <Files />}
@@ -121,6 +122,43 @@ function PrintersCard() {
       <p className="text-xs text-muted">
         Add a printer on <Link className="text-teal" to="/account#printers">Account</Link>; it shows up here.
       </p>
+    </section>
+  );
+}
+
+/** Which of your model libraries this project uses: its members can then browse and download them (PARSEC-REQ-030). */
+function LibrariesCard() {
+  const { base, info } = useProject();
+  const toast = useToast();
+  const refresh = useRefresh();
+  const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<{ slug: string; name: string; mine: boolean; files: number }[]>("/api/libraries") });
+  const mine = (libs.data ?? []).filter((l) => l.mine);
+  const current = info!.libraries.map((l) => l.slug);
+  const set = useMutation({
+    mutationFn: (slugs: string[]) => api(`${base}/project/libraries`, { method: "PUT", json: { slugs } }),
+    onSuccess: refresh,
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  if (mine.length === 0 && current.length === 0) return null;
+  return (
+    <section className="card space-y-3 p-4">
+      <h2 className="font-display text-lg font-bold">Model libraries</h2>
+      <p className="text-sm text-muted">Everyone in this project can browse and download a library you attach here. Check its license allows that first.</p>
+      <ul className="space-y-2">
+        {mine.map((l) => {
+          const on = current.includes(l.slug);
+          return (
+            <li key={l.slug}>
+              <label className="flex items-center gap-3 rounded-xl bg-bg2 px-3 py-2 text-sm">
+                <input type="checkbox" className="h-5 w-5" checked={on} disabled={set.isPending} onChange={() => set.mutate(on ? current.filter((s) => s !== l.slug) : [...current, l.slug])} />
+                <span className="flex-1">
+                  <b>{l.name}</b> <span className="text-xs text-muted">{l.files} files</span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

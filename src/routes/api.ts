@@ -53,6 +53,7 @@ import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
 import { boardRoutes } from "./board.ts";
+import { libraryRoutes } from "./library.ts";
 import { markStep, NeedsConfirm } from "../domain/steps.ts";
 
 export const SEED_DIR = resolve(process.env.SEED_DIR ?? "seed");
@@ -122,7 +123,11 @@ function projectRoutes() {
   r.get("/project", pub, async (c) => {
     const p = c.get("project");
     const def = await defaultProject(sql);
-    return c.json({ id: p.id, slug: p.slug, name: p.name, kind: p.kind, public: p.public, role: c.get("role"), isDefault: def?.id === p.id, printers: await projectPrinters(sql, p.id) });
+    // Model libraries this project uses (PARSEC-REQ-030): names only, and only to its members.
+    const libraries = c.get("role")
+      ? await sql<{ slug: string; name: string }[]>`select l.slug, l.name from libraries l join project_libraries pl on pl.library_id = l.id where pl.project_id = ${p.id} order by l.name`
+      : [];
+    return c.json({ id: p.id, slug: p.slug, name: p.name, kind: p.kind, public: p.public, role: c.get("role"), isDefault: def?.id === p.id, printers: await projectPrinters(sql, p.id), libraries });
   });
 
   r.route("/", boardRoutes());
@@ -681,6 +686,23 @@ function projectRoutes() {
     return c.json(await replan(sql, pid(c), uid(c), "printers changed"));
   });
 
+  /**
+   * Which of your libraries this project uses. Its members can then browse and download them (PARSEC-REQ-030), so only
+   * a library's owner can attach it, and only to a project they own.
+   */
+  r.put("/project/libraries", owner, async (c) => {
+    const b = z.object({ slugs: z.array(z.string()).max(20) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const mine = await sql<{ id: number; slug: string }[]>`select id, slug from libraries where owner_id = ${c.get("userId")!} and slug in ${sql(b.data.slugs.length ? b.data.slugs : [""])}`;
+    if (mine.length !== new Set(b.data.slugs).size) return c.json({ error: "you can only attach libraries you own" }, 403);
+    await sql.begin(async (tx) => {
+      await tx`delete from project_libraries where project_id = ${pid(c)}`;
+      for (const l of mine) await tx`insert into project_libraries (project_id, library_id) values (${pid(c)}, ${l.id})`;
+      await tx`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'libraries', ${tx.json(b.data.slugs)})`;
+    });
+    return c.json({ ok: true });
+  });
+
   r.get("/members", owner, async (c) => c.json({ members: await members(sql, pid(c)), invites: await pendingInvites(sql, pid(c)) }));
 
   r.patch("/members/:userId", owner, async (c) => {
@@ -816,6 +838,7 @@ export function apiRoutes() {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500);
   });
   r.route("/", accountRoutes());
+  r.route("/", libraryRoutes());
   const project = projectRoutes();
   r.route("/p/:slug", project);
   r.route("/", project);

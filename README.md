@@ -76,6 +76,17 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
 - **On the printer**: LAN Only mode plus Developer Mode (current firmware). That disconnects it from Bambu Cloud and the
   Handy app; prints go from Bambu Studio on the local network.
 
+## Model library (P-10)
+
+- **Libraries** are purchased archives in `LIBRARY_DIR` (on Nebula `/tank/parsec/library`, mounted read-only). Add and
+  index one with `parsec library add <slug> <dir> <profile> <name…>` then `parsec library index <slug>`, which reads
+  every file into its place in the system (the `vault-ussa` profile reads VAULT's names: kind, family, depth, height,
+  part, variant, supports, TPU), measures each mesh, counts pieces in small files, and renders thumbnails.
+- **Library page** (`/library`): filter, see each part as it sits on the bed with its size and which of your printers
+  take it, open the manuals, download a file or a zip of a selection (streamed, folders kept).
+- **Who sees it**: its owner, and members of projects it's attached to (project Settings → Model libraries). Everyone
+  else, signed out or not, gets a 404; nothing is cached publicly.
+
 ## What it does
 
 - **Catalogue**: 669 part types / 7,505 pieces from `Print Order.md` (booklet order, pages, confidence flags), every STL

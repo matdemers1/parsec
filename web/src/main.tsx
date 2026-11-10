@@ -13,6 +13,7 @@ import Home from "./pages/Home.tsx";
 import Import from "./pages/Import.tsx";
 import ImportReview from "./pages/ImportReview.tsx";
 import Invite from "./pages/Invite.tsx";
+import Library, { LibraryIndex } from "./pages/Library.tsx";
 import Materials from "./pages/Materials.tsx";
 import Parts from "./pages/Parts.tsx";
 import PlatePage from "./pages/PlatePage.tsx";
@@ -59,6 +60,8 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/p/:slug">{projectPages}</Route>
               <Route path="/projects" element={<Projects />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/library" element={<LibraryIndex />} />
+              <Route path="/library/:slug" element={<Library />} />
               <Route path="*" element={<p className="text-muted">Nothing here.</p>} />
             </Route>
           </Routes>
