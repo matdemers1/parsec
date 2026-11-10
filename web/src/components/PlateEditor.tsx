@@ -19,6 +19,7 @@ type Item = { x: number; y: number; rot: number };
 
 const path = (polys: Poly[]) => polys.map((p) => `M${p.map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join("L")}Z`).join("");
 const round = (v: number) => Math.round(v * 10) / 10;
+const TIGHT_SLACK = 1;
 
 export function PlateEditor({ plate }: { plate: Plate }) {
   const { base, canEdit, to } = useProject();
@@ -50,7 +51,9 @@ export function PlateEditor({ plate }: { plate: Plate }) {
   const { bad, tight } = useMemo(() => {
     const pieces = outlines.map((outline) => ({ outline }));
     const hard = problems(pieces, bed, exclude, plate.minGap ?? 1);
-    const soft = problems(pieces, bed, exclude, plate.spacing ?? 4).filter((p) => p.kind === "overlap");
+    // Outlines are rounded outward a little (up to a fraction of a mm), so "too close" allows a millimetre of slack:
+    // pieces the planner set exactly the gap apart don't all light up.
+    const soft = problems(pieces, bed, exclude, Math.max(plate.minGap ?? 1, (plate.spacing ?? 4) - TIGHT_SLACK)).filter((p) => p.kind === "overlap");
     const b = new Set(hard.flatMap((p) => (p.kind === "overlap" ? [p.i, p.j] : [p.i])));
     return { bad: b, tight: new Set(soft.flatMap((p) => (p.kind === "overlap" ? [p.i, p.j] : [])).filter((i) => !b.has(i))) };
   }, [outlines, bed, exclude, plate.minGap, plate.spacing]);
@@ -165,9 +168,9 @@ export function PlateEditor({ plate }: { plate: Plate }) {
               key={i}
               d={path(o)}
               fill={plate.filament.hex}
-              fillOpacity={bad.has(i) ? 0.55 : 0.9}
-              stroke={bad.has(i) ? "rgb(var(--bad))" : sel.has(i) ? "rgb(var(--teal))" : tight.has(i) ? "rgb(var(--warn))" : "rgb(var(--bg))"}
-              strokeWidth={sel.has(i) || bad.has(i) || tight.has(i) ? 1.6 : 0.8}
+              fillOpacity={editable && bad.has(i) ? 0.55 : 0.9}
+              stroke={!editable ? "rgb(var(--bg))" : bad.has(i) ? "rgb(var(--bad))" : sel.has(i) ? "rgb(var(--teal))" : tight.has(i) ? "rgb(var(--warn))" : "rgb(var(--bg))"}
+              strokeWidth={editable && (sel.has(i) || bad.has(i) || tight.has(i)) ? 1.6 : 0.8}
               className={editable ? "cursor-grab active:cursor-grabbing" : ""}
               onPointerDown={(e) => down(e, i)}
             >
@@ -180,8 +183,8 @@ export function PlateEditor({ plate }: { plate: Plate }) {
       {editable && (
         <div className="card space-y-2 p-3 text-sm">
           <p className="text-xs text-muted">
-            Drag to move ({picking ? "tap" : "Shift-click"} to pick several). Turn with the buttons or R; arrow keys nudge 1 mm (Shift: 10). Red: touching or off the bed. Amber: closer than
-            the planner's {plate.spacing} mm. Saving pins the plate.
+            Drag to move ({picking ? "tap" : "Shift-click"} to pick several). Turn with the buttons or R; arrow keys nudge 1 mm (Shift: 10). Red: touching or off the bed. Amber: noticeably
+            closer than the planner's {plate.spacing} mm. Saving pins the plate.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <button className={picking ? "btn-primary py-1" : "btn-ghost py-1"} onClick={() => setPicking(!picking)}>

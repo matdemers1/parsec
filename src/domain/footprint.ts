@@ -7,11 +7,13 @@ import { bounds, downRotation, type Down, type Triangles } from "./stl.ts";
 /**
  * A part's top-down footprint as it rests on the bed (PARSEC-T-8.1): the mesh turned onto `down`, seen from above,
  * as simplified outer outlines (holes ignored), in mm at 1:1, centred on the oriented bounding box's centre — the
- * same centre the 3MF places the mesh by. Rasterised at about 1/160 of the part's size, closed one cell outward so it
- * never under-covers, traced and simplified to within one cell.
+ * same centre the 3MF places the mesh by. Rasterised in 0.05 mm cells (coarser only past 2,000 cells across), closed
+ * one cell outward so it never under-covers, traced and simplified to within one cell: about 0.1 mm of rounding, so
+ * pieces the planner set 4 mm apart still measure 4 mm, even at 250%.
  */
 
-const CELLS = 160;
+const CELL_MM = 0.05;
+const MAX_CELLS = 2000;
 const MAX_POINTS = 96;
 
 export function footprintOf(t: Triangles, down: Down): Poly[] {
@@ -33,7 +35,7 @@ export function footprintOf(t: Triangles, down: Down): Poly[] {
     y0 = Math.min(y0, ys[i]);
     y1 = Math.max(y1, ys[i]);
   }
-  const res = Math.max(0.05, Math.max(x1 - x0, y1 - y0) / CELLS);
+  const res = Math.max(CELL_MM, Math.max(x1 - x0, y1 - y0) / MAX_CELLS);
   // Two empty cells all round: growing the outline takes one, and the outside must still connect all the way round.
   const W = Math.ceil((x1 - x0) / res) + 5, H = Math.ceil((y1 - y0) / res) + 5;
   const ox = x0 - 2 * res, oy = y0 - 2 * res;
@@ -141,7 +143,7 @@ function dropCollinear(p: Poly): Poly {
 
 /** Cached per element, resting side and clearance fit, under the project's data folder. */
 export function footprintCached(dataDir: string, elem: string, down: Down, fitKey: string, load: () => Triangles): Poly[] {
-  const tag = createHash("sha256").update(`${elem}|${down}|${fitKey}|1`).digest("hex").slice(0, 16);
+  const tag = createHash("sha256").update(`${elem}|${down}|${fitKey}|2`).digest("hex").slice(0, 16);
   const dir = join(dataDir, "footprints");
   const path = join(dir, `${elem.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 60)}-${tag}.json`);
   if (existsSync(path)) return JSON.parse(readFileSync(path, "utf8")) as Poly[];

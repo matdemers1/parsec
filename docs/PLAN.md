@@ -117,10 +117,12 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
 
 #### P-8 notes (built 2026-11-10)
 
-- Footprints (T-8.1): the mesh on its resting side, projected and rasterised at 1/160 of its size, grown one cell,
-  holes filled, outer loops traced and simplified (≤ 96 points). Centred on the oriented bounding box, which is where the
-  3MF puts the mesh, so the editor's drawing and the file agree. All 669 Falcon parts: 1.7 s, 17 points on average;
-  their outlines fill 90% of their boxes. The plan's fit check still uses boxes (changing it would change the v1 plan);
+- Footprints (T-8.1): the mesh on its resting side, projected and rasterised in 0.05 mm cells, grown one cell, holes
+  filled, outer loops traced and simplified (≤ 96 points). Centred on the oriented bounding box, which is where the 3MF
+  puts the mesh, so the editor's drawing and the file agree. All 669 Falcon parts: 10 s once (cached), 19 points on
+  average; their outlines fill 93% of their boxes. A first version used cells of 1/160 of the part's length: on long
+  plates that rounded outward by 2–3 mm at 250%, and the editor flagged 123 of 392 planner plates as touching. At
+  0.05 mm none are flagged. The plan's fit check still uses boxes (changing it would change the v1 plan);
   the editor and the nester use outlines.
 - Editor (T-8.2): any angle (the 3MF writes quarter turns exactly as before, other angles as cos/sin). Hand layouts
   must keep pieces 1 mm apart and on the bed, clear of the purge zone; closer than the planner's gap is a warning.
@@ -131,10 +133,10 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   plates in place and counts their hours; "Re-plan…" runs a dry run first.
 - Nesting (T-8.4): raster nest, exact cell coverage grown by ⌈spacing/2 ÷ 0.5 mm⌉ cells, so pieces are provably at
   least the spacing apart; bottom-left placement over four quarter turns. Benchmark (same settings, `parsec nest-bench`):
-  the Falcon 401 plates outlined vs 396 boxed, 11.5 s vs 0.46 s (LEGO parts are near-rectangles and its plates are
-  mostly limited by hours, so the grid's rounding costs more than nesting gains); a trench-run-like set of L corners,
+  the Falcon 384 plates outlined vs 396 boxed (12 fewer, 3%), 23 s vs 1.7 s to plan; a trench-run-like set of L corners,
   round tower bases, ramps and walls (150 pieces) 6 plates vs 7, 88 ms vs 20 ms. The real trench-run files aren't
-  here yet; the dev trench-run (three box parts) is 3 vs 3. Outline nesting stays opt-in; the Falcon stays on boxes.
+  here yet; the dev trench-run (three box parts) is 3 vs 3. Outline nesting stays opt-in: 23 s is too slow for every
+  re-plan the Falcon's pages trigger, so the owner decides.
 
 ## Out of scope for v1 (roadmap)
 
