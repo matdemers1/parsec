@@ -1,0 +1,123 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Sql } from "../db/index.ts";
+import { classifyPreset } from "./presets.ts";
+import { bounds, chooseDown, features, readStl, volume } from "./stl.ts";
+
+/** One row of the "Print order" table in Print Order.md. */
+export interface PrintOrderRow {
+  n: number;
+  page: number;
+  steps: string;
+  elem: string;
+  colour: string;
+  qty: number;
+  stl: string;
+  confidence: string;
+}
+
+/**
+ * Parse Print Order.md (PARSEC-REQ-012). The booklet matching was done once, by hand and by image;
+ * this only reads its result.
+ */
+export function parsePrintOrder(md: string): { rows: PrintOrderRow[]; unprintable: string[] } {
+  const section = md.split("## Print order")[1]?.split("## Appendix A")[0];
+  if (!section) throw new Error("Print Order.md: no '## Print order' section");
+  const rows: PrintOrderRow[] = [];
+  const re =
+    /^\|\s*(\d+)\s*\|\s*\*\*p\.(\d+)\*\*(?:\s*<br><sub>([^<]*)<\/sub>)?\s*\|.*?\|\s*`([^`]+)`\s*\|\s*([^|]+?)\s*\|\s*\*\*(\d+)\*\*\s*\|\s*\[([^\]]+)\]\([^)]*\)\s*\|\s*([^|]*?)\s*\|\s*$/;
+  for (const line of section.split("\n")) {
+    const m = re.exec(line);
+    if (!m) continue;
+    rows.push({
+      n: Number(m[1]),
+      page: Number(m[2]),
+      steps: (m[3] ?? "").trim(),
+      elem: m[4],
+      colour: m[5].trim(),
+      qty: Number(m[6]),
+      stl: m[7],
+      confidence: m[8].trim(),
+    });
+  }
+  const appC = md.split("## Appendix C")[1]?.split("## Appendix D")[0] ?? "";
+  const listLine = appC.split("\n").find((l) => l.trim().startsWith("`")) ?? "";
+  const unprintable = [...listLine.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  return { rows, unprintable };
+}
+
+interface SliceRow {
+  elem: string;
+  scale: number;
+  g?: number;
+  sec?: number;
+}
+
+/** Find a file case-insensitively (the folder has both .stl and .STL). */
+function findFile(dir: string, name: string, listing: string[]): string | null {
+  const direct = join(dir, name);
+  if (existsSync(direct)) return direct;
+  const hit = listing.find((f) => f.toLowerCase() === name.toLowerCase());
+  return hit ? join(dir, hit) : null;
+}
+
+/**
+ * Load the catalogue: Print Order.md from the files folder, every STL measured, sliced numbers from seed/.
+ * Re-running is safe: parts are upserted, the owner's preset overrides are kept.
+ */
+export async function importCatalogue(sql: Sql, filesDir: string, seedDir: string, log = console.log) {
+  const md = readFileSync(join(filesDir, "Print Order.md"), "utf8");
+  const { rows, unprintable } = parsePrintOrder(md);
+  if (rows.length === 0) throw new Error("Print Order.md: no rows parsed");
+  const listing = readdirSync(filesDir);
+
+  let measured = 0;
+  const parts = rows.map((r) => {
+    const path = findFile(filesDir, r.stl, listing);
+    if (!path) return { ...r, vol: null, size: null, tris: null, feats: {}, down: "-y", preset: { preset: "strength" as const, rule: "no STL found: defaulted to Strength" } };
+    const t = readStl(path);
+    const b = bounds(t);
+    const vol = volume(t);
+    const feats = features(t, b, vol);
+    measured++;
+    return { ...r, vol, size: b.size, tris: t.length / 9, feats, down: chooseDown(feats), preset: classifyPreset(b.size, feats) };
+  });
+
+  await sql.begin(async (tx) => {
+    for (const p of parts) {
+      await tx`
+        insert into parts (elem, n, colour, qty, page, steps, confidence, stl, vol_mm3, size_x, size_y, size_z, tris, down, features, preset_auto, preset_rule)
+        values (${p.elem}, ${p.n}, ${p.colour}, ${p.qty}, ${p.page}, ${p.steps}, ${p.confidence}, ${p.stl}, ${p.vol},
+          ${p.size?.[0] ?? null}, ${p.size?.[1] ?? null}, ${p.size?.[2] ?? null}, ${p.tris}, ${p.down}, ${tx.json(p.feats as never)}, ${p.preset.preset}, ${p.preset.rule})
+        on conflict (elem) do update set n = excluded.n, colour = excluded.colour, qty = excluded.qty, page = excluded.page,
+          steps = excluded.steps, confidence = excluded.confidence, stl = excluded.stl, vol_mm3 = excluded.vol_mm3,
+          size_x = excluded.size_x, size_y = excluded.size_y, size_z = excluded.size_z, tris = excluded.tris, down = excluded.down,
+          features = excluded.features, preset_auto = excluded.preset_auto, preset_rule = excluded.preset_rule`;
+    }
+    await tx`delete from unprintable_parts`;
+    for (const e of unprintable) await tx`insert into unprintable_parts (elem) values (${e}) on conflict do nothing`;
+
+    const known = new Set(parts.map((p) => p.elem));
+    const files: [string, "strength" | "standard"][] = [
+      ["strength_250_300.json", "strength"],
+      ["standard_250_300.json", "standard"],
+      ["strength_200.json", "strength"],
+      // Re-sliced in the orientation Parsec prints in (tools/profiles/reslice.ts); loaded last so it wins.
+      ["oriented_250.json", "strength"],
+    ];
+    for (const [file, defaultPreset] of files) {
+      const path = join(seedDir, file);
+      if (!existsSync(path)) continue;
+      const data = JSON.parse(readFileSync(path, "utf8")) as (SliceRow & { preset?: "strength" | "standard" })[];
+      for (const s of data) {
+        if (s.g === undefined || s.sec === undefined || !known.has(s.elem)) continue;
+        await tx`insert into part_slices (elem, scale, preset, grams, seconds)
+          values (${s.elem}, ${s.scale}, ${s.preset ?? defaultPreset}, ${s.g}, ${s.sec})
+          on conflict (elem, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds`;
+      }
+    }
+  });
+  const [{ pieces }] = await sql<{ pieces: number }[]>`select coalesce(sum(qty), 0)::int as pieces from parts`;
+  log(`[import] ${parts.length} parts, ${pieces} pieces, ${measured} STLs measured, ${unprintable.length} without STL`);
+  return { parts: parts.length, pieces, measured, unprintable: unprintable.length };
+}

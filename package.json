@@ -1,0 +1,52 @@
+{
+  "name": "parsec",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web \"PORT=8795 tsx watch --env-file-if-exists=.env src/main.ts\" \"vite --config web/vite.config.ts\"",
+    "build": "tsc --noEmit -p . && tsc --noEmit -p web && vite build --config web/vite.config.ts && esbuild src/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.js && esbuild src/cli/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/cli.js",
+    "start": "node dist/server.js",
+    "cli": "tsx --env-file-if-exists=.env src/cli/main.ts",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p web",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@d3cloudio/auth-client": "^0.1.1",
+    "@hono/node-server": "^2.1.6",
+    "argon2": "^0.45.2",
+    "fflate": "^0.8.3",
+    "hono": "^4.13.17",
+    "otpauth": "^9.6.0",
+    "postgres": "^4.1.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@tanstack/react-query": "^5.107.1",
+    "@types/node": "^22.20.5",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "autoprefixer": "^10.6.2",
+    "concurrently": "^10.0.7",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.14.0",
+    "globals": "^17.14.0",
+    "postcss": "^8.5.32",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.5",
+    "tailwindcss": "^3.4.19",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.2",
+    "vite": "^8.3.7",
+    "vitest": "^5.1.0"
+  }
+}

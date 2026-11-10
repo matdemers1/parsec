@@ -1,0 +1,227 @@
+import { readFileSync } from "node:fs";
+
+/** A triangle soup: 9 floats per triangle (x1 y1 z1 x2 y2 z2 x3 y3 z3). */
+export type Triangles = Float32Array;
+
+export function readStl(path: string): Triangles {
+  return parseStl(readFileSync(path));
+}
+
+export function parseStl(buf: Buffer): Triangles {
+  if (buf.length >= 84) {
+    const n = buf.readUInt32LE(80);
+    if (84 + n * 50 === buf.length) {
+      const out = new Float32Array(n * 9);
+      for (let i = 0; i < n; i++) {
+        const o = 84 + i * 50 + 12;
+        for (let k = 0; k < 9; k++) out[i * 9 + k] = buf.readFloatLE(o + k * 4);
+      }
+      return out;
+    }
+  }
+  // ASCII
+  const vs: number[] = [];
+  for (const line of buf.toString("latin1").split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("vertex")) continue;
+    const [, x, y, z] = t.split(/\s+/);
+    vs.push(Number(x), Number(y), Number(z));
+  }
+  return Float32Array.from(vs);
+}
+
+export interface Bounds {
+  min: [number, number, number];
+  max: [number, number, number];
+  size: [number, number, number];
+}
+
+export function bounds(t: Triangles): Bounds {
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < t.length; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const v = t[i + k];
+      if (v < min[k]) min[k] = v;
+      if (v > max[k]) max[k] = v;
+    }
+  }
+  return { min, max, size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]] };
+}
+
+export function volume(t: Triangles): number {
+  let v = 0;
+  for (let i = 0; i < t.length; i += 9) {
+    const [x1, y1, z1, x2, y2, z2, x3, y3, z3] = t.subarray(i, i + 9);
+    v += x1 * (y2 * z3 - z2 * y3) - y1 * (x2 * z3 - z2 * x3) + z1 * (x2 * y3 - y2 * x3);
+  }
+  return Math.abs(v) / 6;
+}
+
+/** The six ways a part can rest on the bed, named by the model direction that points down. */
+export const DOWNS = ["-y", "+y", "-z", "+z", "-x", "+x"] as const;
+export type Down = (typeof DOWNS)[number];
+
+/**
+ * Geometry features, at 1:1 in mm, in the STLs' LDraw-style axes where **+Y is up (studs up)**.
+ * LEGO units: a plate is 3.2 mm, a brick 9.6 mm, a stud 1.7 mm tall and 4.8 mm across (18.1 mm² on top).
+ * - topShare: flat upward area at the very top, over the footprint (X×Z).
+ * - studBaseShare: flat upward area 1.7 mm below the top: the deck studs stand on.
+ * - studs: top area / one stud's top area, when the part looks studded.
+ * - slopeShare: share of the top-down height map tilted 15°–80° (slopes and curves seen from above; holes don't count).
+ * - fill: solid volume over bounding-box volume.
+ * - contact: flat area touching the bed for each resting direction.
+ */
+export interface Features {
+  topShare: number;
+  studBaseShare: number;
+  studs: number;
+  slopeShare: number;
+  fill: number;
+  contact: Record<Down, number>;
+}
+
+const STUD_TOP_MM2 = Math.PI * 2.4 * 2.4;
+
+export function features(t: Triangles, b: Bounds, vol: number): Features {
+  const footprint = Math.max(b.size[0] * b.size[2], 1e-6);
+  const flatUp: [number, number][] = []; // [y, area] of faces pointing straight up
+  const contact: Record<Down, number> = { "-y": 0, "+y": 0, "-z": 0, "+z": 0, "-x": 0, "+x": 0 };
+  for (let i = 0; i < t.length; i += 9) {
+    const ax = t[i + 3] - t[i], ay = t[i + 4] - t[i + 1], az = t[i + 5] - t[i + 2];
+    const bx = t[i + 6] - t[i], by = t[i + 7] - t[i + 1], bz = t[i + 8] - t[i + 2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len === 0) continue;
+    const area = len / 2;
+    const n = [nx / len, ny / len, nz / len];
+    const mid = [(t[i] + t[i + 3] + t[i + 6]) / 3, (t[i + 1] + t[i + 4] + t[i + 7]) / 3, (t[i + 2] + t[i + 5] + t[i + 8]) / 3];
+    const cy = n[1];
+    if (cy >= 0.966) flatUp.push([mid[1], area]);
+    for (let k = 0; k < 3; k++) {
+      const axis = "xyz"[k];
+      if (n[k] < -0.985 && Math.abs(mid[k] - b.min[k]) < 0.05) contact[`-${axis}` as Down] += area;
+      if (n[k] > 0.985 && Math.abs(mid[k] - b.max[k]) < 0.05) contact[`+${axis}` as Down] += area;
+    }
+  }
+  // Stud tops carry raised lettering a few tenths of a mm high, so "the top" is a band, not a plane.
+  const top = flatUp.reduce((a, [fy, fa]) => (fy >= b.max[1] - 0.45 ? a + fa : a), 0);
+  const base = flatUp.reduce((a, [fy, fa]) => (fy <= b.max[1] - 1.5 && fy >= b.max[1] - 2.2 ? a + fa : a), 0);
+  const bboxVol = Math.max(b.size[0] * b.size[1] * b.size[2], 1e-6);
+  const studded = base > top && top >= STUD_TOP_MM2 * 0.6;
+  return {
+    topShare: top / footprint,
+    studBaseShare: base / footprint,
+    studs: studded ? Math.round(top / STUD_TOP_MM2) : 0,
+    slopeShare: slopeShare(t, b),
+    fill: vol / bboxVol,
+    contact,
+  };
+}
+
+/** Rasterise the part seen from above (+Y) into a 0.5 mm height map and measure how much of it is tilted. */
+function slopeShare(t: Triangles, b: Bounds): number {
+  const cell = 0.5;
+  const nx = Math.max(1, Math.ceil(b.size[0] / cell)), nz = Math.max(1, Math.ceil(b.size[2] / cell));
+  const h = new Float32Array(nx * nz).fill(-Infinity);
+  for (let i = 0; i < t.length; i += 9) {
+    const x1 = (t[i] - b.min[0]) / cell, z1 = (t[i + 2] - b.min[2]) / cell, y1 = t[i + 1];
+    const x2 = (t[i + 3] - b.min[0]) / cell, z2 = (t[i + 5] - b.min[2]) / cell, y2 = t[i + 4];
+    const x3 = (t[i + 6] - b.min[0]) / cell, z3 = (t[i + 8] - b.min[2]) / cell, y3 = t[i + 7];
+    const area = (x2 - x1) * (z3 - z1) - (x3 - x1) * (z2 - z1);
+    if (Math.abs(area) < 1e-9) continue;
+    const minX = Math.max(0, Math.floor(Math.min(x1, x2, x3))), maxX = Math.min(nx - 1, Math.ceil(Math.max(x1, x2, x3)));
+    const minZ = Math.max(0, Math.floor(Math.min(z1, z2, z3))), maxZ = Math.min(nz - 1, Math.ceil(Math.max(z1, z2, z3)));
+    for (let pz = minZ; pz <= maxZ; pz++) {
+      for (let px = minX; px <= maxX; px++) {
+        const cx = px + 0.5, cz = pz + 0.5;
+        const w1 = ((x2 - cx) * (z3 - cz) - (x3 - cx) * (z2 - cz)) / area;
+        const w2 = ((x3 - cx) * (z1 - cz) - (x1 - cx) * (z3 - cz)) / area;
+        const w3 = 1 - w1 - w2;
+        if (w1 < 0 || w2 < 0 || w3 < 0) continue;
+        const y = w1 * y1 + w2 * y2 + w3 * y3;
+        if (y > h[pz * nx + px]) h[pz * nx + px] = y;
+      }
+    }
+  }
+  const lo = Math.tan((15 * Math.PI) / 180), hi = Math.tan((80 * Math.PI) / 180);
+  let filled = 0, tilted = 0;
+  for (let z = 1; z < nz - 1; z++) {
+    for (let x = 1; x < nx - 1; x++) {
+      const c = h[z * nx + x];
+      if (c === -Infinity) continue;
+      filled++;
+      const l = h[z * nx + x - 1], r = h[z * nx + x + 1], u = h[(z - 1) * nx + x], d = h[(z + 1) * nx + x];
+      if ([l, r, u, d].some((v) => v === -Infinity)) continue;
+      // Both sides of a step agree only on a real slope; a stud edge is a cliff on one side and flat on the other.
+      const gx = Math.min(Math.abs(r - c), Math.abs(c - l)) / cell;
+      const gz = Math.min(Math.abs(d - c), Math.abs(c - u)) / cell;
+      const g = Math.hypot(gx, gz);
+      if (g >= lo && g <= hi) tilted++;
+    }
+  }
+  return filled === 0 ? 0 : tilted / filled;
+}
+
+/**
+ * Which way down to print. Studs up (resting on -Y) unless another face gives at least twice the bed contact,
+ * as with round pins and axles that would otherwise roll.
+ */
+export function chooseDown(f: Features): Down {
+  const best = DOWNS.reduce((a, d) => (f.contact[d] > f.contact[a] ? d : a), "-y" as Down);
+  return f.contact["-y"] * 2 >= f.contact[best] ? "-y" : best;
+}
+
+/** Model-space size after resting on `down` (bed X, bed Y, height). */
+export function orientedSize(size: [number, number, number], down: Down): [number, number, number] {
+  const [x, y, z] = size;
+  switch (down) {
+    case "-y":
+    case "+y":
+      return [x, z, y];
+    case "-z":
+    case "+z":
+      return [x, y, z];
+    case "-x":
+    case "+x":
+      return [y, z, x];
+  }
+}
+
+/** Row-major 3×3 rotation that turns `down` into -Z. */
+export function downRotation(down: Down): number[] {
+  switch (down) {
+    case "-y": return [1, 0, 0, 0, 0, -1, 0, 1, 0]; // (x, y, z) -> (x, -z, y)
+    case "+y": return [1, 0, 0, 0, 0, 1, 0, -1, 0]; // (x, y, z) -> (x, z, -y)
+    case "-z": return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    case "+z": return [1, 0, 0, 0, -1, 0, 0, 0, -1];
+    case "-x": return [0, 1, 0, 0, 0, 1, 1, 0, 0]; // (x, y, z) -> (y, z, x)
+    case "+x": return [0, 1, 0, 0, 0, -1, -1, 0, 0]; // (x, y, z) -> (y, -z, -x)
+  }
+}
+
+/** An indexed mesh, with shared vertices, for the 3MF writer. Centred on the bounding-box centre. */
+export interface IndexedMesh {
+  vertices: Float32Array;
+  triangles: Uint32Array;
+}
+
+export function indexMesh(t: Triangles): IndexedMesh {
+  const b = bounds(t);
+  const c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+  const map = new Map<string, number>();
+  const verts: number[] = [];
+  const tris = new Uint32Array(t.length / 3);
+  for (let i = 0; i < t.length; i += 3) {
+    const x = t[i] - c[0], y = t[i + 1] - c[1], z = t[i + 2] - c[2];
+    const key = `${x.toFixed(5)},${y.toFixed(5)},${z.toFixed(5)}`;
+    let idx = map.get(key);
+    if (idx === undefined) {
+      idx = verts.length / 3;
+      verts.push(x, y, z);
+      map.set(key, idx);
+    }
+    tris[i / 3] = idx;
+  }
+  return { vertices: Float32Array.from(verts), triangles: tris };
+}

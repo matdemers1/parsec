@@ -1,0 +1,50 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Hono } from "hono";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { secureHeaders } from "hono/secure-headers";
+import { sql } from "./db/index.ts";
+import type { OidcClient } from "./auth/oidc.ts";
+import { apiRoutes, fileRoutes } from "./routes/api.ts";
+import { attachAuth, authRoutes, oidcRoutes, sameOrigin, type Env } from "./routes/auth.ts";
+
+export function createApp(oidc: () => OidcClient | null) {
+  const app = new Hono<Env>();
+  app.use(
+    "*",
+    secureHeaders({
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        imgSrc: ["'self'", "data:"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "https://fonts.gstatic.com"],
+        scriptSrc: ["'self'"],
+        connectSrc: ["'self'"],
+        frameAncestors: ["'none'"],
+        objectSrc: ["'self'"],
+      },
+      crossOriginResourcePolicy: "same-origin",
+    }),
+  );
+  app.get("/healthz", async (c) => {
+    await sql`select 1`;
+    return c.json({ ok: true });
+  });
+  app.use("*", sameOrigin);
+  app.use("*", attachAuth);
+  app.route("/api/auth", authRoutes(oidc));
+  app.route("/auth/oidc", oidcRoutes(oidc));
+  app.route("/api", apiRoutes());
+  app.route("/files", fileRoutes());
+
+  // The SPA, from dist/web in production.
+  const webDir = [join(dirname(fileURLToPath(import.meta.url)), "web"), join(process.cwd(), "dist", "web")].find((d) => existsSync(join(d, "index.html")));
+  if (webDir) {
+    const index = readFileSync(join(webDir, "index.html"), "utf8");
+    app.use("/assets/*", serveStatic({ root: webDir, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }));
+    app.use("*", serveStatic({ root: webDir }));
+    app.get("*", (c) => (c.req.path.startsWith("/api/") || c.req.path.startsWith("/files/") ? c.json({ error: "not found" }, 404) : c.html(index)));
+  }
+  return app;
+}

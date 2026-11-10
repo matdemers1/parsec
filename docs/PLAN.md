@@ -1,0 +1,75 @@
+# Parsec — plan of record (planning cycle, 2026-11-09)
+
+A tracker for 3D-printing the brick-built Millennium Falcon (UCS 75192) at 250% on two Bambu printers, to hang as a chandelier. Lives at **parsec.dormice.ai**, runs on Nebula, files served from the `tank` pool. Foreman project **PARSEC** holds the requirements, phases and tasks; this file holds the reasoning and the numbers.
+
+## Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **Scale 250%**, stored as a project setting so every number recomputes if it changes | ~95 kg instead of ~151 kg at 300%; only 3 part types need splitting instead of 14 |
+| D2 | **0.4 mm nozzle**, Bambu **0.20mm Strength** (6 walls, 25% infill) for structural parts, **0.20mm Standard** for cosmetic ones; per-part tag with override | Strength everywhere is heavier than it needs to be |
+| D3 | The unit you check off is **a print plate**; finishing one credits every piece on it, and progress rolls up to parts, colours and the build | 7,505 pieces is too many to tick one by one |
+| D4 | **One colour per plate.** Both printers have an AMS, used only to hold the next spools | No purge waste |
+| D5 | Queue is **build order, batched by colour**: follow the booklet's print-before page, grouping nearby same-colour parts into full plates | Lets assembly start early without constant spool swaps |
+| D6 | Colours come from **Bambu PLA Basic only**; the mapper merges LEGO colours into the fewest Basic filaments, and the owner confirms the mapping | Owner only runs Bambu filament |
+| D7 | **Public read-only progress page, login to change anything.** Login per GL-001 (email + password + TOTP, plus Sign in with D3 Auth) and a split sign-in page per GL-007. One owner account, no sign-up for now | Friends can watch; only the owner edits |
+| D8 | **Plates ship as ready-to-print 3MF** (scaled, arranged, preset set). Slicing on the server is not in v1 | Owner opens it in Bambu Studio and prints |
+| D9 | **No printer integration in v1**; manual check-off. LAN/MQTT goes on the roadmap | Keep v1 small |
+| D10 | **Copyright line:** the booklet PDF, its page images and the booklet-derived thumbnails (`print_order_thumbs/`) are only shown behind the login. The public side uses our own renders of the STLs and owner-uploaded photos, with no LEGO or Lucasfilm logos | Personal use of a booklet the owner has is fine; republishing it is not |
+| D11 | Stack matches Teacup Fleet: TypeScript, Hono API, React/Vite SPA, PostgreSQL 16 (GL-002), cloudflared tunnel, docker compose under `/DATA/parsec`; files on a new `tank/parsec` dataset | Known pattern on Nebula |
+| D12 | Overnight deploy is allowed to use **sudo on Nebula for this project only** (zfs create, docker compose, cloudflared), and must log every sudo command it runs in `docs/DEPLOY-LOG.md` | Owner granted it 2026-11-09 |
+| D13 | After the files are on Nebula and checksums match, **delete `~/Downloads/Brick+Millennium+Falcon+Set`**. Keep the iCloud copy in `~/Documents/3D_Models/06_Brick_Millennium_Falcon_Set` | Owner's choice |
+| D14 | **250% is final** (confirmed 2026-11-09), legs off. About 2.1 × 1.4 m and an estimated 38–43 cm tall without landing gear. It will hang from the two-story entryway ceiling or go on the office wall | Owner's choice |
+| D15 | **Pieces are welded with heavy PLA glue**, not held by clutch. The assembly tracker gets two states per step: *dry-fit* (placed and checked against the booklet) and *glued* (permanent). Gluing is the point of no return, so the tracker nudges a dry-fit check first | A hung or wall-mounted model can't rely on stud grip; glue also makes Standard viable on more parts, since strength comes from the bond |
+
+## Source files
+
+- Canonical folder (iCloud, files are mostly *dataless* until read): `~/Documents/3D_Models/06_Brick_Millennium_Falcon_Set/`. It holds 669 STLs (3 not in the inventory), 669 thumbnails, `Instruction Booklet.pdf` (348 MB, 495 pages), `Print Plates 1.3mf` (an early test layout, nothing printed yet), and `Print Order.md`.
+- `Print Order.md` already has the build-order schedule (part, element ID, colour, total quantity, print-before page and steps, and a confidence flag), the colour groups (Appendix A), rows to verify (B), parts with no STL (C) and the split list (D, computed for 300% and a 350 mm bed, so out of date). **Import it; don't redo the image matching.**
+- `~/Downloads/Brick+Millennium+Falcon+Set` is a duplicate of the STLs plus the booklet (667 MB). It is missing `302401.stl` and `4211063.stl`; the Documents copy has them.
+
+## Numbers (from `data/slicing/`, sliced 2026-11-09 with the Bambu Studio 02.08 CLI, X1C 0.4 profile, PLA Basic 1.26 g/cm³)
+
+Each part was sliced alone, once per scale. Weight and time are per piece × quantity, model printing time only (no heating, levelling or plate swaps).
+
+| Scale | Size | Strength | Standard | Printer-days (Strength) | 2 printers, 24/7 | Part types that need splitting |
+|---|---|--:|--:|--:|--:|--:|
+| 300% | 2.5 × 1.7 × 0.6 m | 150.6 kg | 89.1 kg | 192 | ~96 d | 14 (103 pcs) |
+| **250%** | **2.1 × 1.4 × 0.5 m** | **95.4 kg** | **61.6 kg** | **142** | **~71 d** | **3 (16 pcs)** |
+| 200% | 1.7 × 1.1 × 0.4 m | 54.3 kg | — | 97 | ~49 d | 2 |
+
+The Strength/Standard mix (D2) lands somewhere between those two columns. Expect 1.5–2× the calendar time once failures and idle beds are counted.
+
+**250% split list** (no orientation fits the H2S at 340 × 320 × 340 mm):
+
+- `6191556` Light Bluish Gray ×8: 8 × 7 × 400 mm
+- `6190258` White ×6: 507 × 18 × 72 mm
+- `6172809` Light Bluish Gray ×2: 80 × 68 × 553 mm
+
+Another 20 part types (130 pieces) are too big for the X1C (256 mm) but fit on the H2S, so the planner must send them there.
+
+**Strength preset by colour at 250%:** Light Bluish Gray 47.9 kg · Dark Bluish Gray 17.5 · Black 8.1 · White 5.9 · Tan 5.1 · Dark Tan 4.2 · Dark Red 1.7 · Reddish Brown 1.3 · Blue 1.1 · Red 1.0 · Yellow 0.6 · everything else under 0.3 kg each (9 colours).
+
+**Safety note for the chandelier:** around 60–95 kg hanging from a ceiling is a structural job. It needs joist or structural anchoring, not an electrical box, and probably a hidden internal frame. That is outside this software, but the site should state the running weight.
+
+## Tooling notes
+
+- `tools/slicing/` reproduces the numbers: `flatten.py` resolves Bambu's `inherits` chain into the flat JSON the CLI needs, `parts.py` measures every STL, and `full.py` slices them all (about 4 min per scale on the Mac).
+- The CLI flags that work: `--scale`, `--arrange 1`, `--clone-objects`, `--slice 0`, `--load-settings "machine;process"`, `--load-filaments`. On macOS, **`--export-3mf` fails** ("Unable to open the file …tmp"). Parsec should write its own 3MF (zip + 3D model XML + Bambu project config) and treat the CLI as an optional way to check it.
+- There is no system "Strength" preset for the H2S, only for the X1C and others. Plates for the H2S copy the Strength values (wall_loops 6, sparse_infill_density 25%) over the H2S Standard preset.
+
+## Phases and exit demos
+
+Foreman stores only the phase names, so the exit demos live here.
+
+- **PARSEC-P-0 Foundation.** At https://parsec.dormice.ai a logged-out visitor sees the parts catalogue (STL renders, no booklet images) and 0 / 7,505 printed. The owner signs in by password + TOTP and can open the booklet and download any STL from `tank/parsec`. `docs/DEPLOY-LOG.md` lists every sudo command run.
+- **PARSEC-P-1 Plates and queues.** On a phone, the owner opens the X1C queue and downloads plate 1 as a 3MF. It opens in Bambu Studio with the right printer, scale, preset and filament and nothing to fix. Marking it done moves the totals, colour bars and ETA; marking a plate failed puts it back at the front. The 3 split parts sit on a 'needs split' list, not in any queue.
+- **PARSEC-P-2 Filament and timeline.** Finishing a plate drops stock by its grams, and a warning fires when the queued plates need more than is on hand. Logged out, the timeline shows progress, ETA, weight and a photo post. Parsec appears as a resident on dormice.ai.
+- **PARSEC-P-3 Assembly.** Signed in, the owner opens step 27, sees its booklet page, marks it built, and sees how far the printed pieces cover. Signed out, step images return 403.
+- **PARSEC-P-4 Stretch.** Either a step shows a 3D view with its new parts highlighted, or the spike's write-up explains why not.
+
+Overnight goal: finish P-0 and P-1 end to end (deployed and demoed), then carry on into P-2 and P-3 if time allows. P-4 only on the owner's go.
+
+## Out of scope for v1 (roadmap)
+
+Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).

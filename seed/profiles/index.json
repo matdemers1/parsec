@@ -1,0 +1,12 @@
+{
+ "bambu_profiles_version": "02.08.00.04",
+ "presets": {
+  "x1c-machine": "Bambu Lab X1 Carbon 0.4 nozzle",
+  "x1c-strength": "0.20mm Strength @BBL X1C",
+  "x1c-standard": "0.20mm Standard @BBL X1C",
+  "x1c-filament": "Bambu PLA Basic @BBL X1C",
+  "h2s-machine": "Bambu Lab H2S 0.4 nozzle",
+  "h2s-standard": "0.20mm Standard @BBL H2S",
+  "h2s-filament": "Bambu PLA Basic @BBL H2S"
+ }
+}

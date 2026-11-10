@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* dormice palette as RGB triplets. Dark by default: it hangs from a ceiling, lit from inside. */
+:root {
+  --bg: 22 18 28;
+  --bg2: 31 26 38;
+  --card: 38 32 46;
+  --ink: 246 236 220;
+  --ink2: 205 191 198;
+  --muted: 150 136 148;
+  --line: 60 50 68;
+  --ginger: 236 168 90;
+  --teal: 95 179 188;
+  --pink: 242 167 160;
+  --good: 108 201 138;
+  --bad: 232 107 107;
+  --warn: 236 168 90;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: 251 244 232;
+    --bg2: 245 236 220;
+    --card: 255 250 241;
+    --ink: 42 31 45;
+    --ink2: 74 60 78;
+    --muted: 128 113 123;
+    --line: 228 214 191;
+    --ginger: 170 98 25;
+    --teal: 36 112 122;
+    --pink: 190 100 90;
+    --good: 51 140 81;
+    --bad: 180 55 55;
+    --warn: 170 98 25;
+    color-scheme: light;
+  }
+}
+:root[data-theme="dark"] { color-scheme: dark; }
+
+html, body { background: rgb(var(--bg)); color: rgb(var(--ink)); }
+body { font-family: Figtree, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+.tabular { font-variant-numeric: tabular-nums; }
+.btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 font-semibold transition active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100; min-height: 44px; }
+.btn-primary { @apply btn bg-ginger text-bg hover:brightness-110; }
+.btn-ghost { @apply btn border border-line text-ink2 hover:bg-card; }
+.btn-good { @apply btn bg-good text-bg hover:brightness-110; }
+.btn-bad { @apply btn border border-bad/60 text-bad hover:bg-bad/10; }
+.card { @apply rounded-2xl border border-line bg-card; }
+.chip { @apply inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs text-ink2; }
+.input { @apply w-full rounded-xl border border-line bg-bg2 px-3 text-ink placeholder:text-muted focus:border-ginger focus:outline-none; min-height: 44px; }
+.label { @apply text-xs font-semibold uppercase tracking-wider text-muted; }
+
+@keyframes drift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+@keyframes orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes twinkle { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+@keyframes fall { 0% { transform: translateY(-12px) rotate(0deg); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(120px) rotate(40deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

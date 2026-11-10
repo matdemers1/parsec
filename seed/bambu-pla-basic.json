@@ -1,0 +1,155 @@
+{
+ "source": "Bambu Studio 02.08 resources/profiles/BBL/filament/filaments_color_codes.json (fila_id GFA00, PLA Basic), copied 2026-11-09",
+ "filaments": [
+  {
+   "code": "10300",
+   "name": "Orange",
+   "hex": "#FF6A13"
+  },
+  {
+   "code": "10301",
+   "name": "Pumpkin Orange",
+   "hex": "#FF9016"
+  },
+  {
+   "code": "10602",
+   "name": "Blue Gray",
+   "hex": "#5B6579"
+  },
+  {
+   "code": "10604",
+   "name": "Cobalt Blue",
+   "hex": "#0056B8"
+  },
+  {
+   "code": "10605",
+   "name": "Turquoise",
+   "hex": "#00B1B7"
+  },
+  {
+   "code": "10603",
+   "name": "Cyan",
+   "hex": "#0086D6"
+  },
+  {
+   "code": "10601",
+   "name": "Blue",
+   "hex": "#0A2989"
+  },
+  {
+   "code": "10103",
+   "name": "Gray",
+   "hex": "#8E9089"
+  },
+  {
+   "code": "10102",
+   "name": "Silver",
+   "hex": "#A6A9AA"
+  },
+  {
+   "code": "10104",
+   "name": "Light Gray",
+   "hex": "#D1D3D5"
+  },
+  {
+   "code": "10105",
+   "name": "Dark Gray",
+   "hex": "#545454"
+  },
+  {
+   "code": "10502",
+   "name": "Mistletoe Green",
+   "hex": "#3F8E43"
+  },
+  {
+   "code": "10503",
+   "name": "Bright Green",
+   "hex": "#BECF00"
+  },
+  {
+   "code": "10501",
+   "name": "Bambu Green",
+   "hex": "#00AE42"
+  },
+  {
+   "code": "10101",
+   "name": "Black",
+   "hex": "#000000"
+  },
+  {
+   "code": "10800",
+   "name": "Brown",
+   "hex": "#9D432C"
+  },
+  {
+   "code": "10802",
+   "name": "Cocoa Brown",
+   "hex": "#6F5034"
+  },
+  {
+   "code": "10201",
+   "name": "Beige",
+   "hex": "#F7E6DE"
+  },
+  {
+   "code": "10203",
+   "name": "Pink",
+   "hex": "#F55A74"
+  },
+  {
+   "code": "10701",
+   "name": "Indigo Purple",
+   "hex": "#482960"
+  },
+  {
+   "code": "10700",
+   "name": "Purple",
+   "hex": "#5E43B7"
+  },
+  {
+   "code": "10202",
+   "name": "Magenta",
+   "hex": "#EC008C"
+  },
+  {
+   "code": "10200",
+   "name": "Red",
+   "hex": "#C12E1F"
+  },
+  {
+   "code": "10205",
+   "name": "Maroon Red",
+   "hex": "#9D2235"
+  },
+  {
+   "code": "10204",
+   "name": "Hot Pink",
+   "hex": "#F5547C"
+  },
+  {
+   "code": "10100",
+   "name": "Jade White",
+   "hex": "#FFFFFF"
+  },
+  {
+   "code": "10400",
+   "name": "Yellow",
+   "hex": "#F4EE2A"
+  },
+  {
+   "code": "10402",
+   "name": "Sunflower Yellow",
+   "hex": "#FEC600"
+  },
+  {
+   "code": "10801",
+   "name": "Bronze",
+   "hex": "#847D48"
+  },
+  {
+   "code": "10401",
+   "name": "Gold",
+   "hex": "#E4BD68"
+  }
+ ]
+}

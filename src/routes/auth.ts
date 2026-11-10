@@ -1,0 +1,150 @@
+import { Hono, type Context, type Next } from "hono";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import { getCookie } from "hono/cookie";
+import QRCode from "qrcode";
+import { z } from "zod";
+import { config } from "../config.ts";
+import { sql } from "../db/index.ts";
+import * as login from "../auth/login.ts";
+import { OidcError, resolveIdentity, TX_COOKIE, type OidcClient } from "../auth/oidc.ts";
+import * as sessions from "../auth/sessions.ts";
+
+export type Env = { Variables: { userId?: string; sessionId?: string } };
+
+const deps: login.AuthDeps = { sql, secretKey: config.secretKey, pepper: config.pepper };
+
+export function clientIp(c: Context): string {
+  // Behind cloudflared: Cloudflare's header is the visitor; otherwise the socket.
+  const cf = c.req.header("cf-connecting-ip");
+  if (cf) return cf;
+  try {
+    return getConnInfo(c).remote.address ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Attach the session when a cookie presents one. Never rejects; guards decide. */
+export async function attachAuth(c: Context<Env>, next: Next) {
+  const token = sessions.readSessionCookie(c, config.secure);
+  if (token) {
+    const s = await sessions.resolve(sql, token);
+    if (s) {
+      c.set("userId", s.userId);
+      c.set("sessionId", s.sessionId);
+    }
+  }
+  await next();
+}
+
+/** Owner only: every mutating route and every file/booklet route (PARSEC-REQ-016). */
+export async function requireOwner(c: Context<Env>, next: Next) {
+  if (!c.get("userId")) return c.json({ error: "sign in first" }, 401);
+  await next();
+}
+
+/**
+ * Cross-site requests can't carry the Lax cookie on POST, but a same-site sibling could; require the Origin of
+ * a mutating request to be ours.
+ */
+export async function sameOrigin(c: Context, next: Next) {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const origin = c.req.header("origin");
+    if (origin && origin !== new URL(config.baseUrl).origin) return c.json({ error: "cross-origin request refused" }, 403);
+  }
+  await next();
+}
+
+const LoginBody = z.object({ email: z.string().min(1).max(320), password: z.string().min(1).max(1024), totpCode: z.string().max(16).optional() });
+
+export function authRoutes(oidc: () => OidcClient | null) {
+  const r = new Hono<Env>();
+
+  r.post("/login", async (c) => {
+    const parsed = LoginBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "email and password are required" }, 400);
+    const outcome = await login.login(deps, { ...parsed.data, ip: clientIp(c), userAgent: c.req.header("user-agent") });
+    switch (outcome.kind) {
+      case "throttled": {
+        const seconds = Math.ceil(outcome.retryAfterMs / 1000);
+        c.header("Retry-After", String(seconds));
+        return c.json({ error: `too many attempts; try again in ${seconds}s`, retryAfterSeconds: seconds }, 429);
+      }
+      case "rejected":
+        // One message for every failure — wrong account, wrong password, wrong code.
+        return c.json({ error: "invalid credentials" }, 401);
+      case "totp_required":
+        return c.json({ status: "totp_required" });
+      case "session":
+        sessions.writeSessionCookie(c, outcome.token, config.secure);
+        return c.json({ status: "signed_in" });
+    }
+  });
+
+  r.post("/logout", async (c) => {
+    const id = c.get("sessionId");
+    if (id) await sessions.revoke(sql, id).catch(() => {});
+    sessions.clearSessionCookie(c, config.secure);
+    return c.json({ ok: true });
+  });
+
+  /** Who am I. The app calls this on load. */
+  r.get("/session", async (c) => {
+    const userId = c.get("userId");
+    if (!userId) return c.json({ authenticated: false, oidcAvailable: oidc() !== null });
+    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; linked: number }[]>`
+      select u.email, u.display_name, c.totp_confirmed_at as totp, (select count(*)::int from identities i where i.user_id = u.id) as linked
+      from users u left join credentials c on c.user_id = u.id where u.id = ${userId}`;
+    return c.json({ authenticated: true, user: { email: u.email, displayName: u.display_name }, totpEnrolled: u.totp !== null, d3AuthLinked: u.linked > 0, oidcAvailable: oidc() !== null });
+  });
+
+  r.post("/totp/enrol", requireOwner, async (c) => {
+    const { secret, uri } = await login.beginTotpEnrolment(deps, c.get("userId")!);
+    return c.json({ secret, uri, qr: await QRCode.toDataURL(uri, { margin: 1, width: 220 }) });
+  });
+
+  r.post("/totp/confirm", requireOwner, async (c) => {
+    const body = z.object({ code: z.string().min(6).max(10) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "a code is required" }, 400);
+    if (!(await login.confirmTotpEnrolment(deps, c.get("userId")!, body.data.code))) return c.json({ error: "that code did not match" }, 400);
+    await sql`insert into events (user_id, action) values (${c.get("userId")!}, 'totp_enrolled')`;
+    return c.body(null, 204);
+  });
+
+  return r;
+}
+
+export function oidcRoutes(oidc: () => OidcClient | null) {
+  const r = new Hono<Env>();
+  const txCookie = (value: string, maxAge: number) =>
+    [`${TX_COOKIE}=${value}`, "Path=/auth/oidc/callback", "HttpOnly", "SameSite=Lax", `Max-Age=${maxAge}`, ...(config.secure ? ["Secure"] : [])].join("; ");
+
+  /** `?link=1` from a signed-in session attaches the identity to the owner. */
+  r.get("/start", async (c) => {
+    const client = oidc();
+    if (!client) return c.json({ error: "Sign in with D3 Auth is not set up yet" }, 503);
+    const linkTo = c.req.query("link") === "1" ? c.get("userId") : undefined;
+    const { url, tx } = await client.beginSignIn(linkTo);
+    c.header("Set-Cookie", txCookie(tx, 600));
+    return c.redirect(url);
+  });
+
+  r.get("/callback", async (c) => {
+    c.header("Set-Cookie", txCookie("", 0), { append: true });
+    const client = oidc();
+    if (!client) return c.json({ error: "Sign in with D3 Auth is not set up yet" }, 503);
+    const tx = getCookie(c, TX_COOKIE);
+    if (!tx) return c.json({ error: "no sign-in is in progress for this browser" }, 400);
+    try {
+      const completed = await client.completeSignIn(new URL(c.req.url.replace(/^https?:\/\/[^/]+/, ""), config.baseUrl), tx, c.req.query("state") ?? "");
+      const userId = await resolveIdentity(sql, completed);
+      const s = await sessions.issue(sql, userId, "oidc", { ip: clientIp(c), userAgent: c.req.header("user-agent"), idTokenSub: completed.sub });
+      sessions.writeSessionCookie(c, s.token, config.secure);
+      return c.redirect("/");
+    } catch (e) {
+      if (e instanceof OidcError) return c.redirect(`/signin?${new URLSearchParams({ error: e.message })}`);
+      throw e;
+    }
+  });
+  return r;
+}

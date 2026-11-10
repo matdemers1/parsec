@@ -1,0 +1,11 @@
+# Local dev database only: docker compose -f docker-compose.dev.yml up -d
+# network_mode bridge: the Mac's Docker has run out of address pools for per-project networks.
+name: parsec-dev
+services:
+  postgres:
+    image: postgres:16-alpine
+    network_mode: bridge
+    environment: { POSTGRES_USER: parsec, POSTGRES_PASSWORD: parsec, POSTGRES_DB: parsec }
+    ports: ["127.0.0.1:5435:5432"]
+    volumes: [devpg:/var/lib/postgresql/data]
+volumes: { devpg: {} }

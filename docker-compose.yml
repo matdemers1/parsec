@@ -1,0 +1,78 @@
+# Production on Nebula, from /DATA/parsec. Secrets live only in /DATA/parsec/.env (see deploy/server.env.example).
+name: parsec
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: parsec
+      POSTGRES_DB: parsec
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "work_mem=16MB"]
+    volumes:
+      - ${PGDATA_DIR:-/DATA/AppData/parsec/pgdata}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U parsec -d parsec"]
+      interval: 5s
+      retries: 20
+    mem_limit: 512m
+
+  app:
+    build: .
+    image: parsec:local
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://parsec:${POSTGRES_PASSWORD}@postgres:5432/parsec
+      BASE_URL: ${BASE_URL:-https://parsec.dormice.ai}
+      PARSEC_SECRET_KEY: ${PARSEC_SECRET_KEY:?set in .env}
+      AUTH_PEPPER: ${AUTH_PEPPER:?set in .env}
+      D3AUTH_ISSUER: ${D3AUTH_ISSUER:-}
+      D3AUTH_CLIENT_ID: ${D3AUTH_CLIENT_ID:-}
+      D3AUTH_CLIENT_SECRET: ${D3AUTH_CLIENT_SECRET:-}
+      BED_TYPE: ${BED_TYPE:-Textured PEI Plate}
+      FILES_DIR: /files
+      DATA_DIR: /data
+      PORT: "8795"
+    volumes:
+      # Source files, read-only (PARSEC-REQ-015); renders, plate 3MFs and photos, writable. Both on tank.
+      - ${FILES_DIR:-/tank/parsec/source}:/files:ro
+      - ${APP_DATA_DIR:-/tank/parsec/app}:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-8795}:8795"
+    mem_limit: 768m
+
+  # Nightly compressed dump to tank (the live database sits on the NVMe); keeps 30 days.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/parsec-$$(date -u +%Y%m%d-%H%M).sql.gz
+          if pg_dump -h postgres -U parsec -d parsec | gzip > "$$f.tmp"; then mv "$$f.tmp" "$$f" && echo "backup ok $$f"; else rm -f "$$f.tmp"; echo "backup FAILED"; fi
+          find /backups -name 'parsec-*.sql.gz' -mtime +30 -delete
+          sleep 86400
+        done
+    volumes:
+      - ${BACKUP_DIR:-/tank/backups/parsec}:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.9.0
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on: [app]
+    profiles: [tunnel]
+    mem_limit: 128m

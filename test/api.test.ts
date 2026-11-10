@@ -1,0 +1,201 @@
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TOTP, Secret } from "otpauth";
+import { migrate, sql } from "../src/db/index.ts";
+import { upsertOwner } from "../src/auth/login.ts";
+import { config } from "../src/config.ts";
+import { replan, seedFilaments } from "../src/domain/service.ts";
+import { createApp } from "../src/server.ts";
+import { PART_ROWS, sliceRows } from "./helpers.ts";
+
+const app = createApp(() => null);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const j = async (r: Response | Promise<Response>): Promise<any> => (await r).json();
+const EMAIL = "owner@parsec.test";
+const PASSWORD = "integration-test-password";
+const ORIGIN = { Origin: "http://localhost:5183" };
+
+async function req(path: string, init: RequestInit & { cookie?: string; json?: unknown } = {}) {
+  const headers: Record<string, string> = { ...ORIGIN, ...(init.cookie ? { Cookie: init.cookie } : {}), ...(init.json !== undefined ? { "Content-Type": "application/json" } : {}) };
+  return app.request(path, { ...init, headers, body: init.json !== undefined ? JSON.stringify(init.json) : init.body });
+}
+
+async function signIn(totpCode?: string): Promise<{ status: number; cookie: string; body: { status?: string } }> {
+  const res = await req("/api/auth/login", { method: "POST", json: { email: EMAIL, password: PASSWORD, ...(totpCode ? { totpCode } : {}) } });
+  const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
+  return { status: res.status, cookie, body: await j(res) };
+}
+
+beforeAll(async () => {
+  await sql.unsafe("drop schema if exists public cascade; create schema public;");
+  await migrate();
+  for (const p of PART_ROWS) {
+    await sql`insert into parts (elem, n, colour, qty, page, steps, confidence, stl, vol_mm3, size_x, size_y, size_z, tris, down, preset_auto, preset_rule)
+      values (${p.elem}, ${p.n}, ${p.colour}, ${p.qty}, ${p.page}, ${p.steps}, ${p.confidence}, ${p.stl}, ${p.vol_mm3}, ${p.size_x}, ${p.size_y}, ${p.size_z}, ${p.tris}, ${p.down}, ${p.preset_auto}, ${p.preset_rule})`;
+  }
+  for (const s of sliceRows()) await sql`insert into part_slices (elem, scale, preset, grams, seconds) values (${s.elem}, ${s.scale}, ${s.preset}, ${s.grams}, ${s.seconds}) on conflict do nothing`;
+  await seedFilaments(sql, "seed");
+  await replan(sql, null, "test");
+  await upsertOwner({ sql, secretKey: config.secretKey, pepper: config.pepper }, EMAIL, PASSWORD);
+}, 120_000);
+
+afterAll(async () => {
+  await sql.end();
+});
+
+describe("logged out (PARSEC-REQ-016, PARSEC-REQ-005)", () => {
+  it("can read every public page's data", async () => {
+    for (const path of ["/api/overview", "/api/parts", "/api/queues", "/api/colours", "/api/settings", "/api/public/stats", "/api/progress/pages", "/api/auth/session"]) {
+      expect((await req(path)).status, path).toBe(200);
+    }
+  });
+  it("gets 401 for every mutating route", async () => {
+    const [plate] = await sql<{ id: number }[]>`select id from plates order by id limit 1`;
+    const calls: [string, string, unknown?][] = [
+      ["POST", `/api/plates/${plate.id}/start`],
+      ["POST", `/api/plates/${plate.id}/done`],
+      ["POST", `/api/plates/${plate.id}/failed`],
+      ["POST", "/api/events/1/undo"],
+      ["POST", "/api/plan"],
+      ["PATCH", "/api/parts/4211445", { preset: "standard" }],
+      ["PUT", "/api/colours/Black", { code: "10101" }],
+      ["POST", "/api/colours/confirm"],
+      ["PATCH", "/api/settings", { scale: 3 }],
+      ["POST", "/api/auth/totp/enrol"],
+    ];
+    for (const [method, path, json] of calls) expect((await req(path, { method, json })).status, `${method} ${path}`).toBe(401);
+  });
+  it("gets 401 for every file, booklet and 3MF URL", async () => {
+    const [plate] = await sql<{ id: number }[]>`select id from plates order by id limit 1`;
+    for (const path of ["/files/booklet", "/files/stl/4211445.stl", "/files/thumbs/4211445.png", "/files/print-order", `/api/plates/${plate.id}/3mf`, "/api/events"]) {
+      expect((await req(path)).status, path).toBe(401);
+    }
+  });
+  it("can't sign up: there is no such route", async () => {
+    // Unknown /api routes fall through to the owner guard, so it's a 401 rather than a 404; either way, no account.
+    expect([401, 404]).toContain((await req("/api/auth/signup", { method: "POST", json: { email: "x@y.z", password: "p" } })).status);
+    const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from users`;
+    expect(n).toBe(1);
+  });
+});
+
+describe("owner sign-in (GL-001)", () => {
+  it("rejects a wrong password with one message", async () => {
+    const res = await req("/api/auth/login", { method: "POST", json: { email: EMAIL, password: "nope" } });
+    expect(res.status).toBe(401);
+    expect(await j(res)).toEqual({ error: "invalid credentials" });
+  });
+  it("refuses a mutating request from another origin", async () => {
+    const { cookie } = await signIn();
+    const res = await app.request("/api/plan", { method: "POST", headers: { Cookie: cookie, Origin: "https://evil.example" } });
+    expect(res.status).toBe(403);
+  });
+  it("password, then TOTP once enrolled; a code can't be replayed", async () => {
+    const first = await signIn();
+    let cookie = first.cookie;
+    const status = first.status;
+    expect(status).toBe(200);
+    const enrol = await j(req("/api/auth/totp/enrol", { method: "POST", cookie }));
+    const totp = new TOTP({ secret: Secret.fromBase32(enrol.secret), digits: 6, period: 30, algorithm: "SHA1" });
+    const now = Date.now();
+    expect((await req("/api/auth/totp/confirm", { method: "POST", cookie, json: { code: totp.generate({ timestamp: now }) } })).status).toBe(204);
+
+    const step1 = await signIn();
+    expect(step1.body.status).toBe("totp_required");
+    expect(step1.cookie).toBe("");
+    // The enrolment burned this step; the next one works once.
+    const next = totp.generate({ timestamp: now + 30_000 });
+    const ok = await signIn(next);
+    expect(ok.status).toBe(200);
+    expect(ok.body.status).toBe("signed_in");
+    expect((await signIn(next)).status).toBe(401);
+    cookie = ok.cookie;
+    const session = await j(req("/api/auth/session", { cookie }));
+    expect(session).toMatchObject({ authenticated: true, totpEnrolled: true });
+    // Sign out ends the session server-side.
+    await req("/api/auth/logout", { method: "POST", cookie });
+    expect((await req("/api/plan", { method: "POST", cookie })).status).toBe(401);
+    // Back to password-only for the rest of the suite.
+    await sql`update credentials set totp_secret = null, totp_confirmed_at = null`;
+    await sql`delete from auth_throttle`;
+  });
+});
+
+describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
+  let cookie = "";
+  beforeAll(async () => {
+    cookie = (await signIn()).cookie;
+  });
+  const front = async (printer: string) => (await sql<{ id: number; pieces: number; position: number }[]>`select id, pieces, position from plates where printer = ${printer} and status = 'queued' order by position limit 1`)[0];
+  const printed = async () => (await j(req("/api/overview"))).progress.pieces as number;
+
+  it("start → done credits the plate's pieces; undo takes them back", async () => {
+    const p = await front("x1c");
+    expect((await req(`/api/plates/${p.id}/start`, { method: "POST", cookie })).status).toBe(200);
+    // One plate printing per printer.
+    const second = (await sql<{ id: number }[]>`select id from plates where printer = 'x1c' and status = 'queued' order by position limit 1`)[0];
+    expect((await req(`/api/plates/${second.id}/start`, { method: "POST", cookie })).status).toBe(409);
+    const before = await printed();
+    const done = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
+    expect(await printed()).toBe(before + p.pieces);
+    expect((await req(`/api/events/${done.eventId}/undo`, { method: "POST", cookie })).status).toBe(200);
+    expect(await printed()).toBe(before);
+    const [row] = await sql<{ status: string }[]>`select status from plates where id = ${p.id}`;
+    expect(row.status).toBe("printing");
+  });
+
+  it("failed puts the plate back at the front of the same queue", async () => {
+    const [p] = await sql<{ id: number }[]>`select id from plates where printer = 'x1c' and status = 'printing'`;
+    expect((await req(`/api/plates/${p.id}/failed`, { method: "POST", cookie })).status).toBe(200);
+    const f = await front("x1c");
+    expect(f.id).toBe(p.id);
+    const [row] = await sql<{ fail_count: number }[]>`select fail_count from plates where id = ${p.id}`;
+    expect(row.fail_count).toBe(1);
+  });
+
+  it("re-planning never touches printing or done plates", async () => {
+    const p = await front("h2s");
+    await req(`/api/plates/${p.id}/start`, { method: "POST", cookie });
+    const q = await front("x1c");
+    await req(`/api/plates/${q.id}/done`, { method: "POST", cookie });
+    const before = await sql`select id, status, layout from plates where status <> 'queued' order by id`;
+    const r = await j(req("/api/plan", { method: "POST", cookie }));
+    const after = await sql`select id, status, layout from plates where status <> 'queued' order by id`;
+    expect(after).toEqual(before);
+    const [{ n }] = await sql<{ n: number }[]>`select coalesce(sum(i.count), 0)::int as n from plate_items i join plates p on p.id = i.plate_id`;
+    expect(n).toBe(7489);
+    expect(r.needsSplit).toHaveLength(3);
+  });
+
+  it("a scale change re-plans: 300% holds 14 part types out", async () => {
+    const r = await j(req("/api/settings", { method: "PATCH", cookie, json: { scale: 3 } }));
+    expect(r.needsSplit).toHaveLength(14);
+    await req("/api/settings", { method: "PATCH", cookie, json: { scale: 2.5 } });
+  });
+
+  it("a preset flip changes the part and the plan", async () => {
+    const res = await req("/api/parts/4211445", { method: "PATCH", cookie, json: { preset: "standard" } });
+    expect(res.status).toBe(200);
+    const parts = (await j(req("/api/parts"))).parts as { elem: string; preset: string; presetOverridden: boolean }[];
+    expect(parts.find((p) => p.elem === "4211445")).toMatchObject({ preset: "standard", presetOverridden: true });
+    const [pl] = await sql<{ preset: string }[]>`select p.preset from plates p join plate_items i on i.plate_id = p.id where i.elem = '4211445' and p.status = 'queued' limit 1`;
+    expect(pl.preset).toBe("standard");
+  });
+
+  it("the colour mapping is editable and plates follow it", async () => {
+    expect((await req("/api/colours/Tan", { method: "PUT", cookie, json: { code: "10201" } })).status).toBe(200);
+    const [pl] = await sql<{ filament_code: string }[]>`select filament_code from plates where 'Tan' = any(lego_colours) and status = 'queued' limit 1`;
+    expect(pl.filament_code).toBe("10201");
+  });
+});
+
+describe("dormice card", () => {
+  it("serves slim public stats", async () => {
+    const s = await j(req("/api/public/stats"));
+    expect(s).toHaveProperty("percent");
+    expect(s.total).toBe(7505);
+  });
+  it("is the README's numbers", () => {
+    expect(readFileSync("seed/print-order.md", "utf8")).toContain("7,505 pieces");
+  });
+});

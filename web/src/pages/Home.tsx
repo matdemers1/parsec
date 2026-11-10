@@ -1,0 +1,152 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { Bar, Spinner, Stat, Swatch } from "../components/bits.tsx";
+import { PlateActions, PlateSummary } from "../components/plates.tsx";
+import { api, type Overview, type Printer, type Queue } from "../lib/api.ts";
+import { date, hours, int, kg, pct, printerName } from "../lib/format.ts";
+import { useSession } from "../lib/session.tsx";
+
+export function PrinterCard({ printer, queue, overview }: { printer: Printer; queue: Queue; overview: Overview }) {
+  const { owner } = useSession();
+  const current = queue.printing[0];
+  const next = queue.queued.slice(0, current ? 3 : 4);
+  const up = current ?? next.shift();
+  const p = overview.printers[printer];
+  return (
+    <section className="card overflow-hidden">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div>
+          <h2 className="font-display text-lg font-bold">{printerName(printer)}</h2>
+          <div className="text-xs text-muted tabular">
+            {p.done.n} done · {p.queued.n} queued · {hours((p.queued.seconds + p.printing.seconds) / 3600)} to go
+          </div>
+        </div>
+        <span className={`chip ${current ? "border-good/50 text-good" : ""}`}>{current ? "● printing" : "idle"}</span>
+      </div>
+      {up ? (
+        <div className="space-y-3 p-4">
+          <div className="label">{current ? "On the bed" : "Up next"}</div>
+          <PlateSummary plate={up} />
+          {owner && <PlateActions plate={up} big />}
+        </div>
+      ) : (
+        <div className="p-4 text-sm text-muted">Queue is empty.</div>
+      )}
+      {next.length > 0 && (
+        <div className="border-t border-line px-4 py-3">
+          <div className="label mb-2">Then</div>
+          <ul className="space-y-2">
+            {next.map((pl) => (
+              <li key={pl.id}>
+                <PlateSummary plate={pl} compact />
+              </li>
+            ))}
+          </ul>
+          <Link to={`/queues#${printer}`} className="mt-3 inline-block text-sm font-semibold text-teal">
+            Whole queue →
+          </Link>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function Home() {
+  const { owner } = useSession();
+  const ov = useQuery({ queryKey: ["overview"], queryFn: () => api<Overview>("/api/overview"), refetchInterval: 60_000 });
+  const qs = useQuery({ queryKey: ["queues", 6], queryFn: () => api<Record<Printer, Queue>>("/api/queues?limit=6"), refetchInterval: 60_000 });
+  if (!ov.data || !qs.data) return <Spinner />;
+  const o = ov.data;
+  const t = o.totals;
+  const printers = (
+    <div className="grid gap-4 md:grid-cols-2">
+      <PrinterCard printer="x1c" queue={qs.data.x1c} overview={o} />
+      <PrinterCard printer="h2s" queue={qs.data.h2s} overview={o} />
+    </div>
+  );
+  return (
+    <div className="space-y-6">
+      {/* At the printer, the owner wants the queues first. */}
+      {owner && printers}
+      <section className="relative overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-card to-bg2 p-5 sm:p-8">
+        <Stars />
+        <div className="relative">
+          <div className="label text-teal">Build log · {o.settings.scale * 100}% scale · two printers</div>
+          <h1 className="mt-2 max-w-2xl font-display text-3xl font-bold leading-tight sm:text-5xl">
+            A brick-built light freighter, printed at {o.settings.scale * 100}% to hang as a chandelier.
+          </h1>
+          <div className="mt-6 flex flex-wrap items-end gap-x-8 gap-y-3">
+            <div>
+              <div className="font-display text-6xl font-bold tabular text-ginger sm:text-7xl">{pct(o.progress.percent)}</div>
+              <div className="text-sm text-ink2 tabular">
+                {int(o.progress.pieces)} of {int(o.progress.of)} pieces printed
+              </div>
+            </div>
+            <div className="text-sm text-ink2 tabular">
+              <div>
+                <b className="text-ink">{kg(o.progress.gramsDone)}</b> of ~{kg(o.progress.gramsTotal)} printed
+              </div>
+              <div>
+                ETA <b className="text-ink">{date(o.eta.date)}</b> <span className="text-muted">({Math.round(o.eta.days)} days)</span>
+              </div>
+            </div>
+          </div>
+          <Bar value={o.progress.pieces} of={o.progress.of} className="mt-5 h-3" />
+        </div>
+      </section>
+
+      {!owner && printers}
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Part types" value={int(t.parts)} sub={`${int(t.pieces)} pieces`} />
+        <Stat label="Plastic" value={kg(t.grams.mix)} sub={`all Strength ${kg(t.grams.strength)} · all Standard ${kg(t.grams.standard)}`} />
+        <Stat label="Printer time" value={`${Math.round(t.seconds.mix / 86400)} d`} sub={`≈${Math.round(o.eta.remainingPrinterHours / 24)} d per printer at 100%; ETA assumes ${pct(o.eta.utilisation * 100, 0)} busy${o.eta.learned ? " (learned)" : ""}`} />
+        <Stat label="Plates" value={int(o.printers.x1c.queued.n + o.printers.h2s.queued.n + o.printers.x1c.done.n + o.printers.h2s.done.n + o.printers.x1c.printing.n + o.printers.h2s.printing.n)} sub={`${o.swaps.x1c + o.swaps.h2s} filament swaps`} />
+      </div>
+
+      <section className="card p-4 sm:p-5">
+        <h2 className="font-display text-lg font-bold">By colour</h2>
+        <ul className="mt-3 space-y-3">
+          {o.byColour.map((c) => (
+            <li key={c.colour} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1">
+              <div className="flex min-w-0 items-center gap-2 text-sm">
+                <Swatch hex={c.hex} label={c.colour} />
+                <span className="truncate">{c.colour}</span>
+                {c.filament && <span className="hidden truncate text-xs text-muted sm:inline">→ PLA Basic {c.filament.name}</span>}
+              </div>
+              <div className="text-right text-xs text-muted tabular">
+                {int(c.done)}/{int(c.pieces)} · {kg(c.grams)}
+              </div>
+              <Bar value={c.done} of={c.pieces} colour={c.hex === "#05131D" ? "#4a4f57" : c.hex} className="col-span-2 h-1.5" />
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="card space-y-2 p-4 text-sm sm:p-5">
+        <h2 className="font-display text-lg font-bold">Hanging weight</h2>
+        <p className="text-ink2">
+          Printed so far: <b className="text-ink">{kg(o.progress.gramsDone)}</b>. Finished, the model comes to roughly <b className="text-ink">{kg(o.progress.gramsTotal)}</b> of PLA before any frame.
+          That's a structural load: it needs anchoring into a ceiling joist (not an electrical box), and most likely a hidden internal frame.
+        </p>
+        {o.needsSplit.length > 0 && (
+          <p className="text-ink2">
+            <b className="text-ink">{o.needsSplit.length} part types</b> ({o.needsSplit.reduce((a, p) => a + p.qty, 0)} pieces) are too big for either bed at this scale and need splitting by hand:{" "}
+            {o.needsSplit.map((p) => `${p.elem} (${p.colour}, ×${p.qty}, ${p.size.map((v) => Math.round(v)).join("×")} mm)`).join("; ")}.
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Stars() {
+  const stars = Array.from({ length: 40 }, (_, i) => ({ x: (i * 37) % 100, y: (i * 53) % 100, d: (i % 7) * 0.6, s: 1 + (i % 3) }));
+  return (
+    <div className="pointer-events-none absolute inset-0 opacity-60" aria-hidden>
+      {stars.map((s, i) => (
+        <span key={i} className="absolute rounded-full bg-ink" style={{ left: `${s.x}%`, top: `${s.y}%`, width: s.s, height: s.s, animation: `twinkle 4s ${s.d}s infinite` }} />
+      ))}
+    </div>
+  );
+}

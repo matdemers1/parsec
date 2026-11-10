@@ -1,0 +1,133 @@
+import type { Sql } from "../db/index.ts";
+import { estimate, fallbackRates, type Estimate, type Slice } from "./estimate.ts";
+import { fitPart, type Fit } from "./fit.ts";
+import type { Preset, Settings } from "./settings.ts";
+import type { Down } from "./stl.ts";
+
+/** A part with everything derived from the current settings (PARSEC-REQ-001): recomputed, never stored. */
+export interface PartView {
+  elem: string;
+  n: number;
+  colour: string;
+  qty: number;
+  page: number;
+  steps: string;
+  confidence: string;
+  stl: string;
+  size: [number, number, number];
+  vol: number;
+  down: Down;
+  preset: Preset;
+  presetAuto: Preset;
+  presetRule: string;
+  presetOverridden: boolean;
+  fit: Fit;
+  /** Per piece, at the current scale, for the part's preset. */
+  est: Estimate;
+  /** Per piece for both presets, for totals. */
+  estBoth: Record<Preset, Estimate>;
+}
+
+interface PartRow {
+  elem: string;
+  n: number;
+  colour: string;
+  qty: number;
+  page: number;
+  steps: string;
+  confidence: string;
+  stl: string;
+  size_x: number;
+  size_y: number;
+  size_z: number;
+  vol_mm3: number;
+  down: Down;
+  preset_auto: Preset;
+  preset_rule: string;
+  preset_override: Preset | null;
+}
+
+export async function loadParts(sql: Sql, s: Settings): Promise<PartView[]> {
+  const rows = await sql<PartRow[]>`select * from parts order by n`;
+  const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds from part_slices`;
+  return buildParts(rows, slices, s);
+}
+
+export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[], s: Settings): PartView[] {
+  const byElem = new Map<string, Slice[]>();
+  for (const sl of slices) {
+    const a = byElem.get(sl.elem) ?? [];
+    a.push({ scale: Number(sl.scale), preset: sl.preset, grams: sl.grams, seconds: sl.seconds });
+    byElem.set(sl.elem, a);
+  }
+  const rates = fallbackRates(rows.map((r) => ({ vol: r.vol_mm3, slices: byElem.get(r.elem) ?? [] })), s.scale);
+  return rows.map((r) => {
+    const size: [number, number, number] = [r.size_x, r.size_y, r.size_z];
+    const preset = r.preset_override ?? r.preset_auto;
+    const sl = byElem.get(r.elem) ?? [];
+    const estBoth = {
+      strength: estimate(sl, s.scale, "strength", r.vol_mm3, rates),
+      standard: estimate(sl, s.scale, "standard", r.vol_mm3, rates),
+    };
+    return {
+      elem: r.elem,
+      n: r.n,
+      colour: r.colour,
+      qty: r.qty,
+      page: r.page,
+      steps: r.steps,
+      confidence: r.confidence,
+      stl: r.stl,
+      size,
+      vol: r.vol_mm3,
+      down: r.down,
+      preset,
+      presetAuto: r.preset_auto,
+      presetRule: r.preset_rule,
+      presetOverridden: r.preset_override !== null,
+      fit: fitPart(size, r.down, s),
+      est: estBoth[preset],
+      estBoth,
+    };
+  });
+}
+
+export interface Totals {
+  parts: number;
+  pieces: number;
+  printablePieces: number;
+  grams: Record<Preset | "mix", number>;
+  seconds: Record<Preset | "mix", number>;
+  split: { parts: number; pieces: number };
+  h2sOnly: { parts: number; pieces: number };
+}
+
+export function totals(parts: PartView[]): Totals {
+  const t: Totals = {
+    parts: parts.length,
+    pieces: 0,
+    printablePieces: 0,
+    grams: { strength: 0, standard: 0, mix: 0 },
+    seconds: { strength: 0, standard: 0, mix: 0 },
+    split: { parts: 0, pieces: 0 },
+    h2sOnly: { parts: 0, pieces: 0 },
+  };
+  for (const p of parts) {
+    t.pieces += p.qty;
+    t.grams.strength += p.estBoth.strength.grams * p.qty;
+    t.grams.standard += p.estBoth.standard.grams * p.qty;
+    t.grams.mix += p.est.grams * p.qty;
+    t.seconds.strength += p.estBoth.strength.seconds * p.qty;
+    t.seconds.standard += p.estBoth.standard.seconds * p.qty;
+    t.seconds.mix += p.est.seconds * p.qty;
+    if (p.fit.needsSplit) {
+      t.split.parts++;
+      t.split.pieces += p.qty;
+    } else t.printablePieces += p.qty;
+    if (p.fit.h2sOnly) {
+      t.h2sOnly.parts++;
+      t.h2sOnly.pieces += p.qty;
+    }
+  }
+  return t;
+}

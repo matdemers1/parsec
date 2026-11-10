@@ -1,0 +1,94 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Sql } from "../db/index.ts";
+import { mul, renderPng, rotX, THUMB_VIEW } from "./render.ts";
+import type { PlateRow } from "./service.ts";
+import { readStl, type Triangles } from "./stl.ts";
+import { write3mf } from "./threemf.ts";
+
+/** Renders and plate 3MFs, cached on disk (tank/parsec on the server). */
+
+let listing: string[] | null = null;
+export function stlPath(filesDir: string, stl: string): string | null {
+  listing ??= readdirSync(filesDir);
+  const hit = listing.find((f) => f.toLowerCase() === stl.toLowerCase());
+  return hit ? join(filesDir, hit) : null;
+}
+
+/**
+ * Drop the raised lettering on stud tops: near-vertical faces under 0.3 mm tall (+Y up). At thumbnail size
+ * that removes the logo and nothing else visible. The public side shows no LEGO logos (PARSEC-REQ-005).
+ */
+export function withoutLettering(t: Triangles): Triangles {
+  const keep: number[] = [];
+  for (let i = 0; i < t.length; i += 9) {
+    const ys = [t[i + 1], t[i + 4], t[i + 7]];
+    const ext = Math.max(...ys) - Math.min(...ys);
+    const ax = t[i + 3] - t[i], ay = t[i + 4] - t[i + 1], az = t[i + 5] - t[i + 2];
+    const bx = t[i + 6] - t[i], by = t[i + 7] - t[i + 1], bz = t[i + 8] - t[i + 2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    if (ext < 0.3 && Math.abs(ny / len) < 0.5) continue;
+    for (let k = 0; k < 9; k++) keep.push(t[i + k]);
+  }
+  return Float32Array.from(keep);
+}
+
+/** Studs up, three-quarter view. */
+export const PART_VIEW = mul(THUMB_VIEW, rotX(Math.PI / 2));
+
+export function renderPath(dataDir: string, elem: string) {
+  return join(dataDir, "renders", `${elem}.png`);
+}
+
+export function ensureRender(filesDir: string, dataDir: string, elem: string, stl: string, hex: string): string | null {
+  const out = renderPath(dataDir, elem);
+  if (existsSync(out)) return out;
+  const src = stlPath(filesDir, stl);
+  if (!src) return null;
+  mkdirSync(join(dataDir, "renders"), { recursive: true });
+  writeFileSync(out, renderPng(withoutLettering(readStl(src)), { size: 256, colour: hex, view: PART_VIEW }));
+  return out;
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+export function plateFilename(p: Pick<PlateRow, "printer" | "seq">, filamentName: string) {
+  return `parsec-${p.printer.toUpperCase()}-${String(p.seq).padStart(4, "0")}-${slug(filamentName)}.3mf`;
+}
+
+/** Build (or reuse) a plate's 3MF. The cache key covers everything that changes the file. */
+export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string; seedDir: string; bedType: string }) {
+  const [f] = await sql<{ name: string; hex: string }[]>`select name, hex from filaments where code = ${plate.filament_code}`;
+  const filament = f ?? { name: plate.filament_code, hex: "#808080" };
+  const stls = new Map((await sql<{ elem: string; stl: string }[]>`select elem, stl from parts where elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`).map((r) => [r.elem, r.stl]));
+  const key = createHash("sha256").update(JSON.stringify([plate.printer, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, 2])).digest("hex").slice(0, 16);
+  const name = plateFilename(plate, filament.name);
+  const dir = join(opts.dataDir, "plates");
+  const path = join(dir, `${plate.id}-${key}.3mf`);
+  if (!existsSync(path)) {
+    const meshes = new Map<string, Triangles>();
+    for (const [elem, stl] of stls) {
+      const src = stlPath(opts.filesDir, stl);
+      if (!src) throw new Error(`STL missing for ${elem}`);
+      meshes.set(elem, readStl(src));
+    }
+    const bytes = write3mf(
+      {
+        printer: plate.printer,
+        preset: plate.preset,
+        scale: Number(plate.scale),
+        filament,
+        bedType: opts.bedType,
+        pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, h: l.h, rot: l.rot, down: l.down })),
+        meshes,
+        title: name.replace(/\.3mf$/, ""),
+      },
+      opts.seedDir,
+    );
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path, bytes);
+  }
+  return { path, name, bytes: () => readFileSync(path) };
+}
