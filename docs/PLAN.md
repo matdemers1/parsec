@@ -196,6 +196,10 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   "Grid planner" tab sits beside it. A plan is saved as a kit (recipe `gridfinity-plan`) with the plan as its options;
   PUT only replaces options when sent, so editing the file list keeps the plan. Pointer handlers read the drag and the
   plan from refs: fast drags outran renders and left moves half-done.
+- **Sidebar, 2026-11-10:** the top bar ran out of room (8 project pages, the switcher, Library, Account, Sign out;
+  project names cut short). Layout.tsx now follows the shared AppShell rules (D-021) in Parsec's own look: a 240 px
+  sidebar at 1024 px and wider, narrowing to a 64 px strip of icons (kept in localStorage), and a drawer behind a menu
+  button below that. Project switcher on top, the project's pages, then Workshop (Library, All projects), then you.
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.
