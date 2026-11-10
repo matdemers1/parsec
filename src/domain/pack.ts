@@ -68,3 +68,68 @@ export class MaxRects {
     return this.used.reduce((a, r) => a + r.w * r.h, 0);
   }
 }
+
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9;
+
+/**
+ * Bambu Studio's auto-arrange look: the pieces as one compact block in the middle of the bed, not spread along its
+ * front and left edges. Packs them into the smallest bin, centred on the bed, that holds them all (packing
+ * around `obstacles` where the bin covers them), then centres the block itself when that stays clear of them.
+ * Returns placements in input order, or null when they don't fit the bed at all.
+ */
+export function centredBlock(sizes: { w: number; h: number }[], width: number, height: number, obstacles: Rect[] = []): Placed[] | null {
+  if (sizes.length === 0) return [];
+  // Biggest first packs tightest (ties keep input order, so a part's pieces stay together); a nearly full bed may
+  // only take them in the order the caller already fitted them.
+  const input = sizes.map((_, i) => i);
+  const orders = [[...input].sort((a, b) => sizes[b].w * sizes[b].h - sizes[a].w * sizes[a].h || a - b), input];
+  const tryOrder = (order: number[], bw: number, bh: number, ox: number, oy: number): Placed[] | null => {
+    const m = new MaxRects(bw, bh, obstacles.map((o) => ({ ...o, x: o.x - ox, y: o.y - oy })));
+    const out: Placed[] = new Array(sizes.length);
+    for (const i of order) {
+      const p = m.insert(sizes[i].w, sizes[i].h);
+      if (!p) return null;
+      out[i] = { ...p, x: p.x + ox, y: p.y + oy };
+    }
+    return out;
+  };
+  const tryBin = (bw: number, bh: number): Placed[] | null => {
+    for (const order of orders) {
+      const out = tryOrder(order, bw, bh, (width - bw) / 2, (height - bh) / 2);
+      if (out) return out;
+    }
+    return null;
+  };
+  let best = tryBin(width, height);
+  if (!best) return null;
+  // The tightest bin, to 1–2 mm, scored by area and kept squarish (area × √aspect): rows like 8 × 7 rather than a
+  // square with a corner left empty, or a long strip. For each bin width, the least depth that works.
+  const score = (w: number, h: number) => w * h * Math.sqrt(Math.max(w, h) / Math.min(w, h));
+  const area = sizes.reduce((a, s) => a + s.w * s.h, 0);
+  const minSide = Math.max(...sizes.map((s) => Math.min(s.w, s.h)));
+  let bestScore = score(width, height);
+  const widths: number[] = [];
+  for (let w = Math.max(minSide, area / height); w < width; w += 2) widths.push(w);
+  widths.push(width);
+  // Near-square first: a good bin early lets the rest be skipped.
+  widths.sort((a, b) => Math.abs(a - Math.sqrt(area)) - Math.abs(b - Math.sqrt(area)));
+  for (const bw of widths) {
+    let lo = Math.max(minSide, area / bw), hi = height;
+    if (score(bw, Math.min(lo, height)) >= bestScore) continue; // can't win even if it packs perfectly
+    let fit = tryBin(bw, hi);
+    if (!fit) continue;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) / 2;
+      const p = tryBin(bw, mid);
+      if (p) [fit, hi] = [p, mid];
+      else lo = mid;
+    }
+    if (score(bw, hi) < bestScore) [best, bestScore] = [fit, score(bw, hi)];
+  }
+  // The bin is centred; centre what's in it too, unless that runs into an obstacle.
+  const x0 = Math.min(...best.map((p) => p.x)), x1 = Math.max(...best.map((p) => p.x + p.w));
+  const y0 = Math.min(...best.map((p) => p.y)), y1 = Math.max(...best.map((p) => p.y + p.h));
+  const dx = (width - x1 - x0) / 2, dy = (height - y1 - y0) / 2;
+  const moved = best.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
+  return moved.every((p) => obstacles.every((o) => !overlaps(p, o))) ? moved : best;
+}

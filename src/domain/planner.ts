@@ -1,4 +1,4 @@
-import { MaxRects } from "./pack.ts";
+import { centredBlock, MaxRects } from "./pack.ts";
 import { orientationFor } from "./fit.ts";
 import type { PartView } from "./model.ts";
 import type { Preset, PrinterProfile, Settings } from "./settings.ts";
@@ -102,11 +102,8 @@ export function plan(input: PlanInput): Plan {
       .filter((p) => seed.part.fit.on[p.id])
       .reduce((a, b) => (hours.get(b.id)! < hours.get(a.id)! ? b : a));
     const bed = printer.bed;
-    const packer = new MaxRects(
-      bed.x - s.spacingMm,
-      bed.y - s.spacingMm,
-      printer.exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm })),
-    );
+    const obstacles = printer.exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm }));
+    const packer = new MaxRects(bed.x - s.spacingMm, bed.y - s.spacingMm, obstacles);
     const [code, preset] = seed.group.split("|") as [string, Preset];
     const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.at, layout: [], items: new Map() };
     const maxPage = seed.at + s.lookaheadPages;
@@ -137,6 +134,19 @@ export function plan(input: PlanInput): Plan {
       if (!plate.legoColours.includes(pc.part.colour)) plate.legoColours.push(pc.part.colour);
       planned[i] = 1;
     }
+    // The packer decides what fits; the plate is then laid out the way Bambu Studio's auto-arrange would.
+    const block = centredBlock(
+      plate.layout.map((l) => ({ w: (l.rot ? l.d : l.w) + s.spacingMm, h: (l.rot ? l.w : l.d) + s.spacingMm })),
+      packer.width,
+      packer.height,
+      obstacles,
+    );
+    if (block)
+      plate.layout = plate.layout.map((l, i) => {
+        const [w, d] = l.rot ? [l.d, l.w] : [l.w, l.d];
+        const b = block[i];
+        return { ...l, x: half + b.x + b.w / 2, y: half + b.y + b.h / 2, w: b.rotated ? d : w, d: b.rotated ? w : d, rot: b.rotated ? 90 : 0 };
+      });
     if (plate.layout.length === 0) {
       // Defensive: a piece that fits the bed by size but not after spacing. Place it alone, centred.
       const o = orientationFor(seed.part.size, seed.part.down, s.scale, bed)!;

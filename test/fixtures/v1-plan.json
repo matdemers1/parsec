@@ -44,7 +44,7 @@
    "h2s": 2047.3278112744817
   },
   "plateCount": 486,
-  "platesDigest": "c00303dfab5680f32143592ce3a225b4b3fff082c187ce38cc3098c758badf6b"
+  "contentsDigest": "fac7ff32769af16c8ef5a851e9546ecc7a5eacd2fc6a91db354f5c96a77e51c1"
  },
  "2.5": {
   "totals": {
@@ -80,6 +80,6 @@
    "h2s": 1866.226111111111
   },
   "plateCount": 394,
-  "platesDigest": "c4a1120f7055792babaf228fc115814c02e35894219fdf2dc068b473727d4909"
+  "contentsDigest": "c76fc2798aab0ede4bf11e773e4b4c8b32a255b0d45a1cdf5ebd0ee21e811ee8"
  }
 }

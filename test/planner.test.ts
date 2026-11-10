@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { proposeMapping, type Filament } from "../src/domain/colours.ts";
 import { totals } from "../src/domain/model.ts";
-import { MaxRects } from "../src/domain/pack.ts";
+import { centredBlock, MaxRects } from "../src/domain/pack.ts";
 import { filamentSwaps, plan } from "../src/domain/planner.ts";
 import { DEFAULT_SETTINGS, type PrinterProfile } from "../src/domain/settings.ts";
 import { readFileSync } from "node:fs";
@@ -44,6 +44,16 @@ describe("plate planner (PARSEC-REQ-014)", () => {
           const a = boxes[i], b = boxes[j];
           expect(a.x1 <= b.x0 + 1e-6 || b.x1 <= a.x0 + 1e-6 || a.y1 <= b.y0 + 1e-6 || b.y1 <= a.y0 + 1e-6).toBe(true);
         }
+    }
+  });
+  it("lays each plate out as one block in the middle of the bed, like Bambu Studio's auto-arrange", () => {
+    for (const pl of result.plates) {
+      const bed = byId.get(pl.printerId)!.bed;
+      const x0 = Math.min(...pl.layout.map((l) => l.x - l.w / 2)), x1 = Math.max(...pl.layout.map((l) => l.x + l.w / 2));
+      const y0 = Math.min(...pl.layout.map((l) => l.y - l.d / 2)), y1 = Math.max(...pl.layout.map((l) => l.y + l.d / 2));
+      // Within a spacing's width: a nearly full X1C plate steps round the purge corner.
+      expect(Math.abs((x0 + x1) / 2 - bed.x / 2)).toBeLessThanOrEqual(DEFAULT_SETTINGS.spacingMm + 1e-6);
+      expect(Math.abs((y0 + y1) / 2 - bed.y / 2)).toBeLessThanOrEqual(DEFAULT_SETTINGS.spacingMm + 1e-6);
     }
   });
   it("makes every plate one filament and one preset", () => {
@@ -103,9 +113,24 @@ describe("MaxRects", () => {
   });
 });
 
+describe("centred block", () => {
+  it("packs pieces into a square in the middle, in input order", () => {
+    const b = centredBlock(Array.from({ length: 4 }, () => ({ w: 20, h: 20 })), 200, 200)!;
+    expect(b.map((p) => [p.x, p.y]).sort((p, q) => p[0] - q[0] || p[1] - q[1])).toEqual([[80, 80], [80, 100], [100, 80], [100, 100]]);
+  });
+  it("packs round a corner it can't avoid, and gives up only when the bed can't hold them", () => {
+    const corner = { x: 0, y: 0, w: 30, h: 30 };
+    const b = centredBlock(Array.from({ length: 24 }, () => ({ w: 40, h: 40 })), 200, 200, [corner])!;
+    expect(b).toHaveLength(24);
+    for (const p of b) expect(p.x >= 30 || p.y >= 30).toBe(true);
+    expect(centredBlock([{ w: 250, h: 10 }], 200, 200)).toBeNull();
+  });
+});
+
 describe("the v1 build as project 1 (PARSEC-REQ-019)", () => {
-  // What the code deployed before P-5 computed for the same catalogue (test/fixtures/v1-plan.json).
-  const v1 = JSON.parse(readFileSync("test/fixtures/v1-plan.json", "utf8")) as Record<string, { totals: Record<string, unknown> & { h2sOnly: unknown }; needsSplit: string[]; hours: Record<string, number>; plateCount: number; platesDigest: string }>;
+  // What the code deployed before P-5 computed for the same catalogue (test/fixtures/v1-plan.json). Plate contents
+  // are pinned; positions on the bed are not (they became a centred block on 2026-11-10).
+  const v1 = JSON.parse(readFileSync("test/fixtures/v1-plan.json", "utf8")) as Record<string, { totals: Record<string, unknown> & { h2sOnly: unknown }; needsSplit: string[]; hours: Record<string, number>; plateCount: number; contentsDigest: string }>;
   const code = new Map(FALCON_PRINTERS.map((p) => [p.id, p.code]));
   for (const scale of [2.5, 3]) {
     it(`totals and every plate are unchanged at ${scale * 100}%`, () => {
@@ -122,8 +147,8 @@ describe("the v1 build as project 1 (PARSEC-REQ-019)", () => {
       expect(r.needsSplit.map((p) => p.elem)).toEqual(want.needsSplit);
       expect(Object.fromEntries([...r.hours].map(([id, h]) => [code.get(id), h]))).toEqual(want.hours);
       expect(r.plates).toHaveLength(want.plateCount);
-      const plates = r.plates.map((p) => ({ printer: code.get(p.printerId), filament: p.filamentCode, preset: p.preset, grams: p.grams, seconds: p.seconds, minPage: p.minPage, layout: p.layout }));
-      expect(createHash("sha256").update(JSON.stringify(plates)).digest("hex")).toBe(want.platesDigest);
+      const plates = r.plates.map((p) => ({ printer: code.get(p.printerId), filament: p.filamentCode, preset: p.preset, grams: p.grams, seconds: p.seconds, minPage: p.minPage, pieces: p.layout.map((l) => [l.elem, l.h, l.down]) }));
+      expect(createHash("sha256").update(JSON.stringify(plates)).digest("hex")).toBe(want.contentsDigest);
     });
   }
 });
