@@ -43,8 +43,9 @@ import {
   updateProject,
 } from "../domain/projects.ts";
 import { retryFailed, sliceStatus } from "../domain/slicing.ts";
-import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart } from "../domain/imports.ts";
-import { appendChunk, CHUNK_MAX, completeUpload, listFiles, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
+import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart, sources } from "../domain/imports.ts";
+import { appendChunk, CHUNK_MAX, completeUpload, listFiles, putFile, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
+import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, footprints, LayoutProblem, movePieces, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
@@ -57,6 +58,14 @@ import { libraryRoutes } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
 import { kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
 import { markStep, NeedsConfirm } from "../domain/steps.ts";
+
+/** Where imported models came from (PARSEC-T-12.2). */
+export const importSource = z.object({
+  url: z.string().url().max(500).refine((u) => /^https?:\/\//.test(u), "an http(s) link"),
+  title: z.string().trim().max(200).optional(),
+  designer: z.string().trim().max(120).optional(),
+  license: z.string().trim().max(120).optional(),
+});
 
 export const SEED_DIR = resolve(process.env.SEED_DIR ?? "seed");
 const BED_TYPE = process.env.BED_TYPE ?? "Textured PEI Plate";
@@ -585,11 +594,23 @@ function projectRoutes() {
 
   r.get("/source-files", edit, async (c) => c.json(await listFiles(sql, pid(c))));
 
+  /** A whole file in one request, raw bytes, named by ?name= (PARSEC-T-12.2): for scripts and Claude. */
+  r.post("/source-files", edit, async (c) => {
+    const name = c.req.query("name");
+    if (!name) return c.json({ error: "name is required (?name=model.3mf)" }, 400);
+    if (!c.req.raw.body) return c.json({ error: "send the file as the request body" }, 400);
+    const len = Number(c.req.header("content-length"));
+    return c.json(await putFile(sql, c.get("project"), c.get("userId")!, name, c.req.raw.body, Number.isFinite(len) && len > 0 ? len : null));
+  });
+
+  /** Where this project's imported models came from (PARSEC-T-12.2). */
+  r.get("/sources", pub, async (c) => c.json(await sources(sql, pid(c))));
+
   /** Read files into a draft import (PARSEC-T-6.3): measured, oriented, queued for slicing, waiting for review. */
   r.post("/imports", edit, async (c) => {
-    const b = z.object({ paths: z.array(z.string().min(1).max(300)).min(1).max(5000) }).safeParse(await body(c));
+    const b = z.object({ paths: z.array(z.string().min(1).max(300)).min(1).max(5000), source: importSource.nullable().optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    return c.json(await createDraft(sql, c.get("project"), c.get("userId") ?? null, b.data.paths));
+    return c.json(await createDraft(sql, c.get("project"), c.get("userId") ?? null, b.data.paths, b.data.source));
   });
 
   r.get("/imports", edit, async (c) =>
@@ -825,6 +846,25 @@ function accountRoutes() {
   });
 
   r.get("/me/storage", requireUser, async (c) => c.json(await storageUsage(sql, c.get("userId")!)));
+
+  // ---------- API tokens (PARSEC-T-12.1): made and revoked in the browser only (routes/auth.ts keeps tokens out) ----------
+
+  r.get("/me/tokens", requireUser, async (c) => c.json(await listTokens(sql, c.get("userId")!)));
+
+  r.post("/me/tokens", requireUser, async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(60), scope: z.enum(["read", "write"]), days: z.number().int().min(1).max(3650).nullable().optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    try {
+      return c.json(await createToken(sql, c.get("userId")!, b.data));
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
+  });
+
+  r.delete("/me/tokens/:id", requireUser, async (c) => {
+    if (!(await revokeToken(sql, c.get("userId")!, Number(param(c, "id"))))) return c.json({ error: "no such token" }, 404);
+    return c.json({ ok: true });
+  });
 
   /** Admin: an invite that lets someone create their own projects (PARSEC-REQ-020). */
   r.post("/invites", requireUser, async (c) => {

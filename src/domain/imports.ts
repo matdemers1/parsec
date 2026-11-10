@@ -24,7 +24,15 @@ export const IMPORTERS: Importer[] = [threemfImporter, zipImporter, folderImport
 
 export const DEFAULT_FILAMENT = "10101"; // PLA Basic Black
 
-export async function createDraft(sql: Sql, project: Project, userId: string | null, paths: string[]) {
+/** Where an import's models came from (PARSEC-T-12.2): a model page, its designer and license, for credit. */
+export interface ImportSource {
+  url: string;
+  title?: string;
+  designer?: string;
+  license?: string;
+}
+
+export async function createDraft(sql: Sql, project: Project, userId: string | null, paths: string[], source?: ImportSource | null) {
   if (project.kind === "falcon") throw new Forbidden("the v1 build imports from Print Order.md (parsec import)");
   const known = new Set((await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id}`).map((r) => r.path));
   const missing = paths.filter((p) => !known.has(p));
@@ -53,7 +61,8 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
   const [{ n0, page0 }] = await sql<{ n0: number; page0: number }[]>`
     select coalesce(max(n), 0)::int as n0, coalesce(max(page), 0)::int as page0 from parts where project_id = ${project.id}`;
   const [imp] = await sql<{ id: number }[]>`
-    insert into imports (project_id, user_id, importer, warnings) values (${project.id}, ${userId}, ${[...new Set(IMPORTERS.filter((i) => i.pick(paths).length).map((i) => i.id))].join("+")}, ${sql.json(warnings)}) returning id`;
+    insert into imports (project_id, user_id, importer, warnings, source)
+    values (${project.id}, ${userId}, ${[...new Set(IMPORTERS.filter((i) => i.pick(paths).length).map((i) => i.id))].join("+")}, ${sql.json(warnings)}, ${source ? sql.json(source as never) : null}) returning id`;
   let n = n0;
   for (const p of parts) {
     if (existing.has(p.stl)) {
@@ -99,13 +108,13 @@ async function syncColours(sql: Sql, projectId: number) {
 }
 
 export async function draft(sql: Sql, project: Project, id: number) {
-  const [imp] = await sql<{ id: number; importer: string; status: string; warnings: string[]; created_at: Date }[]>`
-    select id, importer, status, warnings, created_at from imports where id = ${id} and project_id = ${project.id}`;
+  const [imp] = await sql<{ id: number; importer: string; status: string; warnings: string[]; created_at: Date; source: ImportSource | null }[]>`
+    select id, importer, status, warnings, created_at, source from imports where id = ${id} and project_id = ${project.id}`;
   if (!imp) throw new NotFound("no such import");
   const parts = await sql<{ elem: string; name: string; qty: number; steps: string; stl: string; size_x: number; size_y: number; size_z: number; down: Down; preset: Preset; filament_code: string }[]>`
     select elem, name, qty, steps, stl, size_x, size_y, size_z, down, coalesce(preset_override, preset_auto) as preset, filament_code
     from parts where project_id = ${project.id} and import_id = ${id} order by n`;
-  return { id: imp.id, importer: imp.importer, status: imp.status, warnings: imp.warnings, createdAt: imp.created_at, elems: parts.map((p) => p.elem) };
+  return { id: imp.id, importer: imp.importer, status: imp.status, warnings: imp.warnings, createdAt: imp.created_at, source: imp.source, elems: parts.map((p) => p.elem) };
 }
 
 export interface DraftEdit {
@@ -165,6 +174,14 @@ export async function commitDraft(sql: Sql, project: Project, importId: number, 
   await sql`update imports set status = 'committed', committed_at = now() where id = ${importId}`;
   await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'import', ${sql.json({ import: importId, parts: n })})`;
   return replan(sql, project.id, userId, `import ${importId}`);
+}
+
+/** The models a project took from elsewhere, newest first, with the parts each import committed. */
+export async function sources(sql: Sql, projectId: number) {
+  return sql<{ id: number; source: ImportSource; committedAt: Date; parts: number }[]>`
+    select i.id, i.source, i.committed_at as "committedAt", coalesce((e.after->>'parts')::int, 0) as parts
+    from imports i left join events e on e.project_id = i.project_id and e.action = 'import' and (e.after->>'import')::int = i.id
+    where i.project_id = ${projectId} and i.status = 'committed' and i.source is not null order by i.committed_at desc`;
 }
 
 export async function discardDraft(sql: Sql, project: Project, importId: number) {

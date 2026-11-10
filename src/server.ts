@@ -7,7 +7,8 @@ import { secureHeaders } from "hono/secure-headers";
 import { sql } from "./db/index.ts";
 import type { OidcClient } from "./auth/oidc.ts";
 import { apiRoutes, fileRoutes } from "./routes/api.ts";
-import { attachAuth, authRoutes, oidcRoutes, sameOrigin, type Env } from "./routes/auth.ts";
+import { attachAuth, authRoutes, oidcRoutes, sameOrigin, tokenGuard, type Env } from "./routes/auth.ts";
+import { mcpRoutes } from "./routes/mcp.ts";
 
 export function createApp(oidc: () => OidcClient | null) {
   const app = new Hono<Env>();
@@ -33,10 +34,12 @@ export function createApp(oidc: () => OidcClient | null) {
   });
   app.use("*", sameOrigin);
   app.use("*", attachAuth);
+  app.use("*", tokenGuard);
   app.route("/api/auth", authRoutes(oidc));
   app.route("/auth/oidc", oidcRoutes(oidc));
   app.route("/api", apiRoutes());
   app.route("/files", fileRoutes());
+  app.route("/mcp", mcpRoutes((req) => app.fetch(req)));
 
   // The SPA, from dist/web in production.
   const webDir = [join(dirname(fileURLToPath(import.meta.url)), "web"), join(process.cwd(), "dist", "web")].find((d) => existsSync(join(d, "index.html")));

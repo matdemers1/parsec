@@ -116,6 +116,10 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   `POST /libraries/:lib/plan`). **VAULT kits** tab: the bins that fill a VAULT drawer (grid from VAULT's own drawer
   baseplate, height from its box, five layouts), saved as a kit to add as a group. Set up with
   `parsec library gridfinity <slug> <name>` and `parsec library generate <slug>` (117 standard files).
+- **API and MCP** (P-12): personal tokens (Account → API and Claude; hashed, read or read-and-change, revocable,
+  never reaching sign-in, tokens, invites, members or LAN codes), a one-request upload, imports that keep their source
+  (URL, designer, license), and an MCP endpoint at `/mcp` so Claude can add a downloaded model to a project, review it
+  with you and queue it. Reference: [docs/API.md](docs/API.md).
 - **Who sees it**: its owner, and members of projects it's attached to (project Settings → Model libraries). Everyone
   else, signed out or not, gets a 404; nothing is cached publicly.
 

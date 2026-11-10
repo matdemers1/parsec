@@ -97,6 +97,77 @@ function sha256File(path: string): Promise<string> {
   });
 }
 
+/** The most one request can send (PARSEC-T-12.2); bigger files go through the resumable upload. */
+export const PUT_MAX = 2 * 2 ** 30;
+
+/**
+ * A whole file in one request (PARSEC-T-12.2), for scripts and Claude: streamed to disk while it's hashed, never held
+ * in memory, then placed like a finished upload. Within the quota, and only the types the importers read.
+ */
+export async function putFile(sql: Sql, project: Project, userId: string, name: string, body: ReadableStream<Uint8Array>, declared: number | null): Promise<{ path: string; duplicate: boolean; size: number }> {
+  if (project.kind === "falcon") throw new Forbidden("the v1 build's files come from its own folder");
+  const clean = safePath(name);
+  if (!ACCEPTED.test(clean)) throw new Forbidden(`${clean}: Parsec takes .stl, .3mf, .zip and .csv files`);
+  const usage = await storageUsage(sql, userId);
+  const room = Math.min(PUT_MAX, usage.quota - usage.used);
+  if (declared !== null && declared > room) throw new Forbidden(declared > PUT_MAX ? "over 2 GB: use the resumable upload" : `that's over your storage quota (${Math.round(usage.quota / 2 ** 30)} GB)`);
+  const [row] = await sql<{ id: string }[]>`
+    insert into uploads (project_id, user_id, name, size, status) values (${project.id}, ${userId}, ${clean}, ${declared ?? 0}, 'uploading') returning id`;
+  const part = incoming(project, row.id);
+  mkdirSync(dirname(part), { recursive: true });
+  const h = createHash("sha256");
+  const fd = openSync(part, "w");
+  let size = 0;
+  try {
+    const reader = body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > room) {
+        await reader.cancel();
+        throw new Forbidden(size > PUT_MAX ? "over 2 GB: use the resumable upload" : "that's over your storage quota");
+      }
+      h.update(value);
+      writeSync(fd, value);
+    }
+  } catch (e) {
+    closeSync(fd);
+    rmSync(part, { force: true });
+    await sql`update uploads set status = 'abandoned' where id = ${row.id}`;
+    throw e;
+  }
+  closeSync(fd);
+  if (size === 0) {
+    rmSync(part, { force: true });
+    await sql`update uploads set status = 'abandoned' where id = ${row.id}`;
+    throw new Forbidden("the file was empty");
+  }
+  await sql`update uploads set size = ${size}, received = ${size} where id = ${row.id}`;
+  return { ...(await place(sql, project, userId, row.id, clean, part, h.digest("hex"), size)), size };
+}
+
+/** Move a finished file into the source folder, or drop it if the project already has the same bytes. */
+async function place(sql: Sql, project: Project, userId: string, id: string, name: string, part: string, sha: string, size: number): Promise<{ path: string; duplicate: boolean }> {
+  const [dup] = await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id} and sha256 = ${sha}`;
+  if (dup) {
+    rmSync(part, { force: true });
+    await sql`update uploads set status = 'complete', sha256 = ${sha} where id = ${id}`;
+    return { path: dup.path, duplicate: true };
+  }
+  // Same name, different bytes: keep both.
+  let path = name;
+  for (let i = 2; (await sql`select 1 from project_files where project_id = ${project.id} and path = ${path}`).length > 0; i++) path = name.replace(/(\.[^.]+)$/, `-${i}$1`);
+  const dest = join(projectDirs(project).files, path);
+  mkdirSync(dirname(dest), { recursive: true });
+  renameSync(part, dest);
+  await sql.begin(async (tx) => {
+    await tx`insert into project_files (project_id, path, sha256, size, uploaded_by) values (${project.id}, ${path}, ${sha}, ${size}, ${userId})`;
+    await tx`update uploads set status = 'complete', sha256 = ${sha} where id = ${id}`;
+  });
+  return { path, duplicate: false };
+}
+
 /** Finish: check the bytes, then move the file into the source folder (or drop it, if the project already has it). */
 export async function completeUpload(sql: Sql, project: Project, userId: string, id: string): Promise<{ path: string; duplicate: boolean }> {
   const u = await own(sql, project, userId, id);
@@ -108,23 +179,7 @@ export async function completeUpload(sql: Sql, project: Project, userId: string,
     rmSync(part, { force: true });
     throw new Forbidden("the file arrived damaged (its SHA-256 doesn't match); upload it again");
   }
-  const [dup] = await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id} and sha256 = ${sha}`;
-  if (dup) {
-    rmSync(part, { force: true });
-    await sql`update uploads set status = 'complete', sha256 = ${sha} where id = ${id}`;
-    return { path: dup.path, duplicate: true };
-  }
-  // Same name, different bytes: keep both.
-  let path = u.name;
-  for (let i = 2; (await sql`select 1 from project_files where project_id = ${project.id} and path = ${path}`).length > 0; i++) path = u.name.replace(/(\.[^.]+)$/, `-${i}$1`);
-  const dest = join(projectDirs(project).files, path);
-  mkdirSync(dirname(dest), { recursive: true });
-  renameSync(part, dest);
-  await sql.begin(async (tx) => {
-    await tx`insert into project_files (project_id, path, sha256, size, uploaded_by) values (${project.id}, ${path}, ${sha}, ${u.size}, ${userId})`;
-    await tx`update uploads set status = 'complete', sha256 = ${sha} where id = ${id}`;
-  });
-  return { path, duplicate: false };
+  return place(sql, project, userId, id, u.name, part, sha, u.size);
 }
 
 /** Add a file Parsec made itself (an STL pulled out of a zip or a 3MF) to the source folder. */

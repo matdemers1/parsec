@@ -8,6 +8,7 @@ import { ago, date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
+import { SourceLine, type ModelSource } from "./ImportReview.tsx";
 
 /** A project's settings, for its owners: the project, its printers, its people, and the planner. */
 export default function Settings() {
@@ -23,6 +24,7 @@ export default function Settings() {
       <People />
       <Build />
       {info.kind === "falcon" && <Files />}
+      <Sources />
       <Activity />
       <p className="text-sm text-muted">
         Your sign-in, your printers and your storage are on <Link className="text-teal" to="/account">Account</Link>.
@@ -330,6 +332,28 @@ function Files() {
           Print Order.md
         </a>
       </div>
+    </section>
+  );
+}
+
+/** Where the project's imported models came from (PARSEC-T-12.2): page, designer, license. */
+function Sources() {
+  const { base } = useProject();
+  const q = useQuery({ queryKey: [base, "sources"], queryFn: () => api<{ id: number; source: ModelSource; committedAt: string; parts: number }[]>(`${base}/sources`) });
+  if (!q.data?.length) return null;
+  return (
+    <section className="card space-y-2 p-4">
+      <h2 className="font-display text-lg font-bold">Model sources</h2>
+      <ul className="divide-y divide-line">
+        {q.data.map((s) => (
+          <li key={s.id} className="flex flex-wrap items-baseline justify-between gap-x-3 py-2">
+            <SourceLine source={s.source} />
+            <span className="text-xs text-muted tabular">
+              {s.parts} part{s.parts === 1 ? "" : "s"} · {date(s.committedAt)}
+            </span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

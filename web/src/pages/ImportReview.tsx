@@ -29,6 +29,7 @@ interface Draft {
   status: string;
   importer: string;
   warnings: string[];
+  source: ModelSource | null;
   printers: string[];
   scale: number;
   parts: DraftPart[];
@@ -96,6 +97,7 @@ export default function ImportReview() {
             {d.parts.length} parts · {int(pieces)} pieces · ~{kg(grams)} · {d.scale * 100}% scale
             {slicing > 0 ? ` · slicing ${slicing} on the server…` : " · all sliced"}
           </p>
+          {d.source && <SourceLine source={d.source} />}
         </div>
         <div className="flex gap-2">
           <button className="btn-ghost" disabled={discard.isPending} onClick={() => confirm("Throw this import away?") && discard.mutate()}>
@@ -198,5 +200,32 @@ export default function ImportReview() {
         </section>
       ))}
     </div>
+  );
+}
+
+/** Where an import's models came from (PARSEC-T-12.2), kept for credit. */
+export interface ModelSource {
+  url: string;
+  title?: string;
+  designer?: string;
+  license?: string;
+}
+
+export function SourceLine({ source }: { source: ModelSource }) {
+  let host = source.url;
+  try {
+    host = new URL(source.url).hostname.replace(/^www\./, "");
+  } catch {
+    // Kept as given.
+  }
+  return (
+    <p className="text-sm">
+      <a className="text-teal" href={source.url} target="_blank" rel="noreferrer noopener">
+        {source.title || host}
+      </a>
+      {source.designer && <span className="text-muted"> by {source.designer}</span>}
+      {source.license && <span className="text-muted"> · {source.license}</span>}
+      {source.title && <span className="text-muted"> · {host}</span>}
+    </p>
   );
 }

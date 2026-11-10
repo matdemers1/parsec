@@ -20,6 +20,7 @@ export default function Account() {
       <Security />
       <Printers />
       <Storage />
+      <ApiAccess />
       {session.isAdmin && <AdminInvite />}
     </div>
   );
@@ -210,6 +211,128 @@ function Storage() {
       </div>
       <Bar value={q.data.used} of={q.data.quota} />
       <p className="text-xs text-muted">STL uploads count against this; renders and 3MFs Parsec makes don't.</p>
+    </section>
+  );
+}
+
+interface ApiToken {
+  id: number;
+  name: string;
+  prefix: string;
+  scope: "read" | "write";
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+}
+
+const day = (s: string) => new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** Copy text to the clipboard, saying so; selects nothing on failure, the field stays there to copy by hand. */
+function CopyField({ value, label }: { value: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <div className="flex gap-2">
+      <input className="input min-w-0 flex-1 py-1 font-mono text-xs" readOnly value={value} aria-label={label} onFocus={(e) => e.target.select()} />
+      <button
+        className="btn-ghost min-h-[36px] shrink-0 py-1 text-sm"
+        onClick={() =>
+          navigator.clipboard.writeText(value).then(
+            () => (setDone(true), setTimeout(() => setDone(false), 1500)),
+            () => setDone(false),
+          )
+        }
+      >
+        {done ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * API tokens and the MCP endpoint (PARSEC-P-12): for scripts, and for Claude to add models to projects. Tokens act as
+ * you, through your project roles, but never reach sign-in, tokens, invites, members or printer access codes.
+ */
+function ApiAccess() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const tokens = useQuery({ queryKey: ["tokens"], queryFn: () => api<ApiToken[]>("/api/me/tokens") });
+  const [name, setName] = useState("Claude");
+  const [scope, setScope] = useState<"write" | "read">("write");
+  const [days, setDays] = useState<number | null>(null);
+  const [fresh, setFresh] = useState<{ name: string; token: string } | null>(null);
+  const make = useMutation({
+    mutationFn: () => api<ApiToken & { token: string }>("/api/me/tokens", { method: "POST", json: { name: name.trim(), scope, days } }),
+    onSuccess: (t) => {
+      setFresh({ name: t.name, token: t.token });
+      void qc.invalidateQueries({ queryKey: ["tokens"] });
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  const revoke = useMutation({
+    mutationFn: (id: number) => api(`/api/me/tokens/${id}`, { method: "DELETE" }),
+    onSuccess: () => (toast({ text: "Token revoked", tone: "good" }), qc.invalidateQueries({ queryKey: ["tokens"] })),
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  const origin = window.location.origin;
+  const mcp = `claude mcp add --transport http parsec ${origin}/mcp --header "Authorization: Bearer ${fresh?.token ?? "$PARSEC_TOKEN"}"`;
+  return (
+    <section id="api" className="card space-y-3 p-4">
+      <div>
+        <h2 className="font-display text-lg font-bold">API and Claude</h2>
+        <p className="text-sm text-muted">
+          A token lets a script, or Claude through Parsec's MCP endpoint, work in your projects as you: upload and import models, review and commit them, and read queues, time and filament. It can't change your password, make tokens, invite people or see printer access codes.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="input min-w-0 flex-1 py-1" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} aria-label="Token name" placeholder="What it's for" />
+        <select className="input !w-auto py-1" value={scope} onChange={(e) => setScope(e.target.value as "write" | "read")} aria-label="What it can do">
+          <option value="write">Read and change</option>
+          <option value="read">Read only</option>
+        </select>
+        <select className="input !w-auto py-1" value={days ?? ""} onChange={(e) => setDays(e.target.value ? Number(e.target.value) : null)} aria-label="Expires">
+          <option value="">Never expires</option>
+          <option value="30">30 days</option>
+          <option value="90">90 days</option>
+          <option value="365">A year</option>
+        </select>
+        <button className="btn-primary min-h-[36px] py-1" disabled={!name.trim() || make.isPending} onClick={() => make.mutate()}>
+          Make token
+        </button>
+      </div>
+      {fresh && (
+        <div className="space-y-2 rounded-xl border border-warn/50 bg-warn/5 p-3 text-sm">
+          <p>
+            <b>{fresh.name}</b>: copy it now. Parsec keeps only a fingerprint, so it can't show it again.
+          </p>
+          <CopyField value={fresh.token} label="New token" />
+        </div>
+      )}
+      <div className="space-y-1 text-sm">
+        <p className="font-semibold">Connect Claude Code</p>
+        <p className="text-xs text-muted">Run this once in a terminal{fresh ? "" : " (with your token in $PARSEC_TOKEN)"}. Then ask Claude to add a model to a project; it uploads the file you downloaded and shows you the plan before anything is queued.</p>
+        <CopyField value={mcp} label="Claude Code setup command" />
+        <p className="text-xs text-muted">
+          Scripts: send <code className="font-mono">Authorization: Bearer …</code> to any <code className="font-mono">/api</code> route. The reference is in the repo at docs/API.md.
+        </p>
+      </div>
+      {tokens.data && tokens.data.length > 0 && (
+        <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+          {tokens.data.map((t) => (
+            <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+              <span className="font-semibold">{t.name}</span>
+              <span className="font-mono text-xs text-muted">{t.prefix}…</span>
+              <span className="chip">{t.scope === "write" ? "Read and change" : "Read only"}</span>
+              <span className="text-xs text-muted">
+                {t.lastUsedAt ? `used ${day(t.lastUsedAt)}` : "never used"}
+                {t.expiresAt && ` · expires ${day(t.expiresAt)}`}
+              </span>
+              <button className="btn-ghost ml-auto min-h-[32px] py-0.5 text-sm text-bad" disabled={revoke.isPending} onClick={() => revoke.mutate(t.id)}>
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

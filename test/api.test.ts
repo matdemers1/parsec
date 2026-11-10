@@ -863,3 +863,133 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
     expect((await req("/api/printers/1/lan", { method: "DELETE", cookie: owner })).status).toBe(200);
   });
 });
+
+describe("API tokens, one-request uploads and the MCP endpoint (P-12: PARSEC-T-12.1..12.3)", () => {
+  let owner = "";
+  let write = "";
+  let read = "";
+  const as = (token: string, path: string, init: RequestInit & { json?: unknown } = {}) =>
+    app.request(path, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.json !== undefined ? { "Content-Type": "application/json" } : {}) }, body: init.json !== undefined ? JSON.stringify(init.json) : init.body });
+  let rpcId = 0;
+  const rpc = async (token: string | null, method: string, params?: unknown) => {
+    const res = await app.request("/mcp", { method: "POST", headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }) });
+    return { status: res.status, body: await j(res) };
+  };
+  const tool = async (token: string, name: string, args: unknown) => {
+    const r = await rpc(token, "tools/call", { name, arguments: args });
+    const out = r.body.result;
+    return { error: out?.isError ? out.content[0].text : null, data: out && !out.isError ? JSON.parse(out.content[0].text) : null, raw: r.body };
+  };
+  const fake: SliceBackend = { name: "fake", slice: async () => ({ grams: 20, seconds: 3600 }) };
+  async function sliceAll() {
+    for (;;) {
+      const [job] = await sql<{ id: number; project_id: number; elem: string; model: string; scale: number; preset: "strength" | "standard"; attempts: number }[]>`
+        update slice_jobs set status = 'running', attempts = attempts + 1 where id = (select id from slice_jobs where status = 'queued' order by id limit 1)
+        returning id, project_id, elem, model, scale, preset, attempts`;
+      if (!job) return;
+      await runJob(sql, job, fake, "seed");
+    }
+  }
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+  });
+
+  it("tokens are made in the browser, shown once, and act as their user", async () => {
+    const w = await j(req("/api/me/tokens", { method: "POST", cookie: owner, json: { name: "Claude", scope: "write" } }));
+    const r = await j(req("/api/me/tokens", { method: "POST", cookie: owner, json: { name: "Dashboard", scope: "read", days: 30 } }));
+    write = w.token;
+    read = r.token;
+    expect(write).toMatch(/^pst_/);
+    const list = await j(req("/api/me/tokens", { cookie: owner }));
+    expect(list.map((t: { name: string }) => t.name).sort()).toEqual(["Claude", "Dashboard"]);
+    expect(JSON.stringify(list)).not.toContain(write); // only the prefix is ever shown again
+    const [row] = await sql<{ token_hash: string }[]>`select token_hash from api_tokens where name = 'Claude'`;
+    expect(row.token_hash).not.toContain(write.slice(4));
+    // Reading as the owner works with either; a private project is visible to its owner's token.
+    expect((await j(as(read, "/api/projects"))).some((p: { slug: string }) => p.slug === "trench-run")).toBe(true);
+    expect((await as(write, "/api/p/trench-run/overview")).status).toBe(200);
+    expect((await as("pst_nonsense", "/api/projects")).status).toBe(401);
+  });
+
+  it("read tokens only read; no token reaches passwords, tokens, invites, members or LAN codes", async () => {
+    expect((await as(read, "/api/projects", { method: "POST", json: { name: "Nope" } })).status).toBe(403);
+    for (const [method, path] of [
+      ["POST", "/api/auth/password"],
+      ["POST", "/api/auth/logout"],
+      ["GET", "/api/me/tokens"],
+      ["POST", "/api/me/tokens"],
+      ["GET", "/api/p/trench-run/members"],
+      ["POST", "/api/p/trench-run/invites"],
+      ["POST", "/api/invites"],
+      ["GET", "/api/printers/1/lan"],
+      ["PUT", "/api/printers/1/lan"],
+    ]) {
+      expect((await as(write, path, { method, json: method === "GET" ? undefined : {} })).status, `${method} ${path}`).toBe(403);
+    }
+  });
+
+  it("a whole file in one request, streamed, deduplicated; an import keeps its source", async () => {
+    const p = await j(as(write, "/api/projects", { method: "POST", json: { name: "Office storage" } }));
+    expect(p.slug).toBe("office-storage");
+    const bin = new Uint8Array(writeStl(box(80, 40, 30)));
+    const up = await j(as(write, `/api/p/${p.slug}/source-files?name=${encodeURIComponent("Gridfinity/bin_x3.stl")}`, { method: "POST", body: bin }));
+    expect(up).toEqual({ path: "Gridfinity/bin_x3.stl", duplicate: false, size: bin.length });
+    expect((await j(as(write, `/api/p/${p.slug}/source-files?name=again.stl`, { method: "POST", body: bin }))).duplicate).toBe(true);
+    expect((await as(write, `/api/p/${p.slug}/source-files?name=run.sh`, { method: "POST", body: bin })).status).toBe(403);
+    expect((await as(read, `/api/p/${p.slug}/source-files?name=x.stl`, { method: "POST", body: bin })).status).toBe(403);
+    const source = { url: "https://makerworld.com/en/models/123456", title: "Storage bin", designer: "Someone", license: "CC BY 4.0" };
+    const d = await j(as(write, `/api/p/${p.slug}/imports`, { method: "POST", json: { paths: [up.path], source } }));
+    expect(d.source).toEqual(source);
+    expect((await as(write, `/api/p/${p.slug}/imports`, { method: "POST", json: { paths: [up.path], source: { url: "javascript:alert(1)" } } })).status).toBe(400);
+    await sliceAll();
+    await j(as(write, `/api/p/${p.slug}/imports/${d.id}/commit`, { method: "POST" }));
+    expect(await j(as(read, `/api/p/${p.slug}/sources`))).toMatchObject([{ id: d.id, source, parts: 1 }]);
+  });
+
+  it("MCP: tools for the token's scope, the import flow end to end, errors as tool results", async () => {
+    expect((await rpc(null, "initialize", {})).status).toBe(401);
+    const init = await rpc(write, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    expect(init.body.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "parsec" } });
+    expect(init.body.result.instructions).toContain("source-files");
+    const note = await app.request("/mcp", { method: "POST", headers: { Authorization: `Bearer ${write}`, "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
+    expect(note.status).toBe(202);
+    const all = (await rpc(write, "tools/list")).body.result.tools.map((t: { name: string }) => t.name);
+    const ro = (await rpc(read, "tools/list")).body.result.tools.map((t: { name: string }) => t.name);
+    expect(all).toEqual(expect.arrayContaining(["create_project", "start_import", "commit_import", "project_summary", "queue"]));
+    expect(ro).toContain("project_summary");
+    expect(ro).not.toContain("commit_import");
+    expect((await tool(read, "create_project", { name: "x" })).raw.error.message).toContain("write token");
+
+    // A MakerWorld model: uploaded by curl (upload_command), imported with its source, reviewed, edited, committed.
+    expect((await tool(write, "upload_command", { project: "office-storage", file: "/Users/me/Downloads/Drawer bins.3mf" })).data.command).toContain("/api/p/office-storage/source-files?name=Drawer%20bins.3mf");
+    const bins = new Uint8Array(writeStl(box(120, 80, 40)));
+    const up = await j(as(write, "/api/p/office-storage/source-files?name=drawer_bin_x2.stl", { method: "POST", body: bins }));
+    const started = await tool(write, "start_import", { project: "office-storage", paths: [up.path], source: { url: "https://makerworld.com/en/models/654321", designer: "Maker" } });
+    expect(started.error).toBeNull();
+    expect(started.data).toMatchObject({ parts: 1 });
+    await sliceAll();
+    const review = (await tool(read, "review_import", { project: "office-storage", importId: started.data.importId })).data;
+    expect(review).toMatchObject({ stillSlicing: 0, totals: { pieces: 2, kg: 0.04, printHours: 2 }, source: { designer: "Maker" } });
+    expect(review.parts[0]).toMatchObject({ name: "drawer bin", qty: 2, filament: "Black", estimate: "sliced" });
+    expect((await tool(write, "edit_import_part", { project: "office-storage", importId: started.data.importId, elem: review.parts[0].elem, qty: 5 })).error).toBeNull();
+    expect((await tool(write, "commit_import", { project: "office-storage", importId: started.data.importId })).data.committed).toBe(true);
+    const sum = (await tool(read, "project_summary", { project: "office-storage" })).data;
+    expect(sum.progress.pieces).toBe(3 + 5);
+    expect(sum.printers.reduce((a: number, p: { platesQueued: number }) => a + p.platesQueued, 0)).toBeGreaterThan(0);
+    const q = (await tool(read, "queue", { project: "office-storage", limit: 3 })).data;
+    expect(q[0].next[0]).toMatchObject({ filament: "Black" });
+    expect((await tool(read, "model_sources", { project: "office-storage" })).data).toHaveLength(2);
+    // Someone else's private project, or a bad id: a tool error the model can read, not a crash.
+    expect((await tool(write, "project_summary", { project: "nowhere" })).error).toBe("no such project");
+    expect((await tool(write, "review_import", { project: "office-storage", importId: 99999 })).error).toBe("no such import");
+    expect((await rpc(write, "nonsense")).body.error.code).toBe(-32601);
+  });
+
+  it("a revoked token stops at once", async () => {
+    const [t] = await sql<{ id: number }[]>`select id from api_tokens where name = 'Claude'`;
+    expect((await req(`/api/me/tokens/${t.id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
+    expect((await as(write, "/api/projects")).status).toBe(401);
+    expect((await rpc(write, "tools/list")).status).toBe(401);
+  });
+});

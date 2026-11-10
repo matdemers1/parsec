@@ -10,6 +10,6 @@ export default defineConfig({
   server: {
     port: 5183,
     strictPort: true,
-    proxy: Object.fromEntries(["/api", "/files", "/auth", "/healthz"].map((p) => [p, { target: "http://localhost:8795", changeOrigin: false }])),
+    proxy: Object.fromEntries(["/api", "/files", "/auth", "/healthz", "/mcp"].map((p) => [p, { target: "http://localhost:8795", changeOrigin: false }])),
   },
 });

@@ -9,9 +9,10 @@ import * as login from "../auth/login.ts";
 import { verifyPassword } from "../auth/passwords.ts";
 import { OidcError, resolveIdentity, TX_COOKIE, type OidcClient } from "../auth/oidc.ts";
 import * as sessions from "../auth/sessions.ts";
+import { resolveToken, type Scope } from "../auth/tokens.ts";
 import { findInvite, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 
-export type Env = { Variables: { userId?: string; sessionId?: string; project: Project; role: Role | null } };
+export type Env = { Variables: { userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null } };
 
 const deps: login.AuthDeps = { sql, secretKey: config.secretKey, pepper: config.pepper };
 
@@ -26,8 +27,16 @@ export function clientIp(c: Context): string {
   }
 }
 
-/** Attach the session when a cookie presents one. Never rejects; guards decide. */
+/** Attach the session when a cookie presents one, or the user behind an API token (PARSEC-T-12.1). Never rejects; guards decide. */
 export async function attachAuth(c: Context<Env>, next: Next) {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+  if (bearer) {
+    const t = await resolveToken(sql, bearer);
+    if (!t) return c.json({ error: "that API token isn't valid (revoked, expired or mistyped)" }, 401);
+    c.set("userId", t.userId);
+    c.set("token", { id: t.id, scope: t.scope });
+    return next();
+  }
   const token = sessions.readSessionCookie(c, config.secure);
   if (token) {
     const s = await sessions.resolve(sql, token);
@@ -35,6 +44,23 @@ export async function attachAuth(c: Context<Env>, next: Next) {
       c.set("userId", s.userId);
       c.set("sessionId", s.sessionId);
     }
+  }
+  await next();
+}
+
+/**
+ * What an API token may not touch, whatever its scope: signing in and passwords, tokens themselves, invites and
+ * members (who gets in), and printers' LAN access codes. Those stay in the browser.
+ */
+const TOKEN_OFF_LIMITS = [/^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites)(\/|$)/, /^\/api\/printers\/[^/]+\/lan(\/|$)/];
+
+/** Keep API tokens to their scope: read tokens only read (the MCP endpoint checks each tool itself). */
+export async function tokenGuard(c: Context<Env>, next: Next) {
+  const t = c.get("token");
+  if (t) {
+    const path = c.req.path;
+    if (TOKEN_OFF_LIMITS.some((re) => re.test(path))) return c.json({ error: "API tokens can't do this; use Parsec in the browser" }, 403);
+    if (t.scope === "read" && !["GET", "HEAD"].includes(c.req.method) && path !== "/mcp") return c.json({ error: "this token is read-only" }, 403);
   }
   await next();
 }

@@ -200,6 +200,12 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   project names cut short). Layout.tsx now follows the shared AppShell rules (D-021) in Parsec's own look: a 240 px
   sidebar at 1024 px and wider, narrowing to a 64 px strip of icons (kept in localStorage), and a drawer behind a menu
   button below that. Project switcher on top, the project's pages, then Workshop (Library, All projects), then you.
+- **API and MCP (P-12), 2026-11-10:** the owner wants to hand Claude a MakerWorld link and have it queued. No official
+  MakerWorld API was found and downloads need the owner signed in, so Parsec never fetches from MakerWorld: the owner
+  downloads, Claude uploads with a token. Tokens (migration 016) are SHA-256 hashed like sessions, scoped read/write,
+  and a guard keeps every token off sign-in, tokens, invites, members and LAN codes. The MCP endpoint is hand-rolled
+  JSON-RPC (stateless, no SSE) whose tools call the app's own routes with the caller's credentials, so access rules
+  live in one place. `imports.source` keeps credit; `parts.import_id` is cleared on commit, so sources are per import.
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.
