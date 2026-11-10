@@ -23,6 +23,10 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
 - **Queues**: start / done / failed (back to the front), every change in an event log, undo for 10 minutes.
 - **3MF per plate**: Parsec writes the Bambu project itself; `project_settings.config` comes from templates Bambu
   Studio's CLI exported for each printer × preset, so files open with the right printer, preset and filament.
+- **Filament stock** (`/stock`): counts and spools added, minus finished plates; warns when the next plates need more.
+- **Build log** (`/log`): progress, ETA, weight, and owner photo posts (re-encoded, no EXIF/GPS).
+- **Assembly** (`/build`): 1,379 booklet steps, dry-fit then glued, "buildable to" from printed pieces; booklet pages
+  owner-only.
 - **Public side**: STL renders made here (logo lettering stripped), never booklet images; booklet, STLs and the
   booklet-derived thumbnails are owner-only.
 
@@ -39,7 +43,7 @@ npm run typecheck && npm run lint && npm test && npm run build
 A dev-only owner: see `.env.example`.
 
 CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container): `import`, `plan`, `owner <email> [file]`,
-`renders`, `bootstrap`.
+`renders`, `booklet`, `plate3mf <printer> <seq> <out>`, `bootstrap`.
 
 ### Bambu tooling (Mac, Bambu Studio installed)
 

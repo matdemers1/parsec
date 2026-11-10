@@ -73,3 +73,32 @@ Overnight goal: finish P-0 and P-1 end to end (deployed and demoed), then carry 
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).
+
+## What the overnight build found (2026-11-09/10)
+
+Built and live: P-0 through P-3. P-4 waits for the owner's go.
+
+- **The STLs use LDraw axes: +Y is up (studs up).** The original slices took each STL as it came, so most parts were
+  sliced lying on their side. Parsec prints studs up (as `Print Plates 1.3mf` already did), or on whichever side
+  gives at least twice the bed contact (round pins stand up; Technic beams lie flat). Re-slicing every part that way
+  (`tools/profiles/reslice.ts` → `seed/oriented_250.json`) gives **~120 kg Strength / ~86 kg Standard, ~115 kg with
+  the per-part preset mix**, against 95 / 62 on its side. Big flat tops and bottoms get solid layers. These are the
+  numbers the site uses; the old on-its-side ones stay in `seed/` and still sum to the table above (tested). Plan for
+  roughly 130 one-kilogram spools, not 100.
+- **Plate hours are conservative.** They add up per-piece slice times; a whole plate slices ~35% faster when it is many
+  small parts (X1C #1: 8.6 h sliced vs 13.9 h planned). Grams agree within 3%. The ETA learns a busy share from real
+  finish times once four plates are done.
+- **`--export-3mf` works.** It takes a bare filename and joins it onto `--outputdir`; a full path is what produced
+  "Unable to open the file …tmp". Parsec still writes its own 3MFs, but its `project_settings.config` comes from
+  templates the CLI exported per printer × preset (`tools/profiles/make-templates.sh`). A plate opened in the Bambu
+  Studio GUI shows the right printer, PLA Basic and preset, with nothing to fix.
+- **Fit:** 3 part types need splitting at 250% (as planned), 14 at 300%. 17 part types (114 pieces) are H2S-only, not
+  20, because a part may lie on any side. The X1C bed defaults to 250 mm tall, its profile's printable height.
+- **Presets** come from geometry (studs, Technic proportions, pins, tile height, a top-down height map for slopes):
+  ~4,950 pieces Strength, ~2,550 Standard. Every part card shows the rule; the owner can flip any part.
+- **Colours:** 12 PLA Basic filaments. Light Bluish Gray → Silver (ΔE 2.1, ~55 kg), Dark Bluish Gray → Dark Gray,
+  Tan → Gold, Dark Tan → Gray, Reddish Brown → Cocoa Brown. Small colours fold into those (Pink and Medium Azure land
+  on Silver), so review the Colours page before buying.
+- **Booklet:** step numbers are 32-pt text; all 1,379 map to pages 48–488. Pages are rendered whole (no per-step crops).
+- **CI** runs on GitHub-hosted runners: Nebula's runners are registered on the D3Cloud-io org and can't serve a
+  personal repo.
