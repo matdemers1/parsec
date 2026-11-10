@@ -3,7 +3,7 @@ import { api, type Session } from "./api.ts";
 
 export function useSession() {
   const q = useQuery({ queryKey: ["session"], queryFn: () => api<Session>("/api/auth/session"), staleTime: 60_000 });
-  return { session: q.data, owner: q.data?.authenticated === true, loading: q.isLoading };
+  return { session: q.data, signedIn: q.data?.authenticated === true, loading: q.isLoading };
 }
 
 export function useSignOut() {

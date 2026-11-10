@@ -3,18 +3,18 @@ import { useState, type FormEvent } from "react";
 import { Bar, Spinner, Swatch } from "../components/bits.tsx";
 import { api, type Overview, type Post, type StepsReport } from "../lib/api.ts";
 import { date, int, kg, pct } from "../lib/format.ts";
-import { useSession } from "../lib/session.tsx";
+import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 
 type Day = { day: string; plates: number; pieces: number; grams: number };
 
 /** The public build log (PARSEC-REQ-009): progress, ETA, running weight and the owner's photo posts. */
 export default function Timeline() {
-  const { owner } = useSession();
-  const ov = useQuery({ queryKey: ["overview"], queryFn: () => api<Overview>("/api/overview") });
-  const posts = useQuery({ queryKey: ["posts"], queryFn: () => api<Post[]>("/api/posts") });
-  const tl = useQuery({ queryKey: ["timeline"], queryFn: () => api<{ days: Day[] }>("/api/timeline") });
-  const steps = useQuery({ queryKey: ["steps"], queryFn: () => api<StepsReport>("/api/steps") });
+  const { canEdit, base, falcon } = useProject();
+  const ov = useQuery({ queryKey: [base, "overview"], queryFn: () => api<Overview>(`${base}/overview`) });
+  const posts = useQuery({ queryKey: [base, "posts"], queryFn: () => api<Post[]>(`${base}/posts`) });
+  const tl = useQuery({ queryKey: [base, "timeline"], queryFn: () => api<{ days: Day[] }>(`${base}/timeline`) });
+  const steps = useQuery({ queryKey: [base, "steps"], queryFn: () => api<StepsReport>(`${base}/steps`) });
   if (!ov.data || !posts.data || !tl.data) return <Spinner />;
   const o = ov.data;
   // Interleave posts and printing days, newest first.
@@ -30,7 +30,7 @@ export default function Timeline() {
           <Fig label="Printed" value={pct(o.progress.percent)} sub={`${int(o.progress.pieces)} / ${int(o.progress.of)} pcs`} />
           <Fig label="Weight so far" value={kg(o.progress.gramsDone)} sub={`of ~${kg(o.progress.gramsTotal)}`} />
           <Fig label="ETA" value={date(o.eta.date)} sub={`${Math.round(o.eta.days)} days`} />
-          <Fig label="Glued" value={steps.data ? pct((100 * steps.data.glued) / steps.data.total) : "—"} sub={steps.data ? `${steps.data.glued} / ${steps.data.total} steps` : ""} />
+          {falcon && <Fig label="Glued" value={steps.data?.total ? pct((100 * steps.data.glued) / steps.data.total) : "—"} sub={steps.data ? `${steps.data.glued} / ${steps.data.total} steps` : ""} />}
         </div>
         <Bar value={o.progress.pieces} of={o.progress.of} className="h-3" />
         <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
@@ -47,12 +47,12 @@ export default function Timeline() {
           ))}
         </ul>
       </section>
-      {owner && <Composer />}
+      {canEdit && <Composer />}
       {items.length === 0 && <p className="card p-6 text-center text-sm text-muted">Nothing printed yet. The first plate will show up here.</p>}
       <ol className="space-y-4">
         {items.map((it) =>
           it.kind === "post" ? (
-            <PostCard key={`p${it.post.id}`} post={it.post} owner={owner} />
+            <PostCard key={`p${it.post.id}`} post={it.post} canEdit={canEdit} />
           ) : (
             <li key={`d${it.day.day}`} className="flex items-center gap-3 px-1 text-sm text-ink2">
               <span className="h-2 w-2 rounded-full bg-teal" />
@@ -77,15 +77,16 @@ function Fig({ label, value, sub }: { label: string; value: string; sub: string 
   );
 }
 
-function PostCard({ post, owner }: { post: Post; owner: boolean }) {
+function PostCard({ post, canEdit }: { post: Post; canEdit: boolean }) {
+  const { base } = useProject();
   const qc = useQueryClient();
   return (
     <li className="card overflow-hidden">
       {post.photos.length > 0 && (
         <div className={`grid gap-0.5 ${post.photos.length > 1 ? "grid-cols-2" : ""}`}>
           {post.photos.map((ph) => (
-            <a key={ph.file} href={`/api/photos/${ph.file}`} target="_blank" rel="noreferrer">
-              <img src={`/api/photos/${ph.thumb}`} alt={post.title || "Build photo"} loading="lazy" className="aspect-[4/3] w-full bg-bg2 object-cover" />
+            <a key={ph.file} href={`${base}/photos/${ph.file}`} target="_blank" rel="noreferrer">
+              <img src={`${base}/photos/${ph.thumb}`} alt={post.title || "Build photo"} loading="lazy" className="aspect-[4/3] w-full bg-bg2 object-cover" />
             </a>
           ))}
         </div>
@@ -94,13 +95,13 @@ function PostCard({ post, owner }: { post: Post; owner: boolean }) {
         <div className="text-xs text-muted">{date(post.at)}</div>
         {post.title && <h2 className="font-display text-xl font-bold">{post.title}</h2>}
         {post.body && <p className="whitespace-pre-line text-sm text-ink2">{post.body}</p>}
-        {owner && (
+        {canEdit && (
           <button
             className="pt-1 text-xs text-muted hover:text-bad"
             onClick={async () => {
               if (!confirm("Delete this post?")) return;
-              await api(`/api/posts/${post.id}`, { method: "DELETE" });
-              void qc.invalidateQueries({ queryKey: ["posts"] });
+              await api(`${base}/posts/${post.id}`, { method: "DELETE" });
+              void qc.invalidateQueries({ queryKey: [base, "posts"] });
             }}
           >
             Delete post
@@ -112,15 +113,16 @@ function PostCard({ post, owner }: { post: Post; owner: boolean }) {
 }
 
 function Composer() {
+  const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const send = useMutation({
-    mutationFn: (fd: FormData) => fetch("/api/posts", { method: "POST", body: fd, credentials: "same-origin" }).then(async (r) => (r.ok ? r.json() : Promise.reject(new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? r.statusText)))),
+    mutationFn: (fd: FormData) => fetch(`${base}/posts`, { method: "POST", body: fd, credentials: "same-origin" }).then(async (r) => (r.ok ? r.json() : Promise.reject(new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? r.statusText)))),
     onSuccess: () => {
       toast({ text: "Posted. Photos were resized and their location data removed.", tone: "good" });
       setOpen(false);
-      void qc.invalidateQueries({ queryKey: ["posts"] });
+      void qc.invalidateQueries({ queryKey: [base, "posts"] });
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });

@@ -1,140 +1,294 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
-import { api, type Settings as S } from "../lib/api.ts";
-import { ago } from "../lib/format.ts";
+import { api, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
+import { ago, date } from "../lib/format.ts";
+import { useProject } from "../lib/project.tsx";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 
+/** A project's settings, for its owners: the project, its printers, its people, and the planner. */
 export default function Settings() {
-  const { owner, session } = useSession();
+  const { isOwner, info } = useProject();
+  if (!info) return <Spinner />;
+  if (!isOwner) return <p className="text-sm text-muted">Only the project's owners change its settings.</p>;
+  return (
+    <div className="mx-auto max-w-2xl space-y-6">
+      <h1 className="font-display text-3xl font-bold">Settings</h1>
+      <ProjectCard />
+      <PrintersCard />
+      <People />
+      <Build />
+      {info.kind === "falcon" && <Files />}
+      <Activity />
+      <p className="text-sm text-muted">
+        Your sign-in, your printers and your storage are on <Link className="text-teal" to="/account">Account</Link>.
+      </p>
+    </div>
+  );
+}
+
+function useRefresh() {
   const qc = useQueryClient();
+  return () => void qc.invalidateQueries();
+}
+
+function ProjectCard() {
+  const { base, info } = useProject();
   const toast = useToast();
-  const q = useQuery({ queryKey: ["settings"], queryFn: () => api<{ settings: S; defaults: S }>("/api/settings") });
+  const refresh = useRefresh();
+  const [name, setName] = useState(info!.name);
+  const save = useMutation({
+    mutationFn: (patch: { name?: string; public?: boolean }) => api(`${base}/project`, { method: "PATCH", json: patch }),
+    onSuccess: () => {
+      toast({ text: "Saved", tone: "good" }, 3000);
+      refresh();
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  return (
+    <section className="card space-y-4 p-4">
+      <h2 className="font-display text-lg font-bold">Project</h2>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate({ name });
+        }}
+      >
+        <input className="input min-w-0 flex-1" aria-label="Project name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+        <button className="btn-ghost" disabled={!name.trim() || name === info!.name}>
+          Rename
+        </button>
+      </form>
+      <label className="flex items-start gap-3 text-sm">
+        <input type="checkbox" className="mt-1 h-5 w-5" checked={info!.public} onChange={(e) => save.mutate({ public: e.target.checked })} />
+        <span>
+          <b>Public progress page.</b> Anyone with the link can follow progress, the queues and the build log. Off: members only.
+          {info!.public && (
+            <span className="block text-xs text-muted">
+              Link: {location.origin}
+              {info!.isDefault ? "/" : `/p/${info!.slug}`}
+            </span>
+          )}
+        </span>
+      </label>
+    </section>
+  );
+}
+
+/** Which printers this project prints on (PARSEC-REQ-021). Changing them re-plans. */
+function PrintersCard() {
+  const { base, info } = useProject();
+  const toast = useToast();
+  const refresh = useRefresh();
+  const mine = useQuery({ queryKey: ["printers"], queryFn: () => api<MyPrinter[]>("/api/printers") });
+  const current = info!.printers.map((p) => p.id);
+  const set = useMutation({
+    mutationFn: (printerIds: number[]) => api<{ plates: number; needsSplit: string[] }>(`${base}/project/printers`, { method: "PUT", json: { printerIds } }),
+    onSuccess: (r) => {
+      toast({ text: `Re-planned: ${r.plates} plates${r.needsSplit.length ? `, ${r.needsSplit.length} part types fit no printer` : ""}`, tone: "good" });
+      refresh();
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  // Your printers, plus any already on the project that belong to someone else.
+  const options = [...(mine.data ?? []), ...info!.printers.filter((p) => !(mine.data ?? []).some((m) => m.id === p.id))];
+  return (
+    <section className="card space-y-3 p-4">
+      <h2 className="font-display text-lg font-bold">Printers</h2>
+      <p className="text-sm text-muted">Plates are planned onto these, balancing hours; a part only some of them take goes to those.</p>
+      <ul className="space-y-2">
+        {options.map((p) => {
+          const on = current.includes(p.id);
+          return (
+            <li key={p.id}>
+              <label className="flex items-center gap-3 rounded-xl bg-bg2 px-3 py-2 text-sm">
+                <input type="checkbox" className="h-5 w-5" checked={on} disabled={set.isPending} onChange={() => set.mutate(on ? current.filter((id) => id !== p.id) : [...current, p.id])} />
+                <span className="flex-1">
+                  <b>{p.name}</b> <span className="font-mono text-xs text-muted">{p.code.toUpperCase()}</span>
+                  <span className="block text-xs text-muted tabular">
+                    {p.bed.x}×{p.bed.y}×{p.bed.z} mm
+                  </span>
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-muted">
+        Add a printer on <Link className="text-teal" to="/account#printers">Account</Link>; it shows up here.
+      </p>
+    </section>
+  );
+}
+
+const ROLE_HELP: Record<Role, string> = { owner: "everything, including settings and people", edit: "runs the build: plates, parts, steps, posts", view: "reads, even if the project is private" };
+
+function People() {
+  const { base } = useProject();
+  const { session } = useSession();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: [base, "members"], queryFn: () => api<{ members: Member[]; invites: { id: string; role: string; note: string; createdAt: string; expiresAt: string }[] }>(`${base}/members`) });
+  const [role, setRole] = useState<"view" | "edit">("view");
+  const [note, setNote] = useState("");
+  const [link, setLink] = useState<string | null>(null);
+  const refresh = () => void qc.invalidateQueries({ queryKey: [base, "members"] });
+  const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
+  const setMember = useMutation({ mutationFn: ({ userId, role }: { userId: string; role: Role | null }) => api(`${base}/members/${userId}`, { method: "PATCH", json: { role } }), onSuccess: refresh, onError });
+  const invite = useMutation({
+    mutationFn: () => api<{ url: string }>(`${base}/invites`, { method: "POST", json: { role, note } }),
+    onSuccess: (r) => {
+      setLink(r.url);
+      setNote("");
+      refresh();
+    },
+    onError,
+  });
+  const revoke = useMutation({ mutationFn: (id: string) => api(`${base}/invites/${id}`, { method: "DELETE" }), onSuccess: refresh, onError });
+  if (!q.data) return <Spinner />;
+  return (
+    <section className="card space-y-4 p-4">
+      <h2 className="font-display text-lg font-bold">People</h2>
+      <ul className="divide-y divide-line text-sm">
+        {q.data.members.map((m) => (
+          <li key={m.userId} className="flex flex-wrap items-center gap-2 py-2">
+            <span className="min-w-0 flex-1 truncate">
+              {m.displayName || m.email}
+              {m.displayName && <span className="ml-1 text-xs text-muted">{m.email}</span>}
+              {m.userId === session?.user?.id && <span className="ml-1 text-xs text-muted">(you)</span>}
+            </span>
+            <select className="input !w-28 shrink-0 py-1 text-sm" aria-label={`Role for ${m.email}`} value={m.role} onChange={(e) => setMember.mutate({ userId: m.userId, role: e.target.value as Role })}>
+              <option value="owner">owner</option>
+              <option value="edit">edit</option>
+              <option value="view">view</option>
+            </select>
+            {m.userId !== session?.user?.id && (
+              <button className="text-xs text-bad" onClick={() => confirm(`Remove ${m.email} from this project?`) && setMember.mutate({ userId: m.userId, role: null })}>
+                Remove
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div className="space-y-2 rounded-xl bg-bg2 p-3">
+        <div className="label">Invite someone</div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <select className="input sm:!w-40" aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as "view" | "edit")}>
+            <option value="view">can view</option>
+            <option value="edit">can edit</option>
+          </select>
+          <input className="input min-w-0 flex-1" placeholder="Note to yourself (who it's for)" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
+          <button className="btn-primary" disabled={invite.isPending} onClick={() => invite.mutate()}>
+            Make link
+          </button>
+        </div>
+        <p className="text-xs text-muted">
+          {role}: {ROLE_HELP[role]}. The link works once, for 14 days. They sign up with a password and authenticator, or with D3 Auth.
+        </p>
+        {link && (
+          <div className="space-y-1">
+            <div className="flex gap-2">
+              <input className="input min-w-0 flex-1 font-mono text-xs" readOnly value={link} onFocus={(e) => e.target.select()} />
+              <button className="btn-ghost" onClick={() => void navigator.clipboard?.writeText(link).then(() => toast({ text: "Copied", tone: "good" }, 2000))}>
+                Copy
+              </button>
+            </div>
+            <p className="text-xs text-warn">Shown once. Send it to them yourself.</p>
+          </div>
+        )}
+      </div>
+      {q.data.invites.length > 0 && (
+        <div>
+          <div className="label mb-1">Open invites</div>
+          <ul className="space-y-1 text-sm">
+            {q.data.invites.map((i) => (
+              <li key={i.id} className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate">
+                  {i.role}
+                  {i.note && ` · ${i.note}`} <span className="text-xs text-muted">· until {date(i.expiresAt)}</span>
+                </span>
+                <button className="text-xs text-bad" onClick={() => revoke.mutate(i.id)}>
+                  Revoke
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Build() {
+  const { base, falcon } = useProject();
+  const toast = useToast();
+  const refresh = useRefresh();
+  const q = useQuery({ queryKey: [base, "settings"], queryFn: () => api<{ settings: S; defaults: S }>(`${base}/settings`) });
   const [draft, setDraft] = useState<S | null>(null);
   useEffect(() => {
     if (q.data && !draft) setDraft(q.data.settings);
   }, [q.data, draft]);
   const save = useMutation({
-    mutationFn: (s: S) => api<{ plates: number; needsSplit: string[] }>("/api/settings", { method: "PATCH", json: s }),
+    mutationFn: (s: S) => api<{ plates: number; needsSplit: string[] }>(`${base}/settings`, { method: "PATCH", json: s }),
     onSuccess: (r) => {
       toast({ text: `Saved and re-planned: ${r.plates} plates, ${r.needsSplit.length} parts need splitting`, tone: "good" });
-      void qc.invalidateQueries();
+      refresh();
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   const replan = useMutation({
-    mutationFn: () => api<{ plates: number }>("/api/plan", { method: "POST" }),
+    mutationFn: () => api<{ plates: number }>(`${base}/plan`, { method: "POST" }),
     onSuccess: (r) => {
       toast({ text: `Re-planned into ${r.plates} plates`, tone: "good" });
-      void qc.invalidateQueries();
+      refresh();
     },
   });
-  if (!owner) return <p className="text-sm text-muted">Sign in to change settings.</p>;
   if (!draft) return <Spinner />;
   const num = (k: keyof S, label: string, step = 1, help?: string) => (
     <label className="block space-y-1">
       <span className="label">{label}</span>
-      <input className="input" type="number" step={step} value={draft[k] as number} onChange={(e) => setDraft({ ...draft, [k]: Number(e.target.value) })} />
+      <input className="input" type="number" step={step} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: Number(e.target.value) })} />
       {help && <span className="block text-xs text-muted">{help}</span>}
     </label>
   );
-  const bed = (p: "x1c" | "h2s") => (
-    <fieldset className="space-y-2">
-      <legend className="label">{draft.beds[p].name} bed (mm)</legend>
-      <div className="grid grid-cols-3 gap-2">
-        {(["x", "y", "z"] as const).map((a) => (
-          <input key={a} aria-label={`${p} ${a}`} className="input" type="number" value={draft.beds[p][a]} onChange={(e) => setDraft({ ...draft, beds: { ...draft.beds, [p]: { ...draft.beds[p], [a]: Number(e.target.value) } } })} />
-        ))}
-      </div>
-    </fieldset>
-  );
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <h1 className="font-display text-3xl font-bold">Settings</h1>
-      <section className="card space-y-4 p-4">
-        <h2 className="font-display text-lg font-bold">Build</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {num("scale", "Scale (1 = 100%)", 0.05, "Changes fit, splits, weight and time everywhere.")}
-          {num("nozzle", "Nozzle (mm)", 0.1)}
-          {bed("x1c")}
-          {bed("h2s")}
-          {num("lookaheadPages", "Look-ahead (booklet pages)", 1, "How far ahead a plate may pull same-colour pieces.")}
-          {num("targetPlateHours", "Target plate length (hours)", 0.5)}
-          {num("spacingMm", "Gap between pieces (mm)", 0.5)}
-          {num("utilisation", "Printer busy share for the ETA", 0.05, "Used until enough plates are done to learn it.")}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>
-            {save.isPending ? "Re-planning…" : "Save and re-plan"}
-          </button>
-          <button className="btn-ghost" disabled={replan.isPending} onClick={() => replan.mutate()}>
-            Re-plan now
-          </button>
-        </div>
-        <p className="text-xs text-muted">Re-planning only touches plates that haven't started. Printing and done plates stay as they are.</p>
-      </section>
-      <Security totpEnrolled={!!session?.totpEnrolled} linked={!!session?.d3AuthLinked} oidc={!!session?.oidcAvailable} />
-      <Files />
-      <Activity />
-    </div>
-  );
-}
-
-function Security({ totpEnrolled, linked, oidc }: { totpEnrolled: boolean; linked: boolean; oidc: boolean }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [enrol, setEnrol] = useState<{ secret: string; qr: string } | null>(null);
-  const [code, setCode] = useState("");
-  return (
-    <section id="security" className="card space-y-3 p-4">
-      <h2 className="font-display text-lg font-bold">Sign-in</h2>
-      <div className="text-sm">
-        Authenticator (TOTP): <b className={totpEnrolled ? "text-good" : "text-warn"}>{totpEnrolled ? "on" : "off"}</b>
+    <section className="card space-y-4 p-4">
+      <h2 className="font-display text-lg font-bold">Planner</h2>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {num("scale", "Scale (1 = 100%)", 0.05, "Changes fit, splits, weight and time everywhere.")}
+        {num("nozzle", "Nozzle (mm)", 0.1)}
+        {num("lookaheadPages", falcon ? "Look-ahead (booklet pages)" : "Look-ahead (steps)", 1, "How far ahead a plate may pull same-colour pieces.")}
+        {num("targetPlateHours", "Target plate length (hours)", 0.5)}
+        {num("spacingMm", "Gap between pieces (mm)", 0.5)}
+        {num("utilisation", "Printer busy share for the ETA", 0.05, "Used until enough plates are done to learn it.")}
       </div>
-      {!enrol ? (
-        <button className="btn-ghost" onClick={async () => setEnrol(await api("/api/auth/totp/enrol", { method: "POST" }))}>
-          {totpEnrolled ? "Replace authenticator" : "Set up an authenticator"}
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>
+          {save.isPending ? "Re-planning…" : "Save and re-plan"}
         </button>
-      ) : (
-        <form
-          className="space-y-3"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              await api("/api/auth/totp/confirm", { method: "POST", json: { code } });
-              toast({ text: "Authenticator on. You'll need a code next time you sign in.", tone: "good" });
-              setEnrol(null);
-              void qc.invalidateQueries({ queryKey: ["session"] });
-            } catch (err) {
-              toast({ text: (err as Error).message, tone: "bad" });
-            }
-          }}
-        >
-          <img src={enrol.qr} alt="QR code for your authenticator app" className="rounded-xl bg-white p-2" width={220} height={220} />
-          <p className="break-all font-mono text-xs text-muted">{enrol.secret}</p>
-          <input className="input max-w-[12rem] font-mono" inputMode="numeric" placeholder="6-digit code" value={code} onChange={(e) => setCode(e.target.value)} />
-          <button className="btn-primary">Turn on</button>
-        </form>
-      )}
-      <PasswordForm />
-      <div className="text-sm">
-        Sign in with D3 Auth: {linked ? <b className="text-good">linked</b> : oidc ? <a className="font-semibold text-teal" href="/auth/oidc/start?link=1">Link my D3 Auth account</a> : <span className="text-muted">not set up yet (the client has to be registered in the D3 Auth console)</span>}
+        <button className="btn-ghost" disabled={replan.isPending} onClick={() => replan.mutate()}>
+          Re-plan now
+        </button>
       </div>
+      <p className="text-xs text-muted">Re-planning only touches plates that haven't started. Printing and done plates stay as they are.</p>
     </section>
   );
 }
 
 function Files() {
+  const { files } = useProject();
   return (
     <section className="card space-y-2 p-4 text-sm">
       <h2 className="font-display text-lg font-bold">Source files</h2>
-      <p className="text-muted">Owner only. STLs download from each part's card.</p>
+      <p className="text-muted">Editors only. STLs download from each part's card.</p>
       <div className="flex flex-wrap gap-2">
-        <a className="btn-ghost" href="/files/booklet" target="_blank" rel="noreferrer">
+        <a className="btn-ghost" href={`${files}/booklet`} target="_blank" rel="noreferrer">
           Instruction booklet (PDF)
         </a>
-        <a className="btn-ghost" href="/files/print-order" target="_blank" rel="noreferrer">
+        <a className="btn-ghost" href={`${files}/print-order`} target="_blank" rel="noreferrer">
           Print Order.md
         </a>
       </div>
@@ -143,47 +297,23 @@ function Files() {
 }
 
 function Activity() {
-  const q = useQuery({ queryKey: ["events"], queryFn: () => api<{ id: number; at: string; action: string; printer: string | null; seq: number | null; undone_at: string | null }[]>("/api/events") });
+  const { base } = useProject();
+  const q = useQuery({ queryKey: [base, "events"], queryFn: () => api<{ id: number; at: string; action: string; printer: string | null; seq: number | null; by: string | null; undone_at: string | null }[]>(`${base}/events`) });
   return (
     <section className="card p-4">
       <h2 className="font-display text-lg font-bold">Activity</h2>
       <ul className="mt-2 divide-y divide-line text-sm">
         {(q.data ?? []).slice(0, 20).map((e) => (
           <li key={e.id} className={`flex justify-between gap-2 py-2 ${e.undone_at ? "line-through opacity-50" : ""}`}>
-            <span>
-              {e.action}
+            <span className="min-w-0 truncate">
+              {e.action.replace(/_/g, " ")}
               {e.seq !== null && ` · ${e.printer?.toUpperCase()} #${e.seq}`}
+              {e.by && <span className="text-xs text-muted"> · {e.by}</span>}
             </span>
-            <span className="text-muted">{ago(e.at)}</span>
+            <span className="shrink-0 text-muted">{ago(e.at)}</span>
           </li>
         ))}
       </ul>
     </section>
-  );
-}
-
-function PasswordForm() {
-  const toast = useToast();
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  return (
-    <form
-      className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        try {
-          await api("/api/auth/password", { method: "POST", json: { current, next } });
-          toast({ text: "Password changed. Other sessions were signed out.", tone: "good" });
-          setCurrent("");
-          setNext("");
-        } catch (err) {
-          toast({ text: (err as Error).message, tone: "bad" });
-        }
-      }}
-    >
-      <input className="input" type="password" autoComplete="current-password" placeholder="Current password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
-      <input className="input" type="password" autoComplete="new-password" placeholder="New password (12+ characters)" minLength={12} value={next} onChange={(e) => setNext(e.target.value)} required />
-      <button className="btn-ghost">Change password</button>
-    </form>
   );
 }

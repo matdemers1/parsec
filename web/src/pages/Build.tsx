@@ -4,17 +4,17 @@ import { useSearchParams } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
 import { api, ApiError, type StepsReport } from "../lib/api.ts";
 import { pct } from "../lib/format.ts";
-import { useSession } from "../lib/session.tsx";
+import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 
 /**
- * Assembly (PARSEC-REQ-007/008). Pieces are glued, so each step is dry-fit first, then glued. The owner builds from
+ * Assembly (PARSEC-REQ-007/008). Pieces are glued, so each step is dry-fit first, then glued. The canEdit builds from
  * the booklet page shown here; visitors see only the progress, never the page images.
  */
 export default function Build() {
-  const { owner } = useSession();
+  const { canEdit, base, info, falcon } = useProject();
   const [params, setParams] = useSearchParams();
-  const q = useQuery({ queryKey: ["steps"], queryFn: () => api<StepsReport>("/api/steps") });
+  const q = useQuery({ queryKey: [base, "steps"], queryFn: () => api<StepsReport>(`${base}/steps`) });
   const pages = useMemo(() => [...new Set(q.data?.steps.map((s) => s.page) ?? [])], [q.data]);
   const firstOpen = q.data?.steps.find((s) => !s.gluedAt)?.page ?? pages[0];
   const page = Number(params.get("page")) || firstOpen;
@@ -23,6 +23,7 @@ export default function Build() {
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [page]);
+  if (info && !falcon) return <p className="text-sm text-muted">This project has no booklet steps.</p>;
   if (!q.data) return <Spinner />;
   const r = q.data;
   const idx = pages.indexOf(page);
@@ -38,7 +39,7 @@ export default function Build() {
         </div>
       </div>
       <StepStrip r={r} page={page} onPick={(p) => go(p)} />
-      {!owner ? (
+      {!canEdit ? (
         <p className="card p-4 text-sm text-muted">Glued steps fill in above as the model comes together. Step-by-step pages are for the builder only.</p>
       ) : (
         <>
@@ -80,9 +81,10 @@ const PAGE_H = 807.874;
 
 /** The booklet page with a ring on each step number, coloured by its state. */
 function PageImage({ page, steps, buildableTo, focus, onPick }: { page: number; steps: StepsReport["steps"]; buildableTo: number; focus: number | null; onPick: (step: number) => void }) {
+  const { files } = useProject();
   return (
     <div className="relative" id="booklet-page">
-      <img src={`/files/booklet/page/${page}.webp`} alt={`Booklet page ${page}`} className="block w-full rounded-xl border border-line bg-white" />
+      <img src={`${files}/booklet/page/${page}.webp`} alt={`Booklet page ${page}`} className="block w-full rounded-xl border border-line bg-white" />
       {steps.map((s) =>
         s.x === null || s.y === null ? null : (
           <button
@@ -102,20 +104,21 @@ function PageImage({ page, steps, buildableTo, focus, onPick }: { page: number; 
 }
 
 function StepRow({ s, buildable, focused, onFocus }: { s: StepsReport["steps"][number]; buildable: boolean; focused: boolean; onFocus: () => void }) {
+  const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
   const act = useMutation({
     mutationFn: async (action: "dryfit" | "glued" | "clear") => {
       try {
-        await api(`/api/steps/${s.step}/${action}`, { method: "POST", json: {} });
+        await api(`${base}/steps/${s.step}/${action}`, { method: "POST", json: {} });
       } catch (e) {
         if (e instanceof ApiError && e.status === 409 && action === "glued") {
           if (!confirm(`Step ${s.step} was never dry-fit. Glue it anyway? Glue is permanent.`)) return;
-          await api(`/api/steps/${s.step}/glued`, { method: "POST", json: { confirm: true } });
+          await api(`${base}/steps/${s.step}/glued`, { method: "POST", json: { confirm: true } });
         } else throw e;
       }
     },
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["steps"] }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [base, "steps"] }),
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   const state = s.gluedAt ? "glued" : s.dryfitAt ? "dry-fit" : buildable ? "ready" : "waiting on parts";

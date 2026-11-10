@@ -4,16 +4,18 @@ import { useSearchParams } from "react-router-dom";
 import { Bar, PartThumb, Spinner, Swatch } from "../components/bits.tsx";
 import { api, type Part } from "../lib/api.ts";
 import { hours, int, kg } from "../lib/format.ts";
-import { useSession } from "../lib/session.tsx";
+import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 
-type Filter = "all" | "strength" | "standard" | "h2s" | "split" | "todo" | "flagged";
+type Filter = "all" | "strength" | "standard" | "limited" | "split" | "todo" | "flagged";
 
 export default function Parts() {
+  const { base, falcon } = useProject();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState<Filter>("all");
   const [colour, setColour] = useState("");
-  const q = useQuery({ queryKey: ["parts"], queryFn: () => api<{ scale: number; parts: Part[]; unprintable: string[] }>("/api/parts") });
+  const q = useQuery({ queryKey: [base, "parts"], queryFn: () => api<{ scale: number; printers: { id: number; code: string; name: string }[]; parts: Part[]; unprintable: string[] }>(`${base}/parts`) });
+  const nPrinters = q.data?.printers.length ?? 0;
   const search = params.get("q") ?? "";
   const colours = useMemo(() => [...new Set(q.data?.parts.map((p) => p.colour) ?? [])], [q.data]);
   const list = useMemo(() => {
@@ -25,8 +27,8 @@ export default function Parts() {
         case "strength":
         case "standard":
           return p.preset === filter;
-        case "h2s":
-          return p.printers.length === 1 && p.printers[0] === "h2s";
+        case "limited":
+          return !p.needsSplit && p.printers.length < nPrinters;
         case "split":
           return p.needsSplit;
         case "todo":
@@ -37,7 +39,7 @@ export default function Parts() {
           return true;
       }
     });
-  }, [q.data, search, colour, filter]);
+  }, [q.data, search, colour, filter, nPrinters]);
   if (!q.data) return <Spinner />;
   return (
     <div className="space-y-4">
@@ -48,7 +50,7 @@ export default function Parts() {
         </div>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row">
-        <input className="input sm:max-w-xs" inputMode="numeric" placeholder="Element ID" value={search} onChange={(e) => setParams(e.target.value ? { q: e.target.value } : {})} />
+        <input className="input sm:max-w-xs" inputMode={falcon ? "numeric" : "text"} placeholder={falcon ? "Element ID" : "Part name"} value={search} onChange={(e) => setParams(e.target.value ? { q: e.target.value } : {})} />
         <select className="input sm:max-w-xs" value={colour} onChange={(e) => setColour(e.target.value)}>
           <option value="">All colours</option>
           {colours.map((c) => (
@@ -60,14 +62,14 @@ export default function Parts() {
           <option value="todo">Not finished</option>
           <option value="strength">Strength preset</option>
           <option value="standard">Standard preset</option>
-          <option value="h2s">H2S only (too big for the X1C)</option>
+          {nPrinters > 1 && <option value="limited">Fits only some printers</option>}
           <option value="split">Needs splitting</option>
-          <option value="flagged">Page number uncertain</option>
+          {falcon && <option value="flagged">Page number uncertain</option>}
         </select>
       </div>
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {list.slice(0, 300).map((p) => (
-          <PartCard key={p.elem} part={p} />
+          <PartCard key={p.elem} part={p} nPrinters={nPrinters} />
         ))}
       </ul>
       {list.length > 300 && <p className="text-center text-sm text-muted">Showing the first 300 — narrow the filters to see the rest.</p>}
@@ -81,12 +83,12 @@ export default function Parts() {
   );
 }
 
-function PartCard({ part: p }: { part: Part }) {
-  const { owner } = useSession();
+function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
+  const { canEdit, base, files, falcon } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
   const flip = useMutation({
-    mutationFn: (preset: "strength" | "standard" | null) => api<{ plates: number }>(`/api/parts/${p.elem}`, { method: "PATCH", json: { preset } }),
+    mutationFn: (preset: "strength" | "standard" | null) => api<{ plates: number }>(`${base}/parts/${p.elem}`, { method: "PATCH", json: { preset } }),
     onSuccess: (r) => {
       toast({ text: `${p.elem} preset changed; re-planned into ${r.plates} plates`, tone: "good" });
       void qc.invalidateQueries();
@@ -103,7 +105,8 @@ function PartCard({ part: p }: { part: Part }) {
           <span className="truncate text-xs text-muted">{p.colour}</span>
         </div>
         <div className="text-xs text-muted tabular">
-          ×{p.qty} · p.{p.page}
+          ×{p.qty}
+          {falcon && ` · p.${p.page}`}
           {p.confidence && <span className="text-warn"> {p.confidence}</span>} · {p.size.map((v) => Math.round(v)).join("×")} mm
         </div>
         <div className="text-xs text-muted tabular">
@@ -113,10 +116,14 @@ function PartCard({ part: p }: { part: Part }) {
           <span className={`chip ${p.presetOverridden ? "border-ginger/60 text-ginger" : ""}`} title={p.presetRule}>
             {p.preset === "strength" ? "Strength" : "Standard"}
           </span>
-          {p.needsSplit ? <span className="chip border-bad/50 text-bad">needs split</span> : p.printers.length === 1 && <span className="chip">{p.printers[0] === "h2s" ? "H2S only" : "X1C only"}</span>}
+          {p.needsSplit ? (
+            <span className="chip border-bad/50 text-bad">needs split</span>
+          ) : (
+            p.printers.length < nPrinters && <span className="chip">{p.printers.map((c) => c.toUpperCase()).join(", ")} only</span>
+          )}
         </div>
         <Bar value={p.printed} of={p.qty} className="h-1.5" />
-        {owner && (
+        {canEdit && (
           <div className="flex flex-wrap gap-2 pt-1 text-xs">
             <button className="font-semibold text-teal" disabled={flip.isPending} onClick={() => flip.mutate(p.preset === "strength" ? "standard" : "strength")}>
               Use {p.preset === "strength" ? "Standard" : "Strength"}
@@ -126,12 +133,14 @@ function PartCard({ part: p }: { part: Part }) {
                 Reset to rule
               </button>
             )}
-            <a className="text-muted" href={`/files/stl/${p.elem}.stl`}>
+            <a className="text-muted" href={`${files}/stl/${p.elem}.stl`}>
               STL
             </a>
-            <a className="text-muted" href={`/files/thumbs/${p.elem}.png`} target="_blank" rel="noreferrer">
-              Booklet image
-            </a>
+            {falcon && (
+              <a className="text-muted" href={`${files}/thumbs/${p.elem}.png`} target="_blank" rel="noreferrer">
+                Booklet image
+              </a>
+            )}
           </div>
         )}
         <div className="text-[11px] leading-snug text-muted">{p.presetRule}</div>

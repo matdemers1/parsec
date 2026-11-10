@@ -3,15 +3,16 @@ import { useState } from "react";
 import { Bar, FilamentTag, Spinner } from "../components/bits.tsx";
 import { api, type StockRow } from "../lib/api.ts";
 import { kg } from "../lib/format.ts";
-import { useSession } from "../lib/session.tsx";
+import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 
 export function useStock() {
-  return useQuery({ queryKey: ["stock"], queryFn: () => api<StockRow[]>("/api/stock") });
+  const { base } = useProject();
+  return useQuery({ queryKey: [base, "stock"], queryFn: () => api<StockRow[]>(`${base}/stock`) });
 }
 
 export default function Stock() {
-  const { owner } = useSession();
+  const { canEdit } = useProject();
   const q = useStock();
   if (!q.data) return <Spinner />;
   const short = q.data.filter((r) => r.short);
@@ -30,21 +31,22 @@ export default function Stock() {
       )}
       <ul className="grid gap-3 md:grid-cols-2">
         {q.data.map((r) => (
-          <StockCard key={r.code} row={r} owner={owner} />
+          <StockCard key={r.code} row={r} canEdit={canEdit} />
         ))}
       </ul>
     </div>
   );
 }
 
-function StockCard({ row: r, owner }: { row: StockRow; owner: boolean }) {
+function StockCard({ row: r, canEdit }: { row: StockRow; canEdit: boolean }) {
+  const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
   const [count, setCount] = useState("");
   const move = useMutation({
-    mutationFn: (body: { kind: "add" | "count"; grams: number; note?: string }) => api<StockRow[]>("/api/stock", { method: "POST", json: { code: r.code, ...body } }),
+    mutationFn: (body: { kind: "add" | "count"; grams: number; note?: string }) => api<StockRow[]>(`${base}/stock`, { method: "POST", json: { code: r.code, ...body } }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["stock"] });
+      void qc.invalidateQueries({ queryKey: [base, "stock"] });
       toast({ text: `${r.name} updated`, tone: "good" }, 4000);
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
@@ -63,12 +65,12 @@ function StockCard({ row: r, owner }: { row: StockRow; owner: boolean }) {
         <div className="text-right text-xs text-muted">
           next {r.nextPlates} plates need <b className="text-ink">{kg(r.needNext)}</b>
           <br />
-          whole build still needs {kg(r.needAll)}
+          the rest of the build needs {kg(r.needAll)}
         </div>
       </div>
       {r.tracked && <Bar value={Math.max(0, r.onHand)} of={Math.max(r.needNext, r.onHand, 1)} colour={r.short ? "rgb(var(--bad))" : "rgb(var(--good))"} />}
       {!r.tracked && <p className="text-xs text-muted">Not tracked yet: add spools or enter a count.</p>}
-      {owner && (
+      {canEdit && (
         <div className="flex flex-wrap gap-2">
           <button className="btn-ghost flex-1 text-sm" disabled={move.isPending} onClick={() => move.mutate({ kind: "add", grams: 1000, note: "1 kg spool" })}>
             +1 spool

@@ -17,8 +17,53 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
   return body as T;
 }
 
-export type Printer = "x1c" | "h2s";
 export type Preset = "strength" | "standard";
+export type Role = "owner" | "edit" | "view";
+
+export interface Bed {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PrinterProfile {
+  id: number;
+  code: string;
+  name: string;
+  model: string;
+  bed: Bed;
+  exclude: Rect[];
+  nozzle: number;
+}
+
+export interface ProjectInfo {
+  id: number;
+  slug: string;
+  name: string;
+  kind: "falcon" | "generic";
+  public: boolean;
+  role: Role | null;
+  isDefault: boolean;
+  printers: PrinterProfile[];
+}
+
+export interface ProjectListItem {
+  id: number;
+  slug: string;
+  name: string;
+  kind: string;
+  public: boolean;
+  role: Role | null;
+  parts: number;
+  pieces: number;
+}
 
 export interface Filament {
   code: string;
@@ -28,7 +73,10 @@ export interface Filament {
 
 export interface Plate {
   id: number;
-  printer: Printer;
+  printerId: number;
+  /** The printer's code, e.g. 'x1c'. */
+  printer: string;
+  printerName: string;
   seq: number;
   status: "queued" | "printing" | "done";
   preset: Preset;
@@ -43,25 +91,25 @@ export interface Plate {
   doneAt: string | null;
   items: { elem: string; count: number }[];
   layout?: { elem: string; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 }[];
+  bed?: Bed;
+  exclude?: Rect[];
 }
 
 export interface Queue {
+  id: number;
+  code: string;
+  name: string;
+  bed: Bed;
+  exclude: Rect[];
+  busyElsewhere: { project: string; seq: number } | null;
   printing: Plate[];
   queued: Plate[];
   recent: Plate[];
 }
 
-export interface Bed {
-  name: string;
-  x: number;
-  y: number;
-  z: number;
-}
-
 export interface Settings {
   scale: number;
   nozzle: number;
-  beds: Record<Printer, Bed>;
   lookaheadPages: number;
   targetPlateHours: number;
   spacingMm: number;
@@ -77,12 +125,13 @@ export interface Overview {
     grams: Record<Preset | "mix", number>;
     seconds: Record<Preset | "mix", number>;
     split: { parts: number; pieces: number };
-    h2sOnly: { parts: number; pieces: number };
+    limited: { parts: number; pieces: number };
   };
   progress: { pieces: number; of: number; printable: number; percent: number; gramsDone: number; gramsTotal: number };
   eta: { days: number; date: string; utilisation: number; learned: boolean; remainingPrinterHours: number };
-  printers: Record<Printer, { name: string; queued: Agg; printing: Agg; done: Agg }>;
-  swaps: Record<Printer, number>;
+  printers: { id: number; code: string; name: string; model: string; bed: Bed; exclude: Rect[]; queued: Agg; printing: Agg; done: Agg }[];
+  /** Filament swaps per printer id. */
+  swaps: Record<string, number>;
   byColour: { colour: string; hex: string; pieces: number; done: number; grams: number; gramsDone: number; filament: Filament | null }[];
   needsSplit: { elem: string; colour: string; qty: number; size: number[] }[];
 }
@@ -106,7 +155,8 @@ export interface Part {
   presetAuto: Preset;
   presetRule: string;
   presetOverridden: boolean;
-  printers: Printer[];
+  /** Codes of the project's printers that take it. */
+  printers: string[];
   needsSplit: boolean;
   grams: number;
   hours: number;
@@ -117,10 +167,42 @@ export interface Part {
 
 export interface Session {
   authenticated: boolean;
-  user?: { email: string; displayName: string };
+  user?: { id: string; email: string; displayName: string };
+  hasPassword?: boolean;
   totpEnrolled?: boolean;
   d3AuthLinked?: boolean;
+  isAdmin?: boolean;
+  canCreateProjects?: boolean;
   oidcAvailable: boolean;
+}
+
+export interface LibraryPrinter {
+  key: string;
+  name: string;
+  bed: Bed;
+  exclude: Rect[];
+  extruders: number;
+  presets: { machine: string; strength: string; standard: string; filament: string };
+}
+
+export interface MyPrinter extends PrinterProfile {
+  projects: string[];
+}
+
+export interface Member {
+  userId: string;
+  email: string;
+  displayName: string;
+  role: Role;
+  since: string;
+}
+
+export interface InviteInfo {
+  projectName: string | null;
+  role: "edit" | "view" | null;
+  canCreateProjects: boolean;
+  invitedBy: string;
+  expiresAt: string;
 }
 
 export interface ColourReport {

@@ -1,0 +1,31 @@
+import { useQuery } from "@tanstack/react-query";
+import { useMatch } from "react-router-dom";
+import { api, ApiError, type ProjectInfo } from "./api.ts";
+
+/**
+ * The project a page is about (PARSEC-REQ-019): /p/<slug>/… names one; the site's root is the default project.
+ * Every project API call goes through `base`, every source file through `files`, and every in-project link through
+ * `to()`, so the same pages serve both.
+ */
+export function useProject() {
+  // useMatch, not useParams: the layout sits above the /p/:slug route and still needs the slug.
+  const slug = useMatch("/p/:slug/*")?.params.slug;
+  const base = slug ? `/api/p/${slug}` : "/api";
+  const files = slug ? `/files/p/${slug}` : "/files";
+  const to = (path: string) => (slug ? `/p/${slug}${path === "/" ? "" : path}` : path);
+  const q = useQuery({ queryKey: [base, "project"], queryFn: () => api<ProjectInfo>(`${base}/project`), staleTime: 60_000, retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 1 });
+  const info = q.data;
+  const role = info?.role ?? null;
+  return {
+    slug: slug ?? null,
+    base,
+    files,
+    to,
+    info,
+    missing: q.error instanceof ApiError && q.error.status === 404,
+    role,
+    canEdit: role === "owner" || role === "edit",
+    isOwner: role === "owner",
+    falcon: info?.kind === "falcon",
+  };
+}

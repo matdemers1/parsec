@@ -2,16 +2,17 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, type Plate } from "../lib/api.ts";
 import { hours, kg, plateName } from "../lib/format.ts";
-import { useSession } from "../lib/session.tsx";
+import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { FilamentTag, PartThumb } from "./bits.tsx";
 
 export function usePlateAction() {
+  const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
   return useMutation({
     mutationFn: ({ plate, action }: { plate: Plate; action: "start" | "done" | "failed" }) =>
-      api<{ plate: Plate; eventId: number }>(`/api/plates/${plate.id}/${action}`, { method: "POST" }).then((r) => ({ ...r, action })),
+      api<{ plate: Plate; eventId: number }>(`${base}/plates/${plate.id}/${action}`, { method: "POST" }).then((r) => ({ ...r, action })),
     onSuccess: ({ plate, eventId, action }) => {
       void qc.invalidateQueries();
       const verb = action === "start" ? "started" : action === "done" ? `done — ${plate.pieces} pieces credited` : "failed — back to the front of the queue";
@@ -23,7 +24,7 @@ export function usePlateAction() {
             label: "Undo",
             run: async () => {
               try {
-                await api(`/api/events/${eventId}/undo`, { method: "POST" });
+                await api(`${base}/events/${eventId}/undo`, { method: "POST" });
                 toast({ text: "Undone", tone: "info" });
               } catch (e) {
                 toast({ text: (e as Error).message, tone: "bad" });
@@ -40,13 +41,13 @@ export function usePlateAction() {
 }
 
 export function PlateActions({ plate, big = false }: { plate: Plate; big?: boolean }) {
-  const { owner } = useSession();
+  const { canEdit, base } = useProject();
   const act = usePlateAction();
-  if (!owner) return null;
+  if (!canEdit) return null;
   const cls = big ? "flex-1 text-base" : "flex-1 text-sm";
   return (
     <div className="flex flex-wrap gap-2">
-      <a className={`btn-ghost ${cls}`} href={`/api/plates/${plate.id}/3mf`} download>
+      <a className={`btn-ghost ${cls}`} href={`${base}/plates/${plate.id}/3mf`} download>
         ⤓ 3MF
       </a>
       {plate.status === "queued" && (
@@ -69,10 +70,11 @@ export function PlateActions({ plate, big = false }: { plate: Plate; big?: boole
 }
 
 export function PlateSummary({ plate, compact = false }: { plate: Plate; compact?: boolean }) {
+  const { to, falcon } = useProject();
   return (
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
-        <Link to={`/plates/${plate.id}`} className="font-mono text-sm font-semibold hover:text-ginger">
+        <Link to={to(`/plates/${plate.id}`)} className="font-mono text-sm font-semibold hover:text-ginger">
           {plateName(plate)}
         </Link>
         <FilamentTag name={plate.filament.name} hex={plate.filament.hex} />
@@ -80,7 +82,8 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
         {plate.failCount > 0 && <span className="chip border-bad/50 text-bad">retry ×{plate.failCount}</span>}
       </div>
       <div className="mt-1 text-xs text-muted tabular">
-        {plate.pieces} pcs · {kg(plate.grams)} · {hours(plate.hours)} · needed by p.{plate.minPage}
+        {plate.pieces} pcs · {kg(plate.grams)} · {hours(plate.hours)}
+        {falcon && ` · needed by p.${plate.minPage}`}
       </div>
       {!compact && (
         <div className="mt-2 flex gap-1.5 overflow-hidden">
@@ -97,7 +100,7 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
   );
 }
 
-export function BedDiagram({ plate, bed }: { plate: Plate; bed: { x: number; y: number } }) {
+export function BedDiagram({ plate, bed, exclude = [] }: { plate: Plate; bed: { x: number; y: number }; exclude?: { x: number; y: number; w: number; h: number }[] }) {
   if (!plate.layout) return null;
   return (
     <svg viewBox={`0 0 ${bed.x} ${bed.y}`} className="w-full rounded-xl border border-line bg-bg2" role="img" aria-label="Plate layout, seen from above">
@@ -107,6 +110,11 @@ export function BedDiagram({ plate, bed }: { plate: Plate; bed: { x: number; y: 
         </pattern>
       </defs>
       <rect width={bed.x} height={bed.y} fill="url(#grid)" />
+      {exclude.map((e, i) => (
+        <rect key={`x${i}`} x={e.x} y={bed.y - e.y - e.h} width={e.w} height={e.h} fill="rgb(var(--line))" opacity={0.6}>
+          <title>No-print zone</title>
+        </rect>
+      ))}
       {plate.layout.map((l, i) => (
         // Bambu's origin is front-left; SVG's is top-left, so flip Y.
         <rect key={i} x={l.x - l.w / 2} y={bed.y - l.y - l.d / 2} width={l.w} height={l.d} rx={1.5} fill={plate.filament.hex} stroke="rgb(var(--bg))" strokeWidth={0.8}>

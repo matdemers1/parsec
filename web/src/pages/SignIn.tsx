@@ -47,8 +47,8 @@ export default function SignIn() {
             <span className="font-display text-2xl font-bold">Parsec</span>
           </Link>
           <div>
-            <h1 className="font-display text-3xl font-bold">Owner sign-in</h1>
-            <p className="mt-1 text-sm text-muted">Anyone can follow the build. Signing in lets the owner check off plates, download 3MFs and see the booklet.</p>
+            <h1 className="font-display text-3xl font-bold">Sign in</h1>
+            <p className="mt-1 text-sm text-muted">Anyone can follow a public build. Signing in lets you check off plates, download 3MFs and run the projects you're part of.</p>
           </div>
           {!needCode ? (
             <>
@@ -87,14 +87,14 @@ export default function SignIn() {
               Sign in with D3 Auth
             </button>
           )}
-          <p className="text-center text-xs text-muted">There's no sign-up: Parsec has one owner.</p>
+          <p className="text-center text-xs text-muted">New here? Accounts come from an invite link.</p>
         </form>
       </div>
     </div>
   );
 }
 
-function ProductPanel() {
+export function ProductPanel() {
   const bricks = Array.from({ length: 14 }, (_, i) => ({ left: (i * 41) % 100, delay: (i * 0.73) % 6, hue: ["--ginger", "--teal", "--pink", "--ink2"][i % 4], w: 14 + (i % 3) * 8 }));
   return (
     <div className="relative hidden overflow-hidden border-r border-line bg-gradient-to-b from-bg2 to-bg lg:flex lg:flex-col lg:justify-between lg:p-12">
@@ -114,11 +114,11 @@ function ProductPanel() {
         <span className="font-display text-2xl font-bold">Parsec</span>
       </Link>
       <div className="relative max-w-md space-y-4">
-        <h2 className="font-display text-4xl font-bold leading-tight">7,505 pieces, two printers, one very heavy chandelier.</h2>
+        <h2 className="font-display text-4xl font-bold leading-tight">Big prints, one plate at a time.</h2>
         <p className="text-ink2">
-          Parsec plans every piece onto single-colour plates for the X1 Carbon and the H2S, hands over a ready-to-print 3MF for each, and keeps count as they come off the bed.
+          Parsec plans every piece of a many-part print onto single-colour plates for your Bambu printers, hands over a ready-to-print 3MF for each, and keeps count as they come off the bed.
         </p>
-        <p className="text-sm text-muted">You're here to check off a plate, grab the next file, or open the booklet.</p>
+        <p className="text-sm text-muted">You're here to check off a plate, grab the next file, or see how far a build has come.</p>
       </div>
       <div className="relative text-xs text-muted">A dormice.ai resident.</div>
     </div>

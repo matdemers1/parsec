@@ -1,11 +1,29 @@
 # Parsec
 
-Print tracker for the brick-built light freighter (set 75192) at 250%, printed on an X1 Carbon and an H2S to
-hang as a chandelier. Live at **https://parsec.dormice.ai**: anyone can follow progress; the owner signs in to
-check off plates, download each plate's ready-to-print 3MF, and open the booklet.
+Print tracker for big multi-part prints on Bambu printers. It started as the tracker for the brick-built light
+freighter (set 75192) at 250%, printed on an X1 Carbon and an H2S to hang as a chandelier; that build is still
+project 1 and the site's front page. Live at **https://parsec.dormice.ai**: anyone can follow a public project;
+members sign in to check off plates, download each plate's ready-to-print 3MF, and (for the freighter) open the booklet.
 
 Plan of record: Foreman project **PARSEC** (`foreman_brief PARSEC`). Reasoning and numbers: [docs/PLAN.md](docs/PLAN.md).
 Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
+
+## Projects, people and printers (P-5)
+
+- **Projects**: every part, plate, step, stock move, post and event belongs to one. The v1 build is project 1
+  (`freighter`, kind `falcon`: booklet, Print Order.md and LEGO colours); new projects are `generic`. The root shows
+  `DEFAULT_PROJECT`; any project is at `/p/<slug>`, API at `/api/p/<slug>/…` (plain `/api/…` is the default project).
+- **Roles**: owner (settings, printers, people), edit (runs the build), view (reads a private project). A public
+  project's progress is open to anyone; a private one is a 404 to non-members.
+- **Invites**: single-use links, 14 days. A project owner invites to their project; the admin (the first account)
+  can also invite someone to create their own projects. Sign-up is password + TOTP or D3 Auth (GL-001); there is no
+  other way to make an account.
+- **Printers**: owned per user, added from `seed/printer-library.json`: every Bambu printer Bambu Studio ships a 0.4
+  nozzle profile for (15 as of 2.09), with bed, height, no-print zones and presets. A project prints on some of its
+  owner's printers; fit, planner and 3MF templates read the profiles. The four dual-nozzle models (H2C, H2D, H2D Pro,
+  X2D) aren't verified headless: the CLI wants a nozzle count, so Bambu Studio may ask for it when a plate opens.
+- **Storage**: each non-v1 project gets `PROJECTS_DIR/<id>/{source,data}` (`/tank/parsec/projects` on Nebula); uploads
+  count against a per-user quota (10 GiB default).
 
 ## What it does
 
@@ -42,13 +60,14 @@ npm run typecheck && npm run lint && npm test && npm run build
 `FILES_DIR` defaults to the iCloud folder (`~/Documents/3D_Models/06_Brick_Millennium_Falcon_Set`).
 A dev-only owner: see `.env.example`.
 
-CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container): `import`, `plan`, `owner <email> [file]`,
-`renders`, `booklet`, `plate3mf <printer> <seq> <out>`, `bootstrap`.
+CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container; `PARSEC_PROJECT=<slug>` picks the project):
+`import`, `plan`, `owner <email> [file]`, `renders`, `booklet`, `plate3mf <printer-code> <seq> <out>`, `bootstrap`.
 
 ### Bambu tooling (Mac, Bambu Studio installed)
 
-- `python3 tools/profiles/flatten.py`: flatten the system presets into `seed/profiles/`.
-- `tools/profiles/make-templates.sh`: have the Bambu CLI export a project config per printer × preset.
+- `python3 tools/profiles/flatten.py`: build `seed/printer-library.json` and flatten each printer's presets into
+  `seed/profiles/`.
+- `tools/profiles/make-templates.sh`: have the Bambu CLI export a project config per printer × preset (30 files).
   Note: `--export-3mf` takes a bare filename and joins it onto `--outputdir`; a full path fails with
   "Unable to open the file …tmp".
 - `npx tsx tools/profiles/reslice.ts 2.5`: slice every part in print orientation (~6 min) → `seed/oriented_250.json`.
@@ -58,8 +77,9 @@ CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container): `import`, 
 
 `scripts/deploy.sh` syncs to `/DATA/parsec` and rebuilds with docker compose (app, Postgres 16, nightly `pg_dump` to
 `/tank/backups/parsec`, cloudflared tunnel `parsec`). Secrets only in `/DATA/parsec/.env` (see
-`deploy/server.env.example`). Source files are mounted read-only from `/tank/parsec/source`; renders and 3MFs live in
-`/tank/parsec/app`. Owner account: `docker compose exec app node dist/cli.js owner <email> /data/owner.txt`.
+`deploy/server.env.example`). The v1 build's source files are mounted read-only from `/tank/parsec/source`; its renders
+and 3MFs live in `/tank/parsec/app`; other projects in `/tank/parsec/projects`. The first account is the admin:
+`docker compose exec app node dist/cli.js owner <email> /data/owner.txt`.
 
 Sign in with D3 Auth is built but dormant until `deploy/d3auth-client.json` is imported in the D3 Auth console and the
 three `D3AUTH_*` values go in `.env`.

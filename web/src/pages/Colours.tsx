@@ -2,16 +2,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FilamentTag, Spinner, Swatch } from "../components/bits.tsx";
 import { api, type ColourReport } from "../lib/api.ts";
 import { int, kg } from "../lib/format.ts";
-import { useSession } from "../lib/session.tsx";
+import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 
 export default function Colours() {
-  const { owner } = useSession();
+  const { canEdit, base, info, falcon } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ["colours"], queryFn: () => api<ColourReport>("/api/colours") });
+  const q = useQuery({ queryKey: [base, "colours"], queryFn: () => api<ColourReport>(`${base}/colours`) });
   const set = useMutation({
-    mutationFn: ({ lego, code }: { lego: string; code: string }) => api<{ plates: number }>(`/api/colours/${encodeURIComponent(lego)}`, { method: "PUT", json: { code } }),
+    mutationFn: ({ lego, code }: { lego: string; code: string }) => api<{ plates: number }>(`${base}/colours/${encodeURIComponent(lego)}`, { method: "PUT", json: { code } }),
     onSuccess: (r) => {
       toast({ text: `Mapping saved; re-planned into ${r.plates} plates`, tone: "good" });
       void qc.invalidateQueries();
@@ -19,9 +19,10 @@ export default function Colours() {
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   const confirm = useMutation({
-    mutationFn: () => api("/api/colours/confirm", { method: "POST" }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["colours"] }),
+    mutationFn: () => api(`${base}/colours/confirm`, { method: "POST" }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [base, "colours"] }),
   });
+  if (info && !falcon) return <p className="text-sm text-muted">This project picks filament per part, not by LEGO colour.</p>;
   if (!q.data) return <Spinner />;
   const r = q.data;
   const fil = new Map(r.filaments.map((f) => [f.code, f]));
@@ -72,7 +73,7 @@ export default function Colours() {
                 </div>
               </div>
             </div>
-            {owner ? (
+            {canEdit ? (
               <select className="input sm:w-64" value={m.code} disabled={set.isPending} onChange={(e) => set.mutate({ lego: m.lego, code: e.target.value })}>
                 {r.filaments.map((f) => (
                   <option key={f.code} value={f.code}>
@@ -86,7 +87,7 @@ export default function Colours() {
           </div>
         ))}
       </section>
-      {owner && (
+      {canEdit && (
         <div className="flex items-center gap-3">
           <button className="btn-primary" disabled={r.confirmed || confirm.isPending} onClick={() => confirm.mutate()}>
             {r.confirmed ? "Mapping confirmed" : "Confirm this mapping"}

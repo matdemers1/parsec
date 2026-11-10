@@ -80,6 +80,22 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
 - **PARSEC-P-8 Plate editor.** Open a plate, drag a part to another plate, pin both plates, and re-plan. Pinned, printed and printing plates are untouched, and the change in plates, grams and hours is shown before applying. The 3MF opens in Bambu Studio with the edited layout. The outline-nesting benchmark on the trench run reports its plate count against the bounding-box packer.
 - **PARSEC-P-9 Stretch: printer watching.** A print finishing on the X1C marks its plate done without a tap, and a failed print prompts "mark failed?". Read-only MQTT only; manual check-off still works.
 
+#### P-5 notes (built 2026-11-10)
+
+- The v1 build is project 1, slug `freighter`, kind `falcon` (its booklet, Print Order.md and LEGO colour mapping stay
+  Falcon-only). A test pins its plan: totals, needs-split and every plate's layout hash at 250% and 300% match what the
+  v1 code computed (`test/fixtures/v1-plan.json`). Migration 003 is tested against a v1-shaped database.
+- Printers are rows owned by a user; `printers.code` keeps `x1c`/`h2s`, so plate names and 3MF filenames don't change.
+  A printer prints one plate at a time across all projects (start refuses if it's busy elsewhere).
+- Stock moves got `project_id` as REQ-019 says. Physically a spool serves every project, so T-6.5 ("pick from the user's
+  stock") will likely move stock to the user; open question for then.
+- Templates for all 15 printers re-exported from Bambu Studio 2.09.01.70 (it updated overnight); the X1C and H2S
+  plates slice to 164.8 g and 168.8 g against 170 g planned, and an X1C plate re-targeted at the A1 and P1S slices to the
+  same 164.8 g. Dual-nozzle printers fail headless with "No valid nozzle found" (the CLI wants a nozzle count): not
+  verified in the GUI yet.
+- Booklet, STL and Print Order.md downloads need edit access to the project (REQ-005's "owner-only" now reads "the
+  project's editors").
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).

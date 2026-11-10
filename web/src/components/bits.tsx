@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { inkOn } from "../lib/format.ts";
+import { useProject } from "../lib/project.tsx";
 
 export function Bar({ value, of, colour = "rgb(var(--ginger))", className = "h-2" }: { value: number; of: number; colour?: string; className?: string }) {
   const w = of > 0 ? Math.min(100, (100 * value) / of) : 0;
@@ -33,7 +34,8 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 }
 
 export function PartThumb({ elem, size = 56, className = "" }: { elem: string; size?: number; className?: string }) {
-  return <img src={`/api/renders/${elem}.png`} alt={`Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-bg2 object-contain ${className}`} style={{ width: size, height: size }} />;
+  const { base } = useProject();
+  return <img src={`${base}/renders/${elem}.png`} alt={`Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-bg2 object-contain ${className}`} style={{ width: size, height: size }} />;
 }
 
 export function Empty({ children }: { children: ReactNode }) {

@@ -1,15 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { Layout } from "./components/Layout.tsx";
+import { Layout, ProjectGate } from "./components/Layout.tsx";
 import "./index.css";
 import { ToastProvider } from "./lib/toast.tsx";
+import Account from "./pages/Account.tsx";
 import Build from "./pages/Build.tsx";
 import Colours from "./pages/Colours.tsx";
 import Home from "./pages/Home.tsx";
+import Invite from "./pages/Invite.tsx";
 import Parts from "./pages/Parts.tsx";
 import PlatePage from "./pages/PlatePage.tsx";
+import Projects from "./pages/Projects.tsx";
 import Queues from "./pages/Queues.tsx";
 import Settings from "./pages/Settings.tsx";
 import SignIn from "./pages/SignIn.tsx";
@@ -18,6 +21,23 @@ import Timeline from "./pages/Timeline.tsx";
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 
+const gate = (page: ReactNode) => <ProjectGate>{page}</ProjectGate>;
+
+/** One project's pages: at the root for the default project, and under /p/<slug> for any project (PARSEC-T-5.4). */
+const projectPages = (
+  <>
+    <Route index element={gate(<Home />)} />
+    <Route path="queues" element={gate(<Queues />)} />
+    <Route path="plates/:id" element={gate(<PlatePage />)} />
+    <Route path="parts" element={gate(<Parts />)} />
+    <Route path="colours" element={gate(<Colours />)} />
+    <Route path="stock" element={gate(<Stock />)} />
+    <Route path="log" element={gate(<Timeline />)} />
+    <Route path="build" element={gate(<Build />)} />
+    <Route path="settings" element={gate(<Settings />)} />
+  </>
+);
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={qc}>
@@ -25,16 +45,12 @@ createRoot(document.getElementById("root")!).render(
         <BrowserRouter>
           <Routes>
             <Route path="/signin" element={<SignIn />} />
+            <Route path="/invite/:token" element={<Invite />} />
             <Route element={<Layout />}>
-              <Route index element={<Home />} />
-              <Route path="/queues" element={<Queues />} />
-              <Route path="/plates/:id" element={<PlatePage />} />
-              <Route path="/parts" element={<Parts />} />
-              <Route path="/colours" element={<Colours />} />
-              <Route path="/stock" element={<Stock />} />
-              <Route path="/log" element={<Timeline />} />
-              <Route path="/build" element={<Build />} />
-              <Route path="/settings" element={<Settings />} />
+              <Route path="/">{projectPages}</Route>
+              <Route path="/p/:slug">{projectPages}</Route>
+              <Route path="/projects" element={<Projects />} />
+              <Route path="/account" element={<Account />} />
               <Route path="*" element={<p className="text-muted">Nothing here.</p>} />
             </Route>
           </Routes>

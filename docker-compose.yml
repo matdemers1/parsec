@@ -33,11 +33,14 @@ services:
       BED_TYPE: ${BED_TYPE:-Textured PEI Plate}
       FILES_DIR: /files
       DATA_DIR: /data
+      PROJECTS_DIR: /projects
       PORT: "8795"
     volumes:
-      # Source files, read-only (PARSEC-REQ-015); renders, plate 3MFs and photos, writable. Both on tank.
+      # The v1 build's source files, read-only (PARSEC-REQ-015); its renders, plate 3MFs and photos, writable.
+      # Every other project's uploads and data under projects/<id> (PARSEC-T-5.5). All on tank.
       - ${FILES_DIR:-/tank/parsec/source}:/files:ro
       - ${APP_DATA_DIR:-/tank/parsec/app}:/data
+      - ${PROJECTS_DATA_DIR:-/tank/parsec/projects}:/projects
     depends_on:
       postgres:
         condition: service_healthy
