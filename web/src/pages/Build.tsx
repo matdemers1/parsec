@@ -19,6 +19,7 @@ export default function Build() {
   const firstOpen = q.data?.steps.find((s) => !s.gluedAt)?.page ?? pages[0];
   const page = Number(params.get("page")) || firstOpen;
   const [jump, setJump] = useState("");
+  const [focus, setFocus] = useState<number | null>(null);
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [page]);
@@ -63,17 +64,44 @@ export default function Build() {
           </div>
           <div className="space-y-2">
             {onPage.map((s) => (
-              <StepRow key={s.step} s={s} buildable={s.step <= r.buildableTo} />
+              <StepRow key={s.step} s={s} buildable={s.step <= r.buildableTo} focused={focus === s.step} onFocus={() => setFocus(s.step)} />
             ))}
           </div>
-          <img src={`/files/booklet/page/${page}.webp`} alt={`Booklet page ${page}`} className="w-full rounded-xl border border-line bg-white" />
+          <PageImage page={page} steps={onPage} buildableTo={r.buildableTo} focus={focus} onPick={setFocus} />
         </>
       )}
     </div>
   );
 }
 
-function StepRow({ s, buildable }: { s: StepsReport["steps"][number]; buildable: boolean }) {
+/** PDF page size in points; step positions come from the booklet's own text boxes. */
+const PAGE_W = 1184.88;
+const PAGE_H = 807.874;
+
+/** The booklet page with a ring on each step number, coloured by its state. */
+function PageImage({ page, steps, buildableTo, focus, onPick }: { page: number; steps: StepsReport["steps"]; buildableTo: number; focus: number | null; onPick: (step: number) => void }) {
+  return (
+    <div className="relative" id="booklet-page">
+      <img src={`/files/booklet/page/${page}.webp`} alt={`Booklet page ${page}`} className="block w-full rounded-xl border border-line bg-white" />
+      {steps.map((s) =>
+        s.x === null || s.y === null ? null : (
+          <button
+            key={s.step}
+            aria-label={`Step ${s.step}`}
+            onClick={() => {
+              onPick(s.step);
+              document.getElementById(`step-${s.step}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }}
+            className={`absolute -translate-x-[18%] -translate-y-[12%] rounded-lg border-[3px] ${focus === s.step ? "animate-pulse" : ""} ${s.gluedAt ? "border-good" : s.dryfitAt ? "border-ginger" : s.step <= buildableTo ? "border-teal" : "border-muted/60"}`}
+            style={{ left: `${(100 * s.x) / PAGE_W}%`, top: `${(100 * s.y) / PAGE_H}%`, width: "4.2%", height: "6%" }}
+          />
+        ),
+      )}
+    </div>
+  );
+}
+
+function StepRow({ s, buildable, focused, onFocus }: { s: StepsReport["steps"][number]; buildable: boolean; focused: boolean; onFocus: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const act = useMutation({
@@ -92,8 +120,17 @@ function StepRow({ s, buildable }: { s: StepsReport["steps"][number]; buildable:
   });
   const state = s.gluedAt ? "glued" : s.dryfitAt ? "dry-fit" : buildable ? "ready" : "waiting on parts";
   return (
-    <div className="card flex flex-wrap items-center gap-3 p-3">
-      <span className="font-display text-2xl font-bold tabular">{s.step}</span>
+    <div id={`step-${s.step}`} className={`card flex flex-wrap items-center gap-3 p-3 ${focused ? "ring-2 ring-ginger" : ""}`}>
+      <button
+        className="font-display text-2xl font-bold tabular hover:text-ginger"
+        title="Show on the page"
+        onClick={() => {
+          onFocus();
+          document.getElementById("booklet-page")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+      >
+        {s.step}
+      </button>
       <span className={`chip ${s.gluedAt ? "border-good/50 text-good" : s.dryfitAt ? "border-ginger/50 text-ginger" : buildable ? "border-teal/50 text-teal" : ""}`}>{state}</span>
       <div className="ml-auto flex gap-2">
         {!s.gluedAt && !s.dryfitAt && (

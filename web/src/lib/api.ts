@@ -157,5 +157,5 @@ export interface StepsReport {
   dryfit: number;
   buildableTo: number;
   blockedAtPage: number | null;
-  steps: { step: number; page: number; dryfitAt: string | null; gluedAt: string | null }[];
+  steps: { step: number; page: number; x: number | null; y: number | null; dryfitAt: string | null; gluedAt: string | null }[];
 }

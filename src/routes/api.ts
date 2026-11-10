@@ -187,7 +187,8 @@ export function apiRoutes() {
 
   /** Steps and their state; public, because it carries no booklet imagery (pages are under /files). */
   r.get("/steps", async (c) => {
-    const steps = await sql<{ step: number; page: number; dryfit_at: Date | null; glued_at: Date | null }[]>`select step, page, dryfit_at, glued_at from steps order by step`;
+    const steps = await sql<{ step: number; page: number; x: number | null; y: number | null; dryfit_at: Date | null; glued_at: Date | null }[]>`
+      select step, page, x, y, dryfit_at, glued_at from steps order by step`;
     const b = await buildableTo(sql);
     return c.json({
       total: STEPS,
@@ -195,7 +196,8 @@ export function apiRoutes() {
       dryfit: steps.filter((x) => x.dryfit_at && !x.glued_at).length,
       buildableTo: b.step,
       blockedAtPage: b.blockedAtPage,
-      steps: steps.map((x) => ({ step: x.step, page: x.page, dryfitAt: x.dryfit_at, gluedAt: x.glued_at })),
+      // x, y: where the step number sits on its page, in PDF points (the page is 1184.88 × 807.87).
+      steps: steps.map((x) => ({ step: x.step, page: x.page, x: x.x, y: x.y, dryfitAt: x.dryfit_at, gluedAt: x.glued_at })),
     });
   });
 
