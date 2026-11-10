@@ -180,7 +180,8 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   to 16 bits, 32-bit triangles) beside its thumbnail. Quadric vertex clustering keeps box edges sharp where plain
   averaging rounded them. Budget 60k triangles: the 7.2M-triangle XL5² module comes to 56k (779 KB) in 2.7 s, within
   a 1 GB heap. Served behind the same access as the files (private cache). The viewer is plain WebGL with a 10 mm
-  grid; it widens its view on tall phone screens so a part still fits side to side.
+  grid; it widens its view on tall phone screens so a part still fits side to side. On Nebula all 733 previews took
+  589 s in the `tools` container (422 MB in all; the largest is 1 MB, 69k triangles).
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.
