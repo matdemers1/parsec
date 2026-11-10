@@ -176,6 +176,11 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   12 h 26 m. Bambu needs about 4.4 GB for the biggest module, so the slicer got 3 GB and one job at a time; parts over
   2M triangles (37 files, all big modules and boxes) are estimated from volume, with default rates measured on VAULT
   slices until the project has its own. A 1.99M-triangle part sliced on Nebula in 18 s.
+- **3D preview (T-10.4), live:** the indexer writes a light copy of each mesh (a "PRV1" binary: positions quantised
+  to 16 bits, 32-bit triangles) beside its thumbnail. Quadric vertex clustering keeps box edges sharp where plain
+  averaging rounded them. Budget 60k triangles: the 7.2M-triangle XL5² module comes to 56k (779 KB) in 2.7 s, within
+  a 1 GB heap. Served behind the same access as the files (private cache). The viewer is plain WebGL with a 10 mm
+  grid; it widens its view on tall phone screens so a part still fits side to side.
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.

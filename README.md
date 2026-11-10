@@ -81,7 +81,7 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
 - **Libraries** are purchased archives in `LIBRARY_DIR` (on Nebula `/tank/parsec/library`, mounted read-only). Add and
   index one with `parsec library add <slug> <dir> <profile> <name…>` then `parsec library index <slug>`, which reads
   every file into its place in the system (the `vault-ussa` profile reads VAULT's names: kind, family, depth, height,
-  part, variant, supports, TPU), measures each mesh, counts pieces in small files, and renders thumbnails.
+  part, variant, supports, TPU), measures each mesh, counts pieces in small files, and makes thumbnails and 3D previews.
 - **Library page** (`/library`): filter, see each part as it sits on the bed with its size and which of your printers
   take it, open the manuals, download a file or a zip of a selection (streamed, folders kept).
 - **Kits** (library → Kits): "Make a kit" builds any VAULT drawer or sustainer, in any size, depth and height, with a
@@ -93,6 +93,10 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   kit's colours; the Steps page totals the hardware. Library parts are never copied: 3MFs stream from the library
   (`readStlIndexed` + `write3mfFile`), thumbnails and outlines come from the index, and parts over `SLICE_MAX_TRIS`
   (2M) are estimated from volume instead of sliced (the slicer has 3 GB; the biggest modules need about 4.5 GB).
+- **3D view** (the 3D button on a file, or a part's thumbnail on a kit): turn and zoom the part as it stands on the
+  bed, in the colour it'll print in on a kit. It draws a light copy (at most about 60k triangles, under 1 MB) made
+  by the indexer with quadric vertex clustering (`src/domain/preview.ts`), so edges stay sharp; the server only
+  makes copies of small files itself. Plain WebGL, no 3D library (`web/src/components/ModelView.tsx`).
 - **Who sees it**: its owner, and members of projects it's attached to (project Settings → Model libraries). Everyone
   else, signed out or not, gets a 404; nothing is cached publicly.
 

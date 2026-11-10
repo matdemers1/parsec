@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Empty, Spinner } from "../components/bits.tsx";
+import { ModelDialog } from "../components/ModelView.tsx";
 import { api } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
 import { KitsTab } from "./Kits.tsx";
@@ -262,8 +263,13 @@ export default function Library() {
 
 function FileCard({ f, slug, printers, picked, onPick }: { f: LibFile; slug: string; printers: LibPrinter[]; picked: boolean; onPick: () => void }) {
   const takes = f.size ? printers.filter((p) => fits(f.size!, p.bed)) : [];
+  const [view, setView] = useState(false);
   return (
-    <li className={`card flex flex-col overflow-hidden ${picked ? "border-ginger ring-2 ring-ginger/30" : ""}`}>
+    <li className={`card relative flex flex-col overflow-hidden ${picked ? "border-ginger ring-2 ring-ginger/30" : ""}`}>
+      <button className="absolute right-2 top-2 z-10 rounded-md border border-line bg-card/80 px-1.5 py-0.5 text-[11px] font-semibold text-ink2 hover:border-ginger hover:text-ink" onClick={() => setView(true)} aria-label={`See ${f.title} in 3D`}>
+        3D
+      </button>
+      {view && <ModelDialog slug={slug} file={f} onClose={() => setView(false)} />}
       <button className="relative block bg-bg2" onClick={onPick} aria-pressed={picked} aria-label={`Tick ${f.title}`}>
         <img
           src={`/api/libraries/${slug}/files/${f.id}/thumb.png`}

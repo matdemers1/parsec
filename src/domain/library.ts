@@ -5,6 +5,7 @@ import type { Sql } from "../db/index.ts";
 import { Forbidden, NotFound } from "./projects.ts";
 import type { Poly } from "../shared/geom.ts";
 import { footprintOf } from "./footprint.ts";
+import { decimate, encodePreview } from "./preview.ts";
 import { renderPng, THUMB_VIEW } from "./render.ts";
 import { bounds, indexMesh, readStl, volume } from "./stl.ts";
 
@@ -327,5 +328,30 @@ export function libraryThumb(lib: Library, file: { id: number; path: string; mti
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, renderPng(readStl(libraryPath(lib, file.path)), { size: 256, colour: "#c9cdd2", view: THUMB_VIEW }));
   return out;
+}
+
+export function previewPath(lib: Pick<Library, "slug">, file: { id: number; mtime: Date | null }) {
+  return join(config.dataDir, "library", lib.slug, "preview", `${file.id}-${file.mtime ? file.mtime.getTime() : 0}.bin`);
+}
+
+/** A file's light copy for the 3D view (PARSEC-T-10.4), cached under DATA_DIR beside its thumbnail. */
+export function libraryPreview(lib: Library, file: { id: number; path: string; mtime: Date | null }): string {
+  const out = previewPath(lib, file);
+  if (existsSync(out)) return out;
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, encodePreview(decimate(readStl(libraryPath(lib, file.path)))));
+  return out;
+}
+
+/** Thumbnail and preview from one read of the mesh (the indexer's job; a big STL is hundreds of megabytes). */
+export function libraryArt(lib: Library, file: { id: number; path: string; mtime: Date | null }) {
+  const thumb = thumbPath(lib, file), preview = previewPath(lib, file);
+  const missing = [thumb, preview].filter((p) => !existsSync(p));
+  if (!missing.length) return 0;
+  const t = readStl(libraryPath(lib, file.path));
+  for (const p of missing) mkdirSync(dirname(p), { recursive: true });
+  if (!existsSync(thumb)) writeFileSync(thumb, renderPng(t, { size: 256, colour: "#c9cdd2", view: THUMB_VIEW }));
+  if (!existsSync(preview)) writeFileSync(preview, encodePreview(decimate(t)));
+  return missing.length;
 }
 

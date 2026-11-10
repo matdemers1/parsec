@@ -7,7 +7,9 @@ import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
 import { createLibrary, indexLibrary, libraryThumb, parseVault, type Library } from "../src/domain/library.ts";
 import { seedFilaments } from "../src/domain/service.ts";
+import { decimate, encodePreview } from "../src/domain/preview.ts";
 import { resolveVault, type VaultFile } from "../src/domain/vault.ts";
+import { decodePreview } from "../src/shared/preview.ts";
 import { writeStl } from "../src/domain/stl.ts";
 import { createApp } from "../src/server.ts";
 import { box } from "./helpers.ts";
@@ -32,6 +34,50 @@ describe("reading VAULT's names (PARSEC-T-10.1)", () => {
     expect(p("03. MODIFICATIONS/Base/XL/XL7 Base Part 2.stl")).toMatchObject({ kind: "modification", family: "XL", depth: 7, part: "Base", variant: "Part 2" });
     expect(p("03. MODIFICATIONS/Wheels/Tyre (TPU).stl")).toMatchObject({ part: "Wheel", tpu: true });
     expect(p("03. MODIFICATIONS/Backbone/L1F Backbone.stl")).toMatchObject({ family: "L", depth: null, height: "1F", part: "Backbone" });
+  });
+});
+
+describe("3D previews (PARSEC-T-10.4)", () => {
+  /** A box with every face cut into n × n squares: lots of triangles, eight sharp corners. */
+  const fineBox = (w: number, d: number, h: number, n: number) => {
+    const out: number[] = [];
+    const face = (o: number[], u: number[], v: number[]) => {
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++) {
+          const p = (a: number, b: number) => o.map((c, k) => c + (u[k] * a + v[k] * b) / n);
+          out.push(...p(i, j), ...p(i + 1, j), ...p(i + 1, j + 1), ...p(i, j), ...p(i + 1, j + 1), ...p(i, j + 1));
+        }
+    };
+    face([0, 0, 0], [0, d, 0], [w, 0, 0]);
+    face([0, 0, h], [w, 0, 0], [0, d, 0]);
+    face([0, 0, 0], [w, 0, 0], [0, 0, h]);
+    face([0, d, 0], [0, 0, h], [w, 0, 0]);
+    face([0, 0, 0], [0, 0, h], [0, d, 0]);
+    face([w, 0, 0], [0, d, 0], [0, 0, h]);
+    return Float32Array.from(out);
+  };
+
+  it("a small mesh is kept whole; a big one comes down to about the budget, corners still sharp", () => {
+    const small = decimate(box(10, 20, 30));
+    expect(small.triangles.length / 3).toBe(12);
+    const big = fineBox(160, 100, 140, 120); // 172,800 triangles
+    const m = decimate(big, 5000);
+    expect(m.triangles.length / 3).toBeLessThanOrEqual(5750);
+    expect(m.triangles.length / 3).toBeGreaterThan(1000);
+    // Every corner of the box is still a vertex (to a tenth of a millimetre), not rounded off.
+    for (const c of [[0, 0, 0], [160, 100, 140], [160, 0, 0], [0, 100, 140]]) {
+      let best = Infinity;
+      for (let i = 0; i < m.positions.length; i += 3) best = Math.min(best, Math.hypot(m.positions[i] - c[0], m.positions[i + 1] - c[1], m.positions[i + 2] - c[2]));
+      expect(best).toBeLessThan(0.1);
+    }
+  });
+
+  it("round-trips through the file the browser reads, to within its rounding", () => {
+    const m = decimate(fineBox(50, 40, 30, 20), 1000);
+    const buf = encodePreview(m);
+    const d = decodePreview(new Uint8Array(buf).buffer);
+    expect(Array.from(d.triangles)).toEqual(Array.from(m.triangles));
+    for (let i = 0; i < m.positions.length; i++) expect(Math.abs(d.positions[i] - m.positions[i])).toBeLessThan(0.01);
   });
 });
 
@@ -97,6 +143,12 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     const thumb = await req(`/api/libraries/vault/files/${by["S3 Module 1F"].id}/thumb.png`, "owner");
     expect(thumb.headers.get("content-type")).toBe("image/png");
     expect(thumb.headers.get("cache-control")).toContain("private");
+    // The 3D view's light copy (T-10.4), as modelled: same size, standing where the STL stands.
+    const prev = await req(`/api/libraries/vault/files/${by["S3 Module 1F"].id}/preview.bin`, "owner");
+    expect(prev.headers.get("cache-control")).toContain("private");
+    const m = decodePreview(await prev.arrayBuffer());
+    expect(m.max.map((v, k) => Math.round(v - m.min[k]))).toEqual([165, 57, 146]);
+    expect(m.triangles.length / 3).toBe(12);
   });
 
   it("downloads one file as it came, and a set as a zip that keeps the folders", async () => {
@@ -123,7 +175,9 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
       expect(await j(req("/api/libraries", who))).toEqual([]);
       expect((await req("/api/libraries/vault", who)).status).toBe(404);
       expect((await req("/api/libraries/vault/files/1/raw", who)).status).toBe(404);
+      expect((await req("/api/libraries/vault/files/1/preview.bin", who)).status).toBe(404);
     }
+    expect((await req("/api/libraries/vault/files/1/preview.bin")).status).toBe(401);
     // The owner makes a project, invites the friend, and attaches the library.
     await sql`update users set can_create_projects = true where email = 'owner@vault.test'`;
     const p = await j(req("/api/projects", "owner", { method: "POST", json: { name: "Storage wall" } }));

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { FAMILIES, heightsFor, roofsFor, type DrawerRoof, type RecipeOptions, type Role } from "../../../src/domain/vault.ts";
 import { Empty, Spinner, Swatch } from "../components/bits.tsx";
+import { ModelDialog } from "../components/ModelView.tsx";
 import { api, type ProjectListItem } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
 import type { LibraryData, LibFile } from "./Library.tsx";
@@ -68,6 +69,19 @@ const useFilaments = () => useQuery({ queryKey: ["filaments-all"], queryFn: () =
 function Thumb({ slug, id, size = 44 }: { slug: string; id: number; size?: number }) {
   return (
     <img src={`/api/libraries/${slug}/files/${id}/thumb.png`} alt="" loading="lazy" width={size} height={size} className="shrink-0 rounded-lg bg-bg2 object-contain" style={{ width: size, height: size }} onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
+  );
+}
+
+/** A thumbnail that opens the 3D view (PARSEC-T-10.4), in the colour it'll print in. */
+function ViewThumb({ slug, file, hex }: { slug: string; file: { id: number; title: string; size: [number, number, number] | null }; hex?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button className="shrink-0 rounded-lg hover:ring-2 hover:ring-ginger/40" onClick={() => setOpen(true)} aria-label={`See ${file.title} in 3D`} title="See it in 3D">
+        <Thumb slug={slug} id={file.id} />
+      </button>
+      {open && <ModelDialog slug={slug} file={file} colour={hex} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
@@ -242,7 +256,7 @@ function ItemList({ slug, items, files, colours, filaments, edit }: { slug: stri
           const f = files.get(i.fileId);
           return (
             <li key={i.fileId} className="flex items-center gap-3 px-2 py-1.5 text-sm">
-              <Thumb slug={slug} id={i.fileId} />
+              <ViewThumb slug={slug} file={{ id: i.fileId, title: i.title, size: f?.size ?? null }} hex={filaments.find((x) => x.code === colours[i.role])?.hex} />
               {edit ? (
                 <input className="input !w-16 py-1 tabular" type="number" min={1} max={999} value={i.qty} onChange={(e) => Number(e.target.value) >= 1 && edit.qty(i.fileId, Number(e.target.value))} aria-label={`How many ${i.title}`} />
               ) : (

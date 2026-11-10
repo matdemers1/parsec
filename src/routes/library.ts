@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { sql } from "../db/index.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
-import { libraryFor, libraryPath, libraryThumb, thumbPath, visibleLibraries, type Library } from "../domain/library.ts";
+import { libraryFor, libraryPath, libraryPreview, libraryThumb, previewPath, thumbPath, visibleLibraries, type Library } from "../domain/library.ts";
 import { NotFound } from "../domain/projects.ts";
 import { bad, body, param } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
@@ -115,6 +115,18 @@ export function libraryRoutes() {
     if (!existsSync(thumbPath(l, f)) && (f.tris ?? Infinity) > LIVE_THUMB_TRIS) return c.json({ error: "thumbnail not made yet" }, 404);
     const path = libraryThumb(l, f);
     return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers: { "Content-Type": "image/png", "Cache-Control": PRIVATE } });
+  });
+
+  /** The light copy for the 3D view (PARSEC-T-10.4), in the indexer's binary format (src/domain/preview.ts). */
+  r.get("/libraries/:lib/files/:id/preview.bin", requireUser, async (c) => {
+    const l = await lib(c);
+    const f = await fileOf(l, Number(param(c, "id")));
+    if (f.type !== "stl") return c.json({ error: "not a model" }, 404);
+    if (!existsSync(previewPath(l, f)) && (f.tris ?? Infinity) > LIVE_THUMB_TRIS) return c.json({ error: "3D preview not made yet" }, 404);
+    const path = libraryPreview(l, f);
+    return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, {
+      headers: { "Content-Type": "application/octet-stream", "Content-Length": String(statSync(path).size), "Cache-Control": PRIVATE },
+    });
   });
 
   /** One file as it came: the STL to download, or a manual to read inline. */
