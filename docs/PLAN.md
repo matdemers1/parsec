@@ -156,6 +156,23 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   Mode and enter the codes. Unknowns to check then: whether Nebula's Docker network reaches the printers, and the exact
   `subtask_name` Bambu Studio sends for a plate opened from Parsec's 3MF.
 
+#### P-10 notes (started 2026-11-10)
+
+- **Exit demo:** the owner opens VAULT → Drawers → S3 and sees thumbnails, sizes and fits. They download S3 Module 2F
+  and a zip of the S3 2F drawer kit; signed out, every library URL is refused. They pick "S3 drawer, 2F, grid roof" ×3
+  and "L5 sustainer, sealed" ×1. The VAULT project gets a section per container with the right counts in the
+  designer's colours, supports where named, L parts on the H2S only, plates sliced on Nebula, and a hardware list.
+- **Decisions (2026-11-10):** the owner and invited project members may see and download (license permitting); kits
+  for every size; the designer's colours (light grey 10104 bodies, dark grey boxes and handles, orange springs,
+  latches and stoppers); TPU tyres and wheels skipped.
+- **Library (T-10.1, T-10.2), live:** VAULT is at /tank/parsec/library/vault-ussa (747 files; ZFS stores the 23 GB in
+  9.2 GB). It's indexed by the vault-ussa name profile: 160 modules, matching the manual's "160 module variants". The
+  index took 85 s and the 733 thumbnails 117 s, run in the `tools` container (3 GB). The app's 768 MB was OOM-killed
+  reading the biggest meshes (340 MB, 4M triangles).
+- **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
+  from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
+  2 GB slicer container is untested.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).
