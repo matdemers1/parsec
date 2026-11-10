@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
+import { falconImporter } from "./importers/falcon.ts";
 import { classifyPreset } from "./presets.ts";
 import { bounds, chooseDown, features, readStl, volume } from "./stl.ts";
 
@@ -66,8 +67,10 @@ function findFile(dir: string, name: string, listing: string[]): string | null {
  * Re-running is safe: parts are upserted, the owner's preset overrides are kept.
  */
 export async function importCatalogue(sql: Sql, projectId: number, filesDir: string, seedDir: string, log = console.log) {
-  const md = readFileSync(join(filesDir, "Print Order.md"), "utf8");
-  const { rows, unprintable } = parsePrintOrder(md);
+  // Through the importer interface (PARSEC-REQ-024); the v1 rows ride along in `extra`.
+  const read = await falconImporter.read(null as never, [join(filesDir, "Print Order.md")], []);
+  const rows = read.parts.map((p) => p.extra as unknown as PrintOrderRow);
+  const unprintable = read.unprintable ?? [];
   if (rows.length === 0) throw new Error("Print Order.md: no rows parsed");
   const listing = readdirSync(filesDir);
 

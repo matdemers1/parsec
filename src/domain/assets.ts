@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
-import { mul, renderPng, rotX, THUMB_VIEW } from "./render.ts";
+import { mul, renderPng, rotX, THUMB_VIEW, type Mat3 } from "./render.ts";
 import type { PlateRow } from "./service.ts";
-import { readStl, type Triangles } from "./stl.ts";
+import { downRotation, readStl, type Down, type Triangles } from "./stl.ts";
 import { write3mf } from "./threemf.ts";
 
 /** Renders and plate 3MFs, cached on disk (tank/parsec on the server). */
@@ -12,6 +12,8 @@ import { write3mf } from "./threemf.ts";
 const listings = new Map<string, string[]>();
 /** A file in a project's source folder, case-insensitively (the v1 folder has both .stl and .STL). */
 export function stlPath(filesDir: string, stl: string): string | null {
+  // Uploaded projects keep their folders; the v1 folder is flat.
+  if (stl.includes("/")) return existsSync(join(filesDir, stl)) && !stl.split("/").includes("..") ? join(filesDir, stl) : null;
   let listing = listings.get(filesDir);
   if (!listing || !listing.some((f) => f.toLowerCase() === stl.toLowerCase())) {
     if (!existsSync(filesDir)) return null;
@@ -44,17 +46,23 @@ export function withoutLettering(t: Triangles): Triangles {
 /** Studs up, three-quarter view. */
 export const PART_VIEW = mul(THUMB_VIEW, rotX(Math.PI / 2));
 
-export function renderPath(dataDir: string, elem: string) {
-  return join(dataDir, "renders", `${elem}.png`);
+/** v1 parts render studs up from one file per part; other parts render resting on their chosen side, in its colour. */
+export function renderPath(dataDir: string, elem: string, look?: { down: Down; hex: string }) {
+  const tag = look ? `.${look.down}.${look.hex.replace("#", "").toLowerCase()}` : "";
+  return join(dataDir, "renders", `${elem.replace(/[^A-Za-z0-9_.-]/g, "_")}${tag}.png`);
 }
 
-export function ensureRender(filesDir: string, dataDir: string, elem: string, stl: string, hex: string): string | null {
-  const out = renderPath(dataDir, elem);
+export function ensureRender(filesDir: string, dataDir: string, elem: string, stl: string, hex: string, generic?: { down: Down }): string | null {
+  const out = renderPath(dataDir, elem, generic && { down: generic.down, hex });
   if (existsSync(out)) return out;
   const src = stlPath(filesDir, stl);
   if (!src) return null;
   mkdirSync(join(dataDir, "renders"), { recursive: true });
-  writeFileSync(out, renderPng(withoutLettering(readStl(src)), { size: 256, colour: hex, view: PART_VIEW }));
+  const tris = readStl(src);
+  const png = generic
+    ? renderPng(tris, { size: 256, colour: hex, view: mul(THUMB_VIEW, downRotation(generic.down) as Mat3) })
+    : renderPng(withoutLettering(tris), { size: 256, colour: hex, view: PART_VIEW });
+  writeFileSync(out, png);
   return out;
 }
 

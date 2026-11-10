@@ -8,7 +8,11 @@ import type { Down } from "./stl.ts";
 export interface PartView {
   elem: string;
   n: number;
+  /** Display name (generic parts); the v1 build's parts are known by element number. */
+  name: string;
   colour: string;
+  /** Generic parts print in this filament; v1 parts map their LEGO colour instead. */
+  filament: string | null;
   qty: number;
   page: number;
   steps: string;
@@ -31,7 +35,9 @@ export interface PartView {
 interface PartRow {
   elem: string;
   n: number;
+  name?: string;
   colour: string;
+  filament_code?: string | null;
   qty: number;
   page: number;
   steps: string;
@@ -48,7 +54,7 @@ interface PartRow {
 }
 
 export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
-  const rows = await sql<PartRow[]>`select * from parts where project_id = ${projectId} order by n`;
+  const rows = await sql<PartRow[]>`select * from parts where project_id = ${projectId} and import_id is null order by n`;
   const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model from part_slices where project_id = ${projectId}`;
   return buildParts(rows, slices, s, printers);
 }
@@ -74,7 +80,9 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
     return {
       elem: r.elem,
       n: r.n,
+      name: r.name ?? "",
       colour: r.colour,
+      filament: r.filament_code ?? null,
       qty: r.qty,
       page: r.page,
       steps: r.steps,

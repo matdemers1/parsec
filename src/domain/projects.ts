@@ -63,8 +63,8 @@ export async function roleIn(sql: Sql, projectId: number, userId: string | undef
 export async function listProjects(sql: Sql, userId: string | undefined) {
   return sql<{ id: number; slug: string; name: string; kind: string; public: boolean; role: Role | null; parts: number; pieces: number }[]>`
     select p.id, p.slug, p.name, p.kind, p.public, m.role,
-      (select count(*)::int from parts where project_id = p.id) as parts,
-      (select coalesce(sum(qty), 0)::int from parts where project_id = p.id) as pieces
+      (select count(*)::int from parts where project_id = p.id and import_id is null) as parts,
+      (select coalesce(sum(qty), 0)::int from parts where project_id = p.id and import_id is null) as pieces
     from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
     where m.role is not null or p.public
     order by (m.role is null), p.id`;
@@ -87,7 +87,7 @@ export async function createProject(sql: Sql, userId: string, input: { name: str
     let slug = base;
     for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
     const [p] = await tx<ProjectRow[]>`
-      insert into projects (slug, name, public, settings) values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${tx.json({ ...DEFAULT_SETTINGS } as never)})
+      insert into projects (slug, name, public, settings) values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1 } as never)})
       returning id, slug, name, kind, public, settings`;
     await tx`insert into project_members (project_id, user_id, role) values (${p.id}, ${userId}, 'owner')`;
     const ids = input.printerIds ?? (await tx<{ id: number }[]>`select id from printers where owner_id = ${userId} order by id`).map((r) => r.id);

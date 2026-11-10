@@ -47,7 +47,12 @@ import {
   type Role,
 } from "../domain/projects.ts";
 import { retryFailed, sliceStatus } from "../domain/slicing.ts";
+import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart } from "../domain/imports.ts";
+import { appendChunk, CHUNK_MAX, completeUpload, listFiles, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
+import { buildParts } from "../domain/model.ts";
+import type { Slice } from "../domain/estimate.ts";
 import { recordStock, stockReport } from "../domain/stock.ts";
+import type { Down } from "../domain/stl.ts";
 import { requireUser, type Env } from "./auth.ts";
 
 export const SEED_DIR = resolve(process.env.SEED_DIR ?? "seed");
@@ -145,6 +150,7 @@ function projectRoutes() {
     const printed = await printedByElem(sql, pid(c));
     const planned = new Map((await sql<{ elem: string; n: number }[]>`select elem, sum(count)::int as n from plate_items where project_id = ${pid(c)} group by elem`).map((x) => [x.elem, x.n]));
     const hex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${pid(c)}`).map((x) => [x.lego, x.lego_hex]));
+    const filaments = await filamentMap();
     const code = new Map(printers.map((p) => [p.id, p.code]));
     return c.json({
       scale: s.scale,
@@ -152,8 +158,10 @@ function projectRoutes() {
       parts: parts.map((p) => ({
         elem: p.elem,
         n: p.n,
+        name: p.name,
         colour: p.colour,
-        hex: hex.get(p.colour) ?? "#888888",
+        filament: p.filament,
+        hex: hex.get(p.colour) ?? (p.filament ? filaments.get(p.filament)?.hex : undefined) ?? "#888888",
         qty: p.qty,
         page: p.page,
         steps: p.steps,
@@ -237,13 +245,17 @@ function projectRoutes() {
   /** Public part render: our own STL render in the part's colour, studs up, no lettering. */
   r.get("/renders/:file", pub, async (c) => {
     const elem = param(c, "file").replace(/\.png$/, "");
-    const [p] = await sql<{ stl: string; lego_hex: string | null }[]>`
-      select p.stl, m.lego_hex from parts p left join colour_map m on m.project_id = p.project_id and m.lego = p.colour where p.project_id = ${pid(c)} and p.elem = ${elem}`;
+    const [p] = await sql<{ stl: string; hex: string | null; down: Down }[]>`
+      select p.stl, coalesce(m.lego_hex, f.hex) as hex, p.down from parts p
+      left join colour_map m on m.project_id = p.project_id and m.lego = p.colour left join filaments f on f.code = p.filament_code
+      where p.project_id = ${pid(c)} and p.elem = ${elem}`;
     if (!p) return c.json({ error: "no such part" }, 404);
     const dirs = projectDirs(c.get("project"));
-    const path = ensureRender(dirs.files, dirs.data, elem, p.stl, p.lego_hex ?? "#888888");
+    const generic = c.get("project").kind !== "falcon";
+    const path = ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", generic ? { down: p.down } : undefined);
     if (!path) return c.json({ error: "no STL" }, 404);
-    return sendFile(c, path, "image/png", undefined, c.get("project").public ? "public, max-age=86400" : "private, max-age=86400");
+    // Generic renders change with orientation and filament, so they're cached briefly.
+    return sendFile(c, path, "image/png", undefined, `${c.get("project").public ? "public" : "private"}, max-age=${generic ? 60 : 86400}`);
   });
 
   r.get("/stock", pub, async (c) => c.json(await stockReport(sql, pid(c))));
@@ -391,6 +403,128 @@ function projectRoutes() {
     else await sql`update steps set dryfit_at = null, glued_at = null where project_id = ${pid(c)} and step = ${n}`;
     await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, ${`step_${action}`}, ${sql.json({ step: n, before: st } as never)})`;
     return c.json({ ok: true });
+  });
+
+  // ---------- edit: bringing in files (P-6) ----------
+
+  /** Start or resume an upload; or hear that the project already has these bytes (PARSEC-T-6.2). */
+  r.post("/uploads", edit, async (c) => {
+    const b = z.object({ name: z.string().min(1).max(300), size: z.number().int().positive().max(5 * 2 ** 30), sha256: z.string().regex(/^[0-9a-f]{64}$/i).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json({ ...(await startUpload(sql, c.get("project"), c.get("userId")!, b.data)), chunk: CHUNK_MAX });
+  });
+
+  r.get("/uploads/:id", edit, async (c) => c.json(await uploadState(sql, c.get("project"), c.get("userId")!, param(c, "id"))));
+
+  /** One chunk, raw bytes, at ?offset=N. A wrong offset is a 409 that says where to resume. */
+  r.put("/uploads/:id", edit, bodyLimit({ maxSize: CHUNK_MAX + 1024, onError: (c) => c.json({ error: "chunk too big" }, 413) }), async (c) => {
+    const offset = Number(c.req.query("offset"));
+    if (!Number.isInteger(offset) || offset < 0) return c.json({ error: "offset is required" }, 400);
+    try {
+      const received = await appendChunk(sql, c.get("project"), c.get("userId")!, param(c, "id"), offset, new Uint8Array(await c.req.arrayBuffer()));
+      return c.json({ received });
+    } catch (e) {
+      if (e instanceof UploadConflict) return c.json({ error: e.message, received: e.received }, 409);
+      throw e;
+    }
+  });
+
+  r.post("/uploads/:id/complete", edit, async (c) => c.json(await completeUpload(sql, c.get("project"), c.get("userId")!, param(c, "id"))));
+
+  r.get("/source-files", edit, async (c) => c.json(await listFiles(sql, pid(c))));
+
+  /** Read files into a draft import (PARSEC-T-6.3): measured, oriented, queued for slicing, waiting for review. */
+  r.post("/imports", edit, async (c) => {
+    const b = z.object({ paths: z.array(z.string().min(1).max(300)).min(1).max(5000) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await createDraft(sql, c.get("project"), c.get("userId") ?? null, b.data.paths));
+  });
+
+  r.get("/imports", edit, async (c) =>
+    c.json(
+      await sql`select i.id, i.importer, i.created_at as "createdAt", count(p.elem)::int as parts from imports i left join parts p on p.import_id = i.id
+        where i.project_id = ${pid(c)} and i.status = 'draft' group by i.id order by i.id desc`,
+    ),
+  );
+
+  /** A draft with every part as the planner will see it: size, fit, preset, filament, and sliced grams and hours. */
+  r.get("/imports/:id", edit, async (c) => {
+    const d = await draft(sql, c.get("project"), Number(param(c, "id")));
+    const { s, printers } = await projectModel(sql, pid(c));
+    const rows = await sql`select * from parts where project_id = ${pid(c)} and import_id = ${d.id} order by n`;
+    const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model from part_slices where project_id = ${pid(c)} and elem in ${sql(rows.length ? rows.map((r) => r.elem as string) : [""])}`;
+    const jobs = new Map(
+      (await sql<{ elem: string; status: string }[]>`
+        select elem, case when bool_or(status in ('queued', 'running')) then 'slicing' when bool_or(status = 'failed') then 'failed' else 'done' end as status
+        from slice_jobs where project_id = ${pid(c)} and elem in ${sql(rows.length ? rows.map((r) => r.elem as string) : [""])} group by elem`).map((j) => [j.elem, j.status]),
+    );
+    const code = new Map(printers.map((p) => [p.id, p.code]));
+    const views = buildParts(rows as never, slices, s, printers);
+    return c.json({
+      ...d,
+      scale: s.scale,
+      printers: printers.map((p) => p.code),
+      parts: views.map((p, i) => ({
+        elem: p.elem,
+        name: p.name,
+        stl: rows[i].stl,
+        section: p.steps,
+        qty: p.qty,
+        size: p.size.map((v) => v * s.scale),
+        down: p.down,
+        preset: p.preset,
+        filament: p.filament,
+        printers: p.fit.printers.map((id) => code.get(id)!),
+        needsSplit: p.fit.needsSplit,
+        grams: p.est.grams,
+        hours: p.est.seconds / 3600,
+        estSource: p.est.source,
+        slicing: jobs.get(p.elem) ?? "none",
+      })),
+    });
+  });
+
+  r.patch("/imports/:id/parts/:elem", edit, async (c) => {
+    const b = z
+      .object({
+        name: z.string().trim().min(1).max(120).optional(),
+        qty: z.number().int().min(1).max(100_000).optional(),
+        preset: z.enum(["strength", "standard"]).optional(),
+        filament: z.string().min(1).max(20).optional(),
+        down: z.enum(["-y", "+y", "-z", "+z", "-x", "+x"]).optional(),
+        section: z.string().trim().min(1).max(80).optional(),
+      })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await editDraftPart(sql, c.get("project"), Number(param(c, "id")), param(c, "elem"), b.data);
+    return c.json({ ok: true });
+  });
+
+  r.post("/imports/:id/drop", edit, async (c) => {
+    const b = z.object({ elems: z.array(z.string()).min(1).max(5000) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await dropDraftParts(sql, c.get("project"), Number(param(c, "id")), b.data.elems);
+    return c.json({ ok: true });
+  });
+
+  r.post("/imports/:id/commit", edit, async (c) => c.json(await commitDraft(sql, c.get("project"), Number(param(c, "id")), uid(c))));
+
+  r.post("/imports/:id/discard", edit, async (c) => {
+    await discardDraft(sql, c.get("project"), Number(param(c, "id")));
+    return c.json({ ok: true });
+  });
+
+  /** Filament for some parts, or a whole section (PARSEC-T-6.5). The v1 build maps LEGO colours instead. */
+  r.put("/materials", edit, async (c) => {
+    if (c.get("project").kind === "falcon") return c.json({ error: "the v1 build maps LEGO colours on the Colours page" }, 400);
+    const b = z.object({ code: z.string().min(1).max(20), elems: z.array(z.string()).max(5000).optional(), section: z.string().max(80).optional() }).safeParse(await body(c));
+    if (!b.success || (!b.data.elems && b.data.section === undefined)) return c.json({ error: "a filament code and either elems or a section" }, 400);
+    const [f] = await sql<{ name: string }[]>`select name from filaments where code = ${b.data.code}`;
+    if (!f) return c.json({ error: "unknown filament" }, 400);
+    const r1 = b.data.elems
+      ? await sql`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and elem in ${sql(b.data.elems.length ? b.data.elems : [""])}`
+      : await sql`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and steps = ${b.data.section!}`;
+    return c.json({ changed: r1.count, ...(await replan(sql, pid(c), uid(c), `filament ${b.data.code}`)) });
   });
 
   // ---------- owner: settings, printers, people ----------

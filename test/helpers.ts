@@ -32,3 +32,19 @@ export const FALCON_PRINTERS = [X1C, H2S];
 export function fixtureParts(s: Partial<Settings> = {}, printers = FALCON_PRINTERS): PartView[] {
   return buildParts(PART_ROWS, sliceRows(), { ...DEFAULT_SETTINGS, ...s }, printers);
 }
+
+/** An axis-aligned box from (0,0,0) to (w,d,h), outward-facing triangles. */
+export function box(w: number, d: number, h: number): Float32Array {
+  const v = (x: number, y: number, z: number) => [x * w, y * d, z * h];
+  const quads = [
+    [v(0, 0, 0), v(0, 1, 0), v(1, 1, 0), v(1, 0, 0)], // bottom (-z)
+    [v(0, 0, 1), v(1, 0, 1), v(1, 1, 1), v(0, 1, 1)], // top (+z)
+    [v(0, 0, 0), v(1, 0, 0), v(1, 0, 1), v(0, 0, 1)], // front (-y)
+    [v(0, 1, 0), v(0, 1, 1), v(1, 1, 1), v(1, 1, 0)], // back (+y)
+    [v(0, 0, 0), v(0, 0, 1), v(0, 1, 1), v(0, 1, 0)], // left (-x)
+    [v(1, 0, 0), v(1, 1, 0), v(1, 1, 1), v(1, 0, 1)], // right (+x)
+  ];
+  const out: number[] = [];
+  for (const [a, b, c, d] of quads) out.push(...a, ...b, ...c, ...a, ...c, ...d);
+  return Float32Array.from(out);
+}

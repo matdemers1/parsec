@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { strToU8, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TOTP, Secret } from "otpauth";
 import { migrate, sql } from "../src/db/index.ts";
@@ -7,6 +9,10 @@ import { config } from "../src/config.ts";
 import { replan, seedFilaments } from "../src/domain/service.ts";
 import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
+import { runJob, type SliceBackend } from "../src/domain/slicing.ts";
+import { writeStl } from "../src/domain/stl.ts";
+import { write3mf } from "../src/domain/threemf.ts";
+import { box } from "./helpers.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
 
 const app = createApp(() => null);
@@ -389,5 +395,109 @@ describe("projects, sharing and printers as data (P-5: PARSEC-REQ-019..021)", ()
     const sam = members.find((m: { email: string }) => m.email === FRIEND.email);
     expect((await req(`/api/p/${slug}/members/${sam.userId}`, { method: "PATCH", cookie: owner, json: { role: null } })).status).toBe(200);
     expect((await req(`/api/p/${slug}/overview`, { cookie: friend })).status).toBe(404);
+  });
+});
+
+describe("STL folder import (P-6: PARSEC-REQ-022..024)", () => {
+  let owner = "";
+  const P = "/api/p/trench-run";
+  const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+  const put = (id: string, offset: number, bytes: Uint8Array) =>
+    app.request(`${P}/uploads/${id}?offset=${offset}`, { method: "PUT", body: bytes, headers: { ...ORIGIN, Cookie: owner, "Content-Type": "application/octet-stream" } });
+  async function upload(name: string, bytes: Uint8Array): Promise<string> {
+    const s = await j(req(`${P}/uploads`, { method: "POST", cookie: owner, json: { name, size: bytes.length, sha256: sha(bytes) } }));
+    if (s.duplicate) return s.duplicate.path;
+    expect((await put(s.id, s.received, bytes.subarray(s.received))).status).toBe(200);
+    return (await j(req(`${P}/uploads/${s.id}/complete`, { method: "POST", cookie: owner }))).path;
+  }
+  const fake: SliceBackend = { name: "fake", slice: async () => ({ grams: 12.5, seconds: 1800 }) };
+  async function sliceAll() {
+    for (;;) {
+      const [job] = await sql<{ id: number; project_id: number; elem: string; model: string; scale: number; preset: "strength" | "standard"; attempts: number }[]>`
+        update slice_jobs set status = 'running', attempts = attempts + 1 where id = (select id from slice_jobs where status = 'queued' order by id limit 1)
+        returning id, project_id, elem, model, scale, preset, attempts`;
+      if (!job) return;
+      await runJob(sql, job, fake, "seed");
+    }
+  }
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+  });
+
+  it("uploads in chunks, resumes after a reload, and spots the same bytes twice", async () => {
+    const wall = new Uint8Array(writeStl(box(40, 30, 10)));
+    const s = await j(req(`${P}/uploads`, { method: "POST", cookie: owner, json: { name: "Segment 3/wall_x4.stl", size: wall.length, sha256: sha(wall) } }));
+    expect(s).toMatchObject({ received: 0 });
+    expect((await put(s.id, 0, wall.subarray(0, 500))).status).toBe(200);
+    // A chunk at the wrong offset says where to carry on.
+    const wrong = await put(s.id, 100, wall.subarray(100, 200));
+    expect(wrong.status).toBe(409);
+    expect((await j(wrong)).received).toBe(500);
+    // "Reload": asking again resumes the same upload.
+    const again = await j(req(`${P}/uploads`, { method: "POST", cookie: owner, json: { name: "Segment 3/wall_x4.stl", size: wall.length, sha256: sha(wall) } }));
+    expect(again).toMatchObject({ id: s.id, received: 500 });
+    expect((await put(s.id, 500, wall.subarray(500))).status).toBe(200);
+    expect(await j(req(`${P}/uploads/${s.id}/complete`, { method: "POST", cookie: owner }))).toEqual({ path: "Segment 3/wall_x4.stl", duplicate: false });
+    const dup = await j(req(`${P}/uploads`, { method: "POST", cookie: owner, json: { name: "copy/wall.stl", size: wall.length, sha256: sha(wall) } }));
+    expect(dup.duplicate.path).toBe("Segment 3/wall_x4.stl");
+    // Only the project's editors, and only file types Parsec reads.
+    expect((await req(`${P}/uploads`, { method: "POST", json: { name: "a.stl", size: 10 } })).status).toBe(401);
+    expect((await req(`${P}/uploads`, { method: "POST", cookie: owner, json: { name: "../../etc/passwd.stl", size: 10 } })).status).toBe(403);
+    expect((await req(`${P}/uploads`, { method: "POST", cookie: owner, json: { name: "run.sh", size: 10 } })).status).toBe(403);
+  });
+
+  it("reads a CSV, a zip and a 3MF into one draft: measured, oriented, fit-checked", async () => {
+    const tower = await upload("towers/tower.stl", new Uint8Array(writeStl(box(30, 30, 60))));
+    const csv = await upload("manifest.csv", strToU8("file,qty,filament,section\ntower.stl,2,Beige,Towers\n"));
+    const zip = await upload("greebles.zip", zipSync({ "bits/pipe_x6.stl": new Uint8Array(writeStl(box(5, 5, 20))), "bits/huge.stl": new Uint8Array(writeStl(box(400, 400, 10))), "__MACOSX/._junk.stl": new Uint8Array(4) }));
+    const tmf = await upload("turret.3mf", write3mf({ model: "x1c", preset: "standard", scale: 1, filament: { name: "x", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "turret", x: 50, y: 50, h: 10, rot: 0, down: "-z" }, { elem: "turret", x: 120, y: 50, h: 10, rot: 0, down: "-z" }], meshes: new Map([["turret", box(20, 20, 10)]]), title: "t" }, "seed"));
+    const d = await j(req(`${P}/imports`, { method: "POST", cookie: owner, json: { paths: ["Segment 3/wall_x4.stl", tower, csv, zip, tmf] } }));
+    const draft = await j(req(`${P}/imports/${d.id}`, { cookie: owner }));
+    const by = Object.fromEntries(draft.parts.map((p: { name: string }) => [p.name, p]));
+    expect(Object.keys(by).sort()).toEqual(["huge", "pipe", "tower", "turret", "wall"]);
+    expect(by.wall).toMatchObject({ qty: 4, section: "Segment 3", down: "-z" });
+    expect(by.tower, JSON.stringify(by.tower)).toMatchObject({ qty: 2, section: "Towers", filament: "10201" });
+    expect(by.pipe).toMatchObject({ qty: 6, section: "bits" });
+    expect(by.turret).toMatchObject({ qty: 2 });
+    expect(by.tower.down).toMatch(/[-+][xy]/); // a tall box lies down
+    expect(by.huge).toMatchObject({ needsSplit: true, printers: [] });
+    expect(by.wall.printers).toEqual(["x1c", "h2s"]);
+    // Sliced on the server before commit; until then, volume estimates.
+    expect(by.wall.slicing).toBe("slicing");
+    await sliceAll();
+    const sliced = Object.fromEntries((await j(req(`${P}/imports/${d.id}`, { cookie: owner }))).parts.map((p: { name: string }) => [p.name, p]));
+    expect(sliced.wall).toMatchObject({ slicing: "done", estSource: "sliced", grams: 12.5, hours: 0.5 });
+    // Drafts are never planned.
+    expect((await j(req(`${P}/overview`, { cookie: owner }))).progress.of).toBe(0);
+  });
+
+  it("review edits stick, a new orientation re-slices, and commit plans plates", async () => {
+    const [{ id }] = await sql<{ id: number }[]>`select id from imports where status = 'draft' order by id desc limit 1`;
+    const draft = await j(req(`${P}/imports/${id}`, { cookie: owner }));
+    const wall = draft.parts.find((p: { name: string }) => p.name === "wall");
+    const huge = draft.parts.find((p: { name: string }) => p.name === "huge");
+    expect((await req(`${P}/imports/${id}/parts/${wall.elem}`, { method: "PATCH", cookie: owner, json: { qty: 8, name: "Trench wall", preset: "strength", down: "+z" } })).status).toBe(200);
+    const after = (await j(req(`${P}/imports/${id}`, { cookie: owner }))).parts.find((p: { elem: string }) => p.elem === wall.elem);
+    expect(after).toMatchObject({ qty: 8, name: "Trench wall", preset: "strength", down: "+z", slicing: "slicing" });
+    expect((await req(`${P}/imports/${id}/drop`, { method: "POST", cookie: owner, json: { elems: [huge.elem] } })).status).toBe(200);
+    await sliceAll();
+    const r = await j(req(`${P}/imports/${id}/commit`, { method: "POST", cookie: owner }));
+    expect(r.plates).toBeGreaterThan(0);
+    const o = await j(req(`${P}/overview`, { cookie: owner }));
+    expect(o.progress.of).toBe(8 + 2 + 6 + 2);
+    expect(o.byColour.map((c: { colour: string }) => c.colour).sort()).toEqual(["Beige", "Black"]);
+    // The v1 build didn't move.
+    expect((await j(req("/api/overview"))).progress.of).toBe(7505);
+  });
+
+  it("sets the filament for a whole section, and plates follow", async () => {
+    const r = await j(req(`${P}/materials`, { method: "PUT", cookie: owner, json: { section: "Segment 3", code: "10201" } }));
+    expect(r.changed).toBe(1);
+    const [pl] = await sql<{ filament_code: string }[]>`
+      select p.filament_code from plates p join plate_items i on i.plate_id = p.id join parts pt on pt.project_id = p.project_id and pt.elem = i.elem
+      where pt.name = 'Trench wall' and p.status = 'queued' limit 1`;
+    expect(pl.filament_code).toBe("10201");
+    expect((await req("/api/materials", { method: "PUT", cookie: owner, json: { section: "x", code: "10101" } })).status).toBe(400);
   });
 });

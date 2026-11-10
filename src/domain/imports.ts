@@ -1,0 +1,169 @@
+import type { Sql } from "../db/index.ts";
+import { stlPath } from "./assets.ts";
+import { falconImporter } from "./importers/falcon.ts";
+import { folderImporter } from "./importers/folder.ts";
+import { threemfImporter } from "./importers/threemf.ts";
+import type { ImportedPart, Importer } from "./importers/types.ts";
+import { zipImporter } from "./importers/zip.ts";
+import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
+import { replan } from "./service.ts";
+import { ensureSlices } from "./slicing.ts";
+import { bounds, DOWNS, largestFaceDown, readStl, volume, type Down } from "./stl.ts";
+import type { Preset } from "./settings.ts";
+
+/**
+ * The import pipeline (PARSEC-REQ-022, PARSEC-T-6.3). An importer reads the chosen files into a part list; each part
+ * is measured and auto-oriented (largest flat face down) and lands as a *draft* part (parts.import_id set): the planner
+ * ignores drafts, but the slice queue doesn't, so the review screen fills in with grams and hours sliced on Nebula
+ * while the user fixes names, quantities, presets, filament and orientation. Commit makes them real and re-plans;
+ * discard deletes them.
+ */
+
+export const IMPORTERS: Importer[] = [threemfImporter, zipImporter, folderImporter, falconImporter];
+
+export const DEFAULT_FILAMENT = "10101"; // PLA Basic Black
+
+export async function createDraft(sql: Sql, project: Project, userId: string | null, paths: string[]) {
+  if (project.kind === "falcon") throw new Forbidden("the v1 build imports from Print Order.md (parsec import)");
+  const known = new Set((await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id}`).map((r) => r.path));
+  const missing = paths.filter((p) => !known.has(p));
+  if (missing.length) throw new NotFound(`not in this project's files: ${missing.slice(0, 3).join(", ")}`);
+  const filaments = await sql<{ code: string; name: string }[]>`select code, name from filaments`;
+  const ctx = { sql, project, userId, filaments };
+  const parts: ImportedPart[] = [];
+  const warnings: string[] = [];
+  const used: string[] = [];
+  for (const imp of IMPORTERS.filter((i) => i.id !== "falcon")) {
+    const mine = imp.pick(paths).filter((p) => !used.includes(p));
+    if (!mine.length) continue;
+    used.push(...mine);
+    const r = await imp.read(ctx, mine, paths);
+    parts.push(...r.parts);
+    warnings.push(...r.warnings);
+  }
+  const skipped = paths.filter((p) => !used.includes(p));
+  if (skipped.length) warnings.push(`no importer reads ${skipped.join(", ")}`);
+  if (!parts.length) throw new Forbidden(["nothing to import", ...warnings].join("; "));
+
+  // Already committed from the same file: leave it be.
+  const existing = new Set((await sql<{ stl: string }[]>`select stl from parts where project_id = ${project.id} and import_id is null`).map((r) => r.stl));
+  const keys = new Set((await sql<{ elem: string }[]>`select elem from parts where project_id = ${project.id}`).map((r) => r.elem));
+  const sections = [...new Set(parts.map((p) => p.section))];
+  const [{ n0, page0 }] = await sql<{ n0: number; page0: number }[]>`
+    select coalesce(max(n), 0)::int as n0, coalesce(max(page), 0)::int as page0 from parts where project_id = ${project.id}`;
+  const [imp] = await sql<{ id: number }[]>`
+    insert into imports (project_id, user_id, importer, warnings) values (${project.id}, ${userId}, ${[...new Set(IMPORTERS.filter((i) => i.pick(paths).length).map((i) => i.id))].join("+")}, ${sql.json(warnings)}) returning id`;
+  let n = n0;
+  for (const p of parts) {
+    if (existing.has(p.stl)) {
+      warnings.push(`${p.stl} is already a part; skipped`);
+      continue;
+    }
+    const path = stlPath(projectDirs(project).files, p.stl);
+    if (!path) {
+      warnings.push(`${p.stl}: file missing`);
+      continue;
+    }
+    let tris;
+    try {
+      tris = readStl(path);
+    } catch {
+      warnings.push(`${p.stl}: not an STL Parsec can read`);
+      continue;
+    }
+    if (tris.length === 0) {
+      warnings.push(`${p.stl}: empty mesh`);
+      continue;
+    }
+    const b = bounds(tris);
+    const down = largestFaceDown(tris, b.size);
+    let key = p.key;
+    for (let i = 2; keys.has(key); i++) key = `${p.key}-${i}`;
+    keys.add(key);
+    await sql`
+      insert into parts (project_id, import_id, elem, n, name, colour, qty, page, steps, stl, vol_mm3, size_x, size_y, size_z, tris, down, preset_auto, preset_rule, filament_code)
+      values (${project.id}, ${imp.id}, ${key}, ${++n}, ${p.name}, '', ${p.qty}, ${page0 + 1 + sections.indexOf(p.section)}, ${p.section}, ${p.stl},
+        ${volume(tris)}, ${b.size[0]}, ${b.size[1]}, ${b.size[2]}, ${tris.length / 9}, ${down}, ${p.preset ?? "standard"},
+        ${p.preset ? "set by the manifest" : "generic part: Standard unless you pick Strength"}, ${p.filament ?? DEFAULT_FILAMENT})`;
+  }
+  await syncColours(sql, project.id);
+  await sql`update imports set warnings = ${sql.json(warnings)} where id = ${imp.id}`;
+  await ensureSlices(sql, project.id);
+  return draft(sql, project, imp.id);
+}
+
+/** Generic parts are 'coloured' by their filament's name, so progress by colour reads as progress by filament. */
+async function syncColours(sql: Sql, projectId: number) {
+  await sql`update parts p set colour = f.name from filaments f where p.project_id = ${projectId} and f.code = p.filament_code and p.colour <> f.name`;
+}
+
+export async function draft(sql: Sql, project: Project, id: number) {
+  const [imp] = await sql<{ id: number; importer: string; status: string; warnings: string[]; created_at: Date }[]>`
+    select id, importer, status, warnings, created_at from imports where id = ${id} and project_id = ${project.id}`;
+  if (!imp) throw new NotFound("no such import");
+  const parts = await sql<{ elem: string; name: string; qty: number; steps: string; stl: string; size_x: number; size_y: number; size_z: number; down: Down; preset: Preset; filament_code: string }[]>`
+    select elem, name, qty, steps, stl, size_x, size_y, size_z, down, coalesce(preset_override, preset_auto) as preset, filament_code
+    from parts where project_id = ${project.id} and import_id = ${id} order by n`;
+  return { id: imp.id, importer: imp.importer, status: imp.status, warnings: imp.warnings, createdAt: imp.created_at, elems: parts.map((p) => p.elem) };
+}
+
+export interface DraftEdit {
+  name?: string;
+  qty?: number;
+  preset?: Preset;
+  filament?: string;
+  down?: Down;
+  section?: string;
+}
+
+/** Edit a draft part. A new orientation drops its slices and queues new ones. */
+export async function editDraftPart(sql: Sql, project: Project, importId: number, elem: string, e: DraftEdit) {
+  const [p] = await sql<{ down: Down }[]>`select down from parts where project_id = ${project.id} and import_id = ${importId} and elem = ${elem}`;
+  if (!p) throw new NotFound("no such draft part");
+  if (e.down && !DOWNS.includes(e.down)) throw new Forbidden("bad orientation");
+  if (e.filament) {
+    const [f] = await sql`select 1 from filaments where code = ${e.filament}`;
+    if (!f) throw new Forbidden("unknown filament");
+  }
+  await sql`
+    update parts set
+      name = coalesce(${e.name ?? null}, name),
+      qty = coalesce(${e.qty ?? null}, qty),
+      preset_override = coalesce(${e.preset ?? null}, preset_override),
+      filament_code = coalesce(${e.filament ?? null}, filament_code),
+      down = coalesce(${e.down ?? null}, down),
+      steps = coalesce(${e.section ?? null}, steps)
+    where project_id = ${project.id} and elem = ${elem}`;
+  if (e.section !== undefined) await renumberSections(sql, project.id, importId);
+  if (e.filament) await syncColours(sql, project.id);
+  if (e.down && e.down !== p.down) {
+    await sql`delete from part_slices where project_id = ${project.id} and elem = ${elem}`;
+    await sql`update slice_jobs set status = 'failed', error = 'orientation changed' where project_id = ${project.id} and elem = ${elem} and status = 'queued'`;
+    await ensureSlices(sql, project.id);
+  }
+}
+
+/** Sections are build order: each distinct section in a draft gets its own page number after what's committed. */
+async function renumberSections(sql: Sql, projectId: number, importId: number) {
+  const [{ page0 }] = await sql<{ page0: number }[]>`select coalesce(max(page), 0)::int as page0 from parts where project_id = ${projectId} and import_id is null`;
+  const rows = await sql<{ steps: string }[]>`select steps, min(n) as first from parts where project_id = ${projectId} and import_id = ${importId} group by steps order by first`;
+  for (const [i, r] of rows.entries()) await sql`update parts set page = ${page0 + 1 + i} where project_id = ${projectId} and import_id = ${importId} and steps = ${r.steps}`;
+}
+
+/** Remove parts from a draft (unticked on the review screen). */
+export async function dropDraftParts(sql: Sql, project: Project, importId: number, elems: string[]) {
+  await sql`delete from parts where project_id = ${project.id} and import_id = ${importId} and elem in ${sql(elems)}`;
+}
+
+export async function commitDraft(sql: Sql, project: Project, importId: number, userId: string | null) {
+  const r = await sql`update parts set import_id = null where project_id = ${project.id} and import_id = ${importId}`;
+  if (r.count === 0) throw new Forbidden("nothing left in this import to commit");
+  await sql`update imports set status = 'committed', committed_at = now() where id = ${importId}`;
+  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'import', ${sql.json({ import: importId, parts: r.count })})`;
+  return replan(sql, project.id, userId, `import ${importId}`);
+}
+
+export async function discardDraft(sql: Sql, project: Project, importId: number) {
+  await sql`delete from parts where project_id = ${project.id} and import_id = ${importId}`;
+  await sql`update imports set status = 'discarded' where id = ${importId} and project_id = ${project.id}`;
+}

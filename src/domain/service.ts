@@ -27,7 +27,9 @@ export function kgByColour(parts: PartView[]): Map<string, number> {
 }
 
 /** Propose a mapping for colours that have none yet. Existing (owner-edited) rows are left alone. */
-export async function ensureColourMap(sql: Sql, projectId: number, parts: PartView[]) {
+export async function ensureColourMap(sql: Sql, projectId: number, all: PartView[]) {
+  // Generic parts carry their own filament; only LEGO-coloured parts need mapping.
+  const parts = all.filter((p) => !p.filament);
   if (parts.length === 0) return;
   const palette = await sql<Filament[]>`select code, name, hex from filaments`;
   if (palette.length === 0) throw new Error("no filaments seeded");
@@ -216,12 +218,15 @@ export async function overview(sql: Sql, projectId: number) {
   const legoHex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${projectId}`).map((r) => [r.lego, r.lego_hex]));
 
   let piecesDone = 0, gramsDone = 0;
-  const byColour = new Map<string, { colour: string; hex: string; pieces: number; done: number; grams: number; gramsDone: number }>();
+  const byColour = new Map<string, { colour: string; hex: string; code: string | null; pieces: number; done: number; grams: number; gramsDone: number }>();
   for (const p of parts) {
     const d = Math.min(printed.get(p.elem) ?? 0, p.qty);
     piecesDone += d;
     gramsDone += d * p.est.grams;
-    const c = byColour.get(p.colour) ?? { colour: p.colour, hex: legoHex.get(p.colour) ?? "#888888", pieces: 0, done: 0, grams: 0, gramsDone: 0 };
+    // Generic parts are grouped by their filament; v1 parts by LEGO colour.
+    const code = p.filament ?? map.get(p.colour) ?? null;
+    const hex = legoHex.get(p.colour) ?? (p.filament ? filaments.get(p.filament)?.hex : undefined) ?? "#888888";
+    const c = byColour.get(p.colour) ?? { colour: p.colour, hex, code, pieces: 0, done: 0, grams: 0, gramsDone: 0 };
     c.pieces += p.qty;
     c.done += d;
     c.grams += p.qty * p.est.grams;
@@ -259,7 +264,7 @@ export async function overview(sql: Sql, projectId: number) {
     eta: { days: etaDays, date: new Date(Date.now() + etaDays * 86400_000).toISOString(), utilisation: util.value, learned: util.learned, remainingPrinterHours: remHours },
     printers,
     swaps: filamentSwaps(allPlates),
-    byColour: [...byColour.values()].sort((a, b) => b.grams - a.grams).map((c) => ({ ...c, filament: filaments.get(map.get(c.colour) ?? "") ?? null })),
+    byColour: [...byColour.values()].sort((a, b) => b.grams - a.grams).map(({ code, ...c }) => ({ ...c, filament: filaments.get(code ?? "") ?? null })),
     needsSplit: parts.filter((p) => p.fit.needsSplit).map((p) => ({ elem: p.elem, colour: p.colour, qty: p.qty, size: p.size.map((v) => v * s.scale) })),
   };
 }

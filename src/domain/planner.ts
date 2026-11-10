@@ -74,8 +74,8 @@ export function plan(input: PlanInput): Plan {
       needsSplit.push(p);
       continue;
     }
-    const code = colourMap.get(p.colour);
-    if (!code) throw new Error(`no filament mapped for ${p.colour}`);
+    const code = p.filament ?? colourMap.get(p.colour);
+    if (!code) throw new Error(`no filament for ${p.elem} (${p.colour})`);
     const remaining = p.qty - (locked.get(p.elem) ?? 0);
     for (let i = 0; i < remaining; i++) pieces.push({ part: p, group: `${code}|${p.preset}`, idx: pieces.length });
   }

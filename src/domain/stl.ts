@@ -225,3 +225,43 @@ export function indexMesh(t: Triangles): IndexedMesh {
   }
   return { vertices: Float32Array.from(verts), triangles: tris };
 }
+
+/**
+ * The side to print a generic part on (PARSEC-T-6.3): the direction with the most flat, outward-facing area, i.e. its
+ * largest flat face goes on the bed. Ties go to -z (most STLs are modelled Z-up, sitting on z = 0), then the lowest print.
+ * The v1 build's LEGO parts use chooseDown instead (studs up).
+ */
+export function largestFaceDown(t: Triangles, size: [number, number, number]): Down {
+  const area: Record<Down, number> = { "-x": 0, "+x": 0, "-y": 0, "+y": 0, "-z": 0, "+z": 0 };
+  for (let i = 0; i < t.length; i += 9) {
+    const ax = t[i + 3] - t[i], ay = t[i + 4] - t[i + 1], az = t[i + 5] - t[i + 2];
+    const bx = t[i + 6] - t[i], by = t[i + 7] - t[i + 1], bz = t[i + 8] - t[i + 2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len === 0) continue;
+    const a = len / 2;
+    if (nx / len < -0.995) area["-x"] += a;
+    else if (nx / len > 0.995) area["+x"] += a;
+    else if (ny / len < -0.995) area["-y"] += a;
+    else if (ny / len > 0.995) area["+y"] += a;
+    else if (nz / len < -0.995) area["-z"] += a;
+    else if (nz / len > 0.995) area["+z"] += a;
+  }
+  const order: Down[] = ["-z", ...DOWNS.filter((d) => d !== "-z")];
+  const best = Math.max(...Object.values(area));
+  const ties = order.filter((d) => area[d] >= best * 0.98);
+  return ties.sort((p, q) => (p === "-z" ? -1 : q === "-z" ? 1 : orientedSize(size, p)[2] - orientedSize(size, q)[2]))[0];
+}
+
+/** Binary STL. */
+export function writeStl(t: Triangles, name = "parsec"): Buffer {
+  const n = t.length / 9;
+  const buf = Buffer.alloc(84 + n * 50);
+  buf.write(name.slice(0, 79), 0, "ascii");
+  buf.writeUInt32LE(n, 80);
+  for (let i = 0; i < n; i++) {
+    const o = 84 + i * 50;
+    for (let k = 0; k < 9; k++) buf.writeFloatLE(t[i * 9 + k], o + 12 + k * 4);
+  }
+  return buf;
+}
