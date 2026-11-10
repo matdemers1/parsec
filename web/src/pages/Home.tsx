@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Bar, Empty, Spinner, Stat, Swatch } from "../components/bits.tsx";
 import { PlateActions, PlateSummary } from "../components/plates.tsx";
-import { api, type Overview, type Queue } from "../lib/api.ts";
+import { api, type Overview, type Queue, type StagedOverview } from "../lib/api.ts";
 import { date, hours, int, kg, pct } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useStock } from "./Stock.tsx";
@@ -54,7 +54,7 @@ export function PrinterCard({ queue, overview }: { queue: Queue; overview: Overv
 
 export default function Home() {
   const { canEdit, isOwner, base, to, info, falcon } = useProject();
-  const ov = useQuery({ queryKey: [base, "overview"], queryFn: () => api<Overview>(`${base}/overview`), refetchInterval: 60_000 });
+  const ov = useQuery({ queryKey: [base, "overview"], queryFn: () => api<StagedOverview>(`${base}/overview`), refetchInterval: 60_000 });
   const stock = useStock();
   const qs = useQuery({ queryKey: [base, "queues", 6], queryFn: () => api<{ printers: Queue[] }>(`${base}/queues?limit=6`), refetchInterval: 60_000 });
   if (!ov.data || !qs.data || !info) return <Spinner />;
@@ -138,6 +138,35 @@ export default function Home() {
         <Stat label="Printer time" value={`${Math.round(t.seconds.mix / 86400)} d`} sub={`≈${Math.round(o.eta.remainingPrinterHours / 24)} d per printer at 100%; ETA assumes ${pct(o.eta.utilisation * 100, 0)} busy${o.eta.learned ? " (learned)" : ""}`} />
         <Stat label="Plates" value={int(sum((p) => p.queued.n + p.done.n + p.printing.n))} sub={`${Object.values(o.swaps).reduce((a, b) => a + b, 0)} filament swaps`} />
       </div>
+
+      {o.stages.length > 1 && (
+        <section className="card p-4 sm:p-5">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="font-display text-lg font-bold">By stage</h2>
+            <Link to={to(falcon ? "/build" : "/steps")} className="text-sm font-semibold text-teal">
+              {falcon ? "Build →" : "Steps →"}
+            </Link>
+          </div>
+          <ul className="mt-3 space-y-3">
+            {o.stages.map((s) => {
+              // The booklet's dry-fit and glued are checked per step; other projects count pieces.
+              const bySteps = falcon && s.kind === "manual";
+              const [v, of] = bySteps ? [s.steps, o.steps] : [s.pieces, o.progress.of];
+              return (
+                <li key={s.id}>
+                  <div className="flex justify-between gap-2 text-sm">
+                    <span>{s.name}</span>
+                    <span className="text-xs text-muted tabular">
+                      {int(v)}/{int(of)} {bySteps ? "steps" : "pieces"}
+                    </span>
+                  </div>
+                  <Bar value={v} of={of} className="mt-1 h-1.5" colour={s.kind === "print" ? "rgb(var(--teal))" : undefined} />
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <section className="card p-4 sm:p-5">
         <h2 className="font-display text-lg font-bold">By colour</h2>

@@ -85,6 +85,8 @@ export interface Plate {
   grams: number;
   hours: number;
   minPage: number;
+  /** Generic projects: the step its first piece is for. */
+  step?: { name: string; section: string } | null;
   pieces: number;
   failCount: number;
   startedAt: string | null;
@@ -246,3 +248,48 @@ export interface StepsReport {
   blockedAtPage: number | null;
   steps: { step: number; page: number; x: number | null; y: number | null; dryfitAt: string | null; gluedAt: string | null }[];
 }
+
+/** P-7: the steps board and stage pipeline. */
+export interface StageSummary {
+  id: number;
+  name: string;
+  kind: "print" | "manual";
+  /** Pieces that have reached the stage, and whole steps that have. */
+  pieces: number;
+  steps: number;
+}
+
+export interface BoardPart {
+  elem: string;
+  qty: number;
+  /** Pieces that have reached each stage, by stage index. */
+  reached: number[];
+}
+
+export interface BoardStep {
+  id: number;
+  name: string;
+  bookletStep: number | null;
+  page: number | null;
+  parts: BoardPart[];
+  complete: boolean[];
+  marks: Record<number, string>;
+}
+
+export interface BoardSection {
+  id: number;
+  name: string;
+  steps: BoardStep[];
+}
+
+export interface Board {
+  editable: boolean;
+  stages: StageSummary[];
+  pieces: number;
+  steps: number;
+  sections: BoardSection[];
+  parts: { elem: string; name: string; colour: string; hex: string; qty: number }[];
+  unassigned: { elem: string; qty: number }[];
+}
+
+export type StagedOverview = Overview & { stages: StageSummary[]; steps: number };

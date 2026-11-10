@@ -81,7 +81,7 @@ export function Layout() {
     { to: to("/"), label: "Progress", end: true },
     { to: to("/log"), label: "Log" },
     { to: to("/queues"), label: "Queues" },
-    ...(falcon ? [{ to: to("/build"), label: "Build" }] : []),
+    ...(falcon ? [{ to: to("/build"), label: "Build" }] : info ? [{ to: to("/steps"), label: "Steps" }] : []),
     { to: to("/parts"), label: "Parts" },
     ...(falcon ? [{ to: to("/colours"), label: "Colours" }] : info ? [{ to: to("/materials"), label: "Materials" }] : []),
     { to: to("/stock"), label: "Filament" },

@@ -40,7 +40,7 @@ export default function Materials() {
     <div className="space-y-5">
       <div>
         <h1 className="font-display text-3xl font-bold">Materials</h1>
-        <p className="mt-1 text-sm text-muted">Each plate is one filament. Set a whole section, or any part on its own; the queue re-plans.</p>
+        <p className="mt-1 text-sm text-muted">Each plate is one filament. Set a whole section (as arranged on the Steps board), or any part on its own; the queue re-plans.</p>
       </div>
       <section className="card flex flex-wrap gap-2 p-4">
         {[...totals].sort((a, b) => b[1] - a[1]).map(([code, g]) => (
@@ -58,7 +58,7 @@ export default function Materials() {
               <h2 className="font-display text-lg font-bold">
                 {s} <span className="text-sm font-normal text-muted">· {int(list.reduce((a, p) => a + p.qty, 0))} pieces</span>
               </h2>
-              {select(codes.size === 1 ? [...codes][0] ?? "" : "", (code) => set.mutate({ code, section: s }), `Filament for ${s}`)}
+              {select(codes.size === 1 ? [...codes][0] ?? "" : "", (code) => set.mutate({ code, elems: list.map((p) => p.elem) }), `Filament for ${s}`)}
             </div>
             {list.map((p) => (
               <div key={p.elem} className="flex items-center gap-3 px-4 py-2">

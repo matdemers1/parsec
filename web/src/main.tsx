@@ -6,6 +6,7 @@ import { Layout, ProjectGate } from "./components/Layout.tsx";
 import "./index.css";
 import { ToastProvider } from "./lib/toast.tsx";
 import Account from "./pages/Account.tsx";
+import Board from "./pages/Board.tsx";
 import Build from "./pages/Build.tsx";
 import Colours from "./pages/Colours.tsx";
 import Home from "./pages/Home.tsx";
@@ -40,6 +41,7 @@ const projectPages = (
     <Route path="stock" element={gate(<Stock />)} />
     <Route path="log" element={gate(<Timeline />)} />
     <Route path="build" element={gate(<Build />)} />
+    <Route path="steps" element={gate(<Board />)} />
     <Route path="settings" element={gate(<Settings />)} />
   </>
 );

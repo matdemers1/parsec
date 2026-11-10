@@ -84,6 +84,7 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
       <div className="mt-1 text-xs text-muted tabular">
         {plate.pieces} pcs · {kg(plate.grams)} · {hours(plate.hours)}
         {falcon && ` · needed by p.${plate.minPage}`}
+        {plate.step && ` · for ${plate.step.section} › ${plate.step.name}`}
       </div>
       {!compact && (
         <div className="mt-2 flex gap-1.5 overflow-hidden">
