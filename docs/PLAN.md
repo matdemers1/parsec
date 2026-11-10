@@ -169,6 +169,13 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   9.2 GB). It's indexed by the vault-ussa name profile: 160 modules, matching the manual's "160 module variants". The
   index took 85 s and the 733 thumbnails 117 s, run in the `tools` container (3 GB). The app's 768 MB was OOM-killed
   reading the biggest meshes (340 MB, 4M triangles).
+- **Kit printing (T-10.3), live:** parts are read from the library and never copied; they're kept as modelled
+  (fixed_down) and carry per-object supports in the 3MF (enable_support: the S1F front slices at 25.3 g, or 30.6 g
+  with supports). Big parts go through readStlIndexed (4.1M triangles: 127 MB, 0.7 s) and write3mfFile (a 34 MB 3MF,
+  under 260 MB of memory). Bambu Studio 2.09 slices the streamed plates: the L5 sustainer plate came to 564.5 g,
+  12 h 26 m. Bambu needs about 4.4 GB for the biggest module, so the slicer got 3 GB and one job at a time; parts over
+  2M triangles (37 files, all big modules and boxes) are estimated from volume, with default rates measured on VAULT
+  slices until the project has its own. A 1.99M-triangle part sliced on Nebula in 18 s.
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.
