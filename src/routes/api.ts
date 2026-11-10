@@ -46,6 +46,7 @@ import { retryFailed, sliceStatus } from "../domain/slicing.ts";
 import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart } from "../domain/imports.ts";
 import { appendChunk, CHUNK_MAX, completeUpload, listFiles, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
 import { buildParts } from "../domain/model.ts";
+import { EDIT_MIN_GAP, footprints, LayoutProblem, movePieces, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
 import { recordStock, stockReport } from "../domain/stock.ts";
 import type { Down } from "../domain/stl.ts";
@@ -78,6 +79,9 @@ const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: stri
   step: p.step_id ? (steps?.get(p.step_id) ?? null) : null,
   pieces: p.pieces,
   failCount: p.fail_count,
+  /** Kept as is through re-plans (PARSEC-T-8.3); edited by hand in the plate editor. */
+  pinned: p.pinned,
+  editedAt: p.edited_at,
   startedAt: p.started_at,
   doneAt: p.done_at,
   items: Object.entries(p.layout.reduce<Record<string, number>>((a, l) => ((a[l.elem] = (a[l.elem] ?? 0) + 1), a), {})).map(([elem, count]) => ({ elem, count })),
@@ -206,7 +210,19 @@ function projectRoutes() {
     const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
     if (!p) return c.json({ error: "no such plate" }, 404);
     const [pr] = await sql<{ bed_x: number; bed_y: number; bed_z: number; exclude: unknown }[]>`select bed_x, bed_y, bed_z, exclude from printers where id = ${p.printer_id}`;
-    return c.json({ ...plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c))), layout: p.layout, bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z }, exclude: pr.exclude });
+    const s = c.get("project").settings;
+    // Outlines for the editor: each piece's footprint at 1:1, keyed elem|down; draw it at `scale`, turned by `rot`.
+    const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
+    return c.json({
+      ...plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c))),
+      layout: p.layout,
+      bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z },
+      exclude: pr.exclude,
+      scale: Number(p.scale),
+      spacing: s.spacingMm,
+      minGap: EDIT_MIN_GAP,
+      footprints: Object.fromEntries(fps),
+    });
   });
 
   r.get("/colours", pub, async (c) => c.json(await colourReport(sql, pid(c))));
@@ -325,7 +341,50 @@ function projectRoutes() {
     return sendFile(c, f.path, "model/3mf", f.name, "private, no-store");
   });
 
-  r.post("/plan", edit, async (c) => c.json(await replan(sql, pid(c), uid(c), "asked")));
+  /** Re-plan what isn't printed, printing or pinned. `dryRun` shows the change first (PARSEC-T-8.3). */
+  r.post("/plan", edit, async (c) => {
+    const b = ((await body(c)) ?? {}) as { dryRun?: boolean };
+    return c.json(await replan(sql, pid(c), uid(c), "asked", { dryRun: b.dryRun === true }));
+  });
+
+  // ---------- edit: the plate editor (P-8) ----------
+
+  /** A rearranged plate: every piece once with its centre and angle. Checked like the editor checks it; pins the plate. */
+  r.put("/plates/:id/layout", edit, async (c) => {
+    const b = z.object({ items: z.array(z.object({ i: z.number().int(), x: z.number(), y: z.number(), rot: z.number() })).min(1).max(2000) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    try {
+      await saveLayout(sql, c.get("project"), Number(param(c, "id")), b.data.items, uid(c));
+    } catch (e) {
+      if (e instanceof LayoutProblem) return c.json({ error: e.message, problems: e.problems }, 400);
+      throw e;
+    }
+    return c.json({ ok: true });
+  });
+
+  /** Move pieces (layout indexes) to another plate, or to a new plate when `to` is null. */
+  r.post("/plates/:id/move", edit, async (c) => {
+    const b = z.object({ pieces: z.array(z.number().int()).min(1).max(2000), to: z.number().int().nullable() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await movePieces(sql, c.get("project"), Number(param(c, "id")), b.data.pieces, b.data.to, uid(c)));
+  });
+
+  r.post("/plates/:id/pin", edit, async (c) => {
+    const b = z.object({ pinned: z.boolean() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await setPinned(sql, c.get("project"), Number(param(c, "id")), b.data.pinned, uid(c));
+    return c.json({ ok: true });
+  });
+
+  /** Pin a part: the queued plates holding it are kept through re-plans. */
+  r.post("/parts/:elem/pin", edit, async (c) => {
+    const b = z.object({ pinned: z.boolean() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const r1 = await sql`update parts set pinned = ${b.data.pinned} where project_id = ${pid(c)} and elem = ${param(c, "elem")}`;
+    if (!r1.count) return c.json({ error: "no such part" }, 404);
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'part_pin', ${sql.json({ elem: param(c, "elem"), pinned: b.data.pinned })})`;
+    return c.json({ ok: true });
+  });
 
   r.patch("/parts/:elem", edit, async (c) => {
     const b = z
@@ -571,6 +630,7 @@ function projectRoutes() {
         targetPlateHours: z.number().min(1).max(72).optional(),
         spacingMm: z.number().min(1).max(30).optional(),
         utilisation: z.number().min(0.05).max(1).optional(),
+        nesting: z.enum(["box", "outline"]).optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);

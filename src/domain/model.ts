@@ -1,4 +1,5 @@
 import type { Sql } from "../db/index.ts";
+import type { Poly } from "../shared/geom.ts";
 import { estimate, fallbackRates, slicesFor, type Estimate, type Slice } from "./estimate.ts";
 import { fitPart, type Fit } from "./fit.ts";
 import type { Preset, PrinterProfile, Settings } from "./settings.ts";
@@ -18,6 +19,8 @@ export interface PartView {
   page: number;
   /** Generic parts: pieces needed at each step rank, in order (PARSEC-T-7.3). v1 parts need all of them at `page`. */
   needs?: { at: number; qty: number }[];
+  /** Top-down outline resting on `down`, 1:1, when outline nesting is on (PARSEC-T-8.1). */
+  outline?: Poly[];
   steps: string;
   confidence: string;
   stl: string;

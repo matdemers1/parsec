@@ -16,7 +16,8 @@ export interface ThreeMfPiece {
   elem: string;
   x: number;
   y: number;
-  rot: 0 | 90;
+  /** Degrees about Z, counter-clockwise seen from above (the plate editor allows any angle). */
+  rot: number;
   down: Down;
 }
 
@@ -55,9 +56,12 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const num = (v: number) => (Math.abs(v) < 1e-12 ? "0" : String(Number(v.toFixed(6))));
 
 /** 3MF's 12-number transform (row-vector convention) for scale · Rz(rot) · R(down), then translate. */
-export function itemTransform(scale: number, down: Down, rot: 0 | 90, x: number, y: number, z: number): string {
+export function itemTransform(scale: number, down: Down, rot: number, x: number, y: number, z: number): string {
   const r = downRotation(down);
-  const rz = rot === 90 ? [0, -1, 0, 1, 0, 0, 0, 0, 1] : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  // Exact for quarter turns, so 0° and 90° write the same numbers they always did.
+  const q = (((rot % 360) + 360) % 360) / 90;
+  const [c, s] = Number.isInteger(q) ? [[1, 0], [0, 1], [-1, 0], [0, -1]][q] : [Math.cos((rot * Math.PI) / 180), Math.sin((rot * Math.PI) / 180)];
+  const rz = [c, -s, 0, s, c, 0, 0, 0, 1];
   const m = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) m[i * 3 + j] += rz[i * 3 + k] * r[k * 3 + j];
   // Column-vector R maps p -> R p; 3MF stores rows of M with p' = p M, so M = (s R)^T.

@@ -7,6 +7,10 @@ import { filamentSwaps, plan, type LayoutItem } from "./planner.ts";
 import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { ensureSlices } from "./slicing.ts";
 import { attachNeeds, stageReport } from "./steps.ts";
+import { stlPath } from "./assets.ts";
+import { footprintCached } from "./footprint.ts";
+import { projectById, projectDirs } from "./projects.ts";
+import { fitMesh, readStl } from "./stl.ts";
 
 /** Everything the routes do to plates, colours and progress, in one place so routes stay thin. Always per project. */
 
@@ -57,31 +61,74 @@ export async function projectModel(sql: Sql, projectId: number): Promise<{ s: Se
   const parts = await loadParts(sql, projectId, s, printers);
   const [{ kind }] = await sql<{ kind: string }[]>`select kind from projects where id = ${projectId}`;
   const stepAt = kind === "falcon" ? [] : await attachNeeds(sql, projectId, parts);
+  if (s.nesting === "outline") await attachOutlines(sql, projectId, parts);
   return { s, printers, parts, stepAt };
 }
 
+/** Each part's footprint on its resting side, for outline nesting (cached on disk after the first time). */
+export async function attachOutlines(sql: Sql, projectId: number, parts: PartView[]) {
+  const project = await projectById(sql, projectId);
+  if (!project) return;
+  const dirs = projectDirs(project);
+  for (const p of parts) {
+    const src = stlPath(dirs.files, p.stl);
+    if (!src) continue;
+    p.outline = footprintCached(dirs.data, p.elem, p.down, JSON.stringify(p.fitScale), () => fitMesh(readStl(src), p.fitScale));
+  }
+}
+
+/** Plates a re-plan leaves alone (PARSEC-T-8.3): printing, done, pinned, or holding a pinned part. */
+const KEPT = (projectId: number, tx: Sql) => tx`
+  p.project_id = ${projectId} and (p.status <> 'queued' or p.pinned
+    or exists (select 1 from plate_items i join parts pt on pt.project_id = i.project_id and pt.elem = i.elem where i.plate_id = p.id and pt.pinned))`;
+
+export interface ReplanResult {
+  removed: number;
+  plates: number;
+  needsSplit: string[];
+  swaps: Record<number, number>;
+  /** Queued plates kept because they're pinned. */
+  kept: number;
+  /** The queued plates being replaced, and what replaces them. */
+  before: { plates: number; grams: number; hours: number };
+  after: { plates: number; grams: number; hours: number };
+  dryRun?: boolean;
+}
+
 /**
- * Re-plan every plate of a project that hasn't started (PARSEC-REQ-014). Printing and done plates are never
- * touched; their pieces are subtracted first, and printing plates count towards their printer's hours.
+ * Re-plan every plate of a project that hasn't started and isn't pinned (PARSEC-REQ-014, PARSEC-T-8.3). Printing,
+ * done and pinned plates are never touched; their pieces are subtracted first, and the ones still to print count
+ * towards their printer's hours. `dryRun` works it all out and writes nothing, so the change can be shown first.
  */
-export async function replan(sql: Sql, projectId: number, userId: string | null = null, reason = "replan") {
+export async function replan(sql: Sql, projectId: number, userId: string | null = null, reason = "replan", opts: { dryRun?: boolean } = {}): Promise<ReplanResult> {
   // Plan with what's sliced now; missing slices queue, and the plan is redone when they're in.
-  await ensureSlices(sql, projectId);
+  if (!opts.dryRun) await ensureSlices(sql, projectId);
   const { s, printers, parts, stepAt } = await projectModel(sql, projectId);
-  await ensureColourMap(sql, projectId, parts);
+  if (!opts.dryRun) await ensureColourMap(sql, projectId, parts);
   const map = await colourMap(sql, projectId);
   return sql.begin(async (tx) => {
     // One planner per project at a time.
     await tx`select pg_advisory_xact_lock(4242, ${projectId})`;
+    const t = tx as unknown as Sql;
     const lockedRows = await tx<{ elem: string; n: number }[]>`
-      select i.elem, sum(i.count)::int as n from plate_items i join plates p on p.id = i.plate_id
-      where p.project_id = ${projectId} and p.status in ('printing', 'done') group by i.elem`;
+      select i.elem, sum(i.count)::int as n from plate_items i join plates p on p.id = i.plate_id where ${KEPT(projectId, t)} group by i.elem`;
     const locked = new Map(lockedRows.map((r) => [r.elem, r.n]));
-    const printing = await tx<{ printer_id: number; seconds: number }[]>`select printer_id, seconds from plates where project_id = ${projectId} and status = 'printing'`;
+    const ahead = await tx<{ printer_id: number; seconds: number; status: string }[]>`select p.printer_id, p.seconds, p.status from plates p where ${KEPT(projectId, t)} and p.status <> 'done'`;
     const startHours = new Map<number, number>();
-    for (const p of printing) startHours.set(p.printer_id, (startHours.get(p.printer_id) ?? 0) + p.seconds / 3600);
-    const removed = await tx`delete from plates where project_id = ${projectId} and status = 'queued'`;
+    for (const p of ahead) startHours.set(p.printer_id, (startHours.get(p.printer_id) ?? 0) + p.seconds / 3600);
+    const [old] = await tx<{ n: number; grams: number; seconds: number }[]>`
+      select count(*)::int as n, coalesce(sum(grams), 0)::float as grams, coalesce(sum(seconds), 0)::float as seconds from plates p
+      where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
+    const kept = ahead.filter((p) => p.status === "queued").length;
     const result = printers.length ? plan({ parts, colourMap: map, settings: s, printers, locked, startHours }) : { plates: [], needsSplit: parts, hours: new Map() };
+    const summary = {
+      kept,
+      before: { plates: old.n, grams: old.grams, hours: old.seconds / 3600 },
+      after: { plates: result.plates.length, grams: result.plates.reduce((a, p) => a + p.grams, 0), hours: result.plates.reduce((a, p) => a + p.seconds, 0) / 3600 },
+    };
+    const needsSplit = result.needsSplit.map((p) => p.elem);
+    if (opts.dryRun) return { removed: 0, plates: result.plates.length, needsSplit, swaps: filamentSwaps(result.plates), ...summary, dryRun: true };
+    const removed = await tx`delete from plates p where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
     const seqRows = await tx<{ printer_id: number; seq: number; pos: number }[]>`
       select printer_id, coalesce(max(seq), 0)::int as seq, coalesce(max(position), 0)::float as pos from plates where project_id = ${projectId} group by printer_id`;
     const next = new Map(seqRows.map((r) => [r.printer_id, { seq: r.seq, pos: r.pos }]));
@@ -97,9 +144,8 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
         returning id`;
       for (const [elem, count] of p.items) await tx`insert into plate_items (plate_id, project_id, elem, count) values (${row.id}, ${projectId}, ${elem}, ${count})`;
     }
-    const needsSplit = result.needsSplit.map((p) => p.elem);
-    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'replan', ${tx.json({ reason, removed: removed.count, plates: result.plates.length, needsSplit })})`;
-    return { removed: removed.count, plates: result.plates.length, needsSplit, swaps: filamentSwaps(result.plates) };
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'replan', ${tx.json({ reason, removed: removed.count, plates: result.plates.length, kept, needsSplit })})`;
+    return { removed: removed.count, plates: result.plates.length, needsSplit, swaps: filamentSwaps(result.plates), ...summary };
   });
 }
 
@@ -118,6 +164,8 @@ export interface PlateRow {
   seconds: number;
   min_page: number;
   step_id: number | null;
+  pinned: boolean;
+  edited_at: Date | null;
   pieces: number;
   layout: LayoutItem[];
   fail_count: number;

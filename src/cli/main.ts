@@ -8,7 +8,8 @@ import { ensureRender, plate3mf } from "../domain/assets.ts";
 import { loadSteps, renderPages } from "../domain/booklet.ts";
 import { importCatalogue } from "../domain/catalogue.ts";
 import { projectBySlug, projectDirs, type Project } from "../domain/projects.ts";
-import { replan, seedFilaments, type PlateRow } from "../domain/service.ts";
+import { plan } from "../domain/planner.ts";
+import { attachOutlines, colourMap, projectModel, replan, seedFilaments, type PlateRow } from "../domain/service.ts";
 import { SEED_DIR } from "../routes/api.ts";
 
 const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; default: ${config.defaultProject})
@@ -19,7 +20,8 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   renders                     pre-render every part thumbnail
   booklet                     load the step map and render the step pages to WebP (owner-only images)
   plate3mf <printer> <seq> <out>   write one plate's 3MF (as the download would) to <out>; printer is its code
-  bootstrap                   what the server does on first boot`;
+  bootstrap                   what the server does on first boot
+  nest-bench                  plan the project both ways, box packer and outline nesting, and compare (writes nothing)`;
 
 async function project(): Promise<Project> {
   const p = await projectBySlug(sql, process.env.PARSEC_PROJECT ?? config.defaultProject);
@@ -80,6 +82,24 @@ async function main() {
       console.log(`${await loadSteps(sql, (await project()).id, SEED_DIR)} steps loaded`);
       console.log(`${await renderPages(config.filesDir, config.dataDir)} pages rendered`);
       break;
+    case "nest-bench": {
+      // PARSEC-T-8.4: same parts, printers and settings; only the packer differs. Nothing is written.
+      const p = await project();
+      const { s, printers, parts } = await projectModel(sql, p.id);
+      const t = performance.now();
+      await attachOutlines(sql, p.id, parts);
+      const outlinesMs = performance.now() - t;
+      const map = await colourMap(sql, p.id);
+      const run = (nesting: "box" | "outline") => {
+        const t0 = performance.now();
+        const r = plan({ parts, colourMap: map, settings: { ...s, nesting }, printers, locked: new Map() });
+        return { plates: r.plates.length, pieces: r.plates.reduce((a, pl) => a + pl.layout.length, 0), ms: Math.round(performance.now() - t0) };
+      };
+      const box = run("box");
+      const outline = run("outline");
+      console.log(JSON.stringify({ project: p.slug, parts: parts.length, outlinesMs: Math.round(outlinesMs), box, outline, fewerPlates: box.plates - outline.plates }));
+      break;
+    }
     case "bootstrap":
       await bootstrap(SEED_DIR);
       break;

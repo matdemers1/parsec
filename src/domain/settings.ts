@@ -12,6 +12,8 @@ export interface Settings {
   spacingMm: number;
   /** ETA: share of wall-clock time a printer is actually printing, until done timestamps say otherwise. */
   utilisation: number;
+  /** Planner: pack plates by bounding boxes, or nest parts by their outlines (PARSEC-T-8.4). */
+  nesting: "box" | "outline";
 }
 
 export type Preset = "strength" | "standard";
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   targetPlateHours: 14,
   spacingMm: 4,
   utilisation: 0.6,
+  nesting: "box",
 };
 
 export function withDefaults(saved: Record<string, unknown>): Settings {

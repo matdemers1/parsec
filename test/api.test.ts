@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { strToU8, zipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TOTP, Secret } from "otpauth";
 import { migrate, sql } from "../src/db/index.ts";
@@ -10,9 +10,10 @@ import { replan, seedFilaments } from "../src/domain/service.ts";
 import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
 import { runJob, type SliceBackend } from "../src/domain/slicing.ts";
-import { writeStl } from "../src/domain/stl.ts";
-import { write3mf } from "../src/domain/threemf.ts";
+import { writeStl, type Down } from "../src/domain/stl.ts";
+import { itemTransform, write3mf } from "../src/domain/threemf.ts";
 import { box } from "./helpers.ts";
+import { place, problems } from "../src/shared/geom.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
 
 const app = createApp(() => null);
@@ -627,5 +628,112 @@ describe("steps board and stage pipelines (P-7: PARSEC-T-7.1..7.4)", () => {
     expect(o.progress.of).toBe(7505);
     const layout = b.sections.map((s: { id: number; steps: { id: number }[] }) => ({ id: s.id, steps: s.steps.map((x) => x.id).reverse() }));
     expect((await req("/api/board/arrange", { method: "PUT", cookie: owner, json: { sections: layout } })).status).toBe(400);
+  });
+});
+
+describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () => {
+  // The trench-run project again: put its plates back in the queue, two pieces to a plate (each piece slices to 0.5 h).
+  let owner = "";
+  const P = "/api/p/trench-run";
+  type Plate = { id: number; seq: number; pinned: boolean; filament: { code: string }; preset: string; pieces: number; layout: { elem: string; x: number; y: number; rot: number; down: string }[]; footprints: Record<string, [number, number][][]>; scale: number; bed: { x: number; y: number }; exclude: { x: number; y: number; w: number; h: number }[] };
+  const plate = async (id: number): Promise<Plate> => j(req(`${P}/plates/${id}`, { cookie: owner }));
+  const queued = async () => sql<{ id: number; filament_code: string; preset: string; pinned: boolean; pieces: number }[]>`
+    select id, filament_code, preset, pinned, pieces from plates where project_id = (select id from projects where slug = 'trench-run') and status = 'queued' order by id`;
+  let a = 0, b = 0;
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+    await sql`update plates set status = 'queued', started_at = null, done_at = null where project_id = (select id from projects where slug = 'trench-run')`;
+    expect((await req(`${P}/settings`, { method: "PATCH", cookie: owner, json: { targetPlateHours: 1 } })).status).toBe(200);
+    const q = await queued();
+    const pair = q.find((x) => q.some((y) => y.id !== x.id && y.filament_code === x.filament_code && y.preset === x.preset))!;
+    [a, b] = [pair.id, q.find((y) => y.id !== pair.id && y.filament_code === pair.filament_code && y.preset === pair.preset)!.id];
+  });
+
+  it("a plate comes with each piece's outline, to draw it to scale", async () => {
+    const p = await plate(a);
+    expect(p.pinned).toBe(false);
+    for (const l of p.layout) expect(p.footprints[`${l.elem}|${l.down}`]?.[0].length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("rearranging by hand: any angle is fine, touching or off the bed isn't, and the plate is pinned", async () => {
+    const p = await plate(a);
+    const items = p.layout.map((l, i) => ({ i, x: l.x, y: l.y, rot: l.rot }));
+    const bad = await req(`${P}/plates/${a}/layout`, { method: "PUT", cookie: owner, json: { items: items.map((it) => ({ ...it, x: 128, y: 128 })) } });
+    expect(bad.status).toBe(400);
+    expect((await j(bad)).problems[0]).toMatchObject({ kind: "overlap" });
+    expect((await req(`${P}/plates/${a}/layout`, { method: "PUT", cookie: owner, json: { items: [{ ...items[0], x: -50 }, ...items.slice(1)] } })).status).toBe(400);
+    const moved = [{ ...items[0], x: 70, y: 150, rot: 37 }, ...items.slice(1)];
+    expect((await req(`${P}/plates/${a}/layout`, { method: "PUT", cookie: owner, json: { items: moved } })).status).toBe(200);
+    const after = await plate(a);
+    expect(after.layout[0]).toMatchObject({ x: 70, y: 150, rot: 37 });
+    expect(after.pinned).toBe(true);
+  });
+
+  it("the 3MF places every piece exactly where the layout says", async () => {
+    const p = await plate(a);
+    const res = await req(`${P}/plates/${a}/3mf`, { cookie: owner });
+    expect(res.status).toBe(200);
+    const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    const model = strFromU8(files["3D/3dmodel.model"]);
+    const transforms = [...model.matchAll(/<item [^>]*transform="([^"]+)"/g)].map((m) => m[1].split(" ").map(Number));
+    expect(transforms).toHaveLength(p.layout.length);
+    // Rotation, scale and x, y exactly as the layout dictates (z is each piece's own half-height).
+    for (const [i, l] of p.layout.entries())
+      expect(transforms[i].slice(0, 11)).toEqual(itemTransform(p.scale, l.down as Down, l.rot, l.x, l.y, 0).split(" ").slice(0, 11).map(Number));
+    expect(p.layout.some((l) => l.rot === 37)).toBe(true);
+  });
+
+  it("moving a piece to another plate, and one to a new plate, pins both ends", async () => {
+    const before = (await plate(b)).pieces;
+    const r = await j(req(`${P}/plates/${a}/move`, { method: "POST", cookie: owner, json: { pieces: [0], to: b } }));
+    expect(r.to).toBe(b);
+    const into = await plate(b);
+    expect(into.pieces).toBe(before + 1);
+    expect(into.pinned).toBe(true);
+    const n = await j(req(`${P}/plates/${b}/move`, { method: "POST", cookie: owner, json: { pieces: [0], to: null } }));
+    const fresh = await plate(n.to);
+    expect(fresh).toMatchObject({ pieces: 1, pinned: true });
+    // A different filament isn't a valid target.
+    const other = (await queued()).find((x) => x.filament_code !== into.filament.code);
+    if (other) expect((await req(`${P}/plates/${b}/move`, { method: "POST", cookie: owner, json: { pieces: [0], to: other.id } })).status).toBe(403);
+  });
+
+  it("re-plan shows the change first, then keeps every pinned plate as it is", async () => {
+    const pinned = (await queued()).filter((x) => x.pinned);
+    expect(pinned.length).toBeGreaterThanOrEqual(2);
+    const layouts = await Promise.all(pinned.map((x) => plate(x.id).then((p) => JSON.stringify(p.layout))));
+    const count = (await queued()).length;
+    const dry = await j(req(`${P}/plan`, { method: "POST", cookie: owner, json: { dryRun: true } }));
+    expect(dry).toMatchObject({ dryRun: true, kept: pinned.length });
+    expect(dry.before.plates).toBe(count - pinned.length);
+    expect(dry.after).toMatchObject({ plates: expect.any(Number), grams: expect.any(Number), hours: expect.any(Number) });
+    expect((await queued()).length).toBe(count); // nothing written
+    const r = await j(req(`${P}/plan`, { method: "POST", cookie: owner, json: {} }));
+    expect(r.kept).toBe(pinned.length);
+    for (const [k, x] of pinned.entries()) expect(JSON.stringify((await plate(x.id)).layout)).toBe(layouts[k]);
+    // Unpinned, a plate goes back into the pool.
+    await req(`${P}/plates/${pinned[0].id}/pin`, { method: "POST", cookie: owner, json: { pinned: false } });
+    expect((await j(req(`${P}/plan`, { method: "POST", cookie: owner, json: { dryRun: true } }))).kept).toBe(pinned.length - 1);
+  });
+
+  it("pinning a part keeps the plates it's on", async () => {
+    const [x] = await sql<{ id: number; elem: string }[]>`
+      select p.id, i.elem from plates p join plate_items i on i.plate_id = p.id where p.project_id = (select id from projects where slug = 'trench-run') and p.status = 'queued' and not p.pinned limit 1`;
+    await req(`${P}/parts/${encodeURIComponent(x.elem)}/pin`, { method: "POST", cookie: owner, json: { pinned: true } });
+    await req(`${P}/plan`, { method: "POST", cookie: owner, json: {} });
+    expect((await queued()).some((q) => q.id === x.id)).toBe(true);
+    await req(`${P}/parts/${encodeURIComponent(x.elem)}/pin`, { method: "POST", cookie: owner, json: { pinned: false } });
+  });
+
+  it("outline nesting plans plates that pass the editor's own checks", async () => {
+    await sql`update plates set pinned = false where project_id = (select id from projects where slug = 'trench-run')`;
+    expect((await req(`${P}/settings`, { method: "PATCH", cookie: owner, json: { nesting: "outline", targetPlateHours: 20 } })).status).toBe(200);
+    for (const q of await queued()) {
+      const p = await plate(q.id);
+      const pieces = p.layout.map((l) => ({ outline: place(p.footprints[`${l.elem}|${l.down}`], l.x, l.y, l.rot, p.scale) }));
+      expect(problems(pieces, p.bed, p.exclude, 4 - 1e-6)).toEqual([]);
+    }
+    await req(`${P}/settings`, { method: "PATCH", cookie: owner, json: { nesting: "box" } });
   });
 });

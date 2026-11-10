@@ -51,6 +51,19 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   say. Count pieces per part and step, bulk-advance a selection, or mark a whole step. The v1 build's stages are
   Printed → Dry-fit → Glued, driven from its Build page as before.
 
+## Plate editor and nesting (P-8)
+
+- **Plate editor** (open any plate): the bed to scale with each piece's real outline seen from above. Editors drag
+  pieces (Shift or "Pick several" for more than one), turn them by any angle, and nudge with the arrow keys; red means
+  touching or off the bed, amber closer than the planner's gap. Saving checks the layout on the server too and pins the
+  plate. Selected pieces move to another plate of the same filament and preset, or to a new plate after this one.
+- **Pins**: a pinned plate (or any plate holding a pinned part) is kept through re-plans like a printing one.
+  "Re-plan…" on Queues and Settings shows the change in plates, kilograms and hours before it applies.
+- **Footprints** (`src/domain/footprint.ts`): each part's outline on its resting side, rasterised, holes filled,
+  traced and simplified, cached under the project's data folder. Shared layout checks are in `src/shared/geom.ts`.
+- **Outline nesting** (Settings → Packing): a raster nest at 0.5 mm with quarter-turns, behind a setting.
+  `parsec nest-bench` compares it with the box packer on a project.
+
 ## What it does
 
 - **Catalogue**: 669 part types / 7,505 pieces from `Print Order.md` (booklet order, pages, confidence flags), every STL

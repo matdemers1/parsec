@@ -1,3 +1,5 @@
+import { rectPoly, type Poly } from "../shared/geom.ts";
+import { RasterNest } from "./nest.ts";
 import { centredBlock, MaxRects } from "./pack.ts";
 import { orientationFor } from "./fit.ts";
 import type { PartView } from "./model.ts";
@@ -21,8 +23,9 @@ export interface LayoutItem {
   w: number;
   d: number;
   h: number;
-  /** Turned 90° about Z after resting on `down`. */
-  rot: 0 | 90;
+  /** Degrees about Z (counter-clockwise from above) after resting on `down`: 0 or 90 from the box packer, any quarter
+   * turn from the outline nester, anything from the plate editor. */
+  rot: number;
   down: Down;
 }
 
@@ -87,6 +90,19 @@ export function plan(input: PlanInput): Plan {
   // Build order; sort is stable, so a part's pieces stay together within a step.
   pieces.sort((a, b) => a.at - b.at || a.part.n - b.part.n);
 
+  // Outline nesting: each part's outline at print scale, and a key that changes whenever the outline does.
+  const shapes = new Map<string, [string, Poly[]]>();
+  const shapeOf = (part: PartView, o: { down: Down; w: number; d: number }): [string, Poly[]] => {
+    const id = `${part.elem}|${o.down}`;
+    let sh = shapes.get(id);
+    if (!sh) {
+      // Its outline when it rests the usual way; resting another way, its box.
+      const outline: Poly[] = part.outline && o.down === part.down ? part.outline.map((q) => q.map(([x, y]) => [x * s.scale, y * s.scale])) : [rectPoly(o.w, o.d)];
+      sh = [`${id}|${JSON.stringify(outline)}`, outline];
+      shapes.set(id, sh);
+    }
+    return sh;
+  };
   const planned = new Uint8Array(pieces.length);
   const hours = new Map(printers.map((p) => [p.id, input.startHours?.get(p.id) ?? 0]));
   const plates: PlannedPlate[] = [];
@@ -104,6 +120,8 @@ export function plan(input: PlanInput): Plan {
     const bed = printer.bed;
     const obstacles = printer.exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm }));
     const packer = new MaxRects(bed.x - s.spacingMm, bed.y - s.spacingMm, obstacles);
+    // Outline nesting (PARSEC-T-8.4): the whole bed, pieces kept half the spacing from its edges by their own margin.
+    const nest = s.nesting === "outline" ? new RasterNest(bed.x, bed.y, printer.exclude, { spacing: s.spacingMm, res: NEST_RES }) : null;
     const [code, preset] = seed.group.split("|") as [string, Preset];
     const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.at, layout: [], items: new Map() };
     const maxPage = seed.at + s.lookaheadPages;
@@ -115,6 +133,16 @@ export function plan(input: PlanInput): Plan {
       if (plate.layout.length > 0 && plate.seconds + pc.part.est.seconds > target) continue;
       const o = orientationFor(pc.part.size, pc.part.down, s.scale, bed);
       if (!o) continue;
+      if (nest) {
+        const [key, outline] = shapeOf(pc.part, o);
+        const at = nest.insert(key, outline);
+        if (!at) continue;
+        const turned = at.rot % 180 !== 0;
+        plate.layout.push({ elem: pc.part.elem, x: at.x, y: at.y, w: turned ? o.d : o.w, d: turned ? o.w : o.d, h: o.h, rot: at.rot, down: o.down });
+        add(plate, pc);
+        planned[i] = 1;
+        continue;
+      }
       const spot = packer.insert(o.w + s.spacingMm, o.d + s.spacingMm);
       if (!spot) continue;
       const w = spot.rotated ? o.d : o.w, d = spot.rotated ? o.w : o.d;
@@ -128,14 +156,12 @@ export function plan(input: PlanInput): Plan {
         rot: spot.rotated ? 90 : 0,
         down: o.down,
       });
-      plate.items.set(pc.part.elem, (plate.items.get(pc.part.elem) ?? 0) + 1);
-      plate.grams += pc.part.est.grams;
-      plate.seconds += pc.part.est.seconds;
-      if (!plate.legoColours.includes(pc.part.colour)) plate.legoColours.push(pc.part.colour);
+      add(plate, pc);
       planned[i] = 1;
     }
     // The packer decides what fits; the plate is then laid out the way Bambu Studio's auto-arrange would.
-    const block = centredBlock(
+    if (nest) centreNested(plate.layout, bed, printer.exclude, half);
+    const block = nest ? null : centredBlock(
       plate.layout.map((l) => ({ w: (l.rot ? l.d : l.w) + s.spacingMm, h: (l.rot ? l.w : l.d) + s.spacingMm })),
       packer.width,
       packer.height,
@@ -161,6 +187,29 @@ export function plan(input: PlanInput): Plan {
     plates.push(plate);
   }
   return { plates, needsSplit, hours };
+}
+
+/** Outline nesting's grid, mm: fine enough that rounding costs under a millimetre per piece. */
+export const NEST_RES = 0.5;
+
+function add(plate: PlannedPlate, pc: Piece) {
+  plate.items.set(pc.part.elem, (plate.items.get(pc.part.elem) ?? 0) + 1);
+  plate.grams += pc.part.est.grams;
+  plate.seconds += pc.part.est.seconds;
+  if (!plate.legoColours.includes(pc.part.colour)) plate.legoColours.push(pc.part.colour);
+}
+
+/** A nested plate is packed into the front-left; move the whole block to the middle when that stays clear. */
+export function centreNested(layout: LayoutItem[], bed: { x: number; y: number }, exclude: { x: number; y: number; w: number; h: number }[], half: number) {
+  if (!layout.length) return;
+  const x0 = Math.min(...layout.map((l) => l.x - l.w / 2)), x1 = Math.max(...layout.map((l) => l.x + l.w / 2));
+  const y0 = Math.min(...layout.map((l) => l.y - l.d / 2)), y1 = Math.max(...layout.map((l) => l.y + l.d / 2));
+  const dx = (bed.x - x1 - x0) / 2, dy = (bed.y - y1 - y0) / 2;
+  const clear = layout.every((l) => {
+    const a = { x0: l.x + dx - l.w / 2 - half, x1: l.x + dx + l.w / 2 + half, y0: l.y + dy - l.d / 2 - half, y1: l.y + dy + l.d / 2 + half };
+    return a.x0 >= 0 && a.y0 >= 0 && a.x1 <= bed.x && a.y1 <= bed.y && exclude.every((e) => a.x1 <= e.x || a.x0 >= e.x + e.w || a.y1 <= e.y || a.y0 >= e.y + e.h);
+  });
+  if (clear) for (const l of layout) [l.x, l.y] = [l.x + dx, l.y + dy];
 }
 
 /** Filament swaps per printer id: consecutive plates on one printer with different filaments. */
