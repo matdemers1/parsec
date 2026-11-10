@@ -1,21 +1,25 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Empty, Spinner } from "../components/bits.tsx";
-import { PlateActions, PlateSummary } from "../components/plates.tsx";
+import { PlateActions, PlateSummary, ReplanButton } from "../components/plates.tsx";
 import { api, type Queue } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 
 export default function Queues() {
-  const { base, falcon } = useProject();
+  const { base, falcon, canEdit } = useProject();
   const [limit, setLimit] = useState(30);
   const q = useQuery({ queryKey: [base, "queues", limit], queryFn: () => api<{ printers: Queue[] }>(`${base}/queues?limit=${limit}`) });
   if (!q.data) return <Spinner />;
   const printers = q.data.printers;
   return (
     <div className="space-y-4">
-      <h1 className="font-display text-3xl font-bold">Queues</h1>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <h1 className="font-display text-3xl font-bold">Queues</h1>
+        {canEdit && <ReplanButton />}
+      </div>
       <p className="text-sm text-muted">
-        Each plate is one filament and one preset. Order follows {falcon ? "the booklet" : "the build order"}, batching nearby same-colour parts. A failed plate goes back to the front.
+        Each plate is one filament and one preset. Order follows {falcon ? "the booklet" : "the build order"}, batching nearby same-colour parts. A failed plate goes back to the front. Open a plate to rearrange it or move pieces between plates; edited and pinned
+        plates stay put when the queue is re-planned.
       </p>
       {printers.length === 0 && <Empty>This project has no printers yet. The owner adds them in Settings.</Empty>}
       <div className={`grid gap-4 ${printers.length > 1 ? "lg:grid-cols-2" : ""} ${printers.length > 2 ? "xl:grid-cols-3" : ""}`}>

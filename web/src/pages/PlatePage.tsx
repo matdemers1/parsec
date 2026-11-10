@@ -1,15 +1,21 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { PartThumb, Spinner } from "../components/bits.tsx";
-import { BedDiagram, PlateActions, PlateSummary } from "../components/plates.tsx";
+import { PlateEditor } from "../components/PlateEditor.tsx";
+import { PlateActions, PlateSummary } from "../components/plates.tsx";
 import { api, type Plate } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 
 export default function PlatePage() {
   const { id } = useParams();
-  const { base, to } = useProject();
+  const { base, to, canEdit } = useProject();
+  const qc = useQueryClient();
   const q = useQuery({ queryKey: [base, "plate", id], queryFn: () => api<Plate>(`${base}/plates/${id}`) });
+  const pin = useMutation({
+    mutationFn: (pinned: boolean) => api(`${base}/plates/${id}/pin`, { method: "POST", json: { pinned } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
+  });
   if (!q.data) return <Spinner />;
   const p = q.data;
   return (
@@ -25,8 +31,14 @@ export default function PlatePage() {
           {p.doneAt && ` · done ${date(p.doneAt)}`}
         </div>
         <PlateActions plate={p} big />
+        {canEdit && p.status === "queued" && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="h-5 w-5 accent-[rgb(var(--teal))]" checked={p.pinned} disabled={pin.isPending} onChange={(e) => pin.mutate(e.target.checked)} />
+            Pinned: re-planning leaves this plate as it is
+          </label>
+        )}
       </div>
-      {p.bed && <BedDiagram plate={p} bed={p.bed} exclude={p.exclude} />}
+      {p.bed && <PlateEditor plate={p} />}
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {p.items.map((i) => (
           <li key={i.elem} className="card flex items-center gap-3 p-2">

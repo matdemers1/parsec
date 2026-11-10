@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Plate } from "../lib/api.ts";
+import { api, type Plate, type ReplanResult } from "../lib/api.ts";
 import { hours, kg, plateName } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
@@ -80,6 +81,11 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
         <FilamentTag name={plate.filament.name} hex={plate.filament.hex} />
         <span className="chip">{plate.preset === "strength" ? "Strength" : "Standard"}</span>
         {plate.failCount > 0 && <span className="chip border-bad/50 text-bad">retry ×{plate.failCount}</span>}
+        {plate.pinned && plate.status === "queued" && (
+          <span className="chip border-teal/50 text-teal" title={plate.editedAt ? "Edited by hand; re-planning leaves it as it is" : "Re-planning leaves it as it is"}>
+            pinned
+          </span>
+        )}
       </div>
       <div className="mt-1 text-xs text-muted tabular">
         {plate.pieces} pcs · {kg(plate.grams)} · {hours(plate.hours)}
@@ -101,27 +107,83 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
   );
 }
 
-export function BedDiagram({ plate, bed, exclude = [] }: { plate: Plate; bed: { x: number; y: number }; exclude?: { x: number; y: number; w: number; h: number }[] }) {
-  if (!plate.layout) return null;
+/**
+ * Re-plan, after seeing what it changes (PARSEC-T-8.3): the plates that would be replaced and what replaces them, in
+ * plates, kilograms and hours. Printed, printing and pinned plates are never touched.
+ */
+export function ReplanButton({ className = "btn-ghost" }: { className?: string }) {
+  const { base } = useProject();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [preview, setPreview] = useState<ReplanResult | null>(null);
+  const dry = useMutation({
+    mutationFn: () => api<ReplanResult>(`${base}/plan`, { method: "POST", json: { dryRun: true } }),
+    onSuccess: setPreview,
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  const apply = useMutation({
+    mutationFn: () => api<ReplanResult>(`${base}/plan`, { method: "POST", json: {} }),
+    onSuccess: (r) => {
+      setPreview(null);
+      toast({ text: `Re-planned: ${r.plates} new plates${r.kept ? `, ${r.kept} pinned kept` : ""}`, tone: "good" });
+      void qc.invalidateQueries({ queryKey: [base] });
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  const delta = (a: number, b: number, f: (v: number) => string) => {
+    const d = b - a;
+    return <span className={d > 0.005 ? "text-bad" : d < -0.005 ? "text-good" : "text-muted"}>{Math.abs(d) < 0.005 ? "no change" : `${d > 0 ? "+" : "−"}${f(Math.abs(d))}`}</span>;
+  };
   return (
-    <svg viewBox={`0 0 ${bed.x} ${bed.y}`} className="w-full rounded-xl border border-line bg-bg2" role="img" aria-label="Plate layout, seen from above">
-      <defs>
-        <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgb(var(--line))" strokeWidth="0.5" />
-        </pattern>
-      </defs>
-      <rect width={bed.x} height={bed.y} fill="url(#grid)" />
-      {exclude.map((e, i) => (
-        <rect key={`x${i}`} x={e.x} y={bed.y - e.y - e.h} width={e.w} height={e.h} fill="rgb(var(--line))" opacity={0.6}>
-          <title>No-print zone</title>
-        </rect>
-      ))}
-      {plate.layout.map((l, i) => (
-        // Bambu's origin is front-left; SVG's is top-left, so flip Y.
-        <rect key={i} x={l.x - l.w / 2} y={bed.y - l.y - l.d / 2} width={l.w} height={l.d} rx={1.5} fill={plate.filament.hex} stroke="rgb(var(--bg))" strokeWidth={0.8}>
-          <title>{`${l.elem} — ${l.w.toFixed(0)}×${l.d.toFixed(0)}×${l.h.toFixed(0)} mm`}</title>
-        </rect>
-      ))}
-    </svg>
+    <>
+      <button className={className} disabled={dry.isPending} onClick={() => dry.mutate()}>
+        {dry.isPending ? "Working it out…" : "Re-plan…"}
+      </button>
+      {preview && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={() => setPreview(null)}>
+          <div role="dialog" aria-modal className="w-full max-w-md space-y-3 rounded-t-3xl border border-line bg-card p-5 sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-display text-lg font-bold">Re-plan the queue?</h2>
+            <p className="text-sm text-muted">
+              {preview.before.plates} queued plates are replaced. Printing, printed{preview.kept ? ` and ${preview.kept} pinned` : " and pinned"} plates stay as they are.
+            </p>
+            <table className="w-full text-sm tabular">
+              <thead>
+                <tr className="text-left text-xs text-muted">
+                  <th className="font-normal" />
+                  <th className="font-normal">Now</th>
+                  <th className="font-normal">After</th>
+                  <th className="font-normal">Change</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(
+                  [
+                    ["Plates", preview.before.plates, preview.after.plates, (v: number) => String(Math.round(v))],
+                    ["Plastic", preview.before.grams, preview.after.grams, kg],
+                    ["Printer time", preview.before.hours, preview.after.hours, hours],
+                  ] as const
+                ).map(([label, a, b, f]) => (
+                  <tr key={label} className="border-t border-line">
+                    <td className="py-1.5">{label}</td>
+                    <td>{f(a)}</td>
+                    <td>{f(b)}</td>
+                    <td>{delta(a, b, f)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {preview.needsSplit.length > 0 && <p className="text-xs text-muted">{preview.needsSplit.length} part types fit no printer and stay out of the plan.</p>}
+            <div className="flex justify-end gap-2">
+              <button className="btn-ghost" onClick={() => setPreview(null)}>
+                Cancel
+              </button>
+              <button className="btn-primary" disabled={apply.isPending} onClick={() => apply.mutate()}>
+                {apply.isPending ? "Re-planning…" : "Re-plan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

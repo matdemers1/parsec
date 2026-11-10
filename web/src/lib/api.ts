@@ -92,9 +92,27 @@ export interface Plate {
   startedAt: string | null;
   doneAt: string | null;
   items: { elem: string; count: number }[];
-  layout?: { elem: string; x: number; y: number; w: number; d: number; h: number; rot: 0 | 90 }[];
+  layout?: { elem: string; x: number; y: number; w: number; d: number; h: number; rot: number; down: string }[];
   bed?: Bed;
   exclude?: Rect[];
+  /** Kept as is through re-plans (P-8). */
+  pinned: boolean;
+  editedAt: string | null;
+  /** Plate page only: each piece's outline at 1:1, keyed `elem|down`, and how to judge a layout. */
+  footprints?: Record<string, [number, number][][]>;
+  scale?: number;
+  spacing?: number;
+  minGap?: number;
+}
+
+export interface ReplanResult {
+  plates: number;
+  removed: number;
+  kept: number;
+  needsSplit: string[];
+  before: { plates: number; grams: number; hours: number };
+  after: { plates: number; grams: number; hours: number };
+  dryRun?: boolean;
 }
 
 export interface Queue {
@@ -116,6 +134,8 @@ export interface Settings {
   targetPlateHours: number;
   spacingMm: number;
   utilisation: number;
+  /** Pack plates by bounding boxes, or nest parts by their outlines (P-8). */
+  nesting: "box" | "outline";
 }
 
 export interface Overview {

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
+import { ReplanButton } from "../components/plates.tsx";
 import { api, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
 import { ago, date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
@@ -239,13 +240,6 @@ function Build() {
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  const replan = useMutation({
-    mutationFn: () => api<{ plates: number }>(`${base}/plan`, { method: "POST" }),
-    onSuccess: (r) => {
-      toast({ text: `Re-planned into ${r.plates} plates`, tone: "good" });
-      refresh();
-    },
-  });
   if (!draft) return <Spinner />;
   const num = (k: keyof S, label: string, step = 1, help?: string) => (
     <label className="block space-y-1">
@@ -264,14 +258,20 @@ function Build() {
         {num("targetPlateHours", "Target plate length (hours)", 0.5)}
         {num("spacingMm", "Gap between pieces (mm)", 0.5)}
         {num("utilisation", "Printer busy share for the ETA", 0.05, "Used until enough plates are done to learn it.")}
+        <label className="block space-y-1">
+          <span className="label">Packing</span>
+          <select className="input" value={draft.nesting ?? "box"} onChange={(e) => setDraft({ ...draft, nesting: e.target.value as "box" | "outline" })}>
+            <option value="box">Bounding boxes (fast)</option>
+            <option value="outline">Part outlines (nests odd shapes closer; slower)</option>
+          </select>
+          <span className="block text-xs text-muted">Outlines help round, angled and L-shaped parts. Mostly-rectangular parts gain little.</span>
+        </label>
       </div>
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>
           {save.isPending ? "Re-planning…" : "Save and re-plan"}
         </button>
-        <button className="btn-ghost" disabled={replan.isPending} onClick={() => replan.mutate()}>
-          Re-plan now
-        </button>
+        <ReplanButton />
       </div>
       <p className="text-xs text-muted">Re-planning only touches plates that haven't started. Printing and done plates stay as they are.</p>
     </section>
