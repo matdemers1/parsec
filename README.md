@@ -88,6 +88,11 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   roof or interior, baseplate, rails, dividers, and whole-or-halves for big parts. It shows exactly what one container
   takes and why, its colour roles and hardware, and what the manuals leave open. Save it to edit counts, colours and
   files, or build any grouping by hand. Recipes are in `src/domain/vault.ts`.
+- **Printing kits** (a kit's Print panel): N containers into a project the library is attached to (at 100%). Each
+  container gets a section on the Steps board; parts print as modelled, with supports where the file says so and the
+  kit's colours; the Steps page totals the hardware. Library parts are never copied: 3MFs stream from the library
+  (`readStlIndexed` + `write3mfFile`), thumbnails and outlines come from the index, and parts over `SLICE_MAX_TRIS`
+  (2M) are estimated from volume instead of sliced (the slicer has 3 GB; the biggest modules need about 4.5 GB).
 - **Who sees it**: its owner, and members of projects it's attached to (project Settings → Model libraries). Everyone
   else, signed out or not, gets a 404; nothing is cached publicly.
 

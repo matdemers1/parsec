@@ -59,6 +59,16 @@ export function estimate(
   return { grams: v * fallback[preset].gramsPerMm3, seconds: v * fallback[preset].secondsPerMm3, source: "volume" };
 }
 
+/**
+ * Rates for a project where nothing is sliced yet (a fresh kit print): measured on VAULT parts sliced with Bambu Studio
+ * 2.09, standard settings, PLA (an S1F front 0.00059 g and 0.057 s per mm³ of solid volume; L7² Module 4F 0.00060 g,
+ * 0.053 s). Strength adds walls and infill. As soon as anything in the project is sliced, its median takes over.
+ */
+export const DEFAULT_RATES: Record<Preset, { gramsPerMm3: number; secondsPerMm3: number }> = {
+  standard: { gramsPerMm3: 0.0006, secondsPerMm3: 0.055 },
+  strength: { gramsPerMm3: 0.0008, secondsPerMm3: 0.07 },
+};
+
 /** Median grams and seconds per scaled mm³ across sliced parts, per preset, at the scale nearest `scale`. */
 export function fallbackRates(
   rows: { vol: number; slices: Slice[] }[],
@@ -76,7 +86,7 @@ export function fallbackRates(
       g.push(e.grams / v);
       t.push(e.seconds / v);
     }
-    out[preset] = { gramsPerMm3: median(g), secondsPerMm3: median(t) };
+    out[preset] = g.length ? { gramsPerMm3: median(g), secondsPerMm3: median(t) } : DEFAULT_RATES[preset];
   }
   return out;
 }
