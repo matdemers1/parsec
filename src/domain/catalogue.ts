@@ -5,9 +5,13 @@ import { falconImporter } from "./importers/falcon.ts";
 import { classifyPreset } from "./presets.ts";
 import { bounds, chooseDown, features, readStl, volume } from "./stl.ts";
 
-/** Clearance fits found by test prints, given to a part when it is first catalogued (a later edit is never overwritten). Same as migration 007. */
+const PIN_FIT = { scale: [0.95, 0.95, 1] as [number, number, number], note: "Same as the black pin (fit test 2026-11-10 at 250%): 95% across; length kept." };
+
+/** Clearance fits found by test prints, given to a part when it is first catalogued (a later edit is never overwritten). Same as migrations 007 and 008. */
 export const FIT_DEFAULTS: Record<string, { scale: [number, number, number]; note: string }> = {
   "4121715": { scale: [0.95, 0.95, 1], note: "Pin fit test 2026-11-10 at 250%: 95% across fit best; length kept." },
+  // Every other Technic pin and axle-pin: 2L, 3L, 1/2, 3/4, long with stop bush, axle-pins. All print with the pin along z.
+  ...Object.fromEntries(["4211807", "4514553", "4143005", "4211483", "6013938", "4140801", "4140806", "4211865", "4206482", "4666579", "6015356", "6089119"].map((e) => [e, PIN_FIT])),
 };
 
 /** One row of the "Print order" table in Print Order.md. */
