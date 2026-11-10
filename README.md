@@ -85,7 +85,9 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
 - **Library page** (`/library`): filter, see each part as it sits on the bed with its size and which of your printers
   take it, open the manuals, download a file or a zip of a selection (streamed, folders kept).
 - **Kits** (library → Kits): "Make a kit" builds any VAULT drawer or sustainer, in any size, depth and height, with a
-  roof or interior, baseplate, rails, dividers, and whole-or-halves for big parts. It shows exactly what one container
+  roof or interior, baseplate, rails, dividers, and whole-or-halves for big parts. A 2F or 4F drawer module can hold
+  shorter boxes (two 1F; or two 2F, a 2F and two 1F, or four 1F), each with its own front, lock and runners, plus the
+  geared rails the designer says several boxes need. It shows exactly what one container
   takes and why, its colour roles and hardware, and what the manuals leave open. Save it to edit counts, colours and
   files, or build any grouping by hand. Recipes are in `src/domain/vault.ts`.
 - **Printing kits** (a kit's Print panel): N containers into a project the library is attached to (at 100%). Each

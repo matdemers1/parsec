@@ -184,6 +184,7 @@ export function libraryRoutes() {
     family: z.enum(["S", "M", "L", "L²", "XL", "XL²"]),
     depth: z.union([z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7)]),
     height: z.enum(["1F", "2F", "4F"]),
+    drawers: z.array(z.enum(["1F", "2F", "4F"])).min(1).max(8).optional(),
     roof: z.enum(["grid", "table", "bowl", "heavyweight", "under-table", "none"]).optional(),
     interior: z.enum(["flat", "dividers", "sealed"]).optional(),
     baseplate: z.enum(["none", "plain", "1 handle", "2 handles"]).optional(),

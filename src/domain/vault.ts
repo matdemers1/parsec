@@ -20,6 +20,8 @@ export interface VaultFile {
   size: [number, number, number] | null;
 }
 
+export type Height = "1F" | "2F" | "4F";
+
 export type DrawerRoof = "grid" | "table" | "bowl" | "heavyweight" | "under-table" | "none";
 
 export interface RecipeOptions {
@@ -27,6 +29,11 @@ export interface RecipeOptions {
   family: "S" | "M" | "L" | "L²" | "XL" | "XL²";
   depth: 3 | 4 | 5 | 6 | 7;
   height: "1F" | "2F" | "4F";
+  /**
+   * Drawers: the boxes that fill the module, tallest first. A 2F or 4F module can take several shorter boxes (02 Drawer
+   * Assembly, step 5): a 4F as one 4F, two 2F, a 2F and two 1F, or four 1F. Left out, one box of the module's height.
+   */
+  drawers?: Height[];
   /** Drawers: the roof (only the top module of a stack needs one). */
   roof?: DrawerRoof;
   /** L and XL sustainers. */
@@ -61,6 +68,17 @@ export interface Recipe {
 export const FAMILIES: Record<RecipeOptions["type"], RecipeOptions["family"][]> = { drawer: ["S", "M", "L", "L²", "XL", "XL²"], sustainer: ["S", "M", "L", "XL"] };
 /** XL and XL² come in one height only. */
 export const heightsFor = (family: string): RecipeOptions["height"][] => (family.startsWith("XL") ? ["1F"] : ["1F", "2F", "4F"]);
+/** The ways to fill a drawer module of this height with boxes, one box first. */
+export const fillsFor = (height: Height): Height[][] =>
+  height === "4F" ? [["4F"], ["2F", "2F"], ["2F", "1F", "1F"], ["1F", "1F", "1F", "1F"]] : height === "2F" ? [["2F"], ["1F", "1F"]] : [["1F"]];
+const UNITS: Record<Height, number> = { "1F": 1, "2F": 2, "4F": 4 };
+/** "4 × 1F", "2F + 2 × 1F" */
+export const fillName = (fill: Height[]) =>
+  (["4F", "2F", "1F"] as const)
+    .map((b) => [b, fill.filter((x) => x === b).length] as const)
+    .filter(([, n]) => n)
+    .map(([b, n]) => (n > 1 ? `${n} × ${b}` : b))
+    .join(" + ");
 export const roofsFor = (family: string): DrawerRoof[] => ["grid", "table", "bowl", ...(family === "L" || family === "L²" || family.startsWith("XL") ? (["heavyweight"] as const) : []), "under-table", "none"];
 
 const norm = (s: string) => s.toLowerCase().replace(/['’]/g, "").replace(/[\s_]+/g, " ").trim();
@@ -111,7 +129,16 @@ export function resolveVault(files: VaultFile[], o: RecipeOptions, fits: (f: Vau
   if (o.type === "drawer") {
     const roof = o.roof ?? "grid";
     const wide = F === "XL" || F === "XL²";
-    const drawerInnards = (box: "S" | "M" | "L" | "XL", count: number) => {
+    // The boxes in the module: one of its height, or a mix that adds up to it.
+    let fill: Height[] = [h];
+    if (o.drawers?.length && !wide) {
+      const asked = [...o.drawers].sort((a, b) => UNITS[b] - UNITS[a]);
+      if (asked.reduce((a, b) => a + UNITS[b], 0) === UNITS[h]) fill = asked;
+      else checks.push(`${o.drawers.join(" + ")} doesn't fill a ${h} module, so this has one ${h} box.`);
+    }
+    const several = fill.length > 1;
+    if (several && !o.rails) checks.push(`More than one box in a ${h} module: the designer says to fit the geared rails (02 Drawer Assembly, step 5), so they're added.`);
+    const drawerInnards = (box: "S" | "M" | "L" | "XL", count: number, bh: Height) => {
       // One pull-out box with its front ("facade"), lock, runners and label (02 Drawer Assembly, steps 1–11).
       if (box === "XL") {
         if (d <= 5) {
@@ -120,8 +147,8 @@ export function resolveVault(files: VaultFile[], o: RecipeOptions, fits: (f: Vau
         } else wholeOrParts("drawer", `XL${d} Box 1F`, [`XL${d} Box 1F Part 1`, `XL${d} Box 1F Part 2`], "dark", "the drawer box");
         add("drawer", "XL Facade 1F", count, "body", "the drawer front");
       } else {
-        add("drawer", `${box}${d} Box ${h}`, count, "dark", "the drawer box");
-        add("drawer", `${box}${h}`, count, "body", "the drawer front (print with supports)", box);
+        add("drawer", `${box}${d} Box ${bh}`, count, "dark", several ? `the ${bh} drawer box${count > 1 ? "es" : ""}` : "the drawer box");
+        add("drawer", `${box}${bh}`, count, "body", `the ${several ? `${bh} ` : ""}drawer front (print with supports)`, box);
       }
       const xl = box === "XL" ? " XL" : "";
       add("drawer", `x${d} Runner Guide${xl}`, 2 * count, "body", "runner guides, one each side");
@@ -132,13 +159,13 @@ export function resolveVault(files: VaultFile[], o: RecipeOptions, fits: (f: Vau
       add("drawer", "Key Cap", count, "body", "the key's cap");
       add("drawer", "Facade Cap", count, "body", "the front's cap");
       add("drawer", "Label", count, "body", "the label (add text in the slicer)");
-      if (o.rails) add("drawer", `${box} Rails`, count, "accent", "geared rails, top and bottom");
-      hw("M4 × 14 mm bolt", (h === "1F" ? 4 : 6) * count);
+      if (o.rails || several) add("drawer", `${box} Rails`, count, "accent", several ? "geared rails, top and bottom: they hold several boxes in one module" : "geared rails, top and bottom");
+      hw("M4 × 14 mm bolt", (bh === "1F" ? 4 : 6) * count);
     };
     // The module (the shell the drawer slides into).
     if (F === "L²") {
       add("drawer", `L${d}² Module ${h}`, 1, "body", "the module: an L that takes two S drawers side by side");
-      drawerInnards("S", 2);
+      for (const bh of fill) drawerInnards("S", 2, bh);
       add("drawer", `x${d} Accessory 1st`, 1, "dark", "the guides between the two drawers");
       add("drawer", `x${d} Accessory 2nd`, 1, "dark", "the guides between the two drawers");
       checks.push("L² isn't in the manuals: read here as an L module taking two S drawers side by side, with the L² accessories between them. Check against the designer's pictures.");
@@ -147,7 +174,7 @@ export function resolveVault(files: VaultFile[], o: RecipeOptions, fits: (f: Vau
       checks.push("Which drawers go in an XL² module isn't in the manuals: this has the module, roof and latch only. Add its boxes by hand.");
     } else {
       add("drawer", wide ? `XL${d} Module 1F` : `${F}${d} Module ${h}`, 1, "body", "the module");
-      drawerInnards(F as "S" | "M" | "L" | "XL", 1);
+      for (const bh of fill) drawerInnards(F as "S" | "M" | "L" | "XL", 1, bh);
     }
     add("drawer", "Latch", 1, "accent", "the latch that joins it to the module below");
     // Roof: one per tower, on top.
@@ -171,7 +198,8 @@ export function resolveVault(files: VaultFile[], o: RecipeOptions, fits: (f: Vau
         else wholeOrParts("drawer", `XL${d} Baseplate`, [`XL${d} Baseplate Part 1`, `XL${d} Baseplate Part 2`], "body", "Gridfinity baseplate for the drawer");
       } else {
         const box = F === "L²" ? "S" : F;
-        const count = F === "L²" ? 2 : 1;
+        // One per box.
+        const count = (F === "L²" ? 2 : 1) * fill.length;
         const handles = plate === "plain" ? "" : `_With ${plate === "1 handle" ? "1 Handle" : "2 Handles"}`;
         // S has 1- and 2-handle versions, M a 2-handle one, L plain only: fall back to plain and say so.
         const withHandles = handles && find("drawer", `${box}${d} Baseplate${handles}`);
@@ -179,7 +207,7 @@ export function resolveVault(files: VaultFile[], o: RecipeOptions, fits: (f: Vau
         add("drawer", `${box}${d} Baseplate${withHandles ? handles : ""}`, count, "body", "Gridfinity baseplate for the drawer");
       }
     }
-    return { name: drawerName(o, h, roof), items: [...items.values()], hardware: [...hardware].map(([item, qty]) => ({ item, qty })), checks, missing };
+    return { name: drawerName(o, h, fill, roof), items: [...items.values()], hardware: [...hardware].map(([item, qty]) => ({ item, qty })), checks, missing };
   }
 
   // ---------- sustainers: a box with a hinged lid (01 Instructions; hardware per module: 8 × M4 10, 16 × M4 14, 7 × M4 20) ----------
@@ -235,8 +263,8 @@ export function resolveVault(files: VaultFile[], o: RecipeOptions, fits: (f: Vau
   return { name: `${S}${d} sustainer, ${h}${big ? `, ${inside}` : ""}`, items: [...items.values()], hardware: [...hardware].map(([item, qty]) => ({ item, qty })), checks, missing };
 }
 
-function drawerName(o: RecipeOptions, h: string, roof: DrawerRoof) {
+function drawerName(o: RecipeOptions, h: string, fill: Height[], roof: DrawerRoof) {
   const roofName = roof === "none" ? "no roof" : `${ROOF_TITLE[roof].toLowerCase()} roof`;
   const size = o.family.endsWith("²") ? `${o.family.slice(0, -1)}${o.depth}²` : `${o.family}${o.depth}`;
-  return `${size} drawer, ${h}, ${roofName}`;
+  return `${size} drawer, ${h}${fill.length > 1 ? ` with ${fillName(fill)} boxes` : ""}, ${roofName}`;
 }

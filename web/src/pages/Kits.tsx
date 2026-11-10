@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { FAMILIES, heightsFor, roofsFor, type DrawerRoof, type RecipeOptions, type Role } from "../../../src/domain/vault.ts";
+import { FAMILIES, fillName, fillsFor, heightsFor, roofsFor, type DrawerRoof, type RecipeOptions, type Role } from "../../../src/domain/vault.ts";
 import { Empty, Spinner, Swatch } from "../components/bits.tsx";
 import { ModelDialog } from "../components/ModelView.tsx";
 import { api, type ProjectListItem } from "../lib/api.ts";
@@ -149,6 +149,8 @@ function MakeKit({ lib }: { lib: LibraryData }) {
     // Keep choices valid for the size: XL comes in 1F, sustainers have no L²/XL², heavyweight roofs are L/XL only.
     if (!FAMILIES[n.type].includes(n.family)) n.family = "S";
     if (!heightsFor(n.family).includes(n.height)) n.height = "1F";
+    // A new height (or type, or size) starts again from one box that fills the module.
+    if (n.height !== cur.height || n.type !== cur.type || n.family !== cur.family) delete n.drawers;
     if (n.roof && !roofsFor(n.family).includes(n.roof)) n.roof = "grid";
     return n;
   });
@@ -178,6 +180,15 @@ function MakeKit({ lib }: { lib: LibraryData }) {
       <Chips label="Size" values={FAMILIES[o.type]} value={o.family} onChange={(family) => set({ family })} />
       <Chips label="Depth" values={[3, 4, 5, 6, 7] as const} value={o.depth} onChange={(depth) => set({ depth })} />
       <Chips label="Height" values={heightsFor(o.family)} value={o.height} onChange={(height) => set({ height })} />
+      {o.type === "drawer" && !o.family.startsWith("XL") && fillsFor(o.height).length > 1 && (
+        <Chips
+          label="Boxes"
+          values={fillsFor(o.height).map(fillName)}
+          value={fillName(o.drawers ?? [o.height])}
+          onChange={(v) => set({ drawers: fillsFor(o.height).find((f) => fillName(f) === v) })}
+          show={(v) => (v === o.height ? `One ${v}` : v)}
+        />
+      )}
       <div className="flex flex-wrap gap-2">
         {o.type === "drawer" ? (
           <>
@@ -195,7 +206,8 @@ function MakeKit({ lib }: { lib: LibraryData }) {
               <option value="2 handles">Baseplate, 2 handles</option>
             </select>
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="h-4 w-4" checked={!!o.rails} onChange={(e) => set({ rails: e.target.checked })} /> Geared rails
+              {/* Several boxes in one module always get the rails (the designer's advice). */}
+              <input type="checkbox" className="h-4 w-4" checked={!!o.rails || (o.drawers?.length ?? 1) > 1} disabled={(o.drawers?.length ?? 1) > 1} onChange={(e) => set({ rails: e.target.checked })} /> Geared rails
             </label>
           </>
         ) : (

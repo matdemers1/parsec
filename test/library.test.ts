@@ -286,6 +286,7 @@ describe("VAULT recipes (PARSEC-T-10.5)", () => {
     f("sustainer", "Connector For Split Roof", "L"), f("sustainer", "L4F' Facade", "L"), f("sustainer", "L 2-4F Hinge", "L"), f("sustainer", "L-XL Hinge Top", "L-XL"),
     f("sustainer", "L-XL Rods", "L-XL"), f("sustainer", "LOCK HOLDER"), f("sustainer", "LOCK INNER PART"), f("sustainer", "LOCK OUTER PART 2-4F"),
     f("sustainer", "1 SET OF PINS FOR 1 LOCK"), f("sustainer", "Label for Sustainers"), f("sustainer", "L-4F Seal Divider", "L"),
+    f("drawer", "S3 Module 4F", "S"), f("drawer", "S3 Box 1F", "S"), f("drawer", "S3 Box 4F", "S"), f("drawer", "S4F", "S"),
   ];
   const counts = (r: ReturnType<typeof resolveVault>) => Object.fromEntries(r.items.map((i) => [i.title, `${i.qty} ${i.role}`]));
 
@@ -299,6 +300,27 @@ describe("VAULT recipes (PARSEC-T-10.5)", () => {
     // 6 M4 × 14 for a 2F drawer, 2 M6 × 50 for the roof handle (manual: hardware list).
     expect(r.hardware).toEqual([{ item: "M4 × 14 mm bolt", qty: 6 }, { item: "M6 × 50 mm bolt", qty: 2 }]);
     expect(r.missing).toEqual([]);
+  });
+
+  it("a 4F module with smaller boxes: each box gets its own front, lock, runners and baseplate, and the rails", () => {
+    const four = resolveVault(files, { type: "drawer", family: "S", depth: 3, height: "4F", drawers: ["1F", "1F", "1F", "1F"], roof: "none", baseplate: "plain" });
+    expect(four.name).toBe("S3 drawer, 4F with 4 × 1F boxes, no roof");
+    expect(counts(four)).toMatchObject({
+      "S3 Module 4F": "1 body", "S3 Box 1F": "4 dark", S1F: "4 body", "x3 Runner Guide": "8 body", "x3 Runner Slide": "8 dark", "Runner Stopper": "8 accent",
+      Springs: "4 accent", Key: "4 dark", Label: "4 body", Latch: "1 accent", "S Rails": "4 accent", "S3 Baseplate": "4 body",
+    });
+    // The designer says to fit the rails with more than one box (02 Drawer Assembly, step 5); 4 × M4 × 14 per 1F front.
+    expect(four.checks.some((c) => c.includes("geared rails"))).toBe(true);
+    expect(four.hardware).toEqual([{ item: "M4 × 14 mm bolt", qty: 16 }]);
+    // A mix, in any order: one 2F box and two 1F.
+    const mix = resolveVault(files, { type: "drawer", family: "S", depth: 3, height: "4F", drawers: ["1F", "2F", "1F"], roof: "none" });
+    expect(mix.name).toBe("S3 drawer, 4F with 2F + 2 × 1F boxes, no roof");
+    expect(counts(mix)).toMatchObject({ "S3 Box 2F": "1 dark", S2F: "1 body", "S3 Box 1F": "2 dark", S1F: "2 body", "x3 Runner Guide": "6 body" });
+    expect(mix.hardware).toEqual([{ item: "M4 × 14 mm bolt", qty: 6 + 4 + 4 }]);
+    // Boxes that don't fill the module fall back to one box, and say so.
+    const bad = resolveVault(files, { type: "drawer", family: "S", depth: 3, height: "4F", drawers: ["1F", "2F"], roof: "none" });
+    expect(counts(bad)).toMatchObject({ "S3 Box 4F": "1 dark", S4F: "1 body" });
+    expect(bad.checks.some((c) => c.includes("doesn't fill"))).toBe(true);
   });
 
   it("a baseplate with handles that doesn't exist falls back to the plain one and says so", () => {
