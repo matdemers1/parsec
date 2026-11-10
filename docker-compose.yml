@@ -54,6 +54,14 @@ services:
     networks: [default, slicing]
     mem_limit: 768m
 
+  # One-off heavy jobs with more room than the app: indexing a model library holds whole 300 MB meshes in memory.
+  #   docker compose --profile tools run --rm tools node dist/cli.js library index <slug>
+  tools:
+    extends: { service: app }
+    profiles: [tools]
+    restart: "no"
+    mem_limit: 3g
+
   # Bambu Studio's CLI behind a tiny HTTP wrapper (slicer/). Built by slicer/build.sh, not by compose: the image needs
   # the AppImage, which stays on Nebula. No internet: it's only on the internal 'slicing' network.
   slicer:
