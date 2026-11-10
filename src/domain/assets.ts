@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { mul, renderPng, rotX, THUMB_VIEW, type Mat3 } from "./render.ts";
 import type { PlateRow } from "./service.ts";
-import { downRotation, readStl, type Down, type Triangles } from "./stl.ts";
+import { downRotation, fitMesh, readStl, type Down, type FitScale, type Triangles } from "./stl.ts";
 import { write3mf } from "./threemf.ts";
 
 /** Renders and plate 3MFs, cached on disk (tank/parsec on the server). */
@@ -77,11 +77,15 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const [f] = await sql<{ name: string; hex: string }[]>`select name, hex from filaments where code = ${plate.filament_code}`;
   const filament = f ?? { name: plate.filament_code, hex: "#808080" };
   const [printer] = await sql<{ code: string; model: string }[]>`select code, model from printers where id = ${plate.printer_id}`;
-  const stls = new Map(
-    (await sql<{ elem: string; stl: string }[]>`select elem, stl from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`).map((r) => [r.elem, r.stl]),
-  );
-  // 3: Bambu Studio 2.09 templates and per-model printers (P-5).
-  const key = createHash("sha256").update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, 3])).digest("hex").slice(0, 16);
+  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null }[]>`
+    select elem, stl, fit_scale from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
+  const stls = new Map(rows.map((r) => [r.elem, r.stl]));
+  const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
+  // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit.
+  const key = createHash("sha256")
+    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale]), 4]))
+    .digest("hex")
+    .slice(0, 16);
   const name = plateFilename(plate, printer.code, filament.name);
   const dir = join(opts.dataDir, "plates");
   const path = join(dir, `${plate.id}-${key}.3mf`);
@@ -90,7 +94,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
     for (const [elem, stl] of stls) {
       const src = stlPath(opts.filesDir, stl);
       if (!src) throw new Error(`STL missing for ${elem}`);
-      meshes.set(elem, readStl(src));
+      meshes.set(elem, fitMesh(readStl(src), fits.get(elem) ?? null));
     }
     const bytes = write3mf(
       {
@@ -99,7 +103,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
         scale: Number(plate.scale),
         filament,
         bedType: opts.bedType,
-        pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, h: l.h, rot: l.rot, down: l.down })),
+        pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),
         meshes,
         title: name.replace(/\.3mf$/, ""),
       },

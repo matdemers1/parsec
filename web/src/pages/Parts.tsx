@@ -87,10 +87,20 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
   const { canEdit, base, files, falcon } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
+  const [editFit, setEditFit] = useState(false);
   const flip = useMutation({
     mutationFn: (preset: "strength" | "standard" | null) => api<{ plates: number }>(`${base}/parts/${p.elem}`, { method: "PATCH", json: { preset } }),
     onSuccess: (r) => {
       toast({ text: `${p.elem} preset changed; re-planned into ${r.plates} plates`, tone: "good" });
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  const fit = useMutation({
+    mutationFn: (json: { fitScale: [number, number, number] | null; fitNote?: string }) => api<{ plates: number }>(`${base}/parts/${p.elem}`, { method: "PATCH", json }),
+    onSuccess: (r) => {
+      toast({ text: `${p.elem} fit changed; re-planned into ${r.plates} plates`, tone: "good" });
+      setEditFit(false);
       void qc.invalidateQueries();
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
@@ -116,6 +126,11 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
           <span className={`chip ${p.presetOverridden ? "border-ginger/60 text-ginger" : ""}`} title={p.presetRule}>
             {p.preset === "strength" ? "Strength" : "Standard"}
           </span>
+          {p.fitScale && (
+            <span className="chip border-ginger/60 text-ginger tabular" title={p.fitNote || "Printed smaller than the project scale so it fits"}>
+              Fit {p.fitScale.map((v) => Math.round(v * 1000) / 10).join(" · ")}%
+            </span>
+          )}
           {p.needsSplit ? (
             <span className="chip border-bad/50 text-bad">needs split</span>
           ) : (
@@ -133,6 +148,9 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
                 Reset to rule
               </button>
             )}
+            <button className="text-muted" onClick={() => setEditFit((v) => !v)}>
+              Fit…
+            </button>
             <a className="text-muted" href={`${files}/stl/${p.elem}.stl`}>
               STL
             </a>
@@ -143,8 +161,52 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
             )}
           </div>
         )}
+        {canEdit && editFit && <FitEditor part={p} busy={fit.isPending} onSave={(fitScale, fitNote) => fit.mutate({ fitScale, fitNote })} />}
         <div className="text-[11px] leading-snug text-muted">{p.presetRule}</div>
       </div>
     </li>
+  );
+}
+
+/** Clearance fit: print this part a little smaller than the project scale, per axis of its own STL. */
+function FitEditor({ part: p, busy, onSave }: { part: Part; busy: boolean; onSave: (fit: [number, number, number] | null, note?: string) => void }) {
+  const [pct, setPct] = useState(() => (p.fitScale ?? [1, 1, 1]).map((v) => String(Math.round(v * 1000) / 10)));
+  const [note, setNote] = useState(p.fitNote);
+  const vals = pct.map(Number);
+  const ok = vals.every((v) => v >= 50 && v <= 150);
+  return (
+    <form
+      className="space-y-2 rounded-lg border border-line p-2 text-xs"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ok) onSave(vals.every((v) => v === 100) ? null : (vals.map((v) => v / 100) as [number, number, number]), note);
+      }}
+    >
+      <div className="text-muted">% of the project scale along the STL&apos;s own axes. A pin standing on Z: shrink X and Y, keep Z.</div>
+      <div className="flex gap-2">
+        {"XYZ".split("").map((a, i) => (
+          <label key={a} className="flex items-center gap-1">
+            {a}
+            <input
+              className="input w-16 tabular"
+              inputMode="decimal"
+              value={pct[i]}
+              onChange={(e) => setPct(pct.map((v, j) => (j === i ? e.target.value : v)))}
+            />
+          </label>
+        ))}
+      </div>
+      <input className="input w-full" placeholder="Why (e.g. fit test result)" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+      <div className="flex gap-2">
+        <button className="btn-primary" disabled={!ok || busy}>
+          Save
+        </button>
+        {p.fitScale && (
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onSave(null)}>
+            Reset to 100%
+          </button>
+        )}
+      </div>
+    </form>
   );
 }

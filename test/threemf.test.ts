@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { strFromU8, unzipSync } from "fflate";
 import { classifyPreset } from "../src/domain/presets.ts";
-import { downRotation, DOWNS } from "../src/domain/stl.ts";
+import { bounds, downRotation, DOWNS, fitMesh, fitSize } from "../src/domain/stl.ts";
+import { box } from "./helpers.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
 
 // A 1×1×1 cube, two triangles per face.
@@ -31,7 +32,7 @@ describe("3MF writer (PARSEC-REQ-003)", () => {
   it("packs a Bambu project: model, objects, plate and the printer's settings", () => {
     const zip = unzipSync(
       write3mf(
-        { model: "h2s", preset: "strength", scale: 2.5, filament: { name: "Silver", hex: "#a6a9aa" }, bedType: "Textured PEI Plate", pieces: [{ elem: "c", x: 50, y: 60, h: 2.5, rot: 90, down: "-y" }, { elem: "c", x: 90, y: 60, h: 2.5, rot: 0, down: "-y" }], meshes: new Map([["c", cube()]]), title: "t" },
+        { model: "h2s", preset: "strength", scale: 2.5, filament: { name: "Silver", hex: "#a6a9aa" }, bedType: "Textured PEI Plate", pieces: [{ elem: "c", x: 50, y: 60, rot: 90, down: "-y" }, { elem: "c", x: 90, y: 60, rot: 0, down: "-y" }], meshes: new Map([["c", cube()]]), title: "t" },
         "seed",
       ),
     );
@@ -47,12 +48,21 @@ describe("3MF writer (PARSEC-REQ-003)", () => {
     expect(project.filament_colour).toEqual(["#A6A9AA"]);
     expect(strFromU8(zip["3D/Objects/c.model"]).match(/<vertex /g)).toHaveLength(8);
   });
+  it("shrinks a part by its clearance fit and still rests it on the bed", () => {
+    // A 2×4×6 block, 50% along x, lying on its x side: 1 mm tall at 1:1, so 2.5 mm at 250% and centred at z = 1.25.
+    const fitted = fitMesh(box(2, 4, 6), [0.5, 1, 1]);
+    expect(bounds(fitted).size).toEqual([1, 4, 6]);
+    expect(fitSize([2, 4, 6], null)).toEqual([2, 4, 6]);
+    const zip = unzipSync(write3mf({ model: "x1c", preset: "strength", scale: 2.5, filament: { name: "Black", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "b", x: 50, y: 60, rot: 0, down: "-x" }], meshes: new Map([["b", fitted]]), title: "t" }, "seed"));
+    const t = /<item [^>]*transform="([^"]+)"/.exec(strFromU8(zip["3D/3dmodel.model"]))![1].split(" ").map(Number);
+    expect(t[11]).toBeCloseTo(1.25);
+  });
   it("has a template for every printer in the library (PARSEC-REQ-021)", () => {
     const lib = (JSON.parse(readFileSync("seed/printer-library.json", "utf8")) as { printers: { key: string; model: string; presets: { machine: string } }[] }).printers;
     expect(lib.length).toBeGreaterThanOrEqual(15);
     for (const p of lib) {
       for (const preset of ["strength", "standard"] as const) {
-        const zip = unzipSync(write3mf({ model: p.key, preset, scale: 1, filament: { name: "Black", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "c", x: 50, y: 60, h: 1, rot: 0, down: "-y" }], meshes: new Map([["c", cube()]]), title: "t" }, "seed"));
+        const zip = unzipSync(write3mf({ model: p.key, preset, scale: 1, filament: { name: "Black", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "c", x: 50, y: 60, rot: 0, down: "-y" }], meshes: new Map([["c", cube()]]), title: "t" }, "seed"));
         const project = JSON.parse(strFromU8(zip["Metadata/project_settings.config"]));
         expect(project.printer_settings_id, p.key).toBe(p.presets.machine);
         expect(project.wall_loops, `${p.key} ${preset}`).toBe(preset === "strength" ? "6" : "2");

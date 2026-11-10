@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { zipSync, strToU8 } from "fflate";
-import { indexMesh, downRotation, type Down, type Triangles } from "./stl.ts";
+import { bounds, indexMesh, downRotation, orientedSize, type Down, type Triangles } from "./stl.ts";
 import type { Preset } from "./settings.ts";
 
 /**
@@ -16,7 +16,6 @@ export interface ThreeMfPiece {
   elem: string;
   x: number;
   y: number;
-  h: number;
   rot: 0 | 90;
   down: Down;
 }
@@ -29,7 +28,7 @@ export interface ThreeMfInput {
   filament: { name: string; hex: string };
   bedType: string;
   pieces: ThreeMfPiece[];
-  /** Mesh per element, 1:1, in the STL's own axes. */
+  /** Mesh per element, 1:1 (clearance fit already applied), in the STL's own axes. Each piece rests on the bed at its own height. */
   meshes: Map<string, Triangles>;
   title: string;
 }
@@ -80,7 +79,7 @@ export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
   const files: Record<string, Uint8Array> = {};
   const elems = [...new Set(input.pieces.map((p) => p.elem))];
   // Mesh objects get ids 1..M inside their own files; build objects M+1.. in the main model.
-  const meshIds = new Map<string, { id: number; path: string; faces: number }>();
+  const meshIds = new Map<string, { id: number; path: string; faces: number; size: [number, number, number] }>();
   elems.forEach((e, i) => {
     const tris = input.meshes.get(e);
     if (!tris) throw new Error(`no mesh for ${e}`);
@@ -88,7 +87,7 @@ export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
     const path = `3D/Objects/${e}.model`;
     const { xml, faces } = meshXml(id, tris);
     files[path] = strToU8(xml);
-    meshIds.set(e, { id, path, faces });
+    meshIds.set(e, { id, path, faces, size: bounds(tris).size });
   });
 
   const today = new Date().toISOString().slice(0, 10);
@@ -102,7 +101,7 @@ export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
     objects.push(
       `  <object id="${oid}" p:UUID="${randomUUID()}" type="model">\n   <components>\n    <component p:path="/${mesh.path}" objectid="${mesh.id}" p:UUID="${randomUUID()}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n   </components>\n  </object>\n`,
     );
-    items.push(`  <item objectid="${oid}" p:UUID="${randomUUID()}" transform="${itemTransform(input.scale, p.down, p.rot, p.x, p.y, p.h / 2)}" printable="1"/>\n`);
+    items.push(`  <item objectid="${oid}" p:UUID="${randomUUID()}" transform="${itemTransform(input.scale, p.down, p.rot, p.x, p.y, (orientedSize(mesh.size, p.down)[2] * input.scale) / 2)}" printable="1"/>\n`);
     const name = esc(`${p.elem}.stl`);
     settings.push(
       `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="1"/>\n    <metadata face_count="${mesh.faces}"/>\n` +

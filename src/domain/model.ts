@@ -2,7 +2,7 @@ import type { Sql } from "../db/index.ts";
 import { estimate, fallbackRates, slicesFor, type Estimate, type Slice } from "./estimate.ts";
 import { fitPart, type Fit } from "./fit.ts";
 import type { Preset, PrinterProfile, Settings } from "./settings.ts";
-import type { Down } from "./stl.ts";
+import { fitSize, type Down, type FitScale } from "./stl.ts";
 
 /** A part with everything derived from the current settings (PARSEC-REQ-001): recomputed, never stored. */
 export interface PartView {
@@ -18,9 +18,12 @@ export interface PartView {
   steps: string;
   confidence: string;
   stl: string;
+  /** 1:1 size with the clearance fit applied: what actually prints, before the project scale. */
   size: [number, number, number];
   vol: number;
   down: Down;
+  fitScale: FitScale;
+  fitNote: string;
   preset: Preset;
   presetAuto: Preset;
   presetRule: string;
@@ -51,6 +54,8 @@ interface PartRow {
   preset_auto: Preset;
   preset_rule: string;
   preset_override: Preset | null;
+  fit_scale?: number[] | null;
+  fit_note?: string;
 }
 
 export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
@@ -68,14 +73,16 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
   }
   const rates = fallbackRates(rows.map((r) => ({ vol: r.vol_mm3, slices: byElem.get(r.elem) ?? [] })), s.scale);
   return rows.map((r) => {
-    const size: [number, number, number] = [r.size_x, r.size_y, r.size_z];
+    const fitScale = (r.fit_scale as FitScale | undefined) ?? null;
+    const size = fitSize([r.size_x, r.size_y, r.size_z], fitScale);
+    const vol = fitScale ? r.vol_mm3 * fitScale[0] * fitScale[1] * fitScale[2] : r.vol_mm3;
     const preset = r.preset_override ?? r.preset_auto;
     const fit = fitPart(size, r.down, s.scale, printers);
     const first = printers.find((p) => p.id === fit.printers[0]);
     const sl = slicesFor(byElem.get(r.elem) ?? [], first?.model);
     const estBoth = {
-      strength: estimate(sl, s.scale, "strength", r.vol_mm3, rates),
-      standard: estimate(sl, s.scale, "standard", r.vol_mm3, rates),
+      strength: estimate(sl, s.scale, "strength", vol, rates),
+      standard: estimate(sl, s.scale, "standard", vol, rates),
     };
     return {
       elem: r.elem,
@@ -89,8 +96,10 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
       confidence: r.confidence,
       stl: r.stl,
       size,
-      vol: r.vol_mm3,
+      vol,
       down: r.down,
+      fitScale,
+      fitNote: r.fit_note ?? "",
       preset,
       presetAuto: r.preset_auto,
       presetRule: r.preset_rule,

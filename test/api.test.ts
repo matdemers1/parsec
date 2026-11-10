@@ -198,6 +198,22 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(pl.preset).toBe("standard");
   });
 
+  it("a clearance fit shrinks the part across, keeps its length, and resets", async () => {
+    const pin = async () => ((await j(req("/api/parts"))).parts as { elem: string; size: number[]; fitScale: number[] | null; fitNote: string }[]).find((p) => p.elem === "4121715")!;
+    const before = await pin();
+    expect(before.fitScale).toBeNull();
+    const note = "Pin fit test at 250%: 95% across";
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { fitScale: [0.95, 0.95, 1], fitNote: note } })).status).toBe(200);
+    const fitted = await pin();
+    expect(fitted).toMatchObject({ fitScale: [0.95, 0.95, 1], fitNote: note });
+    expect(fitted.size[0]).toBeCloseTo(before.size[0] * 0.95);
+    expect(fitted.size[2]).toBeCloseTo(before.size[2]);
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { fitScale: [2, 1, 1] } })).status).toBe(400);
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: {} })).status).toBe(400);
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { fitScale: null } })).status).toBe(200);
+    expect(await pin()).toMatchObject({ fitScale: null, fitNote: "" });
+  });
+
   it("the colour mapping is editable and plates follow it", async () => {
     expect((await req("/api/colours/Tan", { method: "PUT", cookie, json: { code: "10201" } })).status).toBe(200);
     const [pl] = await sql<{ filament_code: string }[]>`select filament_code from plates where 'Tan' = any(lego_colours) and status = 'queued' limit 1`;
@@ -451,7 +467,7 @@ describe("STL folder import (P-6: PARSEC-REQ-022..024)", () => {
     const tower = await upload("towers/tower.stl", new Uint8Array(writeStl(box(30, 30, 60))));
     const csv = await upload("manifest.csv", strToU8("file,qty,filament,section\ntower.stl,2,Beige,Towers\n"));
     const zip = await upload("greebles.zip", zipSync({ "bits/pipe_x6.stl": new Uint8Array(writeStl(box(5, 5, 20))), "bits/huge.stl": new Uint8Array(writeStl(box(400, 400, 10))), "__MACOSX/._junk.stl": new Uint8Array(4) }));
-    const tmf = await upload("turret.3mf", write3mf({ model: "x1c", preset: "standard", scale: 1, filament: { name: "x", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "turret", x: 50, y: 50, h: 10, rot: 0, down: "-z" }, { elem: "turret", x: 120, y: 50, h: 10, rot: 0, down: "-z" }], meshes: new Map([["turret", box(20, 20, 10)]]), title: "t" }, "seed"));
+    const tmf = await upload("turret.3mf", write3mf({ model: "x1c", preset: "standard", scale: 1, filament: { name: "x", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "turret", x: 50, y: 50, rot: 0, down: "-z" }, { elem: "turret", x: 120, y: 50, rot: 0, down: "-z" }], meshes: new Map([["turret", box(20, 20, 10)]]), title: "t" }, "seed"));
     const d = await j(req(`${P}/imports`, { method: "POST", cookie: owner, json: { paths: ["Segment 3/wall_x4.stl", tower, csv, zip, tmf] } }));
     const draft = await j(req(`${P}/imports/${d.id}`, { cookie: owner }));
     const by = Object.fromEntries(draft.parts.map((p: { name: string }) => [p.name, p]));

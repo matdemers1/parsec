@@ -157,6 +157,9 @@ export interface Part {
   presetAuto: Preset;
   presetRule: string;
   presetOverridden: boolean;
+  /** Clearance fit: multipliers on the project scale in the STL's own axes (x, y, z), or null. */
+  fitScale: [number, number, number] | null;
+  fitNote: string;
   /** Codes of the project's printers that take it. */
   printers: string[];
   needsSplit: boolean;

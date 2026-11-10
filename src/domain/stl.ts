@@ -49,6 +49,20 @@ export function bounds(t: Triangles): Bounds {
   return { min, max, size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]] };
 }
 
+/** Clearance-fit multipliers in the STL's own axes (x, y, z), on top of the project scale; null is 1, 1, 1. */
+export type FitScale = [number, number, number] | null;
+
+export function fitSize(size: [number, number, number], f: FitScale): [number, number, number] {
+  return f ? [size[0] * f[0], size[1] * f[1], size[2] * f[2]] : size;
+}
+
+export function fitMesh(t: Triangles, f: FitScale): Triangles {
+  if (!f) return t;
+  const out = new Float32Array(t.length);
+  for (let i = 0; i < t.length; i++) out[i] = t[i] * f[i % 3];
+  return out;
+}
+
 export function volume(t: Triangles): number {
   let v = 0;
   for (let i = 0; i < t.length; i += 9) {

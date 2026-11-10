@@ -9,7 +9,7 @@ import { orientationFor } from "./fit.ts";
 import { printerLibrary } from "./printers.ts";
 import { projectById, projectDirs } from "./projects.ts";
 import { getSettings, projectPrinters, type Preset } from "./settings.ts";
-import { readStl, type Down } from "./stl.ts";
+import { fitMesh, fitSize, readStl, type Down, type FitScale } from "./stl.ts";
 import { write3mf } from "./threemf.ts";
 
 /**
@@ -93,8 +93,8 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
   if (!project || project.kind === "falcon") return 0;
   const s = await getSettings(sql, projectId);
   const printers = await projectPrinters(sql, projectId);
-  const parts = await sql<{ elem: string; size_x: number | null; size_y: number | null; size_z: number | null; down: Down }[]>`
-    select elem, size_x, size_y, size_z, down from parts where project_id = ${projectId}`;
+  const parts = await sql<{ elem: string; size_x: number | null; size_y: number | null; size_z: number | null; down: Down; fit_scale: FitScale }[]>`
+    select elem, size_x, size_y, size_z, down, fit_scale from parts where project_id = ${projectId}`;
   const have = new Set(
     (await sql<{ elem: string; model: string; preset: string }[]>`
       select elem, model, preset from part_slices where project_id = ${projectId} and scale = ${s.scale}
@@ -105,7 +105,7 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
   let added = 0;
   for (const p of parts) {
     if (p.size_x === null) continue;
-    const size: [number, number, number] = [p.size_x, p.size_y!, p.size_z!];
+    const size = fitSize([p.size_x, p.size_y!, p.size_z!], p.fit_scale);
     const models = new Set(printers.filter((pr) => orientationFor(size, p.down, s.scale, pr.bed)).map((pr) => pr.model));
     for (const model of models)
       for (const preset of ["strength", "standard"] as const) {
@@ -133,12 +133,12 @@ interface Job {
 export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<Uint8Array> {
   const project = await projectById(sql, job.project_id);
   if (!project) throw new SliceError("project is gone");
-  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down }[]>`
-    select stl, size_x, size_y, size_z, down from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
+  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale }[]>`
+    select stl, size_x, size_y, size_z, down, fit_scale from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
   if (!part) throw new SliceError("part is gone");
   const lib = printerLibrary(seedDir).find((p) => p.key === job.model);
   if (!lib) throw new SliceError(`no printer model ${job.model}`);
-  const o = orientationFor([part.size_x, part.size_y, part.size_z], part.down, Number(job.scale), lib.bed);
+  const o = orientationFor(fitSize([part.size_x, part.size_y, part.size_z], part.fit_scale), part.down, Number(job.scale), lib.bed);
   if (!o) throw new SliceError(`doesn't fit the ${lib.name}`);
   const path = stlPath(projectDirs(project).files, part.stl);
   if (!path) throw new SliceError(`STL ${part.stl} is missing`);
@@ -149,8 +149,8 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       scale: Number(job.scale),
       filament: { name: "PLA", hex: "#808080" },
       bedType: "Textured PEI Plate",
-      pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, h: o.h, rot: 0, down: o.down }],
-      meshes: new Map([[job.elem, readStl(path)]]),
+      pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
+      meshes: new Map([[job.elem, fitMesh(readStl(path), part.fit_scale)]]),
       title: job.elem,
     },
     seedDir,
