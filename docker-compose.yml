@@ -34,6 +34,8 @@ services:
       FILES_DIR: /files
       DATA_DIR: /data
       PROJECTS_DIR: /projects
+      SLICER_URL: http://slicer:8796
+      SLICE_CONCURRENCY: ${SLICE_CONCURRENCY:-2}
       PORT: "8795"
     volumes:
       # The v1 build's source files, read-only (PARSEC-REQ-015); its renders, plate 3MFs and photos, writable.
@@ -46,7 +48,20 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${APP_PORT:-8795}:8795"
+    networks: [default, slicing]
     mem_limit: 768m
+
+  # Bambu Studio's CLI behind a tiny HTTP wrapper (slicer/). Built by slicer/build.sh, not by compose: the image needs
+  # the AppImage, which stays on Nebula. No internet: it's only on the internal 'slicing' network.
+  slicer:
+    image: parsec-slicer:${SLICER_VERSION:-02.09.01.70}
+    restart: unless-stopped
+    environment:
+      SLICER_JOBS: ${SLICE_CONCURRENCY:-2}
+    networks: [slicing]
+    read_only: true
+    tmpfs: [/tmp, /home/slicer]
+    mem_limit: 2g
 
   # Nightly compressed dump to tank (the live database sits on the NVMe); keeps 30 days.
   backup:
@@ -79,3 +94,7 @@ services:
     depends_on: [app]
     profiles: [tunnel]
     mem_limit: 128m
+
+networks:
+  slicing:
+    internal: true

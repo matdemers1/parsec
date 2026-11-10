@@ -5,6 +5,23 @@ export interface Slice {
   preset: Preset;
   grams: number;
   seconds: number;
+  /** The printer model it was sliced for; '' for the v1 seed data (sliced on the Mac, used for any printer). */
+  model?: string;
+}
+
+/**
+ * The slices to estimate a part from, per preset: the ones made for `model` (the first project printer that takes
+ * the part) if there are any, else the model-less seed slices, else whatever there is.
+ */
+export function slicesFor(slices: Slice[], model: string | undefined): Slice[] {
+  const out: Slice[] = [];
+  for (const preset of ["strength", "standard"] as const) {
+    const all = slices.filter((s) => s.preset === preset);
+    const mine = all.filter((s) => model !== undefined && s.model === model);
+    const seed = all.filter((s) => !s.model);
+    out.push(...(mine.length ? mine : seed.length ? seed : all));
+  }
+  return out;
 }
 
 export interface Estimate {

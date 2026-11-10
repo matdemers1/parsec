@@ -1,5 +1,5 @@
 import type { Sql } from "../db/index.ts";
-import { estimate, fallbackRates, type Estimate, type Slice } from "./estimate.ts";
+import { estimate, fallbackRates, slicesFor, type Estimate, type Slice } from "./estimate.ts";
 import { fitPart, type Fit } from "./fit.ts";
 import type { Preset, PrinterProfile, Settings } from "./settings.ts";
 import type { Down } from "./stl.ts";
@@ -49,7 +49,7 @@ interface PartRow {
 
 export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
   const rows = await sql<PartRow[]>`select * from parts where project_id = ${projectId} order by n`;
-  const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds from part_slices where project_id = ${projectId}`;
+  const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model from part_slices where project_id = ${projectId}`;
   return buildParts(rows, slices, s, printers);
 }
 
@@ -57,14 +57,16 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
   const byElem = new Map<string, Slice[]>();
   for (const sl of slices) {
     const a = byElem.get(sl.elem) ?? [];
-    a.push({ scale: Number(sl.scale), preset: sl.preset, grams: sl.grams, seconds: sl.seconds });
+    a.push({ scale: Number(sl.scale), preset: sl.preset, grams: sl.grams, seconds: sl.seconds, model: sl.model ?? "" });
     byElem.set(sl.elem, a);
   }
   const rates = fallbackRates(rows.map((r) => ({ vol: r.vol_mm3, slices: byElem.get(r.elem) ?? [] })), s.scale);
   return rows.map((r) => {
     const size: [number, number, number] = [r.size_x, r.size_y, r.size_z];
     const preset = r.preset_override ?? r.preset_auto;
-    const sl = byElem.get(r.elem) ?? [];
+    const fit = fitPart(size, r.down, s.scale, printers);
+    const first = printers.find((p) => p.id === fit.printers[0]);
+    const sl = slicesFor(byElem.get(r.elem) ?? [], first?.model);
     const estBoth = {
       strength: estimate(sl, s.scale, "strength", r.vol_mm3, rates),
       standard: estimate(sl, s.scale, "standard", r.vol_mm3, rates),
@@ -85,7 +87,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
       presetAuto: r.preset_auto,
       presetRule: r.preset_rule,
       presetOverridden: r.preset_override !== null,
-      fit: fitPart(size, r.down, s.scale, printers),
+      fit,
       est: estBoth[preset],
       estBoth,
     };

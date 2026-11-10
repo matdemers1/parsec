@@ -3,6 +3,9 @@ import { config } from "./config.ts";
 import { migrate } from "./db/index.ts";
 import { createOidcClient, type OidcClient } from "./auth/oidc.ts";
 import { bootstrap } from "./boot.ts";
+import { sql } from "./db/index.ts";
+import { replan } from "./domain/service.ts";
+import { backendFromEnv, startSliceWorker } from "./domain/slicing.ts";
 import { SEED_DIR } from "./routes/api.ts";
 import { createApp } from "./server.ts";
 
@@ -16,5 +19,10 @@ void createOidcClient({ ...config.d3auth, baseUrl: config.baseUrl }).then((c) =>
   oidc = c;
   if (c) console.log(`[auth] Sign in with D3 Auth: ${c.issuer}`);
 });
+// Server-side slicing (PARSEC-REQ-023): off unless SLICER_URL (Nebula) or BAMBU_CLI (a Mac with Bambu Studio) is set.
+const backend = backendFromEnv();
+if (backend)
+  startSliceWorker(sql, backend, { seedDir: SEED_DIR, concurrency: Number(process.env.SLICE_CONCURRENCY ?? 2), onDrained: (id) => replan(sql, id, null, "slices ready") });
+else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are estimated from their volume");
 process.on("unhandledRejection", (e) => console.error("[unhandled]", e));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));

@@ -1,0 +1,236 @@
+import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { Sql } from "../db/index.ts";
+import { stlPath } from "./assets.ts";
+import { orientationFor } from "./fit.ts";
+import { printerLibrary } from "./printers.ts";
+import { projectById, projectDirs } from "./projects.ts";
+import { getSettings, projectPrinters, type Preset } from "./settings.ts";
+import { readStl, type Down } from "./stl.ts";
+import { write3mf } from "./threemf.ts";
+
+/**
+ * Slicing on the server (PARSEC-REQ-023, PARSEC-T-6.1). Every part of a generic project gets sliced for each printer
+ * model it prints on, in both presets, at the project's scale: one piece per 3MF, written by Parsec's own writer, so
+ * the numbers are what Bambu Studio says for that exact file. Jobs queue in Postgres; a worker in the app runs a few
+ * at a time against a backend: the slicer service on Nebula (SLICER_URL) or a local Bambu Studio (BAMBU_CLI, the Mac).
+ * The v1 build keeps the Mac-sliced seed numbers and is never queued.
+ */
+
+export interface SliceResult {
+  grams: number;
+  seconds: number;
+}
+
+export interface SliceBackend {
+  name: string;
+  slice(threeMf: Uint8Array): Promise<SliceResult>;
+}
+
+export class SliceError extends Error {}
+
+/** The slicer service (slicer/server.py). */
+export function httpBackend(url: string): SliceBackend {
+  return {
+    name: url,
+    async slice(threeMf) {
+      const res = await fetch(new URL("/slice", url), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; grams?: number; seconds?: number; error?: string };
+      if (!res.ok || !body.ok) throw new SliceError(body.error ?? `slicer said ${res.status}`);
+      return { grams: body.grams!, seconds: body.seconds! };
+    },
+  };
+}
+
+const run = promisify(execFile);
+const UNITS: Record<string, number> = { d: 86400, h: 3600, m: 60, s: 1 };
+
+/** Read grams and seconds from a Bambu G-code header. */
+export function parseGcodeHead(head: string): SliceResult | null {
+  const g = /total filament weight \[g\] : ([\d.]+)/.exec(head);
+  const t = /model printing time: ([^;\n]+)/.exec(head);
+  if (!g || !t) return null;
+  return { grams: Number(g[1]), seconds: [...t[1].matchAll(/(\d+)([dhms])/g)].reduce((a, m) => a + Number(m[1]) * UNITS[m[2]], 0) };
+}
+
+/** A local Bambu Studio CLI: the same thing the service does, for development on the Mac. */
+export function cliBackend(cli: string): SliceBackend {
+  return {
+    name: cli,
+    async slice(threeMf) {
+      const dir = mkdtempSync(join(tmpdir(), "parsec-slice-"));
+      try {
+        writeFileSync(join(dir, "in.3mf"), threeMf);
+        // The CLI exits non-zero on warnings too; whether it wrote G-code decides.
+        await run(cli, ["--slice", "0", "--outputdir", dir, join(dir, "in.3mf")], { timeout: 15 * 60_000, maxBuffer: 64 << 20 }).catch(() => {});
+        const gcode = readdirSync(dir).find((f) => f.endsWith(".gcode"));
+        if (!gcode) throw new SliceError("Bambu Studio wrote no G-code");
+        const r = parseGcodeHead(readFileSync(join(dir, gcode), "utf8").slice(0, 8000));
+        if (!r) throw new SliceError("no weight or time in the G-code header");
+        return r;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+export function backendFromEnv(): SliceBackend | null {
+  if (process.env.SLICER_URL) return httpBackend(process.env.SLICER_URL);
+  if (process.env.BAMBU_CLI) return cliBackend(process.env.BAMBU_CLI);
+  return null;
+}
+
+/**
+ * Queue every slice a generic project is missing: each part × each model of the project's printers that take it ×
+ * both presets, at the project's scale. Returns how many jobs were added.
+ */
+export async function ensureSlices(sql: Sql, projectId: number): Promise<number> {
+  const project = await projectById(sql, projectId);
+  if (!project || project.kind === "falcon") return 0;
+  const s = await getSettings(sql, projectId);
+  const printers = await projectPrinters(sql, projectId);
+  const parts = await sql<{ elem: string; size_x: number | null; size_y: number | null; size_z: number | null; down: Down }[]>`
+    select elem, size_x, size_y, size_z, down from parts where project_id = ${projectId}`;
+  const have = new Set(
+    (await sql<{ elem: string; model: string; preset: string }[]>`
+      select elem, model, preset from part_slices where project_id = ${projectId} and scale = ${s.scale}
+      union select elem, model, preset from slice_jobs where project_id = ${projectId} and scale = ${s.scale} and status in ('queued', 'running')`).map(
+      (r) => `${r.elem}|${r.model}|${r.preset}`,
+    ),
+  );
+  let added = 0;
+  for (const p of parts) {
+    if (p.size_x === null) continue;
+    const size: [number, number, number] = [p.size_x, p.size_y!, p.size_z!];
+    const models = new Set(printers.filter((pr) => orientationFor(size, p.down, s.scale, pr.bed)).map((pr) => pr.model));
+    for (const model of models)
+      for (const preset of ["strength", "standard"] as const) {
+        if (have.has(`${p.elem}|${model}|${preset}`)) continue;
+        const r = await sql`
+          insert into slice_jobs (project_id, elem, model, scale, preset) values (${projectId}, ${p.elem}, ${model}, ${s.scale}, ${preset})
+          on conflict (project_id, elem, model, scale, preset) where status in ('queued', 'running') do nothing`;
+        added += r.count;
+      }
+  }
+  return added;
+}
+
+interface Job {
+  id: number;
+  project_id: number;
+  elem: string;
+  model: string;
+  scale: number;
+  preset: Preset;
+  attempts: number;
+}
+
+/** The single-piece 3MF a job slices: the part alone in the middle of that model's bed, in its print orientation. */
+export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<Uint8Array> {
+  const project = await projectById(sql, job.project_id);
+  if (!project) throw new SliceError("project is gone");
+  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down }[]>`
+    select stl, size_x, size_y, size_z, down from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
+  if (!part) throw new SliceError("part is gone");
+  const lib = printerLibrary(seedDir).find((p) => p.key === job.model);
+  if (!lib) throw new SliceError(`no printer model ${job.model}`);
+  const o = orientationFor([part.size_x, part.size_y, part.size_z], part.down, Number(job.scale), lib.bed);
+  if (!o) throw new SliceError(`doesn't fit the ${lib.name}`);
+  const path = stlPath(projectDirs(project).files, part.stl);
+  if (!path) throw new SliceError(`STL ${part.stl} is missing`);
+  return write3mf(
+    {
+      model: job.model,
+      preset: job.preset,
+      scale: Number(job.scale),
+      filament: { name: "PLA", hex: "#808080" },
+      bedType: "Textured PEI Plate",
+      pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, h: o.h, rot: 0, down: o.down }],
+      meshes: new Map([[job.elem, readStl(path)]]),
+      title: job.elem,
+    },
+    seedDir,
+  );
+}
+
+export const MAX_ATTEMPTS = 3;
+
+/** Take the next due job, or null. Skips locked rows, so several workers never take the same one. */
+async function claim(sql: Sql): Promise<Job | null> {
+  const [job] = await sql<Job[]>`
+    update slice_jobs set status = 'running', started_at = now(), attempts = attempts + 1
+    where id = (select id from slice_jobs where status = 'queued' and not_before <= now() order by id for update skip locked limit 1)
+    returning id, project_id, elem, model, scale, preset, attempts`;
+  return job ?? null;
+}
+
+/** Run one job to the end: a slice row on success, a retry later or 'failed' otherwise. */
+export async function runJob(sql: Sql, job: Job, backend: SliceBackend, seedDir: string): Promise<boolean> {
+  try {
+    const r = await backend.slice(await jobThreeMf(sql, job, seedDir));
+    await sql.begin(async (tx) => {
+      await tx`insert into part_slices (project_id, elem, model, scale, preset, grams, seconds)
+        values (${job.project_id}, ${job.elem}, ${job.model}, ${job.scale}, ${job.preset}, ${r.grams}, ${r.seconds})
+        on conflict (project_id, elem, model, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds`;
+      await tx`update slice_jobs set status = 'done', finished_at = now(), error = null where id = ${job.id}`;
+    });
+    return true;
+  } catch (e) {
+    const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+    // A bad file won't get better; anything else (the service restarting, a timeout) gets two more tries.
+    const final = e instanceof SliceError || job.attempts >= MAX_ATTEMPTS;
+    await sql`update slice_jobs set status = ${final ? "failed" : "queued"}, error = ${msg}, finished_at = now(),
+      not_before = now() + make_interval(secs => ${30 * 2 ** job.attempts}) where id = ${job.id}`;
+    return false;
+  }
+}
+
+/**
+ * The worker: `concurrency` loops claiming jobs. When a project's queue drains, its plan is redone with the new
+ * numbers (`onDrained`). Jobs left 'running' by a crash go back in the queue at start.
+ */
+export function startSliceWorker(sql: Sql, backend: SliceBackend, opts: { seedDir: string; concurrency: number; onDrained: (projectId: number) => Promise<unknown>; idleMs?: number }) {
+  let stopped = false;
+  const idle = opts.idleMs ?? 5000;
+  const loop = async () => {
+    while (!stopped) {
+      const job = await claim(sql).catch((e) => (console.error("[slice] claim", e), null));
+      if (!job) {
+        await new Promise((r) => setTimeout(r, idle));
+        continue;
+      }
+      await runJob(sql, job, backend, opts.seedDir);
+      const [{ left }] = await sql<{ left: number }[]>`select count(*)::int as left from slice_jobs where project_id = ${job.project_id} and status in ('queued', 'running')`;
+      if (left === 0) await opts.onDrained(job.project_id).catch((e) => console.error("[slice] re-plan", e));
+    }
+  };
+  void sql`update slice_jobs set status = 'queued' where status = 'running'`.then(() => {
+    console.log(`[slice] worker: ${backend.name}, ${opts.concurrency} at a time`);
+    for (let i = 0; i < opts.concurrency; i++) void loop();
+  });
+  return () => {
+    stopped = true;
+  };
+}
+
+export async function sliceStatus(sql: Sql, projectId: number) {
+  const counts = await sql<{ status: string; n: number }[]>`select status, count(*)::int as n from slice_jobs where project_id = ${projectId} group by status`;
+  const failed = await sql<{ elem: string; model: string; preset: string; error: string | null }[]>`
+    select elem, model, preset, error from slice_jobs where project_id = ${projectId} and status = 'failed' order by id desc limit 20`;
+  const by = Object.fromEntries(counts.map((c) => [c.status, c.n]));
+  return { queued: by.queued ?? 0, running: by.running ?? 0, done: by.done ?? 0, failed: by.failed ?? 0, failures: failed };
+}
+
+/** Put a project's failed jobs back in the queue. */
+export async function retryFailed(sql: Sql, projectId: number): Promise<number> {
+  const r = await sql`
+    update slice_jobs j set status = 'queued', attempts = 0, not_before = now(), error = null
+    where project_id = ${projectId} and status = 'failed'
+      and not exists (select 1 from slice_jobs k where k.project_id = j.project_id and k.elem = j.elem and k.model = j.model
+        and k.scale = j.scale and k.preset = j.preset and k.status in ('queued', 'running'))`;
+  return r.count;
+}

@@ -46,6 +46,7 @@ import {
   updateProject,
   type Role,
 } from "../domain/projects.ts";
+import { retryFailed, sliceStatus } from "../domain/slicing.ts";
 import { recordStock, stockReport } from "../domain/stock.ts";
 import { requireUser, type Env } from "./auth.ts";
 
@@ -281,7 +282,12 @@ function projectRoutes() {
     });
   });
 
+  /** Server-side slicing progress for the project (PARSEC-REQ-023). */
+  r.get("/slicing", pub, async (c) => c.json(await sliceStatus(sql, pid(c))));
+
   // ---------- edit: running the build ----------
+
+  r.post("/slicing/retry", edit, async (c) => c.json({ requeued: await retryFailed(sql, pid(c)) }));
 
   r.post("/plates/:id/:action{start|done|failed}", edit, async (c) => {
     const result = await plateAction(sql, pid(c), Number(param(c, "id")), param(c, "action") as PlateAction, uid(c));

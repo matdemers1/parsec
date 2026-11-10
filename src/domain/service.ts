@@ -5,6 +5,7 @@ import { proposeMapping, spoolsFor, type Filament } from "./colours.ts";
 import { loadParts, totals, type PartView } from "./model.ts";
 import { filamentSwaps, plan, type LayoutItem } from "./planner.ts";
 import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
+import { ensureSlices } from "./slicing.ts";
 
 /** Everything the routes do to plates, colours and progress, in one place so routes stay thin. Always per project. */
 
@@ -55,6 +56,8 @@ export async function projectModel(sql: Sql, projectId: number): Promise<{ s: Se
  * touched; their pieces are subtracted first, and printing plates count towards their printer's hours.
  */
 export async function replan(sql: Sql, projectId: number, userId: string | null = null, reason = "replan") {
+  // Plan with what's sliced now; missing slices queue, and the plan is redone when they're in.
+  await ensureSlices(sql, projectId);
   const { s, printers, parts } = await projectModel(sql, projectId);
   await ensureColourMap(sql, projectId, parts);
   const map = await colourMap(sql, projectId);
