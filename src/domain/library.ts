@@ -21,6 +21,8 @@ export interface Library {
   profile: string;
   source: string;
   indexed_at: Date | null;
+  /** Filament per kit colour role (PARSEC-T-10.5); empty for the profile's defaults. */
+  colours: Record<string, string>;
 }
 
 export interface Parsed {
@@ -123,7 +125,8 @@ export function parseVault(path: string): Parsed {
     const m = /^(XL²|L²|XL|S|M|L) Families$/i.exec(f) ?? /^(XL|S|M|L)$/i.exec(f);
     if (m) family = m[1].toUpperCase();
   }
-  const lead = /^(XL|S|M|L)(?:([3-7])(²)?(?![0-9F]))?/i.exec(name);
+  // A size prefix is followed by a digit, ², a space or a dash: 'L3 Box', 'XL Facade', 'S-M Rods'; not 'Label' or 'Latch'.
+  const lead = /^(XL|S|M|L)(?=[0-9²\s-]|$)(?:([3-7])(²)?(?![0-9F]))?/.exec(name);
   if (!family && lead) family = lead[1].toUpperCase() + (lead[3] ?? "");
   const shared = /^(S-M|L-XL)\b/i.exec(name);
   if (shared) family = shared[1].toUpperCase();
@@ -230,8 +233,13 @@ export async function indexLibrary(sql: Sql, lib: Library, log = console.log) {
     seen.add(path);
     const st = statSync(join(root, path));
     const prev = known.get(path);
-    if (prev && Number(prev.bytes) === st.size && prev.mtime && prev.mtime.getTime() === Math.floor(st.mtimeMs)) continue;
     const p = parse(lib.profile, path);
+    if (prev && Number(prev.bytes) === st.size && prev.mtime && prev.mtime.getTime() === Math.floor(st.mtimeMs)) {
+      // Unchanged bytes: keep the measurements, but read the name again (cheap), so parser fixes reach old rows.
+      await sql`update library_files set title = ${p.title}, kind = ${p.kind}, family = ${p.family}, depth = ${p.depth}, height = ${p.height}, part = ${p.part},
+        variant = ${p.variant}, supports = ${p.supports}, tpu = ${p.tpu} where library_id = ${lib.id} and path = ${path}`;
+      continue;
+    }
     let m: { tris: number; size: number[]; vol: number; bodies: number | null } | null = null;
     if (isStl) {
       const t = readStl(join(root, path));

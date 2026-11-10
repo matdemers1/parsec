@@ -6,6 +6,7 @@ import { upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
 import { createLibrary, indexLibrary, parseVault, type Library } from "../src/domain/library.ts";
+import { resolveVault, type VaultFile } from "../src/domain/vault.ts";
 import { writeStl } from "../src/domain/stl.ts";
 import { createApp } from "../src/server.ts";
 import { box } from "./helpers.ts";
@@ -137,5 +138,88 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     await sql`update library_files set path = '../../../etc/hosts' where path like '%Springs.stl'`;
     const [bad] = await sql<{ id: number }[]>`select id from library_files where path = '../../../etc/hosts'`;
     expect((await req(`/api/libraries/vault/files/${bad.id}/raw`, "owner")).status).toBe(404);
+  });
+
+  it("kits: members save their own; only a kit's maker or the library's owner changes one; colours are the owner's", async () => {
+    const d = await j(req("/api/libraries/vault", "owner"));
+    const [a, b] = d.files.filter((f: { type: string }) => f.type === "stl").map((f: { id: number }) => f.id);
+    const mine = await j(req("/api/libraries/vault/kits", "owner", { method: "POST", json: { name: "S3 drawer, 1F", items: [{ fileId: a, qty: 1, role: "body" }, { fileId: b, qty: 2, role: "dark" }], hardware: [{ item: "M4 × 14 mm bolt", qty: 4 }], checks: ["count the latches"] } }));
+    expect(mine.id).toBeGreaterThan(0);
+    // The friend (a member of the project the library is attached to) sees it and saves their own.
+    const list = await j(req("/api/libraries/vault/kits", "friend"));
+    expect(list).toEqual([expect.objectContaining({ name: "S3 drawer, 1F", parts: 2, pieces: 3, checks: 1, mine: false })]);
+    const theirs = await j(req("/api/libraries/vault/kits", "friend", { method: "POST", json: { name: "Mine", items: [{ fileId: a, qty: 4, role: "accent" }] } }));
+    const edit = { name: "Renamed", items: [{ fileId: a, qty: 3, role: "body" }], hardware: [] };
+    expect((await req(`/api/libraries/vault/kits/${mine.id}`, "friend", { method: "PUT", json: edit })).status).toBe(403);
+    expect((await req(`/api/libraries/vault/kits/${theirs.id}`, "owner", { method: "PUT", json: edit })).status).toBe(200);
+    expect(await j(req(`/api/libraries/vault/kits/${theirs.id}`, "friend"))).toMatchObject({ name: "Renamed", items: [expect.objectContaining({ fileId: a, qty: 3, role: "body" })], mine: true });
+    // A file from outside the library, or the same file twice, is refused.
+    expect((await req("/api/libraries/vault/kits", "owner", { method: "POST", json: { name: "x", items: [{ fileId: 999999, qty: 1, role: "body" }] } })).status).toBe(404);
+    expect((await req("/api/libraries/vault/kits", "owner", { method: "POST", json: { name: "x", items: [{ fileId: a, qty: 1, role: "body" }, { fileId: a, qty: 1, role: "dark" }] } })).status).toBe(403);
+    expect((await req("/api/libraries/vault/kits", "stranger")).status).toBe(404);
+    // Colours.
+    expect((await j(req("/api/libraries/vault", "owner"))).colours).toEqual({ body: "10104", dark: "10105", accent: "10300" });
+    expect((await req("/api/libraries/vault/colours", "friend", { method: "PUT", json: { body: "10101", dark: "10105", accent: "10300" } })).status).toBe(403);
+    expect((await req("/api/libraries/vault/colours", "owner", { method: "PUT", json: { body: "nope", dark: "10105", accent: "10300" } })).status).toBe(400);
+    expect((await req(`/api/libraries/vault/kits/${theirs.id}`, "friend", { method: "DELETE" })).status).toBe(200);
+  });
+
+});
+
+describe("VAULT recipes (PARSEC-T-10.5)", () => {
+  // Just the files these recipes touch, named as the archive names them.
+  let id = 0;
+  const f = (kind: string, title: string, family: string | null = null, size: [number, number, number] = [100, 100, 50]): VaultFile => ({ id: ++id, title, kind, family, depth: null, part: null, size });
+  const files: VaultFile[] = [
+    f("drawer", "S3 Module 2F", "S"), f("drawer", "S3 Box 2F", "S"), f("drawer", "S2F", "S"), f("drawer", "S3 Grid Roof", "S"), f("drawer", "S3 Baseplate", "S"),
+    f("drawer", "x3 Runner Guide"), f("drawer", "x3 Runner Slide"), f("drawer", "Runner Stopper"), f("drawer", "Springs"), f("drawer", "Key"), f("drawer", "Key Cap"),
+    f("drawer", "Facade Cap"), f("drawer", "Label"), f("drawer", "Latch"), f("drawer", "Top Handle"), f("drawer", "S Rails", "S"),
+    f("drawer", "L5² Module 1F", "L²"), f("drawer", "S5 Box 1F", "S"), f("drawer", "S1F", "S"), f("drawer", "x5 Runner Guide"), f("drawer", "x5 Runner Slide"),
+    f("drawer", "x5 Accessory 1st"), f("drawer", "x5 Accessory 2nd"), f("drawer", "L5 Table Roof", "L"),
+    f("sustainer", "L7 4F Sealed Module", "L"), f("sustainer", "L7 Roof Whole", "L", [330, 314, 20]), f("sustainer", "L7 Roof Part 1", "L"), f("sustainer", "L7 Roof Part 2", "L"),
+    f("sustainer", "Connector For Split Roof", "L"), f("sustainer", "L4F' Facade", "L"), f("sustainer", "L 2-4F Hinge", "L"), f("sustainer", "L-XL Hinge Top", "L-XL"),
+    f("sustainer", "L-XL Rods", "L-XL"), f("sustainer", "LOCK HOLDER"), f("sustainer", "LOCK INNER PART"), f("sustainer", "LOCK OUTER PART 2-4F"),
+    f("sustainer", "1 SET OF PINS FOR 1 LOCK"), f("sustainer", "Label for Sustainers"), f("sustainer", "L-4F Seal Divider", "L"),
+  ];
+  const counts = (r: ReturnType<typeof resolveVault>) => Object.fromEntries(r.items.map((i) => [i.title, `${i.qty} ${i.role}`]));
+
+  it("an S3 2F drawer with a grid roof: the module, its drawer, lock and runners, the roof and its handle", () => {
+    const r = resolveVault(files, { type: "drawer", family: "S", depth: 3, height: "2F", roof: "grid", rails: true });
+    expect(r.name).toBe("S3 drawer, 2F, grid roof");
+    expect(counts(r)).toEqual({
+      "S3 Module 2F": "1 body", "S3 Box 2F": "1 dark", S2F: "1 body", "x3 Runner Guide": "2 body", "x3 Runner Slide": "2 dark", "Runner Stopper": "2 accent",
+      Springs: "1 accent", Key: "1 dark", "Key Cap": "1 body", "Facade Cap": "1 body", Label: "1 body", Latch: "1 accent", "S3 Grid Roof": "1 body", "Top Handle": "1 dark", "S Rails": "1 accent",
+    });
+    // 6 M4 × 14 for a 2F drawer, 2 M6 × 50 for the roof handle (manual: hardware list).
+    expect(r.hardware).toEqual([{ item: "M4 × 14 mm bolt", qty: 6 }, { item: "M6 × 50 mm bolt", qty: 2 }]);
+    expect(r.missing).toEqual([]);
+  });
+
+  it("a baseplate with handles that doesn't exist falls back to the plain one and says so", () => {
+    const r = resolveVault(files, { type: "drawer", family: "S", depth: 3, height: "2F", roof: "none", baseplate: "2 handles" });
+    expect(counts(r)["S3 Baseplate"]).toBe("1 body");
+    expect(r.checks.join(" ")).toMatch(/plain one/);
+    expect(r.name).toBe("S3 drawer, 2F, no roof");
+  });
+
+  it("an L² drawer takes two S drawers side by side, flagged for checking", () => {
+    const r = resolveVault(files, { type: "drawer", family: "L²", depth: 5, height: "1F", roof: "table" });
+    expect(counts(r)).toMatchObject({ "L5² Module 1F": "1 body", "S5 Box 1F": "2 dark", S1F: "2 body", "x5 Runner Guide": "4 body", "x5 Accessory 1st": "1 dark", "L5 Table Roof": "1 body" });
+    expect(r.checks.some((c) => c.includes("L²"))).toBe(true);
+    expect(r.hardware).toEqual([{ item: "M4 × 14 mm bolt", qty: 8 }]);
+  });
+
+  it("an L7 sealed sustainer: whole lid when a printer takes it, halves and a connector when not", () => {
+    const o = { type: "sustainer" as const, family: "L" as const, depth: 7 as const, height: "4F" as const, interior: "sealed" as const };
+    const whole = resolveVault(files, o, () => true);
+    expect(counts(whole)).toMatchObject({ "L7 4F Sealed Module": "1 body", "L7 Roof Whole": "1 body", "L4F' Facade": "1 body", "L 2-4F Hinge": "1 dark", "LOCK HOLDER": "2 dark", "1 SET OF PINS FOR 1 LOCK": "2 accent", "L-4F Seal Divider": "1 dark" });
+    expect(whole.hardware).toEqual([{ item: "M4 × 10 mm bolt", qty: 8 }, { item: "M4 × 14 mm bolt", qty: 16 }, { item: "M4 × 20 mm bolt", qty: 7 }]);
+    const halves = resolveVault(files, o, (x) => x.title !== "L7 Roof Whole");
+    expect(counts(halves)).toMatchObject({ "L7 Roof Part 1": "1 body", "L7 Roof Part 2": "1 body", "Connector For Split Roof": "1 dark" });
+    expect(counts(halves)["L7 Roof Whole"]).toBeUndefined();
+  });
+
+  it("names what the library doesn't have instead of leaving it out quietly", () => {
+    expect(resolveVault(files, { type: "drawer", family: "M", depth: 4, height: "1F", roof: "bowl" }).missing).toEqual(expect.arrayContaining(["M4 Module 1F", "M4 Box 1F", "M4 Bowl Roof"]));
   });
 });

@@ -13,6 +13,7 @@ import Home from "./pages/Home.tsx";
 import Import from "./pages/Import.tsx";
 import ImportReview from "./pages/ImportReview.tsx";
 import Invite from "./pages/Invite.tsx";
+import { KitPage } from "./pages/Kits.tsx";
 import Library, { LibraryIndex } from "./pages/Library.tsx";
 import Materials from "./pages/Materials.tsx";
 import Parts from "./pages/Parts.tsx";
@@ -62,6 +63,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/account" element={<Account />} />
               <Route path="/library" element={<LibraryIndex />} />
               <Route path="/library/:slug" element={<Library />} />
+              <Route path="/library/:slug/kits/:id" element={<KitPage />} />
               <Route path="*" element={<p className="text-muted">Nothing here.</p>} />
             </Route>
           </Routes>

@@ -4,9 +4,11 @@ import { PassThrough, Readable } from "node:stream";
 import { Zip, ZipPassThrough } from "fflate";
 import { Hono, type Context } from "hono";
 import { sql } from "../db/index.ts";
+import { z } from "zod";
+import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
 import { libraryFor, libraryPath, libraryThumb, thumbPath, visibleLibraries, type Library } from "../domain/library.ts";
 import { NotFound } from "../domain/projects.ts";
-import { param } from "./access.ts";
+import { bad, body, param } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
 
 /**
@@ -56,6 +58,9 @@ export function libraryRoutes() {
   const r = new Hono<Env>();
   const lib = (c: Context<Env>) => libraryFor(sql, c.get("userId"), param(c, "lib"));
 
+  /** Bambu PLA Basic colours, for kit colour roles. */
+  r.get("/filaments", async (c) => c.json(await sql`select code, name, hex from filaments order by name`));
+
   r.get("/libraries", requireUser, async (c) => {
     const libs = await visibleLibraries(sql, c.get("userId"));
     const counts = new Map(
@@ -77,6 +82,9 @@ export function libraryRoutes() {
       source: l.source,
       mine: l.owner_id === c.get("userId"),
       indexedAt: l.indexed_at,
+      // Kits (PARSEC-T-10.5): whether recipes can build them here, and the filament for each colour role.
+      recipes: !!RECIPES[l.profile],
+      colours: libraryColours(l),
       printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name, bed: { x: p.bed_x, y: p.bed_y, z: p.bed_z } })),
       files: files.map((f) => ({
         id: f.id,
@@ -155,6 +163,71 @@ export function libraryRoutes() {
     })();
     const name = `${l.slug}-${(c.req.query("name") ?? "files").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 60)}.zip`;
     return new Response(Readable.toWeb(out) as ReadableStream, { headers: { "Content-Type": "application/zip", "Content-Disposition": disposition("attachment", name), "Cache-Control": "private, no-store" } });
+  });
+
+  // ---------- kits (PARSEC-REQ-031, PARSEC-T-10.5) ----------
+
+  const options = z.object({
+    type: z.enum(["drawer", "sustainer"]),
+    family: z.enum(["S", "M", "L", "L²", "XL", "XL²"]),
+    depth: z.union([z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7)]),
+    height: z.enum(["1F", "2F", "4F"]),
+    roof: z.enum(["grid", "table", "bowl", "heavyweight", "under-table", "none"]).optional(),
+    interior: z.enum(["flat", "dividers", "sealed"]).optional(),
+    baseplate: z.enum(["none", "plain", "1 handle", "2 handles"]).optional(),
+    rails: z.boolean().optional(),
+    dividers: z.boolean().optional(),
+    split: z.enum(["auto", "whole", "parts"]).optional(),
+  });
+  const kitInput = z.object({
+    name: z.string().trim().min(1).max(120),
+    recipe: z.string().max(40).nullable().optional(),
+    options: options.nullable().optional(),
+    notes: z.string().max(4000).optional(),
+    checks: z.array(z.string().max(500)).max(30).optional(),
+    items: z.array(z.object({ fileId: z.number().int(), qty: z.number().int().min(1).max(999), role: z.enum(["body", "dark", "accent"]) })).max(500),
+    hardware: z.array(z.object({ item: z.string().trim().min(1).max(80), qty: z.number().int().min(1).max(9999) })).max(50).optional(),
+  });
+
+  /** What one container of these choices takes: files, counts, colour roles, hardware, and what to double-check. */
+  r.post("/libraries/:lib/recipe", requireUser, async (c) => {
+    const b = options.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await resolveRecipe(sql, await lib(c), c.get("userId")!, b.data));
+  });
+
+  r.get("/libraries/:lib/kits", requireUser, async (c) => c.json(await listKits(sql, await lib(c), c.get("userId")!)));
+
+  r.post("/libraries/:lib/kits", requireUser, async (c) => {
+    const b = kitInput.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await createKit(sql, await lib(c), c.get("userId")!, b.data));
+  });
+
+  r.get("/libraries/:lib/kits/:id", requireUser, async (c) => c.json(await getKit(sql, await lib(c), c.get("userId")!, Number(param(c, "id")))));
+
+  r.put("/libraries/:lib/kits/:id", requireUser, async (c) => {
+    const b = kitInput.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await updateKit(sql, await lib(c), c.get("userId")!, Number(param(c, "id")), b.data);
+    return c.json({ ok: true });
+  });
+
+  r.delete("/libraries/:lib/kits/:id", requireUser, async (c) => {
+    await deleteKit(sql, await lib(c), c.get("userId")!, Number(param(c, "id")));
+    return c.json({ ok: true });
+  });
+
+  /** The library owner's filament for each colour role. */
+  r.put("/libraries/:lib/colours", requireUser, async (c) => {
+    const l = await lib(c);
+    if (l.owner_id !== c.get("userId")) return c.json({ error: "only the library's owner sets its colours" }, 403);
+    const b = z.object({ body: z.string().max(20), dark: z.string().max(20), accent: z.string().max(20) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const known = await sql`select code from filaments where code in ${sql(Object.values(b.data))}`;
+    if (known.length !== new Set(Object.values(b.data)).size) return c.json({ error: "unknown filament" }, 400);
+    await sql`update libraries set colours = ${sql.json(b.data)} where id = ${l.id}`;
+    return c.json(b.data);
   });
 
   return r;

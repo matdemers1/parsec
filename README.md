@@ -84,6 +84,10 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   part, variant, supports, TPU), measures each mesh, counts pieces in small files, and renders thumbnails.
 - **Library page** (`/library`): filter, see each part as it sits on the bed with its size and which of your printers
   take it, open the manuals, download a file or a zip of a selection (streamed, folders kept).
+- **Kits** (library → Kits): "Make a kit" builds any VAULT drawer or sustainer, in any size, depth and height, with a
+  roof or interior, baseplate, rails, dividers, and whole-or-halves for big parts. It shows exactly what one container
+  takes and why, its colour roles and hardware, and what the manuals leave open. Save it to edit counts, colours and
+  files, or build any grouping by hand. Recipes are in `src/domain/vault.ts`.
 - **Who sees it**: its owner, and members of projects it's attached to (project Settings → Model libraries). Everyone
   else, signed out or not, gets a 404; nothing is cached publicly.
 

@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Empty, Spinner } from "../components/bits.tsx";
 import { api } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
+import { KitsTab } from "./Kits.tsx";
 
 /**
  * The model library (PARSEC-REQ-030, PARSEC-T-10.2): every file of a purchased archive, read into its place in the
@@ -11,7 +12,7 @@ import { int } from "../lib/format.ts";
  * printers take it. Tick files to download them as one zip; manuals open inline.
  */
 
-interface LibFile {
+export interface LibFile {
   id: number;
   path: string;
   type: "stl" | "doc";
@@ -37,12 +38,15 @@ interface LibPrinter {
   bed: { x: number; y: number; z: number };
 }
 
-interface LibraryData {
+export interface LibraryData {
   slug: string;
   name: string;
   source: string;
   mine: boolean;
   indexedAt: string | null;
+  /** Kits (P-10): whether recipes can build them, and the filament for each colour role. */
+  recipes: boolean;
+  colours: Record<"body" | "dark" | "accent", string>;
   printers: LibPrinter[];
   files: LibFile[];
 }
@@ -104,6 +108,8 @@ export default function Library() {
   const [printer, setPrinter] = useState<number | null>(null);
   const [shown, setShown] = useState(PAGE);
   const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "kits" ? "kits" : "files";
 
   const d = q.data;
   const models = useMemo(() => d?.files.filter((f) => f.type === "stl") ?? [], [d]);
@@ -152,7 +158,15 @@ export default function Library() {
         </div>
       </div>
 
-      {docs.length > 0 && (
+      <div className="flex gap-1 border-b border-line" role="tablist">
+        {(["files", "kits"] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === t ? "border-ginger text-ink" : "border-transparent text-muted"}`} onClick={() => setParams(t === "kits" ? { tab: "kits" } : {})}>
+            {t === "files" ? "Files" : "Kits"}
+          </button>
+        ))}
+      </div>
+      {tab === "kits" && <KitsTab lib={d} />}
+      {tab === "files" && docs.length > 0 && (
         <details className="card p-3 text-sm">
           <summary className="cursor-pointer font-semibold">Manuals and naming charts ({docs.length})</summary>
           <ul className="mt-2 grid gap-1 sm:grid-cols-2">
@@ -168,6 +182,8 @@ export default function Library() {
         </details>
       )}
 
+      {tab === "files" && (
+        <>
       <div className="card space-y-3 p-3">
         <div className="flex flex-wrap gap-1.5">
           {KINDS.map(([k, label]) => chip(kind === k, `${label} ${models.filter((f) => f.kind === k).length}`, reset(() => (setKind(k), setPart("")))))}
@@ -223,6 +239,8 @@ export default function Library() {
       )}
       {list.length === 0 && <Empty>Nothing matches. Try fewer filters.</Empty>}
 
+        </>
+      )}
       {picked.size > 0 && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/95 px-4 py-3 backdrop-blur">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 text-sm">
