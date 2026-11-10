@@ -517,3 +517,102 @@ describe("STL folder import (P-6: PARSEC-REQ-022..024)", () => {
     expect((await req("/api/materials", { method: "PUT", cookie: owner, json: { section: "x", code: "10101" } })).status).toBe(400);
   });
 });
+
+describe("steps board and stage pipelines (P-7: PARSEC-T-7.1..7.4)", () => {
+  // Continues the trench-run project the import tests built: Segment 3 (8 walls), Towers (2), bits (6 pipes), a turret.
+  let owner = "";
+  const P = "/api/p/trench-run";
+  type B = { stages: { id: number; name: string; pieces: number; steps: number }[]; sections: { id: number; name: string; steps: { id: number; name: string; parts: { elem: string; qty: number; reached: number[] }[]; complete: boolean[] }[] }[]; parts: { elem: string; name: string }[]; unassigned: unknown[] };
+  const board = async (): Promise<B> => j(req(`${P}/board`, { cookie: owner }));
+  const elemOf = async (name: string) => (await board()).parts.find((p) => p.name === name)!.elem;
+  const stepIn = async (section: string) => (await board()).sections.find((s) => s.name === section)!.steps[0];
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+  });
+
+  it("an import lands on the board: a section per folder, one step each, every piece placed", async () => {
+    const b = await board();
+    // In the order the importers read them: the 3MF's plate, the zip's folder, then the loose files.
+    expect(b.sections.map((s) => s.name)).toEqual(["turret plate 1", "bits", "Segment 3", "Towers"]);
+    expect(b.sections.every((s) => s.steps.length === 1)).toBe(true);
+    expect(b.unassigned).toEqual([]);
+    expect(b.stages.map((s) => s.name)).toEqual(["Printed", "Assembled"]);
+    // Read-only to the public; only editors change it.
+    expect((await req(`${P}/board/sections`, { method: "POST", json: { name: "x" } })).status).toBe(401);
+  });
+
+  it("a new section, some walls dragged into it, and it moved to the front: the queue follows", async () => {
+    const wall = await elemOf("Trench wall");
+    const sec = await j(req(`${P}/board/sections`, { method: "POST", cookie: owner, json: { name: "Tower B" } }));
+    const from = (await stepIn("Segment 3")).id;
+    expect((await req(`${P}/board/move`, { method: "POST", cookie: owner, json: { moves: [{ elem: wall, from, to: sec.stepId, qty: 3 }] } })).status).toBe(200);
+    // More than there are is refused, and nothing moves.
+    expect((await req(`${P}/board/move`, { method: "POST", cookie: owner, json: { moves: [{ elem: wall, from, to: sec.stepId, qty: 9 }] } })).status).toBe(403);
+    let b = await board();
+    expect((await stepIn("Segment 3")).parts.find((p) => p.elem === wall)!.qty).toBe(5);
+    expect((await stepIn("Tower B")).parts).toEqual([{ elem: wall, qty: 3, reached: [0, 0] }]);
+    const layout = b.sections.map((s) => ({ id: s.id, steps: s.steps.map((x) => x.id) }));
+    const front = [layout[layout.length - 1], ...layout.slice(0, -1)];
+    // A stale layout that leaves a step out is refused.
+    expect((await req(`${P}/board/arrange`, { method: "PUT", cookie: owner, json: { sections: front.slice(1) } })).status).toBe(403);
+    const r = await j(req(`${P}/board/arrange`, { method: "PUT", cookie: owner, json: { sections: front } }));
+    expect(r.plates).toBeGreaterThan(0);
+    b = await board();
+    expect(b.sections[0].name).toBe("Tower B");
+    // The first plate planned is for Tower B's walls, and it says so.
+    const [first] = await sql<{ step_id: number }[]>`select step_id from plates where project_id = (select id from projects where slug = 'trench-run') and status = 'queued' order by id limit 1`;
+    expect(first.step_id).toBe(sec.stepId);
+    const q = await j(req(`${P}/queues`, { cookie: owner }));
+    const plates = q.printers.flatMap((p: { queued: { step: unknown }[] }) => p.queued);
+    expect(plates.some((p: { step: { section: string } | null }) => p.step?.section === "Tower B")).toBe(true);
+  });
+
+  it("a painting pipeline, and bulk-advancing 12 printed pieces through it", async () => {
+    const st = await j(req(`${P}/stages`, { cookie: owner }));
+    const saved = await j(req(`${P}/stages`, { method: "PUT", cookie: owner, json: { stages: [{ id: st[0].id, name: "Printed" }, { name: "Supports off" }, { name: "Primed" }, { name: "Painted" }, { name: "Placed" }] } }));
+    expect(saved.map((s: { name: string }) => s.name)).toEqual(["Printed", "Supports off", "Primed", "Painted", "Placed"]);
+    // Print everything.
+    await sql`update plates set status = 'done', started_at = now(), done_at = now() where project_id = (select id from projects where slug = 'trench-run') and status <> 'done'`;
+    const [wall, pipe, tower] = [await elemOf("Trench wall"), await elemOf("pipe"), await elemOf("tower")];
+    const [seg, towerB, bits, towers] = [await stepIn("Segment 3"), await stepIn("Tower B"), await stepIn("bits"), await stepIn("Towers")];
+    const off = saved[1].id, primed = saved[2].id, placed = saved[4].id;
+    const r = await j(req(`${P}/progress/advance`, { method: "POST", cookie: owner, json: { stageId: off, items: [{ stepId: bits.id, elem: pipe }, { stepId: seg.id, elem: wall, n: 5 }, { stepId: towerB.id, elem: wall, n: 1 }] } }));
+    expect(r.moved).toBe(12);
+    // A stage can't run ahead of the one before it.
+    expect((await j(req(`${P}/progress/advance`, { method: "POST", cookie: owner, json: { stageId: primed, items: [{ stepId: bits.id, elem: pipe, n: 10 }] } }))).moved).toBe(6);
+    // Printed is counted from plates, not by hand.
+    expect((await req(`${P}/progress/advance`, { method: "POST", cookie: owner, json: { stageId: saved[0].id, items: [{ stepId: bits.id, elem: pipe }] } })).status).toBe(403);
+    // A whole step at once; skipping stages needs confirming.
+    expect((await req(`${P}/board/steps/${towers.id}/mark`, { method: "POST", cookie: owner, json: { stageId: placed, on: true } })).status).toBe(409);
+    expect((await req(`${P}/board/steps/${towers.id}/mark`, { method: "POST", cookie: owner, json: { stageId: placed, on: true, confirm: true } })).status).toBe(200);
+    expect((await stepIn("Towers")).parts.find((p) => p.elem === tower)!.reached).toEqual([2, 2, 2, 2, 2]);
+    // The public overview shows progress by stage.
+    const o = await j(req(`${P}/overview`, { cookie: owner }));
+    expect(o.stages.map((s: { name: string; pieces: number }) => [s.name, s.pieces])).toEqual([
+      ["Printed", 18],
+      ["Supports off", 14],
+      ["Primed", 8],
+      ["Painted", 2],
+      ["Placed", 2],
+    ]);
+    // Correcting a count below a mark takes the step back off from there.
+    await req(`${P}/progress`, { method: "PUT", cookie: owner, json: { stageId: placed, stepId: towers.id, elem: tower, n: 1 } });
+    expect((await stepIn("Towers")).complete).toEqual([true, true, true, true, false]);
+  });
+
+  it("the v1 build keeps its booklet order, read-only, with printed → dry-fit → glued and its v1 numbers", async () => {
+    const b = await j(req("/api/board"));
+    expect(b.editable).toBe(false);
+    expect(b.sections).toHaveLength(1);
+    expect(b.sections[0].steps).toHaveLength(1379);
+    expect(b.stages.map((s: { name: string }) => s.name)).toEqual(["Printed", "Dry-fit", "Glued"]);
+    const steps = await j(req("/api/steps"));
+    expect(b.stages[2].steps).toBe(steps.glued);
+    const o = await j(req("/api/overview"));
+    expect(o.stages[0].pieces).toBe(o.progress.pieces);
+    expect(o.progress.of).toBe(7505);
+    const layout = b.sections.map((s: { id: number; steps: { id: number }[] }) => ({ id: s.id, steps: s.steps.map((x) => x.id).reverse() }));
+    expect((await req("/api/board/arrange", { method: "PUT", cookie: owner, json: { sections: layout } })).status).toBe(400);
+  });
+});

@@ -12,13 +12,32 @@ export const FIRST_STEP_PAGE = 48;
 export const LAST_STEP_PAGE = 488;
 export const STEPS = 1379;
 
+/** The booklet's steps, as steps of one section, with each part's pieces in the step it first appears (PARSEC-T-7.1). */
 export async function loadSteps(sql: Sql, projectId: number, seedDir: string) {
   const rows = JSON.parse(readFileSync(join(seedDir, "booklet-steps.json"), "utf8")) as { step: number; page: number; x: number; y: number }[];
+  let [section] = await sql<{ id: number }[]>`select id from sections where project_id = ${projectId} order by position limit 1`;
+  section ??= (await sql<{ id: number }[]>`insert into sections (project_id, name, position) values (${projectId}, 'Instruction booklet', 1) returning id`)[0];
   for (const r of rows) {
-    await sql`insert into steps (project_id, step, page, x, y) values (${projectId}, ${r.step}, ${r.page}, ${r.x}, ${r.y})
-      on conflict (project_id, step) do update set page = excluded.page, x = excluded.x, y = excluded.y`;
+    await sql`insert into build_steps (project_id, section_id, position, name, booklet_step, page, x, y)
+      values (${projectId}, ${section.id}, ${r.step}, ${`Step ${r.step}`}, ${r.step}, ${r.page}, ${r.x}, ${r.y})
+      on conflict (project_id, booklet_step) do update set page = excluded.page, x = excluded.x, y = excluded.y`;
   }
+  await placeBookletParts(sql, projectId);
   return rows.length;
+}
+
+/** Print Order.md lists each part where it first appears ("steps 12–14"): all its pieces go to the first of those. */
+export async function placeBookletParts(sql: Sql, projectId: number) {
+  await sql`
+    insert into step_parts (step_id, project_id, elem, qty)
+    select st, project_id, elem, qty from (
+      select coalesce(
+          (select b.id from build_steps b where b.project_id = p.project_id and b.booklet_step = substring(p.steps from '([0-9]+)')::int),
+          (select b.id from build_steps b where b.project_id = p.project_id and b.page = p.page order by b.booklet_step limit 1)) as st,
+        p.project_id, p.elem, p.qty
+      from parts p where p.project_id = ${projectId} and p.import_id is null
+        and not exists (select 1 from step_parts sp where sp.project_id = p.project_id and sp.elem = p.elem)) x
+    where st is not null`;
 }
 
 export function pagePath(dataDir: string, page: number) {
@@ -59,9 +78,9 @@ export async function buildableTo(sql: Sql, projectId: number): Promise<{ step: 
       where pl.project_id = ${projectId} and pl.status = 'done' group by i.elem) d on d.elem = p.elem
     where p.project_id = ${projectId} and coalesce(d.n, 0) < p.qty`;
   if (row.page === null) {
-    const [last] = await sql<{ step: number | null }[]>`select max(step) as step from steps where project_id = ${projectId}`;
+    const [last] = await sql<{ step: number | null }[]>`select max(booklet_step) as step from build_steps where project_id = ${projectId}`;
     return { step: last.step ?? 0, blockedAtPage: null };
   }
-  const [s] = await sql<{ step: number | null }[]>`select max(step) as step from steps where project_id = ${projectId} and page < ${row.page}`;
+  const [s] = await sql<{ step: number | null }[]>`select max(booklet_step) as step from build_steps where project_id = ${projectId} and page < ${row.page}`;
   return { step: s.step ?? 0, blockedAtPage: row.page };
 }

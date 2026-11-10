@@ -1,0 +1,395 @@
+import type { Sql } from "../db/index.ts";
+import type { PartView } from "./model.ts";
+import { Forbidden, NotFound } from "./projects.ts";
+
+/**
+ * Sections, steps and stages (PARSEC-T-7.1, PARSEC-T-7.3, PARSEC-T-7.4). A project is an ordered list of sections, each
+ * an ordered list of steps; each step uses some of a part's pieces (step_parts), and whatever a part has left over
+ * is unassigned. The planner prints pieces in step order. A stage pipeline (Printed → … ) counts how many pieces of
+ * each part in each step have reached each stage: Printed comes from finished plates, the rest are counted by hand,
+ * a part at a time ("advance 12") or a whole step at once (a mark, which is also how the v1 booklet's dry-fit and
+ * glued work: most booklet steps have no parts of their own).
+ */
+
+export interface StepRow {
+  id: number;
+  sectionId: number;
+  name: string;
+  bookletStep: number | null;
+  page: number | null;
+  x: number | null;
+  y: number | null;
+}
+
+export interface SectionRow {
+  id: number;
+  name: string;
+}
+
+export interface Stage {
+  id: number;
+  name: string;
+  kind: "print" | "manual";
+}
+
+/** Every step in build order: sections by position, then steps by position. */
+export async function stepOrder(sql: Sql, projectId: number): Promise<{ sections: SectionRow[]; steps: StepRow[] }> {
+  const sections = await sql<SectionRow[]>`select id, name from sections where project_id = ${projectId} order by position, id`;
+  const steps = await sql<StepRow[]>`
+    select b.id, b.section_id as "sectionId", b.name, b.booklet_step as "bookletStep", b.page, b.x, b.y
+    from build_steps b join sections s on s.id = b.section_id
+    where b.project_id = ${projectId} order by s.position, s.id, b.position, b.id`;
+  return { sections, steps };
+}
+
+export async function allocations(sql: Sql, projectId: number): Promise<{ stepId: number; elem: string; qty: number }[]> {
+  return sql`select step_id as "stepId", elem, qty from step_parts where project_id = ${projectId}`;
+}
+
+/**
+ * Build order for the planner (PARSEC-T-7.3): each part's pieces as (rank, qty) in step order, with whatever isn't
+ * in a step after the last one. `page` becomes the part's first rank, so lookahead counts steps. Returns rank -> step.
+ */
+export async function attachNeeds(sql: Sql, projectId: number, parts: PartView[]): Promise<(number | null)[]> {
+  const { steps } = await stepOrder(sql, projectId);
+  const rank = new Map(steps.map((s, i) => [s.id, i + 1]));
+  const byElem = new Map<string, { at: number; qty: number }[]>();
+  for (const a of await allocations(sql, projectId)) {
+    const at = rank.get(a.stepId);
+    if (at === undefined) continue;
+    const list = byElem.get(a.elem) ?? [];
+    list.push({ at, qty: a.qty });
+    byElem.set(a.elem, list);
+  }
+  const last = steps.length + 1;
+  for (const p of parts) {
+    const list = (byElem.get(p.elem) ?? []).sort((a, b) => a.at - b.at);
+    let used = 0;
+    const needs: { at: number; qty: number }[] = [];
+    for (const n of list) {
+      const q = Math.min(n.qty, p.qty - used);
+      if (q > 0) needs.push({ at: n.at, qty: q });
+      used += q;
+    }
+    if (used < p.qty) needs.push({ at: last, qty: p.qty - used });
+    p.needs = needs;
+    p.page = needs[0].at;
+  }
+  return [null, ...steps.map((s) => s.id), null];
+}
+
+// ---------- the board: sections and steps ----------
+
+async function ensureSection(sql: Sql, projectId: number, id: number) {
+  const [s] = await sql`select 1 from sections where id = ${id} and project_id = ${projectId}`;
+  if (!s) throw new NotFound("no such section");
+}
+
+async function ensureStep(sql: Sql, projectId: number, id: number) {
+  const [s] = await sql`select 1 from build_steps where id = ${id} and project_id = ${projectId}`;
+  if (!s) throw new NotFound("no such step");
+}
+
+export async function createSection(sql: Sql, projectId: number, name: string): Promise<{ id: number; stepId: number }> {
+  return sql.begin(async (tx) => {
+    const [{ pos }] = await tx<{ pos: number }[]>`select coalesce(max(position), 0)::float + 1 as pos from sections where project_id = ${projectId}`;
+    const [s] = await tx<{ id: number }[]>`insert into sections (project_id, name, position) values (${projectId}, ${name}, ${pos}) returning id`;
+    // A section always starts with one step, so parts can be dropped into it straight away.
+    const [st] = await tx<{ id: number }[]>`insert into build_steps (project_id, section_id, position, name) values (${projectId}, ${s.id}, 1, 'Step 1') returning id`;
+    return { id: s.id, stepId: st.id };
+  });
+}
+
+export async function renameSection(sql: Sql, projectId: number, id: number, name: string) {
+  await ensureSection(sql, projectId, id);
+  await sql`update sections set name = ${name} where id = ${id}`;
+}
+
+/** Its steps go with it; their pieces become unassigned. */
+export async function deleteSection(sql: Sql, projectId: number, id: number) {
+  await ensureSection(sql, projectId, id);
+  await sql`delete from sections where id = ${id}`;
+}
+
+export async function createStep(sql: Sql, projectId: number, sectionId: number, name?: string): Promise<{ id: number }> {
+  await ensureSection(sql, projectId, sectionId);
+  const [{ pos, n }] = await sql<{ pos: number; n: number }[]>`
+    select coalesce(max(position), 0)::float + 1 as pos, count(*)::int as n from build_steps where section_id = ${sectionId}`;
+  const [st] = await sql<{ id: number }[]>`
+    insert into build_steps (project_id, section_id, position, name) values (${projectId}, ${sectionId}, ${pos}, ${name ?? `Step ${n + 1}`}) returning id`;
+  return st;
+}
+
+export async function renameStep(sql: Sql, projectId: number, id: number, name: string) {
+  await ensureStep(sql, projectId, id);
+  await sql`update build_steps set name = ${name} where id = ${id}`;
+}
+
+export async function deleteStep(sql: Sql, projectId: number, id: number) {
+  await ensureStep(sql, projectId, id);
+  await sql`delete from build_steps where id = ${id}`;
+}
+
+/**
+ * The whole arrangement at once, as the board shows it after a drag: sections in order, each with its steps in order.
+ * Every section and step of the project must appear exactly once, so a stale client can't lose any.
+ */
+export async function arrange(sql: Sql, projectId: number, layout: { id: number; steps: number[] }[]) {
+  return sql.begin(async (tx) => {
+    const sections = (await tx<{ id: number }[]>`select id from sections where project_id = ${projectId}`).map((r) => r.id);
+    const steps = (await tx<{ id: number }[]>`select id from build_steps where project_id = ${projectId}`).map((r) => r.id);
+    const gotSections = layout.map((s) => s.id);
+    const gotSteps = layout.flatMap((s) => s.steps);
+    const same = (a: number[], b: number[]) => a.length === b.length && new Set(a).size === a.length && a.every((x) => b.includes(x));
+    if (!same(gotSections, sections) || !same(gotSteps, steps)) throw new Forbidden("the board changed since you loaded it; reload and try again");
+    for (const [i, s] of layout.entries()) {
+      await tx`update sections set position = ${i + 1} where id = ${s.id}`;
+      for (const [k, st] of s.steps.entries()) await tx`update build_steps set section_id = ${s.id}, position = ${k + 1} where id = ${st}`;
+    }
+  });
+}
+
+export interface Move {
+  elem: string;
+  /** null: from the unassigned pieces. */
+  from: number | null;
+  /** null: back to unassigned. */
+  to: number | null;
+  /** Default: all of them. */
+  qty?: number;
+}
+
+/** Move pieces of parts between steps (PARSEC-T-7.2). Several at once, all or nothing. */
+export async function moveParts(sql: Sql, projectId: number, moves: Move[]) {
+  return sql.begin(async (tx) => {
+    for (const m of moves) {
+      if (m.from === m.to) continue;
+      const [part] = await tx<{ qty: number }[]>`select qty from parts where project_id = ${projectId} and elem = ${m.elem} and import_id is null`;
+      if (!part) throw new NotFound(`no part ${m.elem}`);
+      for (const s of [m.from, m.to]) if (s !== null) await ensureStep(tx as unknown as Sql, projectId, s);
+      const [{ assigned }] = await tx<{ assigned: number }[]>`select coalesce(sum(qty), 0)::int as assigned from step_parts where project_id = ${projectId} and elem = ${m.elem}`;
+      const [here] = m.from === null ? [{ qty: part.qty - assigned }] : await tx<{ qty: number }[]>`select qty from step_parts where step_id = ${m.from} and elem = ${m.elem}`;
+      const have = here?.qty ?? 0;
+      const qty = m.qty ?? have;
+      if (qty < 1 || qty > have) throw new Forbidden(`only ${have} of ${m.elem} ${m.from === null ? "unassigned" : "in that step"}`);
+      if (m.from !== null) {
+        if (qty === have) await tx`delete from step_parts where step_id = ${m.from} and elem = ${m.elem}`;
+        else await tx`update step_parts set qty = qty - ${qty} where step_id = ${m.from} and elem = ${m.elem}`;
+      }
+      if (m.to !== null)
+        await tx`insert into step_parts (step_id, project_id, elem, qty) values (${m.to}, ${projectId}, ${m.elem}, ${qty})
+          on conflict (step_id, elem) do update set qty = step_parts.qty + excluded.qty`;
+    }
+  });
+}
+
+/**
+ * After an import is committed: each of its sections lands on the board. A section that already exists by name gets
+ * the pieces in its last step; a new one is added at the end with one step.
+ */
+export async function placeImported(sql: Sql, projectId: number, importId: number) {
+  const groups = await sql<{ section: string; elems: string[]; qtys: number[] }[]>`
+    select steps as section, array_agg(elem order by n) as elems, array_agg(qty order by n) as qtys
+    from parts where project_id = ${projectId} and import_id = ${importId} group by steps order by min(n)`;
+  for (const g of groups) {
+    const [existing] = await sql<{ id: number }[]>`
+      select b.id from sections s join build_steps b on b.section_id = s.id
+      where s.project_id = ${projectId} and s.name = ${g.section} order by b.position desc limit 1`;
+    const stepId = existing?.id ?? (await createSection(sql, projectId, g.section)).stepId;
+    for (const [i, elem] of g.elems.entries())
+      await sql`insert into step_parts (step_id, project_id, elem, qty) values (${stepId}, ${projectId}, ${elem}, ${g.qtys[i]}) on conflict do nothing`;
+  }
+}
+
+// ---------- stages ----------
+
+export async function stages(sql: Sql, projectId: number): Promise<Stage[]> {
+  return sql<Stage[]>`select id, name, kind from stages where project_id = ${projectId} order by position, id`;
+}
+
+export const DEFAULT_STAGES = ["Assembled"];
+
+/** A new project's pipeline: Printed, then whatever comes after. */
+export async function createStages(sql: Sql, projectId: number, after = DEFAULT_STAGES) {
+  await sql`insert into stages (project_id, name, position, kind) values (${projectId}, 'Printed', 1, 'print')`;
+  for (const [i, name] of after.entries()) await sql`insert into stages (project_id, name, position) values (${projectId}, ${name}, ${i + 2})`;
+}
+
+/**
+ * Replace the pipeline (PARSEC-T-7.4). Printed stays first whatever is sent; stages are matched by id so renaming
+ * keeps their counts; a stage left out is deleted with its counts.
+ */
+export async function saveStages(sql: Sql, projectId: number, list: { id?: number; name: string }[]) {
+  return sql.begin(async (tx) => {
+    const current = await tx<Stage[]>`select id, name, kind from stages where project_id = ${projectId}`;
+    const print = current.find((s) => s.kind === "print")!;
+    const manual = list.filter((s) => s.id !== print.id);
+    const head = list.find((s) => s.id === print.id);
+    if (head) await tx`update stages set name = ${head.name} where id = ${print.id}`;
+    for (const s of manual) if (s.id !== undefined && !current.some((c) => c.id === s.id)) throw new NotFound(`no stage ${s.id}`);
+    const keep = manual.flatMap((s) => (s.id !== undefined ? [s.id] : []));
+    await tx`delete from stages where project_id = ${projectId} and kind = 'manual' and id not in ${tx(keep.length ? keep : [0])}`;
+    for (const [i, s] of manual.entries()) {
+      if (s.id !== undefined) await tx`update stages set name = ${s.name}, position = ${i + 2} where id = ${s.id}`;
+      else await tx`insert into stages (project_id, name, position) values (${projectId}, ${s.name}, ${i + 2})`;
+    }
+  });
+}
+
+export interface StepProgress {
+  stepId: number;
+  /** Per part in the step: pieces in the step, and how many have reached each stage (cumulative, by stage index). */
+  parts: { elem: string; qty: number; reached: number[] }[];
+  /** Has the whole step reached each stage? */
+  complete: boolean[];
+  /** Stage ids the step is marked at, with when. */
+  marks: Record<number, string>;
+}
+
+export interface StageReport {
+  stages: (Stage & { pieces: number; steps: number })[];
+  pieces: number;
+  steps: number;
+  byStep: Map<number, StepProgress>;
+}
+
+/** Pieces and steps at every stage, derived from finished plates, counts and marks (PARSEC-T-7.4). */
+export async function stageReport(sql: Sql, projectId: number, order?: StepRow[]): Promise<StageReport> {
+  const st = await stages(sql, projectId);
+  const steps = order ?? (await stepOrder(sql, projectId)).steps;
+  const alloc = await allocations(sql, projectId);
+  const [{ total }] = await sql<{ total: number }[]>`select coalesce(sum(qty), 0)::int as total from parts where project_id = ${projectId} and import_id is null`;
+  const printedRows = await sql<{ elem: string; n: number; qty: number }[]>`
+    select i.elem, sum(i.count)::int as n, max(p.qty)::int as qty from plate_items i join plates pl on pl.id = i.plate_id
+    join parts p on p.project_id = pl.project_id and p.elem = i.elem
+    where pl.project_id = ${projectId} and pl.status = 'done' group by i.elem`;
+  const printed = new Map(printedRows.map((r) => [r.elem, Math.min(r.n, r.qty)]));
+  const counts = new Map(
+    (await sql<{ step_id: number; elem: string; stage_id: number; n: number }[]>`select step_id, elem, stage_id, n from stage_progress where project_id = ${projectId}`).map((r) => [
+      `${r.step_id}|${r.elem}|${r.stage_id}`,
+      r.n,
+    ]),
+  );
+  const marks = new Map<number, Record<number, string>>();
+  for (const m of await sql<{ step_id: number; stage_id: number; at: Date }[]>`select step_id, stage_id, at from step_marks where project_id = ${projectId}`) {
+    const r = marks.get(m.step_id) ?? {};
+    r[m.stage_id] = new Date(m.at).toISOString();
+    marks.set(m.step_id, r);
+  }
+  const inStep = new Map<number, { elem: string; qty: number }[]>();
+  for (const a of alloc) {
+    const l = inStep.get(a.stepId) ?? [];
+    l.push({ elem: a.elem, qty: a.qty });
+    inStep.set(a.stepId, l);
+  }
+
+  // Finished pieces go to the earliest steps that use them.
+  const printLeft = new Map(printed);
+  const byStep = new Map<number, StepProgress>();
+  const out = st.map((s) => ({ ...s, pieces: 0, steps: 0 }));
+  for (const step of steps) {
+    const m = marks.get(step.id) ?? {};
+    // A mark at a stage counts for every stage before it too (glued means it was dry-fit).
+    const markedFrom = st.reduce((acc, s, i) => (m[s.id] ? i : acc), -1);
+    const parts = (inStep.get(step.id) ?? []).sort((a, b) => a.elem.localeCompare(b.elem)).map((p) => {
+      const reached: number[] = [];
+      for (const [i, s] of st.entries()) {
+        if (s.kind === "print") {
+          const n = Math.min(p.qty, printLeft.get(p.elem) ?? 0);
+          printLeft.set(p.elem, (printLeft.get(p.elem) ?? 0) - n);
+          reached.push(n);
+        } else if (i <= markedFrom) reached.push(p.qty);
+        else reached.push(Math.min(counts.get(`${step.id}|${p.elem}|${s.id}`) ?? 0, reached[i - 1] ?? p.qty));
+      }
+      return { elem: p.elem, qty: p.qty, reached };
+    });
+    const complete = st.map((s, i) => i <= markedFrom || (s.kind === "print" ? parts.every((p) => p.reached[i] >= p.qty) : parts.length > 0 && parts.every((p) => p.reached[i] >= p.qty)));
+    for (const [i] of st.entries()) {
+      if (complete[i]) out[i].steps++;
+      if (st[i].kind !== "print") for (const p of parts) out[i].pieces += p.reached[i];
+    }
+    byStep.set(step.id, { stepId: step.id, parts, complete, marks: m });
+  }
+  // Printed counts every finished piece, in a step or not.
+  const pi = st.findIndex((s) => s.kind === "print");
+  if (pi >= 0) out[pi].pieces = [...printed.values()].reduce((a, b) => a + b, 0);
+  return { stages: out, pieces: total, steps: steps.length, byStep };
+}
+
+async function stageIndex(sql: Sql, projectId: number, stageId: number) {
+  const st = await stages(sql, projectId);
+  const i = st.findIndex((s) => s.id === stageId);
+  if (i < 0) throw new NotFound("no such stage");
+  if (st[i].kind === "print") throw new Forbidden("pieces reach Printed when their plate is marked done");
+  return { st, i };
+}
+
+/**
+ * Move pieces on to a stage (PARSEC-T-7.4): for each (step, part), up to `n` more pieces (default: all that can),
+ * never more than have reached the stage before. Returns how many moved.
+ */
+export async function advance(sql: Sql, projectId: number, stageId: number, items: { stepId: number; elem: string; n?: number }[], userId: string | null) {
+  const { st, i } = await stageIndex(sql, projectId, stageId);
+  const report = await stageReport(sql, projectId);
+  let moved = 0;
+  await sql.begin(async (tx) => {
+    for (const it of items) {
+      const p = report.byStep.get(it.stepId)?.parts.find((x) => x.elem === it.elem);
+      if (!p) throw new NotFound(`${it.elem} isn't in that step`);
+      const next = Math.min(p.reached[i - 1], p.reached[i] + (it.n ?? Infinity));
+      if (next <= p.reached[i]) continue;
+      moved += next - p.reached[i];
+      await tx`insert into stage_progress (step_id, elem, stage_id, project_id, n) values (${it.stepId}, ${it.elem}, ${stageId}, ${projectId}, ${next})
+        on conflict (step_id, elem, stage_id) do update set n = excluded.n, updated_at = now()`;
+    }
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'stage_advance', ${tx.json({ stage: st[i].name, items, moved } as never)})`;
+  });
+  return { moved };
+}
+
+/** Set one count exactly (to correct a mistake). Lowering it below a mark takes the step's mark off from there on. */
+export async function setCount(sql: Sql, projectId: number, stageId: number, stepId: number, elem: string, n: number, userId: string | null) {
+  const { st, i } = await stageIndex(sql, projectId, stageId);
+  const report = await stageReport(sql, projectId);
+  const p = report.byStep.get(stepId)?.parts.find((x) => x.elem === elem);
+  if (!p) throw new NotFound(`${elem} isn't in that step`);
+  const value = Math.max(0, Math.min(n, p.reached[i - 1]));
+  await sql.begin(async (tx) => {
+    if (value < p.qty) await tx`delete from step_marks where step_id = ${stepId} and stage_id in ${tx(st.slice(i).map((s) => s.id))}`;
+    await tx`insert into stage_progress (step_id, elem, stage_id, project_id, n) values (${stepId}, ${elem}, ${stageId}, ${projectId}, ${value})
+      on conflict (step_id, elem, stage_id) do update set n = excluded.n, updated_at = now()`;
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'stage_count', ${tx.json({ stage: st[i].name, stepId, elem, n: value })})`;
+  });
+  return { n: value };
+}
+
+export class NeedsConfirm extends Error {}
+
+/**
+ * Mark a whole step as having reached a stage, or take the mark off (from that stage on). Skipping a hand-counted
+ * stage before it needs `confirm`: for the v1 build that's gluing a step that was never dry-fit (PLAN.md D15).
+ */
+export async function markStep(sql: Sql, projectId: number, stepId: number, stageId: number, on: boolean, confirm: boolean, userId: string | null) {
+  const { st, i } = await stageIndex(sql, projectId, stageId);
+  await ensureStep(sql, projectId, stepId);
+  const report = await stageReport(sql, projectId);
+  const sp = report.byStep.get(stepId)!;
+  await sql.begin(async (tx) => {
+    if (on) {
+      const prev = st[i - 1];
+      if (prev.kind === "manual" && !sp.complete[i - 1] && !confirm) throw new NeedsConfirm(`this step never reached ${prev.name}`);
+      await tx`insert into step_marks (step_id, stage_id, project_id, user_id) values (${stepId}, ${stageId}, ${projectId}, ${userId}) on conflict do nothing`;
+      // Earlier hand-counted stages are reached too; record them so taking a later mark off keeps them.
+      for (const s of st.slice(1, i)) await tx`insert into step_marks (step_id, stage_id, project_id, user_id) values (${stepId}, ${s.id}, ${projectId}, ${userId}) on conflict do nothing`;
+      for (const p of sp.parts)
+        for (const s of st.slice(1, i + 1))
+          await tx`insert into stage_progress (step_id, elem, stage_id, project_id, n) values (${stepId}, ${p.elem}, ${s.id}, ${projectId}, ${p.qty})
+            on conflict (step_id, elem, stage_id) do update set n = excluded.n, updated_at = now()`;
+    } else {
+      const later = st.slice(i).map((s) => s.id);
+      await tx`delete from step_marks where step_id = ${stepId} and stage_id in ${tx(later)}`;
+      await tx`delete from stage_progress where step_id = ${stepId} and stage_id in ${tx(later)}`;
+    }
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, ${on ? "step_mark" : "step_unmark"}, ${tx.json({ stepId, stage: st[i].name })})`;
+  });
+}

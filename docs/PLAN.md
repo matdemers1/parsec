@@ -96,6 +96,25 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
 - Booklet, STL and Print Order.md downloads need edit access to the project (REQ-005's "owner-only" now reads "the
   project's editors").
 
+#### P-7 notes (built 2026-11-10)
+
+- Model (migration 006): `sections` → `build_steps` → `step_parts` (how many of a part's pieces a step uses; the rest
+  are *unassigned* and planned last). Stages per project (`stages`, the first always `print`), with hand counts in
+  `stage_progress` (cumulative: reaching Painted means Primed too) and whole-step `step_marks`. The v1 booklet's 1,379
+  steps became one section's steps with their booklet number, page and position kept; their dry-fit and glued times
+  became marks on its Dry-fit and Glued stages, and each Print Order part's pieces sit in the step it first appears.
+- Planner (T-7.3): pieces now carry a rank. v1 parts rank by booklet page exactly as before (the v1 plan test is
+  unchanged); generic parts by step order, with a part split across steps printed at each step and printed pieces
+  counted against the earliest step. Look-ahead counts steps for generic projects; new ones default to 3 (the booklet's
+  40 pages would let one plate pull pieces from every step of a small build). Plates remember the step they're for.
+- Board (`/steps`, generic projects): sections and steps sort by drag (grips), parts drag between steps (long-press on
+  touch), several at once with Select, or via a "Move to…" picker that needs no dragging. Moving a part with more than
+  one piece asks how many. Each change re-plans queued plates; printing and done plates are kept. Pinning arrives with
+  P-8. The v1 board is read-only: the booklet fixes its order.
+- Stages (T-7.4): editable pipeline (with a painting preset), per part-in-step counts with +N / All, bulk advance from
+  Select, whole-step marks (skipping a hand-counted stage asks first, as gluing an un-dry-fit step always did). Home
+  shows progress by stage; the v1 build counts Dry-fit and Glued in steps, everything else in pieces.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).

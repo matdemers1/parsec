@@ -8,6 +8,7 @@ import { zipImporter } from "./importers/zip.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { replan } from "./service.ts";
 import { ensureSlices } from "./slicing.ts";
+import { placeImported } from "./steps.ts";
 import { bounds, DOWNS, largestFaceDown, readStl, volume, type Down } from "./stl.ts";
 import type { Preset } from "./settings.ts";
 
@@ -156,10 +157,13 @@ export async function dropDraftParts(sql: Sql, project: Project, importId: numbe
 }
 
 export async function commitDraft(sql: Sql, project: Project, importId: number, userId: string | null) {
-  const r = await sql`update parts set import_id = null where project_id = ${project.id} and import_id = ${importId}`;
-  if (r.count === 0) throw new Forbidden("nothing left in this import to commit");
+  const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from parts where project_id = ${project.id} and import_id = ${importId}`;
+  if (n === 0) throw new Forbidden("nothing left in this import to commit");
+  // Onto the board first (it reads the draft's sections), then out of draft.
+  await placeImported(sql, project.id, importId);
+  await sql`update parts set import_id = null where project_id = ${project.id} and import_id = ${importId}`;
   await sql`update imports set status = 'committed', committed_at = now() where id = ${importId}`;
-  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'import', ${sql.json({ import: importId, parts: r.count })})`;
+  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'import', ${sql.json({ import: importId, parts: n })})`;
   return replan(sql, project.id, userId, `import ${importId}`);
 }
 

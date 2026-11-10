@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { config } from "./config.ts";
 import { sql } from "./db/index.ts";
 import { importCatalogue } from "./domain/catalogue.ts";
-import { loadSteps } from "./domain/booklet.ts";
+import { loadSteps, placeBookletParts } from "./domain/booklet.ts";
 import { replan, seedFilaments } from "./domain/service.ts";
 
 /** First boot: the v1 build's catalogue, palette, colour mapping and a plan, so the site is never empty. Idempotent. */
@@ -19,8 +19,9 @@ export async function bootstrap(seedDir: string) {
     }
     await importCatalogue(sql, falcon.id, config.filesDir, seedDir);
   }
-  const [{ steps }] = await sql<{ steps: number }[]>`select count(*)::int as steps from steps where project_id = ${falcon.id}`;
+  const [{ steps }] = await sql<{ steps: number }[]>`select count(*)::int as steps from build_steps where project_id = ${falcon.id}`;
   if (steps === 0 && existsSync(join(seedDir, "booklet-steps.json"))) console.log(`[boot] ${await loadSteps(sql, falcon.id, seedDir)} booklet steps`);
+  else await placeBookletParts(sql, falcon.id);
   const [{ plates }] = await sql<{ plates: number }[]>`select count(*)::int as plates from plates where project_id = ${falcon.id}`;
   if (plates === 0) {
     const r = await replan(sql, falcon.id, null, "first boot");

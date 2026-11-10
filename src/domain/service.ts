@@ -6,6 +6,7 @@ import { loadParts, totals, type PartView } from "./model.ts";
 import { filamentSwaps, plan, type LayoutItem } from "./planner.ts";
 import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { ensureSlices } from "./slicing.ts";
+import { attachNeeds, stageReport } from "./steps.ts";
 
 /** Everything the routes do to plates, colours and progress, in one place so routes stay thin. Always per project. */
 
@@ -46,11 +47,17 @@ export async function colourMap(sql: Sql, projectId: number): Promise<Map<string
   return new Map(rows.map((r) => [r.lego, r.code]));
 }
 
-/** Settings, printers and parts of a project, everything derived from the current settings. */
-export async function projectModel(sql: Sql, projectId: number): Promise<{ s: Settings; printers: PrinterProfile[]; parts: PartView[] }> {
+/**
+ * Settings, printers and parts of a project, everything derived from the current settings. Generic projects build in
+ * step order (PARSEC-T-7.3); `stepAt` maps a planner rank back to its step.
+ */
+export async function projectModel(sql: Sql, projectId: number): Promise<{ s: Settings; printers: PrinterProfile[]; parts: PartView[]; stepAt: (number | null)[] }> {
   const s = await getSettings(sql, projectId);
   const printers = await projectPrinters(sql, projectId);
-  return { s, printers, parts: await loadParts(sql, projectId, s, printers) };
+  const parts = await loadParts(sql, projectId, s, printers);
+  const [{ kind }] = await sql<{ kind: string }[]>`select kind from projects where id = ${projectId}`;
+  const stepAt = kind === "falcon" ? [] : await attachNeeds(sql, projectId, parts);
+  return { s, printers, parts, stepAt };
 }
 
 /**
@@ -60,7 +67,7 @@ export async function projectModel(sql: Sql, projectId: number): Promise<{ s: Se
 export async function replan(sql: Sql, projectId: number, userId: string | null = null, reason = "replan") {
   // Plan with what's sliced now; missing slices queue, and the plan is redone when they're in.
   await ensureSlices(sql, projectId);
-  const { s, printers, parts } = await projectModel(sql, projectId);
+  const { s, printers, parts, stepAt } = await projectModel(sql, projectId);
   await ensureColourMap(sql, projectId, parts);
   const map = await colourMap(sql, projectId);
   return sql.begin(async (tx) => {
@@ -84,9 +91,9 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
       n.seq++;
       n.pos++;
       const [row] = await tx<{ id: number }[]>`
-        insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout)
+        insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, step_id)
         values (${projectId}, ${p.printerId}, ${p.filamentCode}, ${p.legoColours}, ${p.preset}, ${n.pos}, ${n.seq}, ${s.scale}, ${p.grams}, ${p.seconds}, ${p.minPage},
-          ${p.layout.length}, ${tx.json(p.layout as never)})
+          ${p.layout.length}, ${tx.json(p.layout as never)}, ${stepAt[p.minPage] ?? null})
         returning id`;
       for (const [elem, count] of p.items) await tx`insert into plate_items (plate_id, project_id, elem, count) values (${row.id}, ${projectId}, ${elem}, ${count})`;
     }
@@ -110,6 +117,7 @@ export interface PlateRow {
   grams: number;
   seconds: number;
   min_page: number;
+  step_id: number | null;
   pieces: number;
   layout: LayoutItem[];
   fail_count: number;
@@ -243,6 +251,7 @@ export async function overview(sql: Sql, projectId: number) {
     return { id: pr.id, code: pr.code, name: pr.name, model: pr.model, bed: pr.bed, exclude: pr.exclude, queued: get("queued"), printing: get("printing"), done: get("done") };
   });
   const util = await learnedUtilisation(sql, projectId, s.utilisation);
+  const report = await stageReport(sql, projectId);
   const remHours = Math.max(0, ...printers.map((pr) => (pr.queued.seconds + pr.printing.seconds) / 3600));
   const etaDays = remHours / 24 / util.value;
   // Print order per printer: done by finish time, then printing, then the queue.
@@ -264,6 +273,9 @@ export async function overview(sql: Sql, projectId: number) {
     eta: { days: etaDays, date: new Date(Date.now() + etaDays * 86400_000).toISOString(), utilisation: util.value, learned: util.learned, remainingPrinterHours: remHours },
     printers,
     swaps: filamentSwaps(allPlates),
+    // Progress by stage (PARSEC-T-7.4): pieces and whole steps.
+    stages: report.stages,
+    steps: report.steps,
     byColour: [...byColour.values()].sort((a, b) => b.grams - a.grams).map(({ code, ...c }) => ({ ...c, filament: filaments.get(code ?? "") ?? null })),
     needsSplit: parts.filter((p) => p.fit.needsSplit).map((p) => ({ elem: p.elem, colour: p.colour, qty: p.qty, size: p.size.map((v) => v * s.scale) })),
   };

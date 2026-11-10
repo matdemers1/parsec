@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { config } from "../config.ts";
 import type { Sql } from "../db/index.ts";
 import { DEFAULT_SETTINGS, withDefaults, type Settings } from "./settings.ts";
+import { createStages } from "./steps.ts";
 
 /**
  * Projects, who can see and change them, and where their files live (PARSEC-REQ-019, PARSEC-REQ-020).
@@ -79,6 +80,9 @@ export const slugify = (s: string) =>
     .slice(0, 40) || "project";
 
 /** A new, empty project owned by `userId`, printing on the given printers (theirs). */
+/** A new project's planner may pull pieces from this many steps ahead (the booklet's 40 pages is far too loose for a few sections). */
+export const GENERIC_LOOKAHEAD = 3;
+
 export async function createProject(sql: Sql, userId: string, input: { name: string; public?: boolean; printerIds?: number[] }): Promise<Project> {
   return sql.begin(async (tx) => {
     const [u] = await tx<{ can_create_projects: boolean }[]>`select can_create_projects from users where id = ${userId}`;
@@ -87,9 +91,10 @@ export async function createProject(sql: Sql, userId: string, input: { name: str
     let slug = base;
     for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
     const [p] = await tx<ProjectRow[]>`
-      insert into projects (slug, name, public, settings) values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1 } as never)})
+      insert into projects (slug, name, public, settings) values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD } as never)})
       returning id, slug, name, kind, public, settings`;
     await tx`insert into project_members (project_id, user_id, role) values (${p.id}, ${userId}, 'owner')`;
+    await createStages(tx as unknown as Sql, p.id);
     const ids = input.printerIds ?? (await tx<{ id: number }[]>`select id from printers where owner_id = ${userId} order by id`).map((r) => r.id);
     let pos = 0;
     for (const id of ids) {

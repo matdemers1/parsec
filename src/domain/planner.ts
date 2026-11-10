@@ -5,7 +5,7 @@ import type { Preset, PrinterProfile, Settings } from "./settings.ts";
 import type { Down } from "./stl.ts";
 
 /**
- * The plate planner (PARSEC-REQ-014). Walks pieces in build order; each plate is one filament and one preset,
+ * The plate planner (PARSEC-REQ-014, PARSEC-T-7.3). Walks pieces in build order (booklet page, or step order); each plate is one filament and one preset,
  * filled with pieces of that group needed within `lookaheadPages` of the plate's first piece, packed onto the
  * printer's bed, up to `targetPlateHours`. Each plate goes to whichever printer that takes its first piece has the
  * fewest queued hours (ties: the project's first printer), so a part only one printer takes goes there. Parts
@@ -61,24 +61,31 @@ export interface Plan {
 interface Piece {
   part: PartView;
   group: string;
-  idx: number;
+  /** When it's needed: booklet page (v1) or step rank. */
+  at: number;
 }
 
 export function plan(input: PlanInput): Plan {
   const { parts, colourMap, settings: s, locked, printers } = input;
   const pieces: Piece[] = [];
   const needsSplit: PartView[] = [];
-  const ordered = [...parts].sort((a, b) => a.page - b.page || a.n - b.n);
-  for (const p of ordered) {
+  for (const p of parts) {
     if (p.fit.needsSplit) {
       needsSplit.push(p);
       continue;
     }
     const code = p.filament ?? colourMap.get(p.colour);
     if (!code) throw new Error(`no filament for ${p.elem} (${p.colour})`);
-    const remaining = p.qty - (locked.get(p.elem) ?? 0);
-    for (let i = 0; i < remaining; i++) pieces.push({ part: p, group: `${code}|${p.preset}`, idx: pieces.length });
+    // Pieces already printing or printed cover the earliest needs first.
+    let skip = locked.get(p.elem) ?? 0;
+    for (const need of p.needs ?? [{ at: p.page, qty: p.qty }]) {
+      const take = Math.min(skip, need.qty);
+      skip -= take;
+      for (let i = take; i < need.qty; i++) pieces.push({ part: p, group: `${code}|${p.preset}`, at: need.at });
+    }
   }
+  // Build order; sort is stable, so a part's pieces stay together within a step.
+  pieces.sort((a, b) => a.at - b.at || a.part.n - b.part.n);
 
   const planned = new Uint8Array(pieces.length);
   const hours = new Map(printers.map((p) => [p.id, input.startHours?.get(p.id) ?? 0]));
@@ -101,12 +108,12 @@ export function plan(input: PlanInput): Plan {
       printer.exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm })),
     );
     const [code, preset] = seed.group.split("|") as [string, Preset];
-    const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.part.page, layout: [], items: new Map() };
-    const maxPage = seed.part.page + s.lookaheadPages;
+    const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.at, layout: [], items: new Map() };
+    const maxPage = seed.at + s.lookaheadPages;
 
     for (let i = cursor; i < pieces.length; i++) {
       const pc = pieces[i];
-      if (pc.part.page > maxPage) break;
+      if (pc.at > maxPage) break;
       if (planned[i] || pc.group !== seed.group) continue;
       if (plate.layout.length > 0 && plate.seconds + pc.part.est.seconds > target) continue;
       const o = orientationFor(pc.part.size, pc.part.down, s.scale, bed);

@@ -127,3 +127,28 @@ describe("the v1 build as project 1 (PARSEC-REQ-019)", () => {
     });
   }
 });
+
+describe("generic step order (PARSEC-T-7.3)", () => {
+  // Two small parts, one filament: 'a' is split across steps 1 and 3, 'b' is needed at step 2. Lookahead 0 keeps each
+  // plate to one step, so the plates come out in step order.
+  const base = fixtureParts().find((p) => !p.fit.needsSplit && p.fit.printers.length === 2)!;
+  const a = { ...base, elem: "a", n: 1, qty: 5, filament: "10101", needs: [{ at: 1, qty: 2 }, { at: 3, qty: 3 }] };
+  const b = { ...base, elem: "b", n: 2, qty: 4, filament: "10101", needs: [{ at: 2, qty: 4 }] };
+  const s = { ...DEFAULT_SETTINGS, lookaheadPages: 0 };
+  const run = (locked = new Map<string, number>()) => plan({ parts: [b, a], colourMap: new Map(), settings: s, printers: [X1C], locked });
+  it("prints each step's pieces in step order, a split part at each of its steps", () => {
+    const r = run();
+    expect(r.plates.map((p) => [p.minPage, Object.fromEntries(p.items)])).toEqual([
+      [1, { a: 2 }],
+      [2, { b: 4 }],
+      [3, { a: 3 }],
+    ]);
+  });
+  it("counts pieces already printed against the earliest steps", () => {
+    const r = run(new Map([["a", 3]]));
+    expect(r.plates.map((p) => [p.minPage, Object.fromEntries(p.items)])).toEqual([
+      [2, { b: 4 }],
+      [3, { a: 2 }],
+    ]);
+  });
+});

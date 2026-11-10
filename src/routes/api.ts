@@ -25,7 +25,6 @@ import { buildableTo, pagePath } from "../domain/booklet.ts";
 import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
 import { addPrinter, printerLibrary, removePrinter, renamePrinter, userPrinters } from "../domain/printers.ts";
 import {
-  atLeast,
   createInvite,
   createProject,
   defaultProject,
@@ -35,16 +34,13 @@ import {
   members,
   NotFound,
   pendingInvites,
-  projectBySlug,
   projectDirs,
   redeemInvite,
   revokeInvite,
-  roleIn,
   setMemberRole,
   setProjectPrinters,
   storageUsage,
   updateProject,
-  type Role,
 } from "../domain/projects.ts";
 import { retryFailed, sliceStatus } from "../domain/slicing.ts";
 import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart } from "../domain/imports.ts";
@@ -53,14 +49,18 @@ import { buildParts } from "../domain/model.ts";
 import type { Slice } from "../domain/estimate.ts";
 import { recordStock, stockReport } from "../domain/stock.ts";
 import type { Down } from "../domain/stl.ts";
+import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
+import { boardRoutes } from "./board.ts";
+import { markStep, NeedsConfirm } from "../domain/steps.ts";
 
 export const SEED_DIR = resolve(process.env.SEED_DIR ?? "seed");
 const BED_TYPE = process.env.BED_TYPE ?? "Textured PEI Plate";
 
 type PrinterNames = Map<number, { code: string; name: string }>;
+type StepNames = Map<number, { name: string; section: string }>;
 
-const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: string }>, printers: PrinterNames) => ({
+const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: string }>, printers: PrinterNames, steps?: StepNames) => ({
   id: p.id,
   printerId: p.printer_id,
   printer: printers.get(p.printer_id)?.code ?? String(p.printer_id),
@@ -74,6 +74,8 @@ const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: stri
   grams: p.grams,
   hours: p.seconds / 3600,
   minPage: p.min_page,
+  /** Generic projects: the step the plate's first piece is for. */
+  step: p.step_id ? (steps?.get(p.step_id) ?? null) : null,
   pieces: p.pieces,
   failCount: p.fail_count,
   startedAt: p.started_at,
@@ -83,6 +85,12 @@ const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: stri
 
 async function filamentMap() {
   return new Map((await sql<{ code: string; name: string; hex: string }[]>`select code, name, hex from filaments`).map((f) => [f.code, { name: f.name, hex: f.hex }]));
+}
+
+async function stepNames(projectId: number): Promise<StepNames> {
+  const rows = await sql<{ id: number; name: string; section: string }[]>`
+    select b.id, b.name, s.name as section from build_steps b join sections s on s.id = b.section_id where b.project_id = ${projectId} and b.booklet_step is null`;
+  return new Map(rows.map((r) => [r.id, { name: r.name, section: r.section }]));
 }
 
 async function printerNames(): Promise<PrinterNames> {
@@ -96,40 +104,10 @@ function sendFile(c: Context, path: string, type: string, filename?: string, cac
   return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers });
 }
 
-const bad = (c: Context, error: z.ZodError) => c.json({ error: error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") }, 400);
-const body = async (c: Context) => c.req.json().catch(() => null);
-
-/**
- * Resolve the project (from `:slug`, or the default project under plain /api) and check access (PARSEC-REQ-020).
- * 'public': anyone, if the project is public; members otherwise. A role: signed in with at least that role.
- * A private project a visitor can't see is a 404, so its name doesn't leak.
- */
-const access = (need: "public" | Role) => async (c: Context<Env>, next: Next) => {
-  const slug = c.req.param("slug");
-  const project = slug ? await projectBySlug(sql, slug) : await defaultProject(sql);
-  if (!project) return c.json({ error: "no such project" }, 404);
-  const userId = c.get("userId");
-  const role = await roleIn(sql, project.id, userId);
-  const visible = project.public || role !== null;
-  if (need !== "public" && !userId) return c.json({ error: "sign in first" }, 401);
-  if (!visible) return c.json({ error: "no such project" }, 404);
-  if (need !== "public" && !atLeast(role, need)) return c.json({ error: `this needs ${need} access to ${project.name}` }, 403);
-  c.set("project", project);
-  c.set("role", role);
-  await next();
-};
-const pub = access("public");
-const edit = access("edit");
-const owner = access("owner");
 const falconOnly = async (c: Context<Env>, next: Next) => {
   if (c.get("project").kind !== "falcon") return c.json({ error: "this project has no booklet or LEGO colours" }, 404);
   await next();
 };
-
-const pid = (c: Context<Env>) => c.get("project").id;
-/** A path parameter; the route only matches when it's there. */
-const param = (c: Context, name: string) => c.req.param(name) ?? "";
-const uid = (c: Context<Env>) => c.get("userId") ?? null;
 
 /** Everything about one project. Mounted at /api/p/:slug and, for the default project, at /api. */
 function projectRoutes() {
@@ -143,6 +121,8 @@ function projectRoutes() {
     return c.json({ id: p.id, slug: p.slug, name: p.name, kind: p.kind, public: p.public, role: c.get("role"), isDefault: def?.id === p.id, printers: await projectPrinters(sql, p.id) });
   });
 
+  r.route("/", boardRoutes());
+
   r.get("/overview", pub, async (c) => c.json(await overview(sql, pid(c))));
 
   r.get("/parts", pub, async (c) => {
@@ -152,6 +132,15 @@ function projectRoutes() {
     const hex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${pid(c)}`).map((x) => [x.lego, x.lego_hex]));
     const filaments = await filamentMap();
     const code = new Map(printers.map((p) => [p.id, p.code]));
+    // Generic parts are grouped by the board section they're first used in.
+    const generic = c.get("project").kind !== "falcon";
+    const sectionOf = new Map(
+      generic
+        ? (await sql<{ elem: string; name: string }[]>`
+            select distinct on (sp.elem) sp.elem, s.name from step_parts sp join build_steps b on b.id = sp.step_id join sections s on s.id = b.section_id
+            where sp.project_id = ${pid(c)} order by sp.elem, s.position, b.position`).map((r) => [r.elem, r.name])
+        : [],
+    );
     return c.json({
       scale: s.scale,
       printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name })),
@@ -164,7 +153,7 @@ function projectRoutes() {
         hex: hex.get(p.colour) ?? (p.filament ? filaments.get(p.filament)?.hex : undefined) ?? "#888888",
         qty: p.qty,
         page: p.page,
-        steps: p.steps,
+        steps: generic ? (sectionOf.get(p.elem) ?? "Unassigned") : p.steps,
         confidence: p.confidence,
         size: p.size.map((v) => v * s.scale),
         preset: p.preset,
@@ -187,7 +176,7 @@ function projectRoutes() {
 
   r.get("/queues", pub, async (c) => {
     const limit = Math.min(Number(c.req.query("limit") ?? 12), 500);
-    const [filaments, names] = [await filamentMap(), await printerNames()];
+    const [filaments, names, steps] = [await filamentMap(), await printerNames(), await stepNames(pid(c))];
     const out = [];
     for (const pr of await projectPrinters(sql, pid(c))) {
       const printing = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'printing'`;
@@ -204,9 +193,9 @@ function projectRoutes() {
         bed: pr.bed,
         exclude: pr.exclude,
         busyElsewhere: elsewhere ?? null,
-        printing: printing.map((p) => plateView(p, filaments, names)),
-        queued: queued.map((p) => plateView(p, filaments, names)),
-        recent: recent.map((p) => plateView(p, filaments, names)),
+        printing: printing.map((p) => plateView(p, filaments, names, steps)),
+        queued: queued.map((p) => plateView(p, filaments, names, steps)),
+        recent: recent.map((p) => plateView(p, filaments, names, steps)),
       });
     }
     return c.json({ printers: out });
@@ -216,7 +205,7 @@ function projectRoutes() {
     const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
     if (!p) return c.json({ error: "no such plate" }, 404);
     const [pr] = await sql<{ bed_x: number; bed_y: number; bed_z: number; exclude: unknown }[]>`select bed_x, bed_y, bed_z, exclude from printers where id = ${p.printer_id}`;
-    return c.json({ ...plateView(p, await filamentMap(), await printerNames()), layout: p.layout, bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z }, exclude: pr.exclude });
+    return c.json({ ...plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c))), layout: p.layout, bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z }, exclude: pr.exclude });
   });
 
   r.get("/colours", pub, async (c) => c.json(await colourReport(sql, pid(c))));
@@ -280,10 +269,16 @@ function projectRoutes() {
     return sendFile(c, path, "image/webp", undefined, c.get("project").public ? "public, max-age=31536000, immutable" : "private, max-age=31536000, immutable");
   });
 
-  /** Steps and their state; readable like the rest, because it carries no booklet imagery (pages are under /files). */
+  /**
+   * The v1 build's booklet steps and their state; readable like the rest, because it carries no booklet imagery
+   * (pages are under /files). Dry-fit and glued are marks on its Dry-fit and Glued stages (PARSEC-T-7.4).
+   */
   r.get("/steps", pub, async (c) => {
     const steps = await sql<{ step: number; page: number; x: number | null; y: number | null; dryfit_at: Date | null; glued_at: Date | null }[]>`
-      select step, page, x, y, dryfit_at, glued_at from steps where project_id = ${pid(c)} order by step`;
+      select b.booklet_step as step, b.page, b.x, b.y,
+        (select m.at from step_marks m join stages s on s.id = m.stage_id where m.step_id = b.id and s.name = 'Dry-fit') as dryfit_at,
+        (select m.at from step_marks m join stages s on s.id = m.stage_id where m.step_id = b.id and s.name = 'Glued') as glued_at
+      from build_steps b where b.project_id = ${pid(c)} and b.booklet_step is not null order by b.booklet_step`;
     const b = await buildableTo(sql, pid(c));
     return c.json({
       total: steps.length,
@@ -305,7 +300,7 @@ function projectRoutes() {
 
   r.post("/plates/:id/:action{start|done|failed}", edit, async (c) => {
     const result = await plateAction(sql, pid(c), Number(param(c, "id")), param(c, "action") as PlateAction, uid(c));
-    return c.json({ plate: plateView(result.plate, await filamentMap(), await printerNames()), eventId: result.eventId, undoSeconds: UNDO_WINDOW_MS / 1000 });
+    return c.json({ plate: plateView(result.plate, await filamentMap(), await printerNames(), await stepNames(pid(c))), eventId: result.eventId, undoSeconds: UNDO_WINDOW_MS / 1000 });
   });
 
   r.post("/events/:id/undo", edit, async (c) => {
@@ -411,18 +406,21 @@ function projectRoutes() {
     return r1.count ? c.json({ ok: true }) : c.json({ error: "no such post" }, 404);
   });
 
-  /** Dry-fit, then glue (PLAN.md D15). Gluing a step that was never dry-fit needs `confirm`. */
-  r.post("/steps/:n/:action{dryfit|glued|clear}", edit, async (c) => {
+  /** Dry-fit, then glue (PLAN.md D15), by booklet step number. Gluing a step that was never dry-fit needs `confirm`. */
+  r.post("/steps/:n/:action{dryfit|glued|clear}", edit, falconOnly, async (c) => {
     const n = Number(param(c, "n"));
     const action = param(c, "action");
     const b = ((await body(c)) ?? {}) as { confirm?: boolean };
-    const [st] = await sql<{ dryfit_at: Date | null; glued_at: Date | null }[]>`select dryfit_at, glued_at from steps where project_id = ${pid(c)} and step = ${n}`;
+    const [st] = await sql<{ id: number }[]>`select id from build_steps where project_id = ${pid(c)} and booklet_step = ${n}`;
     if (!st) return c.json({ error: "no such step" }, 404);
-    if (action === "glued" && !st.dryfit_at && !b.confirm) return c.json({ error: "this step was never dry-fit", needsConfirm: true }, 409);
-    if (action === "dryfit") await sql`update steps set dryfit_at = coalesce(dryfit_at, now()) where project_id = ${pid(c)} and step = ${n}`;
-    else if (action === "glued") await sql`update steps set glued_at = coalesce(glued_at, now()), dryfit_at = coalesce(dryfit_at, now()) where project_id = ${pid(c)} and step = ${n}`;
-    else await sql`update steps set dryfit_at = null, glued_at = null where project_id = ${pid(c)} and step = ${n}`;
-    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, ${`step_${action}`}, ${sql.json({ step: n, before: st } as never)})`;
+    const [stage] = await sql<{ id: number }[]>`select id from stages where project_id = ${pid(c)} and name = ${action === "glued" ? "Glued" : "Dry-fit"}`;
+    if (!stage) return c.json({ error: "this project has no Dry-fit / Glued stages" }, 400);
+    try {
+      await markStep(sql, pid(c), st.id, stage.id, action !== "clear", b.confirm ?? false, uid(c));
+    } catch (e) {
+      if (e instanceof NeedsConfirm) return c.json({ error: "this step was never dry-fit", needsConfirm: true }, 409);
+      throw e;
+    }
     return c.json({ ok: true });
   });
 

@@ -14,7 +14,10 @@ export interface PartView {
   /** Generic parts print in this filament; v1 parts map their LEGO colour instead. */
   filament: string | null;
   qty: number;
+  /** Build order: the v1 booklet page, or for generic parts the rank of the first step that uses them. */
   page: number;
+  /** Generic parts: pieces needed at each step rank, in order (PARSEC-T-7.3). v1 parts need all of them at `page`. */
+  needs?: { at: number; qty: number }[];
   steps: string;
   confidence: string;
   stl: string;

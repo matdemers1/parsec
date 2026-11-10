@@ -41,6 +41,16 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   Build the image on Nebula with `slicer/build.sh`.
 - **Materials** (`/materials`): filament per section or per part; the v1 build keeps its LEGO colour mapping.
 
+## Steps and stages (P-7)
+
+- **Steps board** (`/steps`): a project is sections of steps; each step uses some of each part's pieces. Drag grips to
+  reorder sections and steps, drag a part (long-press on a phone) to another step or back to Unassigned, or tick several
+  with Select and move them together. Imports land as one section per folder. The queue prints in step order and
+  re-plans after every change, keeping printing and done plates.
+- **Stages**: Printed (from finished plates), then whatever the project needs: Supports off → Primed → Painted → Placed,
+  say. Count pieces per part and step, bulk-advance a selection, or mark a whole step. The v1 build's stages are
+  Printed → Dry-fit → Glued, driven from its Build page as before.
+
 ## What it does
 
 - **Catalogue**: 669 part types / 7,505 pieces from `Print Order.md` (booklet order, pages, confidence flags), every STL

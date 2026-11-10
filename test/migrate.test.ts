@@ -69,7 +69,7 @@ describe("migration 003 (PARSEC-REQ-019, PARSEC-REQ-021)", () => {
       { id: 2, printer_id: 2, status: "printing", project_id: 1 },
       { id: 3, printer_id: 1, status: "queued", project_id: 1 },
     ]);
-    for (const t of ["parts", "part_slices", "colour_map", "plate_items", "steps", "stock_moves", "posts"]) {
+    for (const t of ["parts", "part_slices", "colour_map", "plate_items", "build_steps", "sections", "stages", "step_marks", "stock_moves", "posts"]) {
       const rows = await sql.unsafe(`select distinct project_id from ${t}`);
       expect(rows, t).toEqual([{ project_id: 1 }]);
     }
@@ -88,6 +88,20 @@ describe("migration 003 (PARSEC-REQ-019, PARSEC-REQ-021)", () => {
       ["h2s", 0, 1, 0],
     ]);
     expect(o.settings.targetPlateHours).toBe(12);
+  });
+  it("turns booklet steps into steps, and dry-fit into a mark on the Dry-fit stage (migration 006)", async () => {
+    expect(await sql`select name, kind from stages where project_id = 1 order by position`).toEqual([
+      { name: "Printed", kind: "print" },
+      { name: "Dry-fit", kind: "manual" },
+      { name: "Glued", kind: "manual" },
+    ]);
+    expect(await sql`select booklet_step, page, name from build_steps order by booklet_step`).toEqual([
+      { booklet_step: 1, page: 48, name: "Step 1" },
+      { booklet_step: 2, page: 48, name: "Step 2" },
+    ]);
+    expect(await sql`select b.booklet_step, s.name from step_marks m join build_steps b on b.id = m.step_id join stages s on s.id = m.stage_id`).toEqual([{ booklet_step: 1, name: "Dry-fit" }]);
+    const [{ n }] = await sql`select count(*)::int as n from information_schema.tables where table_name = 'steps'`;
+    expect(n).toBe(0);
   });
   it("lets another project reuse an element number", async () => {
     await sql`insert into projects (id, slug, name) values (2, 'other', 'Other')`;
