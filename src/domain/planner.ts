@@ -66,6 +66,8 @@ interface Piece {
   group: string;
   /** When it's needed: booklet page (v1) or step rank. */
   at: number;
+  /** Kit group (PARSEC-T-10.6): 0 for everything else. Batches print in turn, never on the same plate. */
+  batch: number;
 }
 
 export function plan(input: PlanInput): Plan {
@@ -81,14 +83,14 @@ export function plan(input: PlanInput): Plan {
     if (!code) throw new Error(`no filament for ${p.elem} (${p.colour})`);
     // Pieces already printing or printed cover the earliest needs first.
     let skip = locked.get(p.elem) ?? 0;
-    for (const need of p.needs ?? [{ at: p.page, qty: p.qty }]) {
+    for (const need of p.needs ?? [{ at: p.page, qty: p.qty, batch: 0 }]) {
       const take = Math.min(skip, need.qty);
       skip -= take;
-      for (let i = take; i < need.qty; i++) pieces.push({ part: p, group: `${code}|${p.preset}`, at: need.at });
+      for (let i = take; i < need.qty; i++) pieces.push({ part: p, group: `${code}|${p.preset}`, at: need.at, batch: need.batch ?? 0 });
     }
   }
   // Build order; sort is stable, so a part's pieces stay together within a step.
-  pieces.sort((a, b) => a.at - b.at || a.part.n - b.part.n);
+  pieces.sort((a, b) => a.batch - b.batch || a.at - b.at || a.part.n - b.part.n);
 
   // Outline nesting: each part's outline at print scale, and a key that changes whenever the outline does.
   const shapes = new Map<string, [string, Poly[]]>();
@@ -128,7 +130,7 @@ export function plan(input: PlanInput): Plan {
 
     for (let i = cursor; i < pieces.length; i++) {
       const pc = pieces[i];
-      if (pc.at > maxPage) break;
+      if (pc.at > maxPage || pc.batch !== seed.batch) break;
       if (planned[i] || pc.group !== seed.group) continue;
       if (plate.layout.length > 0 && plate.seconds + pc.part.est.seconds > target) continue;
       const o = orientationFor(pc.part.size, pc.part.down, s.scale, bed, pc.part.fixedDown);

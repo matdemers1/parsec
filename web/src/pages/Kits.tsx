@@ -163,11 +163,12 @@ function MakeKit({ lib }: { lib: LibraryData }) {
   const r = recipe.data;
   useEffect(() => setName(r?.name ?? ""), [r?.name]);
   const save = useMutation({
-    mutationFn: () => api<{ id: number }>(`/api/libraries/${lib.slug}/kits`, { method: "POST", json: { name: name.trim() || r!.name, recipe: "vault-ussa", options: o, checks: r!.checks, items: r!.items.map(({ fileId, qty, role }) => ({ fileId, qty, role })), hardware: r!.hardware } }),
-    onSuccess: (k) => {
+    // `then`: "print" goes on to the kit's Add to a project panel.
+    mutationFn: (_then: "view" | "print") => api<{ id: number }>(`/api/libraries/${lib.slug}/kits`, { method: "POST", json: { name: name.trim() || r!.name, recipe: "vault-ussa", options: o, checks: r!.checks, items: r!.items.map(({ fileId, qty, role }) => ({ fileId, qty, role })), hardware: r!.hardware } }),
+    onSuccess: (k, then) => {
       toast({ text: "Kit saved", tone: "good" });
       void qc.invalidateQueries({ queryKey: ["kits", lib.slug] });
-      nav(`/library/${lib.slug}/kits/${k.id}`);
+      nav(`/library/${lib.slug}/kits/${k.id}${then === "print" ? "#print" : ""}`);
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
@@ -242,8 +243,11 @@ function MakeKit({ lib }: { lib: LibraryData }) {
             <a className="btn-ghost py-1" href={`/api/libraries/${lib.slug}/zip?ids=${r.items.map((i) => i.fileId).join(",")}&name=${encodeURIComponent(r.name)}`} download>
               Download files
             </a>
-            <button className="btn-primary py-1" disabled={save.isPending || r.items.length === 0} onClick={() => save.mutate()}>
+            <button className="btn-ghost py-1" disabled={save.isPending || r.items.length === 0} onClick={() => save.mutate("view")}>
               Save kit
+            </button>
+            <button className="btn-primary py-1" disabled={save.isPending || r.items.length === 0} onClick={() => save.mutate("print")}>
+              Save and add to a project
             </button>
           </div>
           <ItemList slug={lib.slug} items={r.items} files={files} colours={lib.colours} filaments={filaments.data ?? []} />
@@ -424,7 +428,7 @@ export function KitPage() {
         {draft.recipe ? "Made from the VAULT recipe" : "Put together by hand"}
         {!draft.mine && ` by ${draft.owner}`}.
       </p>
-      <PrintKit slug={slug!} kit={draft} dirty={dirty} />
+      <PrintKit slug={slug!} kit={draft} dirty={dirty} ownLibrary={!!lib.data?.mine} />
       <Checks checks={draft.checks} onDone={canEdit ? (i) => setDraft({ ...draft, checks: draft.checks.filter((_, k) => k !== i) }) : undefined} />
       <ItemList
         slug={slug!}
@@ -514,61 +518,74 @@ export function KitPage() {
  * Print N of this kit into a project (PARSEC-T-10.3): one board section per container, parts kept as modelled with
  * supports where needed, in the kit's colours, then the queue re-plans. The project has to use this library.
  */
-function PrintKit({ slug, kit, dirty }: { slug: string; kit: Kit; dirty: boolean }) {
+/**
+ * Add N of this kit to a project as a group (PARSEC-T-10.6): an existing one, or a new one made here with the library
+ * attached. Groups wait until they're started, so a project can hold every preset you plan and print them in turn.
+ */
+function PrintKit({ slug, kit, dirty, ownLibrary }: { slug: string; kit: Kit; dirty: boolean; ownLibrary: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
   const nav = useNavigate();
   const projects = useQuery({ queryKey: ["projects", true], queryFn: () => api<ProjectListItem[]>("/api/projects") });
   const mine = (projects.data ?? []).filter((p) => (p.role === "owner" || p.role === "edit") && p.kind !== "falcon");
+  // Usable: the library is attached, or you own both (it's attached on the way).
+  const usable = (p: ProjectListItem) => p.libraries.includes(slug) || (ownLibrary && p.role === "owner");
   const [target, setTarget] = useState("");
+  const [newName, setNewName] = useState("");
   const [count, setCount] = useState(1);
-  const chosen = mine.find((p) => p.slug === target) ?? mine.find((p) => p.libraries.includes(slug));
-  const print = useMutation({
-    mutationFn: () => api<{ sections: number; plates: number }>(`/api/p/${chosen!.slug}/kits/print`, { method: "POST", json: { library: slug, kitId: kit.id, count } }),
-    onSuccess: (r) => {
-      toast({ text: `Added ${r.sections} × ${kit.name} to ${chosen!.name}; the queue re-planned into ${r.plates} plates`, tone: "good" });
+  const fresh = target === "+new" || (target === "" && ownLibrary && !mine.some(usable));
+  const chosen = fresh ? undefined : (mine.find((p) => p.slug === target) ?? mine.find((p) => p.libraries.includes(slug)) ?? mine.find(usable));
+  const add = useMutation({
+    mutationFn: (start: boolean) =>
+      fresh
+        ? api<{ project: { slug: string; name: string }; sections: number }>(`/api/libraries/${slug}/kits/${kit.id}/new-project`, { method: "POST", json: { name: newName.trim(), count, start } })
+        : api<{ sections: number }>(`/api/p/${chosen!.slug}/kits/print`, { method: "POST", json: { library: slug, kitId: kit.id, count, start } }).then((r) => ({ ...r, project: chosen! })),
+    onSuccess: (r, start) => {
+      toast({ text: `${count} × ${kit.name} added to ${r.project.name}${start ? " and queued" : ", waiting to start"}`, tone: "good" });
       void qc.invalidateQueries();
-      nav(`/p/${chosen!.slug}/steps`);
+      nav(`/p/${r.project.slug}/steps`);
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
+  // Arriving from "Save and add to a project".
+  useEffect(() => {
+    if (projects.data && window.location.hash === "#print") document.getElementById("print")?.scrollIntoView({ behavior: "smooth" });
+  }, [projects.data]);
   if (!projects.data) return null;
+  const ready = !dirty && !add.isPending && (fresh ? newName.trim().length > 0 : !!chosen && usable(chosen));
   return (
-    <section className="card space-y-2 p-4 text-sm">
-      <h2 className="font-display text-lg font-bold">Print</h2>
-      {mine.length === 0 ? (
-        <p className="text-muted">
-          Kits print into a project of their own. <Link className="text-teal" to="/projects">Make one</Link>, attach this library in its Settings, and come back.
-        </p>
+    <section id="print" className="card scroll-mt-20 space-y-2 p-4 text-sm">
+      <h2 className="font-display text-lg font-bold">Add to a project</h2>
+      {mine.length === 0 && !ownLibrary ? (
+        <p className="text-muted">Kits go into a project of their own, with this library attached. Ask the library's owner to attach it to one of your projects.</p>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
             <input className="input !w-20 py-1 tabular" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Math.max(1, Math.min(50, Number(e.target.value))))} aria-label="How many containers" />
             <span>× this kit into</span>
-            <select className="input !w-auto min-w-0 flex-1 py-1" value={chosen?.slug ?? ""} onChange={(e) => setTarget(e.target.value)} aria-label="Project">
+            <select className="input !w-auto min-w-0 flex-1 py-1" value={fresh ? "+new" : (chosen?.slug ?? "")} onChange={(e) => setTarget(e.target.value)} aria-label="Project">
               {mine.map((p) => (
-                <option key={p.slug} value={p.slug}>
+                <option key={p.slug} value={p.slug} disabled={!usable(p)}>
                   {p.name}
-                  {p.libraries.includes(slug) ? "" : " (library not attached)"}
+                  {usable(p) ? "" : " (library not attached)"}
                 </option>
               ))}
+              {ownLibrary && <option value="+new">A new project…</option>}
             </select>
-            <button className="btn-primary py-1" disabled={!chosen || !chosen.libraries.includes(slug) || print.isPending || dirty} onClick={() => print.mutate()}>
-              {print.isPending ? "Adding…" : `Print ${count}`}
+          </div>
+          {fresh && <input className="input py-1" placeholder="New project's name, e.g. Print office storage" value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={80} autoFocus aria-label="New project's name" />}
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-primary py-1" disabled={!ready} onClick={() => add.mutate(true)}>
+              {add.isPending ? "Adding…" : "Add and start printing"}
+            </button>
+            <button className="btn-ghost py-1" disabled={!ready} onClick={() => add.mutate(false)}>
+              Add, start later
             </button>
           </div>
-          {dirty && <p className="text-xs text-warn">Save your changes first: printing uses the saved kit.</p>}
-          {chosen && !chosen.libraries.includes(slug) && (
-            <p className="text-xs text-muted">
-              {chosen.name} doesn't use this library yet: attach it in{" "}
-              <Link className="text-teal" to={`/p/${chosen.slug}/settings`}>
-                its Settings
-              </Link>{" "}
-              (the project's owner can).
-            </p>
-          )}
+          {dirty && <p className="text-xs text-warn">Save your changes first: the project gets the saved kit.</p>}
           <p className="text-xs text-muted">
-            {count} container{count === 1 ? "" : "s"}: {kit.items.reduce((a, i) => a + i.qty, 0) * count} pieces, each container its own section on the Steps board.
+            It becomes a group in the project: {count} container{count === 1 ? "" : "s"}, {kit.items.reduce((a, i) => a + i.qty, 0) * count} pieces, each container a section on the Steps board.
+            Started groups print in the order you start them, never sharing a plate; the rest wait.
             {kit.hardware.length > 0 && ` Hardware: ${kit.hardware.map((h) => `${h.qty * count} × ${h.item}`).join(", ")}.`}
           </p>
         </>

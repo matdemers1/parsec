@@ -235,7 +235,12 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     // Not into the Falcon, and not before the library is attached or at another scale.
     expect((await req("/api/kits/print", "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1 } })).status).toBe(403);
     const other = await j(req("/api/projects", "owner", { method: "POST", json: { name: "Elsewhere" } }));
+    await sql`update projects set settings = settings || '{"scale": 0.5}' where slug = ${other.slug}`;
     expect((await req(`/api/p/${other.slug}/kits/print`, "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1 } })).status).toBe(403);
+    // At 100%, the library's owner adding to a project they own attaches the library on the way.
+    await sql`update projects set settings = settings || '{"scale": 1}' where slug = ${other.slug}`;
+    expect((await req(`/api/p/${other.slug}/kits/print`, "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1, start: false } })).status).toBe(200);
+    expect((await j(req("/api/projects", "owner"))).find((p: { slug: string }) => p.slug === other.slug).libraries).toEqual(["vault"]);
     const r = await j(req(`${P}/kits/print`, "friend", { method: "POST", json: { library: "vault", kitId: kit.id, count: 2 } }));
     expect(r).toMatchObject({ sections: 2, parts: 4 });
     await j(req(`${P}/kits/print`, "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1 } }));
@@ -268,6 +273,69 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     expect(Object.keys(files).filter((f) => f.startsWith("3D/Objects/")).length).toBeGreaterThan(0);
     const plate = await j(req(`${P}/plates/${withFacade.id}`, "owner"));
     expect(Object.keys(plate.footprints).length).toBeGreaterThan(0);
+  });
+
+  it("kit groups: added to wait, started in turn on plates of their own, paused, removed (T-10.6)", async () => {
+    const P = "/api/p/storage-wall";
+    const [project] = await sql<{ id: number }[]>`select id from projects where slug = 'storage-wall'`;
+    const [kit] = await sql<{ id: number }[]>`select id from kits where name = 'Test drawer'`;
+    // Each started group's plates hold its own pieces only: the plates whose first piece is in a group add up to it.
+    const piecesOnPlates = async () =>
+      new Map((await sql<{ id: number; n: number }[]>`
+        select k.id, coalesce(sum(p.pieces), 0)::int as n from kit_prints k join build_steps b on b.section_id = any(k.sections) join plates p on p.step_id = b.id
+        where k.project_id = ${project.id} group by k.id`).map((r) => [r.id, r.n]));
+    let groups = await j(req(`${P}/kits`, "owner"));
+    expect(groups.map((g: { status: string; order: number; pieces: number }) => [g.status, g.order, g.pieces])).toEqual([["printing", 1, 8], ["printing", 2, 4]]);
+    let on = await piecesOnPlates();
+    expect(groups.map((g: { id: number }) => on.get(g.id))).toEqual([8, 4]);
+    const queued = async () => (await sql<{ n: number }[]>`select count(*)::int as n from plates where project_id = ${project.id} and status = 'queued'`)[0].n;
+    const before = await queued();
+
+    // A third, waiting: nothing changes in the queue, though its parts are counted.
+    const w = await j(req(`${P}/kits/print`, "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1, start: false } }));
+    expect(w.plates).toBeNull();
+    expect(await queued()).toBe(before);
+    groups = await j(req(`${P}/kits`, "owner"));
+    const third = groups.find((g: { status: string }) => g.status === "waiting");
+    expect(third).toMatchObject({ name: "Test drawer", count: 1, order: null, removable: true, plates: { queued: 0 } });
+    // A re-plan leaves it out too.
+    await req(`${P}/plan`, "owner", { method: "POST" });
+    expect(await queued()).toBe(before);
+
+    // Started, it goes after the others, on plates of its own.
+    await j(req(`${P}/kits/${third.id}/start`, "friend", { method: "POST" }));
+    groups = await j(req(`${P}/kits`, "owner"));
+    expect(groups.map((g: { order: number }) => g.order)).toEqual([1, 2, 3]);
+    on = await piecesOnPlates();
+    expect(on.get(third.id)).toBe(4);
+    // Paused, its queued plates come out.
+    await j(req(`${P}/kits/${third.id}/pause`, "owner", { method: "POST" }));
+    expect(await queued()).toBe(before);
+
+    // Removed: its section goes and the parts count drops back.
+    const qty = async () => (await sql<{ qty: number }[]>`select qty from parts where project_id = ${project.id} and name = 'Springs'`)[0].qty;
+    expect(await qty()).toBe(4);
+    await j(req(`${P}/kits/${third.id}`, "owner", { method: "DELETE" }));
+    expect(await qty()).toBe(3);
+    expect((await j(req(`${P}/kits`, "owner"))).length).toBe(2);
+    expect((await j(req(`${P}/board`, "owner"))).sections.length).toBe(3);
+    // Not once some of it is printed.
+    const first = groups[0];
+    await sql`update plates set status = 'done' where id = (select p.id from plates p join build_steps b on b.id = p.step_id where b.section_id = any(
+      (select sections from kit_prints where id = ${first.id})::int[]) limit 1)`;
+    expect((await req(`${P}/kits/${first.id}`, "owner", { method: "DELETE" })).status).toBe(403);
+    expect((await j(req(`${P}/kits`, "owner")))[0]).toMatchObject({ removable: false, plates: { done: 1 } });
+  });
+
+  it("a kit straight into a new project: made, library attached, the kit waiting as its first group (T-10.6)", async () => {
+    const [kit] = await sql<{ id: number }[]>`select id from kits where name = 'Test drawer'`;
+    // Only the library's owner can attach it, so only they can make a project with it.
+    expect((await req(`/api/libraries/vault/kits/${kit.id}/new-project`, "friend", { method: "POST", json: { name: "Friend's shelf", count: 1 } })).status).toBe(403);
+    const r = await j(req(`/api/libraries/vault/kits/${kit.id}/new-project`, "owner", { method: "POST", json: { name: "Print office storage", count: 2, start: false } }));
+    expect(r).toMatchObject({ project: { slug: "print-office-storage", name: "Print office storage" }, sections: 2, plates: null });
+    const list = await j(req("/api/projects", "owner"));
+    expect(list.find((p: { slug: string }) => p.slug === "print-office-storage").libraries).toEqual(["vault"]);
+    expect(await j(req("/api/p/print-office-storage/kits", "owner"))).toMatchObject([{ name: "Test drawer", count: 2, status: "waiting" }]);
   });
 
 });

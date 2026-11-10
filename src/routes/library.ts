@@ -6,6 +6,7 @@ import { Hono, type Context } from "hono";
 import { sql } from "../db/index.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
+import { printKitNewProject } from "../domain/kitprint.ts";
 import { libraryFor, libraryPath, libraryPreview, libraryThumb, previewPath, thumbPath, visibleLibraries, type Library } from "../domain/library.ts";
 import { NotFound } from "../domain/projects.ts";
 import { bad, body, param } from "./access.ts";
@@ -215,6 +216,13 @@ export function libraryRoutes() {
     const b = kitInput.safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     return c.json(await createKit(sql, await lib(c), c.get("userId")!, b.data));
+  });
+
+  /** A kit straight into a new project (PARSEC-T-10.6): the project is made, the library attached, the kit added as a group. */
+  r.post("/libraries/:lib/kits/:id/new-project", requireUser, async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(80), count: z.number().int().min(1).max(50), start: z.boolean().optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await printKitNewProject(sql, c.get("userId")!, await lib(c), { ...b.data, kitId: Number(param(c, "id")) }));
   });
 
   r.get("/libraries/:lib/kits/:id", requireUser, async (c) => c.json(await getKit(sql, await lib(c), c.get("userId")!, Number(param(c, "id")))));

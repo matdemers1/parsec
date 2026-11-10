@@ -1,11 +1,11 @@
 import type { Sql } from "../db/index.ts";
 import { libraryColours } from "./kits.ts";
 import type { Library } from "./library.ts";
-import { Forbidden, NotFound, type Project } from "./projects.ts";
+import { createProject, Forbidden, NotFound, type Project } from "./projects.ts";
 import { replan } from "./service.ts";
 
 /**
- * Print N of a kit (PARSEC-REQ-031, PARSEC-T-10.3): the kit's files become the project's parts, read from the library
+ * Add N of a kit to a project (PARSEC-REQ-031, PARSEC-T-10.3), as a group of its own (PARSEC-T-10.6): the kit's files become the project's parts, read from the library
  * (never copied), kept exactly as modelled, with supports where the file says so and the filament of their colour role.
  * Each container gets its own board section, so the queue prints whole containers in order, and the hardware they need
  * is recorded for the project's shopping list. The same file in the same colour is one part across kits; its count goes up.
@@ -13,12 +13,20 @@ import { replan } from "./service.ts";
 
 export const libraryElem = (fileId: number, filament: string) => `L${fileId}-${filament}`;
 
-export async function printKit(sql: Sql, project: Project, userId: string, input: { library: string; kitId: number; count: number }) {
+export async function printKit(sql: Sql, project: Project, userId: string, input: { library: string; kitId: number; count: number; start?: boolean }) {
+  const start = input.start ?? true;
   if (project.kind === "falcon") throw new Forbidden("the v1 build is the Falcon only; print kits into a project of their own");
   if (Number(project.settings.scale) !== 1) throw new Forbidden(`kits print at 100%, and this project is set to ${Math.round(project.settings.scale * 100)}%`);
-  const [lib] = await sql<Library[]>`
+  let [lib] = await sql<Library[]>`
     select l.* from libraries l join project_libraries pl on pl.library_id = l.id where pl.project_id = ${project.id} and l.slug = ${input.library}`;
-  if (!lib) throw new Forbidden("attach the library to this project first (project Settings → Model libraries)");
+  if (!lib) {
+    // The library's owner adding to a project they own: attach it on the way (what Settings → Model libraries does).
+    [lib] = await sql<Library[]>`
+      select l.* from libraries l where l.slug = ${input.library} and l.owner_id = ${userId}
+        and exists (select 1 from project_members m where m.project_id = ${project.id} and m.user_id = ${userId} and m.role = 'owner')`;
+    if (!lib) throw new Forbidden("attach the library to this project first (project Settings → Model libraries)");
+    await sql`insert into project_libraries (project_id, library_id) values (${project.id}, ${lib.id}) on conflict do nothing`;
+  }
   const [kit] = await sql<{ id: number; name: string }[]>`select id, name from kits where id = ${input.kitId} and library_id = ${lib.id}`;
   if (!kit) throw new NotFound("no such kit");
   const items = await sql<{ file_id: number; qty: number; role: "body" | "dark" | "accent"; title: string; path: string; supports: boolean; size_x: number; size_y: number; size_z: number; vol_mm3: number; tris: number }[]>`
@@ -59,13 +67,105 @@ export async function printKit(sql: Sql, project: Project, userId: string, input
       sections.push(s.id);
     }
     const [p] = await tx<{ id: number }[]>`
-      insert into kit_prints (project_id, kit_id, name, count, hardware, sections, user_id)
-      values (${project.id}, ${kit.id}, ${kit.name}, ${input.count}, ${tx.json(hardware.map((h) => ({ item: h.item, qty: h.qty * input.count })))}, ${sections}, ${userId})
+      insert into kit_prints (project_id, kit_id, name, count, hardware, sections, user_id, status, started_at)
+      values (${project.id}, ${kit.id}, ${kit.name}, ${input.count}, ${tx.json(hardware.map((h) => ({ item: h.item, qty: h.qty * input.count })))}, ${sections}, ${userId},
+        ${start ? "printing" : "waiting"}, ${start ? new Date() : null})
       returning id`;
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'kit_print', ${tx.json({ kit: kit.name, count: input.count, parts: items.length })})`;
     return { printId: p.id, sections: sections.length, parts: items.length };
   });
+  // A waiting group changes nothing in the queue until it's started.
+  if (!start) return { ...result, plates: null };
   return { ...result, ...(await replan(sql, project.id, userId, `${input.count} × ${kit.name}`)) };
+}
+
+/**
+ * A kit straight into a new project of its own (PARSEC-T-10.6): made at 100% on your printers, with the library
+ * attached, so its members can open the files. Only the library's owner can attach it, so only they can do this.
+ */
+export async function printKitNewProject(sql: Sql, userId: string, lib: Library, input: { name: string; kitId: number; count: number; start?: boolean }) {
+  if (lib.owner_id !== userId) throw new Forbidden("only the library's owner can make a project with it; ask them to attach it to one of yours");
+  const project = await createProject(sql, userId, { name: input.name });
+  await sql`insert into project_libraries (project_id, library_id) values (${project.id}, ${lib.id})`;
+  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'libraries', ${sql.json([lib.slug])})`;
+  return { project: { slug: project.slug, name: project.name }, ...(await printKit(sql, project, userId, { library: lib.slug, kitId: input.kitId, count: input.count, start: input.start })) };
+}
+
+export interface KitGroup {
+  id: number;
+  name: string;
+  count: number;
+  status: "waiting" | "printing" | "printed";
+  /** Started groups, in the order they print. */
+  order: number | null;
+  pieces: number;
+  plates: { queued: number; printing: number; done: number };
+  hardware: { item: string; qty: number }[];
+  /** Nothing of it is printed or printing, so it can still be taken out. */
+  removable: boolean;
+}
+
+/** A project's kit groups: waiting ones, then started ones in the order they print, with their plates so far. */
+export async function kitGroups(sql: Sql, projectId: number): Promise<KitGroup[]> {
+  const rows = await sql<{ id: number; name: string; count: number; status: "waiting" | "printing"; sections: number[]; hardware: { item: string; qty: number }[]; pieces: number; queued: number; printing: number; done: number }[]>`
+    select k.id, k.name, k.count, k.status, k.sections, k.hardware,
+      (select coalesce(sum(sp.qty), 0)::int from build_steps b join step_parts sp on sp.step_id = b.id where b.section_id = any(k.sections)) as pieces,
+      count(p.id) filter (where p.status = 'queued')::int as queued, count(p.id) filter (where p.status = 'printing')::int as printing,
+      count(p.id) filter (where p.status = 'done')::int as done
+    from kit_prints k
+    left join build_steps b on b.section_id = any(k.sections)
+    left join plates p on p.step_id = b.id
+    where k.project_id = ${projectId}
+    group by k.id order by k.started_at nulls last, k.id`;
+  let order = 0;
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    count: r.count,
+    status: r.status === "printing" && r.done > 0 && r.queued === 0 && r.printing === 0 ? "printed" : r.status,
+    order: r.status === "printing" ? ++order : null,
+    pieces: r.pieces,
+    plates: { queued: r.queued, printing: r.printing, done: r.done },
+    hardware: r.hardware,
+    removable: r.printing === 0 && r.done === 0,
+  }));
+}
+
+async function groupOf(sql: Sql, projectId: number, id: number) {
+  const [g] = await sql<{ id: number; name: string; status: string; sections: number[] }[]>`select id, name, status, sections from kit_prints where id = ${id} and project_id = ${projectId}`;
+  if (!g) throw new NotFound("no such kit group");
+  return g;
+}
+
+/** Start a group (it goes to the back of the queue) or put it back to waiting (its queued plates come out). */
+export async function setGroupStatus(sql: Sql, project: Project, userId: string, id: number, status: "waiting" | "printing") {
+  const g = await groupOf(sql, project.id, id);
+  if (g.status === status) return { plates: null };
+  await sql`update kit_prints set status = ${status}, started_at = ${status === "printing" ? new Date() : null} where id = ${id}`;
+  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, ${status === "printing" ? "kit_start" : "kit_pause"}, ${sql.json({ group: g.name })})`;
+  return replan(sql, project.id, userId, `${status === "printing" ? "start" : "pause"} ${g.name}`);
+}
+
+/** Take a group out of the project: its sections, and its pieces from the parts. Not once any of it is printing or printed. */
+export async function removeGroup(sql: Sql, project: Project, userId: string, id: number) {
+  const g = await groupOf(sql, project.id, id);
+  await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(4242, ${project.id})`;
+    const [busy] = await tx`
+      select 1 from plates p join build_steps b on b.id = p.step_id where b.section_id = any(${g.sections}::int[]) and p.status <> 'queued' limit 1`;
+    if (busy) throw new Forbidden(`some of ${g.name} is printing or printed, so it stays; put it back to waiting instead`);
+    const used = await tx<{ elem: string; qty: number }[]>`
+      select sp.elem, sum(sp.qty)::int as qty from build_steps b join step_parts sp on sp.step_id = b.id where b.section_id = any(${g.sections}::int[]) group by sp.elem`;
+    // Its queued plates go (the re-plan below redoes the rest), then its sections, steps and counts.
+    await tx`delete from plates p using build_steps b where b.id = p.step_id and b.section_id = any(${g.sections}::int[]) and p.status = 'queued'`;
+    await tx`delete from sections where id = any(${g.sections}::int[]) and project_id = ${project.id}`;
+    for (const u of used) await tx`update parts set qty = greatest(0, qty - ${u.qty}) where project_id = ${project.id} and elem = ${u.elem}`;
+    await tx`delete from parts pt where pt.project_id = ${project.id} and pt.qty = 0 and pt.library_file_id is not null
+      and not exists (select 1 from plate_items i where i.project_id = pt.project_id and i.elem = pt.elem)`;
+    await tx`delete from kit_prints where id = ${id}`;
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'kit_remove', ${tx.json({ group: g.name })})`;
+  });
+  return replan(sql, project.id, userId, `remove ${g.name}`);
 }
 
 /** Everything the project's kits need from the hardware shop, and what was printed. */

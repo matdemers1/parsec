@@ -182,6 +182,10 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   a 1 GB heap. Served behind the same access as the files (private cache). The viewer is plain WebGL with a 10 mm
   grid; it widens its view on tall phone screens so a part still fits side to side. On Nebula all 733 previews took
   589 s in the `tools` container (422 MB in all; the largest is 1 MB, 69k triangles).
+- **Kit groups (T-10.6), 2026-11-10:** the owner wants one big storage project for the print office with many presets,
+  printing one preset, then the next. kit_prints became groups (migration 015: status waiting|printing, started_at).
+  attachNeeds leaves waiting groups' pieces out and gives each started group a batch number in start order; the
+  planner sorts by batch and never puts two batches on one plate. The kit page can make the project too.
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.

@@ -197,7 +197,7 @@ export default function Board() {
       </div>
 
       <StageSummaryBar stages={d.stages} pieces={d.pieces} steps={d.steps} falcon={!d.editable} />
-      <HardwareCard />
+      <KitGroupsCard canEdit={canEdit} />
       {isOwner && <StageEditor stages={d.stages} />}
 
       <DndContext sensors={sensors} collisionDetection={collide} onDragStart={onStart} onDragOver={onOver} onDragEnd={onEnd} onDragCancel={() => (setDragging(null), setLayout(null))}>
@@ -683,22 +683,100 @@ function PartSheet({ step, elem, part, stages, canEdit, onClose }: { step: Board
 }
 
 /** What the kits printed into this project need from the hardware shop (PARSEC-T-10.3). */
-function HardwareCard() {
+interface KitGroup {
+  id: number;
+  name: string;
+  count: number;
+  status: "waiting" | "printing" | "printed";
+  order: number | null;
+  pieces: number;
+  plates: { queued: number; printing: number; done: number };
+  removable: boolean;
+}
+
+/**
+ * The project's kit groups (PARSEC-T-10.6): every preset added from the library, started ones printing in turn on plates
+ * of their own, the rest waiting. Start one when you're ready for it; and the hardware all of them need.
+ */
+function KitGroupsCard({ canEdit }: { canEdit: boolean }) {
   const { base } = useProject();
-  const q = useQuery({ queryKey: [base, "hardware"], queryFn: () => api<{ prints: { id: number; name: string; count: number }[]; totals: { item: string; qty: number }[] }>(`${base}/hardware`) });
-  if (!q.data || q.data.prints.length === 0) return null;
+  const qc = useQueryClient();
+  const toast = useToast();
+  const groups = useQuery({ queryKey: [base, "kits"], queryFn: () => api<KitGroup[]>(`${base}/kits`) });
+  const hardware = useQuery({ queryKey: [base, "hardware"], queryFn: () => api<{ prints: { id: number }[]; totals: { item: string; qty: number }[] }>(`${base}/hardware`) });
+  const act = useMutation({
+    mutationFn: ({ id, what }: { id: number; what: "start" | "pause" | "remove" }) =>
+      api<{ plates: number | null }>(`${base}/kits/${id}${what === "remove" ? "" : `/${what}`}`, { method: what === "remove" ? "DELETE" : "POST" }),
+    onSuccess: (r, { what }) => {
+      toast({ text: what === "start" ? `Started: the queue now has ${r.plates} plates` : what === "pause" ? "Back to waiting; its queued plates are out" : "Removed", tone: "good" });
+      void qc.invalidateQueries({ queryKey: [base] });
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  if (!groups.data?.length) return null;
+  const chip = (g: KitGroup) =>
+    g.status === "waiting" ? <span className="chip">Waiting</span> : g.status === "printed" ? <span className="chip border-good/50 text-good">Printed</span> : <span className="chip border-ginger/50 text-ginger">Printing · {ordinal(g.order!)}</span>;
   return (
-    <section className="card space-y-2 p-4 text-sm">
-      <h2 className="font-display text-lg font-bold">Hardware to buy</h2>
-      <ul className="grid gap-1 sm:grid-cols-2">
-        {q.data.totals.map((h) => (
-          <li key={h.item} className="flex justify-between gap-2 rounded-lg bg-bg2 px-3 py-1.5">
-            <span>{h.item}</span>
-            <b className="tabular">{h.qty}</b>
-          </li>
-        ))}
+    <section className="card space-y-3 p-4 text-sm">
+      <div>
+        <h2 className="font-display text-lg font-bold">Kit groups</h2>
+        <p className="text-xs text-muted">Started groups print in the order you started them, each on plates of its own. Waiting ones stay out of the queue until you start them.</p>
+      </div>
+      <ul className="divide-y divide-line rounded-xl border border-line">
+        {groups.data.map((g) => {
+          const total = g.plates.queued + g.plates.printing + g.plates.done;
+          return (
+            <li key={g.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 font-semibold">
+                  {g.count} × {g.name} {chip(g)}
+                </div>
+                <div className="text-xs text-muted tabular">
+                  {int(g.pieces)} pieces
+                  {total > 0 && ` · ${g.plates.done} of ${total} plates printed${g.plates.printing ? `, ${g.plates.printing} printing` : ""}`}
+                </div>
+                {total > 0 && <Bar value={g.plates.done} of={total} className="mt-1 h-1.5" />}
+              </div>
+              {canEdit && (
+                <div className="flex gap-2">
+                  {g.status === "waiting" ? (
+                    <button className="btn-primary min-h-[36px] py-1" disabled={act.isPending} onClick={() => act.mutate({ id: g.id, what: "start" })}>
+                      Start printing
+                    </button>
+                  ) : (
+                    g.status === "printing" &&
+                    g.plates.queued > 0 && (
+                      <button className="btn-ghost min-h-[36px] py-1" disabled={act.isPending} onClick={() => act.mutate({ id: g.id, what: "pause" })} title="Take its queued plates out; what's printing or printed stays">
+                        Put back to waiting
+                      </button>
+                    )
+                  )}
+                  {g.removable && (
+                    <button className="btn-bad min-h-[36px] py-1" disabled={act.isPending} onClick={() => confirm(`Take ${g.count} × ${g.name} out of the project? Its sections and pieces go.`) && act.mutate({ id: g.id, what: "remove" })}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
-      <p className="text-xs text-muted">For {q.data.prints.map((p) => `${p.count} × ${p.name}`).join(", ")}.</p>
+      {hardware.data && hardware.data.totals.length > 0 && (
+        <div className="space-y-1">
+          <h3 className="label">Hardware to buy, all groups</h3>
+          <ul className="grid gap-1 sm:grid-cols-2">
+            {hardware.data.totals.map((h) => (
+              <li key={h.item} className="flex justify-between gap-2 rounded-lg bg-bg2 px-3 py-1.5">
+                <span>{h.item}</span>
+                <b className="tabular">{h.qty}</b>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }
+
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;

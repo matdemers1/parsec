@@ -49,31 +49,51 @@ export async function allocations(sql: Sql, projectId: number): Promise<{ stepId
 /**
  * Build order for the planner (PARSEC-T-7.3): each part's pieces as (rank, qty) in step order, with whatever isn't
  * in a step after the last one. `page` becomes the part's first rank, so lookahead counts steps. Returns rank -> step.
+ *
+ * Kit groups (PARSEC-T-10.6): a waiting group's pieces aren't planned at all; a started group's are a batch of their
+ * own (numbered in the order the groups were started, after everything else), which the planner prints in turn and
+ * never mixes on a plate.
  */
 export async function attachNeeds(sql: Sql, projectId: number, parts: PartView[]): Promise<(number | null)[]> {
   const { steps } = await stepOrder(sql, projectId);
   const rank = new Map(steps.map((s, i) => [s.id, i + 1]));
-  const byElem = new Map<string, { at: number; qty: number }[]>();
+  const groups = await sql<{ status: "waiting" | "printing"; sections: number[] }[]>`
+    select status, sections from kit_prints where project_id = ${projectId} order by started_at nulls last, id`;
+  const batchOf = new Map<number, number | "waiting">();
+  let started = 0;
+  for (const g of groups) {
+    const b = g.status === "waiting" ? "waiting" : ++started;
+    for (const sec of g.sections) batchOf.set(sec, b);
+  }
+  const stepBatch = new Map(steps.map((s) => [s.id, batchOf.get(s.sectionId) ?? 0]));
+  const byElem = new Map<string, { at: number; qty: number; batch: number }[]>();
+  const waiting = new Map<string, number>();
   for (const a of await allocations(sql, projectId)) {
     const at = rank.get(a.stepId);
     if (at === undefined) continue;
+    const batch = stepBatch.get(a.stepId)!;
+    if (batch === "waiting") {
+      waiting.set(a.elem, (waiting.get(a.elem) ?? 0) + a.qty);
+      continue;
+    }
     const list = byElem.get(a.elem) ?? [];
-    list.push({ at, qty: a.qty });
+    list.push({ at, qty: a.qty, batch });
     byElem.set(a.elem, list);
   }
   const last = steps.length + 1;
   for (const p of parts) {
-    const list = (byElem.get(p.elem) ?? []).sort((a, b) => a.at - b.at);
+    const list = (byElem.get(p.elem) ?? []).sort((a, b) => a.batch - b.batch || a.at - b.at);
+    const qty = p.qty - (waiting.get(p.elem) ?? 0);
     let used = 0;
-    const needs: { at: number; qty: number }[] = [];
+    const needs: { at: number; qty: number; batch?: number }[] = [];
     for (const n of list) {
-      const q = Math.min(n.qty, p.qty - used);
-      if (q > 0) needs.push({ at: n.at, qty: q });
+      const q = Math.min(n.qty, qty - used);
+      if (q > 0) needs.push(n.batch ? { at: n.at, qty: q, batch: n.batch } : { at: n.at, qty: q });
       used += q;
     }
-    if (used < p.qty) needs.push({ at: last, qty: p.qty - used });
+    if (used < qty) needs.push({ at: last, qty: qty - used });
     p.needs = needs;
-    p.page = needs[0].at;
+    p.page = needs[0]?.at ?? last;
   }
   return [null, ...steps.map((s) => s.id), null];
 }

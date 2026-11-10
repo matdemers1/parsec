@@ -55,7 +55,7 @@ import { requireUser, type Env } from "./auth.ts";
 import { boardRoutes } from "./board.ts";
 import { libraryRoutes } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
-import { printKit, projectHardware } from "../domain/kitprint.ts";
+import { kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
 import { markStep, NeedsConfirm } from "../domain/steps.ts";
 
 export const SEED_DIR = resolve(process.env.SEED_DIR ?? "seed");
@@ -393,10 +393,16 @@ function projectRoutes() {
 
   /** Print N of a library kit into this project (PARSEC-T-10.3). */
   r.post("/kits/print", edit, async (c) => {
-    const b = z.object({ library: z.string().min(1).max(60), kitId: z.number().int(), count: z.number().int().min(1).max(50) }).safeParse(await body(c));
+    const b = z.object({ library: z.string().min(1).max(60), kitId: z.number().int(), count: z.number().int().min(1).max(50), start: z.boolean().optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     return c.json(await printKit(sql, c.get("project"), c.get("userId")!, b.data));
   });
+
+  /** The project's kit groups (PARSEC-T-10.6): waiting, then started in the order they print. */
+  r.get("/kits", pub, async (c) => c.json(await kitGroups(sql, pid(c))));
+  r.post("/kits/:id/start", edit, async (c) => c.json(await setGroupStatus(sql, c.get("project"), c.get("userId")!, Number(param(c, "id")), "printing")));
+  r.post("/kits/:id/pause", edit, async (c) => c.json(await setGroupStatus(sql, c.get("project"), c.get("userId")!, Number(param(c, "id")), "waiting")));
+  r.delete("/kits/:id", edit, async (c) => c.json(await removeGroup(sql, c.get("project"), c.get("userId")!, Number(param(c, "id")))));
 
   /** The hardware this project's kits need (bolts, rods…), totalled, and the kits printed. */
   r.get("/hardware", pub, async (c) => c.json(await projectHardware(sql, pid(c))));

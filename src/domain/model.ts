@@ -18,7 +18,8 @@ export interface PartView {
   /** Build order: the v1 booklet page, or for generic parts the rank of the first step that uses them. */
   page: number;
   /** Generic parts: pieces needed at each step rank, in order (PARSEC-T-7.3). v1 parts need all of them at `page`. */
-  needs?: { at: number; qty: number }[];
+  /** `batch`: a started kit group (PARSEC-T-10.6), printed in turn and never sharing a plate with another. */
+  needs?: { at: number; qty: number; batch?: number }[];
   /** Top-down outline resting on `down`, 1:1, when outline nesting is on (PARSEC-T-8.1). */
   outline?: Poly[];
   steps: string;

@@ -90,11 +90,16 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   geared rails the designer says several boxes need. It shows exactly what one container
   takes and why, its colour roles and hardware, and what the manuals leave open. Save it to edit counts, colours and
   files, or build any grouping by hand. Recipes are in `src/domain/vault.ts`.
-- **Printing kits** (a kit's Print panel): N containers into a project the library is attached to (at 100%). Each
-  container gets a section on the Steps board; parts print as modelled, with supports where the file says so and the
-  kit's colours; the Steps page totals the hardware. Library parts are never copied: 3MFs stream from the library
-  (`readStlIndexed` + `write3mfFile`), thumbnails and outlines come from the index, and parts over `SLICE_MAX_TRIS`
-  (2M) are estimated from volume instead of sliced (the slicer has 3 GB; the biggest modules need about 4.5 GB).
+- **Kit groups in a project** (a kit's "Add to a project" panel, or "Save and add to a project" when making one): N
+  containers go into a project as a group, which can start printing now or wait. A project can hold every preset you
+  plan; the Steps page's Kit groups card starts them, puts them back to waiting, or removes ones not yet printed.
+  Started groups print in the order they were started, each on plates of its own. The panel can make a new project
+  on the spot (at 100%, library attached), and the library's owner adding to a project they own attaches it on the
+  way. Each container gets a section on the Steps board; parts print as modelled, with supports where the file says so
+  and the kit's colours; the card totals the hardware for every group. Library parts are never copied: 3MFs stream
+  from the library (`readStlIndexed` + `write3mfFile`), thumbnails and outlines come from the index, and parts over
+  `SLICE_MAX_TRIS` (2M) are estimated from volume instead of sliced (the slicer has 3 GB; the biggest modules need
+  about 4.5 GB).
 - **3D view** (the 3D button on a file, or a part's thumbnail on a kit): turn and zoom the part as it stands on the
   bed, in the colour it'll print in on a kit. It draws a light copy (at most about 60k triangles, under 1 MB) made
   by the indexer with quadric vertex clustering (`src/domain/preview.ts`), so edges stay sharp; the server only
