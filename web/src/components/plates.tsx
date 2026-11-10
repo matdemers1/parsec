@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Plate, type ReplanResult } from "../lib/api.ts";
+import { api, type Plate, type Queue, type ReplanResult } from "../lib/api.ts";
 import { hours, kg, plateName } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
@@ -185,5 +185,64 @@ export function ReplanButton({ className = "btn-ghost" }: { className?: string }
         </div>
       )}
     </>
+  );
+}
+
+const STATE: Record<string, string> = { RUNNING: "printing", PREPARE: "getting ready", SLICING: "getting ready", PAUSE: "paused", FINISH: "finished", FAILED: "stopped", IDLE: "idle" };
+
+/**
+ * What a watched printer says right now (PARSEC-T-9.2), and when a print stops early, the question: did the plate fail?
+ * Parsec never marks a plate failed by itself.
+ */
+export function PrinterLive({ queue }: { queue: Queue }) {
+  const { base, canEdit } = useProject();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const act = usePlateAction();
+  const dismiss = useMutation({
+    mutationFn: (id: number) => api(`${base}/plates/${id}/dismiss`, { method: "POST" }),
+    onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  const l = queue.live;
+  if (!l) return null;
+  const stale = Date.now() - new Date(l.at).getTime() > 10 * 60_000;
+  const plate = l.ask ? queue.printing.find((p) => p.id === l.ask!.plateId) : undefined;
+  return (
+    <div className="space-y-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-muted tabular">
+        <span className={l.connected && !stale ? "text-good" : ""}>{l.connected && !stale ? "● watching" : "○ not connected"}</span>
+        {l.connected && l.state && <span>{STATE[l.state] ?? l.state.toLowerCase()}</span>}
+        {l.connected && l.state === "RUNNING" && l.percent !== null && <span>{l.percent}%</span>}
+        {l.connected && l.state === "RUNNING" && l.remainingMin !== null && <span>{hours(l.remainingMin / 60)} left</span>}
+        {l.connected && l.state === "RUNNING" && l.layers ? (
+          <span>
+            layer {l.layer}/{l.layers}
+          </span>
+        ) : null}
+      </div>
+      {l.connected && l.state === "RUNNING" && l.percent !== null && (
+        <div className="h-1 w-full overflow-hidden rounded-full bg-bg2">
+          <div className="h-full rounded-full bg-good" style={{ width: `${l.percent}%` }} />
+        </div>
+      )}
+      {l.ask && (
+        <div className="space-y-2 rounded-xl border border-bad/50 bg-bad/10 p-2 text-sm">
+          <div>
+            The print of plate #{String(l.ask.seq).padStart(4, "0")} stopped before it finished. Did it fail?
+          </div>
+          {canEdit && plate && (
+            <div className="flex gap-2">
+              <button className="btn-bad flex-1 py-1" disabled={act.isPending} onClick={() => act.mutate({ plate, action: "failed" })}>
+                Yes, mark failed
+              </button>
+              <button className="btn-ghost flex-1 py-1" disabled={dismiss.isPending} onClick={() => dismiss.mutate(plate.id)}>
+                No, leave it
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

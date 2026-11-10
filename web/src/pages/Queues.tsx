@@ -1,14 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Empty, Spinner } from "../components/bits.tsx";
-import { PlateActions, PlateSummary, ReplanButton } from "../components/plates.tsx";
+import { PlateActions, PlateSummary, PrinterLive, ReplanButton } from "../components/plates.tsx";
 import { api, type Queue } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 
 export default function Queues() {
   const { base, falcon, canEdit } = useProject();
   const [limit, setLimit] = useState(30);
-  const q = useQuery({ queryKey: [base, "queues", limit], queryFn: () => api<{ printers: Queue[] }>(`${base}/queues?limit=${limit}`) });
+  const q = useQuery({ queryKey: [base, "queues", limit], queryFn: () => api<{ printers: Queue[] }>(`${base}/queues?limit=${limit}`),
+    refetchInterval: (q) => (q.state.data?.printers.some((p) => p.live?.connected) ? 15_000 : false),
+  });
   if (!q.data) return <Spinner />;
   const printers = q.data.printers;
   return (
@@ -26,6 +28,11 @@ export default function Queues() {
         {printers.map((pr) => (
           <section key={pr.id} id={pr.code} className="card">
             <h2 className="border-b border-line px-4 py-3 font-display text-lg font-bold">{pr.name}</h2>
+            {pr.live && (
+              <div className="border-b border-line px-4 py-2">
+                <PrinterLive queue={pr} />
+              </div>
+            )}
             {pr.busyElsewhere && (
               <p className="border-b border-line bg-warn/10 px-4 py-2 text-xs">
                 Busy with {pr.busyElsewhere.project} plate #{pr.busyElsewhere.seq}.

@@ -23,7 +23,7 @@ import {
 import { DEFAULT_SETTINGS, projectPrinters, saveSettings } from "../domain/settings.ts";
 import { buildableTo, pagePath } from "../domain/booklet.ts";
 import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
-import { addPrinter, printerLibrary, removePrinter, renamePrinter, userPrinters } from "../domain/printers.ts";
+import { addPrinter, deletePrinterLan, printerLan, printerLibrary, removePrinter, renamePrinter, savePrinterLan, userPrinters } from "../domain/printers.ts";
 import {
   createInvite,
   createProject,
@@ -191,6 +191,11 @@ function projectRoutes() {
       const [elsewhere] = await sql<{ project: string; seq: number }[]>`
         select pj.name as project, p.seq from plates p join projects pj on pj.id = p.project_id
         where p.printer_id = ${pr.id} and p.status = 'printing' and p.project_id <> ${pid(c)}`;
+      // What the printer itself last said, when it's watched (PARSEC-T-9.2). The question is only for this project's plate.
+      const [st] = await sql<{ connected: boolean; state: string | null; job: string | null; percent: number | null; remaining_min: number | null; layer: number | null; layers: number | null; updated_at: Date; prompt: string | null; prompt_plate_id: number | null; seq: number | null; watched: boolean }[]>`
+        select s.connected, s.state, s.job, s.percent, s.remaining_min, s.layer, s.layers, s.updated_at, s.prompt, s.prompt_plate_id, pl.seq,
+          exists (select 1 from printer_lan l where l.printer_id = s.printer_id and l.enabled) as watched
+        from printer_status s left join plates pl on pl.id = s.prompt_plate_id and pl.project_id = ${pid(c)} where s.printer_id = ${pr.id}`;
       out.push({
         id: pr.id,
         code: pr.code,
@@ -198,6 +203,19 @@ function projectRoutes() {
         bed: pr.bed,
         exclude: pr.exclude,
         busyElsewhere: elsewhere ?? null,
+        live:
+          st?.watched
+            ? {
+                connected: st.connected,
+                state: st.state,
+                percent: st.percent,
+                remainingMin: st.remaining_min,
+                layer: st.layer,
+                layers: st.layers,
+                at: st.updated_at,
+                ask: st.prompt && st.seq !== null ? { kind: st.prompt, plateId: st.prompt_plate_id, seq: st.seq } : null,
+              }
+            : null,
         printing: printing.map((p) => plateView(p, filaments, names, steps)),
         queued: queued.map((p) => plateView(p, filaments, names, steps)),
         recent: recent.map((p) => plateView(p, filaments, names, steps)),
@@ -317,7 +335,16 @@ function projectRoutes() {
 
   r.post("/plates/:id/:action{start|done|failed}", edit, async (c) => {
     const result = await plateAction(sql, pid(c), Number(param(c, "id")), param(c, "action") as PlateAction, uid(c));
+    // Answered by hand: the watcher's "did it fail?" for this plate is settled.
+    await sql`update printer_status set prompt = null, prompt_plate_id = null where prompt_plate_id = ${result.plate.id}`;
     return c.json({ plate: plateView(result.plate, await filamentMap(), await printerNames(), await stepNames(pid(c))), eventId: result.eventId, undoSeconds: UNDO_WINDOW_MS / 1000 });
+  });
+
+  /** "It printed fine": dismiss the watcher's question about this plate. */
+  r.post("/plates/:id/dismiss", edit, async (c) => {
+    await sql`update printer_status s set prompt = null, prompt_plate_id = null from plates p
+      where s.prompt_plate_id = p.id and p.id = ${Number(param(c, "id"))} and p.project_id = ${pid(c)}`;
+    return c.json({ ok: true });
   });
 
   r.post("/events/:id/undo", edit, async (c) => {
@@ -723,6 +750,30 @@ function accountRoutes() {
     return c.json({ ok: true });
   });
 
+  /** Watching a printer over the LAN (PARSEC-T-9.2): its address, serial and status. The access code never comes back. */
+  r.get("/printers/:id/lan", requireUser, async (c) => c.json(await printerLan(sql, c.get("userId")!, Number(param(c, "id")))));
+
+  r.put("/printers/:id/lan", requireUser, async (c) => {
+    const b = z
+      .object({
+        host: z.string().trim().min(1).max(253),
+        serial: z.string().trim().regex(/^[A-Za-z0-9]{6,32}$/, "letters and digits, as on the printer's Device screen"),
+        accessCode: z.string().trim().regex(/^[A-Za-z0-9]{4,32}$/, "letters and digits, as on the printer's network screen").optional(),
+        enabled: z.boolean(),
+      })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await savePrinterLan(sql, config.secretKey, c.get("userId")!, Number(param(c, "id")), b.data);
+    await watcher?.sync();
+    return c.json(await printerLan(sql, c.get("userId")!, Number(param(c, "id"))));
+  });
+
+  r.delete("/printers/:id/lan", requireUser, async (c) => {
+    await deletePrinterLan(sql, c.get("userId")!, Number(param(c, "id")));
+    await watcher?.sync();
+    return c.json({ ok: true });
+  });
+
   r.get("/me/storage", requireUser, async (c) => c.json(await storageUsage(sql, c.get("userId")!)));
 
   /** Admin: an invite that lets someone create their own projects (PARSEC-REQ-020). */
@@ -750,6 +801,10 @@ function accountRoutes() {
 
   return r;
 }
+
+/** The running printer watcher, if any, so saving LAN settings takes effect at once. */
+let watcher: { sync: () => Promise<unknown> } | null = null;
+export const setWatcher = (w: typeof watcher) => (watcher = w);
 
 export function apiRoutes() {
   const r = new Hono<Env>();

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Bar, Empty, Spinner, Stat, Swatch } from "../components/bits.tsx";
-import { PlateActions, PlateSummary } from "../components/plates.tsx";
+import { PlateActions, PlateSummary, PrinterLive } from "../components/plates.tsx";
 import { api, type Overview, type Queue, type StagedOverview } from "../lib/api.ts";
 import { date, hours, int, kg, pct } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
@@ -24,6 +24,11 @@ export function PrinterCard({ queue, overview }: { queue: Queue; overview: Overv
         </div>
         <span className={`chip ${current ? "border-good/50 text-good" : ""}`}>{current ? "● printing" : queue.busyElsewhere ? `busy: ${queue.busyElsewhere.project}` : "idle"}</span>
       </div>
+      {queue.live && (
+        <div className="border-b border-line px-4 py-2">
+          <PrinterLive queue={queue} />
+        </div>
+      )}
       {up ? (
         <div className="space-y-3 p-4">
           <div className="label">{current ? "On the bed" : "Up next"}</div>
@@ -56,7 +61,10 @@ export default function Home() {
   const { canEdit, isOwner, base, to, info, falcon } = useProject();
   const ov = useQuery({ queryKey: [base, "overview"], queryFn: () => api<StagedOverview>(`${base}/overview`), refetchInterval: 60_000 });
   const stock = useStock();
-  const qs = useQuery({ queryKey: [base, "queues", 6], queryFn: () => api<{ printers: Queue[] }>(`${base}/queues?limit=6`), refetchInterval: 60_000 });
+  const qs = useQuery({ queryKey: [base, "queues", 6], queryFn: () => api<{ printers: Queue[] }>(`${base}/queues?limit=6`),
+    // Watched printers report progress: refresh more often while one is.
+    refetchInterval: (q) => (q.state.data?.printers.some((p) => p.live?.connected) ? 15_000 : 60_000),
+  });
   if (!ov.data || !qs.data || !info) return <Spinner />;
   const o = ov.data;
   const t = o.totals;

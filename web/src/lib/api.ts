@@ -125,6 +125,17 @@ export interface Queue {
   printing: Plate[];
   queued: Plate[];
   recent: Plate[];
+  /** What the printer itself last said, when its owner has it watched over the LAN (P-9). */
+  live: {
+    connected: boolean;
+    state: string | null;
+    percent: number | null;
+    remainingMin: number | null;
+    layer: number | null;
+    layers: number | null;
+    at: string;
+    ask: { kind: "failed"; plateId: number; seq: number } | null;
+  } | null;
 }
 
 export interface Settings {

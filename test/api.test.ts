@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import tls from "node:tls";
+import { Aedes } from "aedes";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TOTP, Secret } from "otpauth";
@@ -10,6 +15,7 @@ import { replan, seedFilaments } from "../src/domain/service.ts";
 import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
 import { runJob, type SliceBackend } from "../src/domain/slicing.ts";
+import { startWatcher } from "../src/domain/watcher.ts";
 import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
 import { box } from "./helpers.ts";
@@ -735,5 +741,125 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
       expect(problems(pieces, p.bed, p.exclude, 4 - 1e-6)).toEqual([]);
     }
     await req(`${P}/settings`, { method: "PATCH", cookie: owner, json: { nesting: "box" } });
+  });
+});
+
+describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () => {
+  // A stand-in X1C: an MQTT broker over TLS with a self-signed certificate, checking user bblp and the access code
+  // the way the printer does. The watcher connects to it with the real client.
+  const SERIAL = "00M09A350100123";
+  const CODE = "12345678";
+  let owner = "";
+  let broker: Aedes;
+  let server: tls.Server;
+  let watch: ReturnType<typeof startWatcher>;
+  const fromParsec: { topic: string; payload: string }[] = [];
+  const subscribed: string[] = [];
+  const waitFor = async <T,>(f: () => Promise<T | undefined | null | false>, ms = 8000): Promise<T> => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await f();
+      if (v) return v as T;
+      if (Date.now() > end) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  const report = (print: Record<string, unknown>) =>
+    new Promise<void>((res) => broker.publish({ cmd: "publish", qos: 0, dup: false, retain: false, topic: `device/${SERIAL}/report`, payload: Buffer.from(JSON.stringify({ print })) }, () => res()));
+  const status = async (id: number) => (await sql<{ status: string }[]>`select status from plates where id = ${id}`)[0]?.status;
+  const jobName = async (path: string) => {
+    const res = await req(`${path}/3mf`, { cookie: owner });
+    return /filename="([^"]+)\.3mf"/.exec(res.headers.get("content-disposition") ?? "")![1];
+  };
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+    const dir = mkdtempSync(join(tmpdir(), "parsec-printer-"));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=printer", "-days", "1", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
+    broker = await Aedes.createBroker({ authenticate: (_c, user, pass, done) => done(null, user === "bblp" && pass?.toString() === CODE) });
+    broker.on("publish", (packet, client) => client && fromParsec.push({ topic: packet.topic, payload: packet.payload.toString() }));
+    broker.on("subscribe", (subs) => subscribed.push(...subs.map((s) => s.topic)));
+    server = tls.createServer({ key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) }, broker.handle);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  });
+
+  afterAll(async () => {
+    await watch?.stop();
+    await new Promise<void>((r) => broker.close(() => r()));
+    server.close();
+  });
+
+  it("LAN settings: the printer must be on the local network, and the access code never comes back", async () => {
+    expect((await req("/api/printers/1/lan", { method: "PUT", cookie: owner, json: { host: "8.8.8.8", serial: SERIAL, accessCode: CODE, enabled: true } })).status).toBe(403);
+    expect((await req("/api/printers/1/lan", { method: "PUT", json: { host: "x1c.local", serial: SERIAL, accessCode: CODE, enabled: true } })).status).toBe(401);
+    const r = await req("/api/printers/1/lan", { method: "PUT", cookie: owner, json: { host: "x1c.local", serial: SERIAL, accessCode: CODE, enabled: true } });
+    const text = await r.text();
+    expect(r.status).toBe(200);
+    expect(text).not.toContain(CODE);
+    const [row] = await sql<{ access_code: string }[]>`select access_code from printer_lan where printer_id = 1`;
+    expect(row.access_code).not.toContain(CODE);
+  });
+
+  it("a plate starts when the printer starts its job, and is done when the printer finishes", async () => {
+    const addr = server.address() as { port: number };
+    watch = startWatcher(sql, config.secretKey, { pollMs: 200, port: addr.port, host: "127.0.0.1", log: () => {} });
+    await waitFor(async () => subscribed.includes(`device/${SERIAL}/report`));
+    const [pl] = await sql<{ id: number }[]>`select id from plates where project_id = (select id from projects where slug = 'trench-run') and printer_id = 1 and status = 'queued' order by position limit 1`;
+    const job = await jobName(`/api/p/trench-run/plates/${pl.id}`);
+    expect(job).toMatch(/^parsec-trench-run-X1C-\d{4}-/);
+    await report({ gcode_state: "PREPARE", subtask_name: job, mc_percent: 0 });
+    await waitFor(async () => (await status(pl.id)) === "printing");
+    // Partial updates merge into what the printer said before.
+    await report({ gcode_state: "RUNNING" });
+    await report({ mc_percent: 40, mc_remaining_time: 95, layer_num: 12, total_layer_num: 30 });
+    const live = await waitFor(async () => {
+      const q = await j(req("/api/p/trench-run/queues", { cookie: owner }));
+      const l = q.printers.find((p: { id: number }) => p.id === 1).live;
+      return l?.percent === 40 && l;
+    });
+    expect(live).toMatchObject({ connected: true, state: "RUNNING", percent: 40, remainingMin: 95, layer: 12, layers: 30, ask: null });
+    await report({ gcode_state: "FINISH", mc_percent: 100 });
+    await waitFor(async () => (await status(pl.id)) === "done");
+    const [ev] = await sql<{ action: string; user_id: string | null }[]>`select action, user_id from events where plate_id = ${pl.id} order by id desc limit 1`;
+    expect(ev).toEqual({ action: "done", user_id: null });
+  });
+
+  it("a failed print asks the owner instead of deciding, and answering clears the question", async () => {
+    const [pl] = await sql<{ id: number; seq: number }[]>`select id, seq from plates where project_id = (select id from projects where slug = 'trench-run') and printer_id = 1 and status = 'queued' order by position limit 1`;
+    const job = await jobName(`/api/p/trench-run/plates/${pl.id}`);
+    await report({ gcode_state: "RUNNING", subtask_name: job, mc_percent: 10 });
+    await waitFor(async () => (await status(pl.id)) === "printing");
+    await report({ gcode_state: "FAILED", print_error: 50348044 });
+    const ask = await waitFor(async () => (await j(req("/api/p/trench-run/queues", { cookie: owner }))).printers.find((p: { id: number }) => p.id === 1).live?.ask);
+    expect(ask).toEqual({ kind: "failed", plateId: pl.id, seq: pl.seq });
+    expect(await status(pl.id)).toBe("printing");
+    expect((await req(`/api/p/trench-run/plates/${pl.id}/failed`, { method: "POST", cookie: owner })).status).toBe(200);
+    expect((await j(req("/api/p/trench-run/queues", { cookie: owner }))).printers.find((p: { id: number }) => p.id === 1).live.ask).toBeNull();
+  });
+
+  it("is read-only: the only thing Parsec ever sends the printer is a request for a full status report", () => {
+    expect(fromParsec.length).toBeGreaterThan(0);
+    for (const m of fromParsec) {
+      expect(m.topic).toBe(`device/${SERIAL}/request`);
+      expect(JSON.parse(m.payload)).toEqual({ pushing: { sequence_id: "0", command: "pushall" } });
+    }
+  });
+
+  it("pins the printer's certificate, and says so when the code is wrong or the certificate changes", async () => {
+    const [pin] = await sql<{ cert_sha256: string | null }[]>`select cert_sha256 from printer_lan where printer_id = 1`;
+    expect(pin.cert_sha256).toMatch(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+    await req("/api/printers/1/lan", { method: "PUT", cookie: owner, json: { host: "x1c.local", serial: SERIAL, accessCode: "87654321", enabled: true } });
+    await watch.sync();
+    const refused = await waitFor(async () => (await j(req("/api/printers/1/lan", { cookie: owner }))).status?.error);
+    expect(refused).toMatch(/refused the access code|Not authorized/);
+    // Right code again, then pretend the pinned certificate was a different one.
+    await req("/api/printers/1/lan", { method: "PUT", cookie: owner, json: { host: "x1c.local", serial: SERIAL, accessCode: CODE, enabled: true } });
+    await watch.sync();
+    await waitFor(async () => (await j(req("/api/printers/1/lan", { cookie: owner }))).status?.connected);
+    await sql`update printer_lan set cert_sha256 = 'AA:BB' where printer_id = 1`;
+    await req("/api/printers/1/lan", { method: "PUT", cookie: owner, json: { host: "x1c.local", serial: SERIAL, enabled: true } });
+    await watch.sync();
+    expect(await waitFor(async () => (await j(req("/api/printers/1/lan", { cookie: owner }))).status?.error)).toMatch(/certificate changed/);
+    expect((await req("/api/printers/1/lan", { method: "DELETE", cookie: owner })).status).toBe(200);
   });
 });

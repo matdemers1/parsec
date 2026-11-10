@@ -68,8 +68,12 @@ export function ensureRender(filesDir: string, dataDir: string, elem: string, st
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-export function plateFilename(p: Pick<PlateRow, "seq">, printerCode: string, filamentName: string) {
-  return `parsec-${printerCode.toUpperCase()}-${String(p.seq).padStart(4, "0")}-${slug(filamentName)}.3mf`;
+/**
+ * parsec-X1C-0042-black.3mf for the v1 build; other projects put their slug first (parsec-trench-run-X1C-0003-…), since
+ * plate numbers are per project. The printer reports the job by this name, which is how the watcher finds the plate.
+ */
+export function plateFilename(p: Pick<PlateRow, "seq">, printerCode: string, filamentName: string, projectSlug?: string) {
+  return `parsec-${projectSlug ? `${projectSlug}-` : ""}${printerCode.toUpperCase()}-${String(p.seq).padStart(4, "0")}-${slug(filamentName)}.3mf`;
 }
 
 /** Build (or reuse) a plate's 3MF. The cache key covers everything that changes the file. */
@@ -82,11 +86,13 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const stls = new Map(rows.map((r) => [r.elem, r.stl]));
   const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
   // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim.
+  const [project] = await sql<{ slug: string; kind: string }[]>`select slug, kind from projects where id = ${plate.project_id}`;
+  const generic = project?.kind === "falcon" ? [] : [project?.slug];
   const key = createHash("sha256")
-    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim]), 5]))
+    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim]), 5, ...generic]))
     .digest("hex")
     .slice(0, 16);
-  const name = plateFilename(plate, printer.code, filament.name);
+  const name = plateFilename(plate, printer.code, filament.name, project?.kind === "falcon" ? undefined : project?.slug);
   const dir = join(opts.dataDir, "plates");
   const path = join(dir, `${plate.id}-${key}.3mf`);
   if (!existsSync(path)) {

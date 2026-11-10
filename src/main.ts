@@ -6,7 +6,8 @@ import { bootstrap } from "./boot.ts";
 import { sql } from "./db/index.ts";
 import { replan } from "./domain/service.ts";
 import { backendFromEnv, startSliceWorker } from "./domain/slicing.ts";
-import { SEED_DIR } from "./routes/api.ts";
+import { startWatcher } from "./domain/watcher.ts";
+import { SEED_DIR, setWatcher } from "./routes/api.ts";
 import { createApp } from "./server.ts";
 
 await migrate();
@@ -24,5 +25,7 @@ const backend = backendFromEnv();
 if (backend)
   startSliceWorker(sql, backend, { seedDir: SEED_DIR, concurrency: Number(process.env.SLICE_CONCURRENCY ?? 2), onDrained: (id) => replan(sql, id, null, "slices ready") });
 else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are estimated from their volume");
+// Printer watching (PARSEC-T-9.2): only printers whose owner saved LAN settings; PARSEC_WATCH=off turns it off.
+if (process.env.PARSEC_WATCH !== "off") setWatcher(startWatcher(sql, config.secretKey));
 process.on("unhandledRejection", (e) => console.error("[unhandled]", e));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));

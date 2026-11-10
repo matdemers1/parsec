@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
+import { encryptSecret } from "../auth/totp.ts";
 import { Forbidden, NotFound } from "./projects.ts";
+import { isLanHost } from "./watcher.ts";
 import { printerFromRow, type Bed, type PrinterProfile, type Rect } from "./settings.ts";
 
 /**
@@ -61,4 +63,43 @@ export async function removePrinter(sql: Sql, userId: string, id: number) {
   const [used] = await sql`select 1 from plates where printer_id = ${id} limit 1`;
   if (used) throw new Forbidden("plates have been planned on this printer; take it off its projects instead");
   await sql`delete from printers where id = ${id}`;
+}
+
+/** A printer's LAN settings for watching it (PARSEC-T-9.2), without the access code, plus what it last said. */
+export async function printerLan(sql: Sql, userId: string, id: number) {
+  const [p] = await sql`select 1 from printers where id = ${id} and owner_id = ${userId}`;
+  if (!p) throw new NotFound("no such printer");
+  const [lan] = await sql<{ host: string; serial: string; enabled: boolean; cert_sha256: string | null }[]>`select host, serial, enabled, cert_sha256 from printer_lan where printer_id = ${id}`;
+  const [status] = await sql<{ connected: boolean; error: string | null; state: string | null; job: string | null; percent: number | null; updated_at: Date }[]>`
+    select connected, error, state, job, percent, updated_at from printer_status where printer_id = ${id}`;
+  return { lan: lan ? { host: lan.host, serial: lan.serial, enabled: lan.enabled, pinned: !!lan.cert_sha256, hasCode: true } : null, status: status ?? null };
+}
+
+/**
+ * Save LAN settings. The access code is sealed before it's stored and never sent back; leave it out to keep the one
+ * stored. A new host or code forgets the pinned certificate, so the next connection pins afresh.
+ */
+export async function savePrinterLan(sql: Sql, secretKey: string, userId: string, id: number, input: { host: string; serial: string; accessCode?: string; enabled: boolean }) {
+  const [p] = await sql`select 1 from printers where id = ${id} and owner_id = ${userId}`;
+  if (!p) throw new NotFound("no such printer");
+  if (!isLanHost(input.host)) throw new Forbidden("the printer's address must be on your local network (e.g. 192.168.1.40 or x1c.local)");
+  const [cur] = await sql<{ host: string }[]>`select host from printer_lan where printer_id = ${id}`;
+  if (!cur && !input.accessCode) throw new Forbidden("the access code is needed the first time");
+  const sealed = input.accessCode ? encryptSecret(input.accessCode, secretKey) : null;
+  if (!cur) {
+    await sql`insert into printer_lan (printer_id, host, serial, access_code, enabled) values (${id}, ${input.host}, ${input.serial}, ${sealed!}, ${input.enabled})`;
+    return;
+  }
+  const fresh = cur.host !== input.host || sealed !== null;
+  await sql`
+    update printer_lan set host = ${input.host}, serial = ${input.serial}, enabled = ${input.enabled}, access_code = coalesce(${sealed}, access_code),
+      cert_sha256 = ${fresh ? null : sql`cert_sha256`}, updated_at = now()
+    where printer_id = ${id}`;
+}
+
+export async function deletePrinterLan(sql: Sql, userId: string, id: number) {
+  const [p] = await sql`select 1 from printers where id = ${id} and owner_id = ${userId}`;
+  if (!p) throw new NotFound("no such printer");
+  await sql`delete from printer_lan where printer_id = ${id}`;
+  await sql`delete from printer_status where printer_id = ${id}`;
 }

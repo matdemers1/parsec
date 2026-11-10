@@ -1,0 +1,242 @@
+import { randomBytes } from "node:crypto";
+import type { TLSSocket } from "node:tls";
+import mqtt, { type MqttClient } from "mqtt";
+import { decryptSecret } from "../auth/totp.ts";
+import type { Sql } from "../db/index.ts";
+import { ConflictError, plateAction, type PlateRow } from "./service.ts";
+
+/**
+ * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
+ * current firmware) runs an MQTT broker on port 8883: user `bblp`, password its access code, a self-signed certificate.
+ * It reports on `device/<serial>/report`; the `print` object carries `gcode_state` (IDLE, PREPARE, RUNNING, PAUSE,
+ * FINISH, FAILED), `subtask_name` (the job's file name), progress and errors, often as partial updates.
+ *
+ * Read-only: Parsec subscribes to reports and, on connecting, asks for one full report ("pushall", a status query).
+ * It never sends a print command. A job maps back to its plate by the 3MF's name (parsec-[project-]X1C-0042-black);
+ * when it starts, the plate starts; when it finishes, the plate is done; when it fails or is stopped, the owner is
+ * asked rather than told. Manual check-off keeps working throughout.
+ */
+
+export interface PrintReport {
+  gcode_state?: string;
+  subtask_name?: string;
+  mc_percent?: number;
+  mc_remaining_time?: number;
+  layer_num?: number;
+  total_layer_num?: number;
+  print_error?: number;
+}
+
+export interface Seen {
+  state: string | null;
+  job: string | null;
+  /** The plate the current job is, if it's one of ours. */
+  plateId: number | null;
+}
+
+export type Act = { kind: "start"; plateId: number } | { kind: "done"; plateId: number } | { kind: "ask-failed"; plateId: number } | { kind: "clear-ask" };
+
+const ACTIVE = new Set(["PREPARE", "SLICING", "RUNNING", "PAUSE"]);
+
+/**
+ * What a change in a printer's state means for its plate. Pure, so it's tested on its own.
+ * - Running (or preparing, paused) one of our plates that's still queued: start it.
+ * - Finished one of our plates that's printing: done. (A finish for a plate Parsec never saw start is left alone: a
+ *   re-plan may have reused its number.)
+ * - Failed, or back to idle mid-print (stopped from the printer): ask whether the plate failed.
+ */
+export function decide(prev: Seen, next: Seen, plate: Pick<PlateRow, "id" | "status"> | null): Act[] {
+  const out: Act[] = [];
+  const changed = prev.state !== next.state || prev.job !== next.job;
+  if (!changed || !plate) return out;
+  if (next.state && ACTIVE.has(next.state)) {
+    if (plate.status === "queued") out.push({ kind: "start", plateId: plate.id });
+    // The same job going again answers the question about it; a different job leaves it for the owner.
+    if ((prev.state === "FAILED" || prev.state === "IDLE") && prev.job === next.job) out.push({ kind: "clear-ask" });
+  } else if (next.state === "FINISH") {
+    if (plate.status === "printing") out.push({ kind: "done", plateId: plate.id });
+  } else if (next.state === "FAILED" || (next.state === "IDLE" && prev.state && ACTIVE.has(prev.state) && prev.job === next.job)) {
+    if (plate.status === "printing") out.push({ kind: "ask-failed", plateId: plate.id });
+  }
+  return out;
+}
+
+/** Which of our plates a job is: on this printer, by the name of the 3MF it was sent from. */
+export async function plateForJob(sql: Sql, printerId: number, job: string | null): Promise<PlateRow | null> {
+  if (!job) return null;
+  const [pr] = await sql<{ code: string }[]>`select code from printers where id = ${printerId}`;
+  if (!pr) return null;
+  const esc = pr.code.replace(/[^A-Za-z0-9]/g, "");
+  const m = new RegExp(`parsec-(?:(.+)-)?${esc}-(\\d{4})(?:[-.]|$)`, "i").exec(job);
+  if (!m) return null;
+  const [, slug, seq] = m;
+  const [plate] = slug
+    ? await sql<PlateRow[]>`select p.* from plates p join projects pj on pj.id = p.project_id where pj.slug = ${slug.toLowerCase()} and p.printer_id = ${printerId} and p.seq = ${Number(seq)}`
+    : await sql<PlateRow[]>`select p.* from plates p join projects pj on pj.id = p.project_id where pj.kind = 'falcon' and p.printer_id = ${printerId} and p.seq = ${Number(seq)} order by pj.id limit 1`;
+  return plate ?? null;
+}
+
+/** Apply a merged report: record it, and act on the plate when the state or job changed. */
+export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: PrintReport, log = console.log): Promise<Seen> {
+  const plate = await plateForJob(sql, printerId, r.subtask_name ?? null);
+  const next: Seen = { state: r.gcode_state ?? null, job: r.subtask_name ?? null, plateId: plate?.id ?? null };
+  for (const act of decide(prev, next, plate)) {
+    try {
+      if (act.kind === "start" || act.kind === "done") {
+        await plateAction(sql, plate!.project_id, act.plateId, act.kind, null);
+        log(`[watch] printer ${printerId}: plate ${plate!.seq} ${act.kind === "start" ? "started" : "done"} (${next.state})`);
+      } else if (act.kind === "ask-failed") {
+        await sql`update printer_status set prompt = 'failed', prompt_plate_id = ${act.plateId} where printer_id = ${printerId}`;
+        log(`[watch] printer ${printerId}: plate ${plate!.seq} stopped (${next.state}); asking`);
+      } else await sql`update printer_status set prompt = null, prompt_plate_id = null where printer_id = ${printerId}`;
+    } catch (e) {
+      // Already moved by hand, or another plate is printing there: leave it to the owner.
+      if (!(e instanceof ConflictError)) throw e;
+      log(`[watch] printer ${printerId}: ${act.kind} skipped: ${e.message}`);
+    }
+  }
+  await sql`
+    insert into printer_status (printer_id, connected, error, state, job, percent, remaining_min, layer, layers, print_error, plate_id, updated_at)
+    values (${printerId}, true, null, ${next.state}, ${next.job}, ${r.mc_percent ?? null}, ${r.mc_remaining_time ?? null}, ${r.layer_num ?? null}, ${r.total_layer_num ?? null},
+      ${r.print_error ?? null}, ${next.plateId}, now())
+    on conflict (printer_id) do update set connected = true, error = null, state = excluded.state, job = excluded.job, percent = excluded.percent,
+      remaining_min = excluded.remaining_min, layer = excluded.layer, layers = excluded.layers, print_error = excluded.print_error,
+      plate_id = excluded.plate_id, updated_at = now()`;
+  return next;
+}
+
+/** Printer hosts must be on the local network: private IPv4, or a .local/.lan/.home name. Nebula never dials out. */
+export function isLanHost(host: string): boolean {
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ip) {
+    const [a, b] = [Number(ip[1]), Number(ip[2])];
+    if (ip.slice(1).some((x) => Number(x) > 255)) return false;
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  return /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)*\.(local|lan|home|internal)$/i.test(host);
+}
+
+interface LanRow {
+  printer_id: number;
+  host: string;
+  serial: string;
+  access_code: string;
+  enabled: boolean;
+  cert_sha256: string | null;
+  updated_at: Date;
+}
+
+interface Conn {
+  client: MqttClient;
+  version: string;
+  seen: Seen;
+  report: PrintReport;
+  queue: Promise<unknown>;
+}
+
+/**
+ * Keep one MQTT connection per enabled printer, picking up changes every `pollMs`. Reports are merged (printers send
+ * partial updates) and applied one at a time per printer.
+ */
+export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: number; port?: number; log?: (s: string) => void; /** Tests: dial this instead of the saved host. */ host?: string } = {}) {
+  const log = opts.log ?? console.log;
+  const conns = new Map<number, Conn>();
+  let stopped = false;
+
+  const setStatus = (printerId: number, connected: boolean, error: string | null) =>
+    sql`insert into printer_status (printer_id, connected, error) values (${printerId}, ${connected}, ${error})
+      on conflict (printer_id) do update set connected = excluded.connected, error = excluded.error, updated_at = now()`.catch(() => {});
+
+  function connect(row: LanRow): Conn {
+    let code: string;
+    try {
+      code = decryptSecret(row.access_code, secretKey);
+    } catch {
+      void setStatus(row.printer_id, false, "can't read the stored access code; enter it again");
+      throw new Error("bad access code");
+    }
+    const client = mqtt.connect({
+      protocol: "mqtts",
+      host: opts.host ?? row.host,
+      port: opts.port ?? 8883,
+      username: "bblp",
+      password: code,
+      clientId: `parsec-${randomBytes(4).toString("hex")}`,
+      // The printer's certificate is self-signed: checked by pinning its fingerprint below instead.
+      rejectUnauthorized: false,
+      reconnectPeriod: 15_000,
+      connectTimeout: 10_000,
+      protocolVersion: 4,
+    });
+    const c: Conn = { client, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve() };
+    client.on("connect", async () => {
+      const cert = (client.stream as TLSSocket).getPeerCertificate?.();
+      const fp = cert?.fingerprint256 ?? null;
+      const [cur] = await sql<{ cert_sha256: string | null }[]>`select cert_sha256 from printer_lan where printer_id = ${row.printer_id}`;
+      if (cur?.cert_sha256 && fp && cur.cert_sha256 !== fp) {
+        log(`[watch] printer ${row.printer_id}: certificate changed; not trusting it`);
+        void setStatus(row.printer_id, false, "the printer's certificate changed since it was first seen; re-save its LAN settings if that's expected");
+        client.end(true);
+        return;
+      }
+      if (!cur?.cert_sha256 && fp) await sql`update printer_lan set cert_sha256 = ${fp} where printer_id = ${row.printer_id}`;
+      void setStatus(row.printer_id, true, null);
+      log(`[watch] printer ${row.printer_id}: connected to ${row.host}`);
+      client.subscribe(`device/${row.serial}/report`, { qos: 0 });
+      // A status query, not a command: the printer replies with one full report.
+      client.publish(`device/${row.serial}/request`, JSON.stringify({ pushing: { sequence_id: "0", command: "pushall" } }));
+    });
+    client.on("message", (_topic, payload) => {
+      let print: PrintReport | undefined;
+      try {
+        print = (JSON.parse(payload.toString("utf8")) as { print?: PrintReport }).print;
+      } catch {
+        return;
+      }
+      if (!print) return;
+      c.report = { ...c.report, ...Object.fromEntries(Object.entries(print).filter(([, v]) => v !== undefined && v !== null)) };
+      const snapshot = c.report;
+      c.queue = c.queue.then(async () => {
+        c.seen = await applyReport(sql, row.printer_id, c.seen, snapshot, log);
+      }).catch((e) => log(`[watch] printer ${row.printer_id}: ${(e as Error).message}`));
+    });
+    client.on("error", (e) => void setStatus(row.printer_id, false, e.message.includes("Not authorized") || e.message.includes("Bad username") ? "the printer refused the access code" : e.message));
+    // A refused login closes too: keep the error that said why.
+    client.on("close", () => void sql`update printer_status set connected = false, updated_at = now() where printer_id = ${row.printer_id}`.catch(() => {}));
+    return c;
+  }
+
+  async function sync() {
+    if (stopped) return;
+    const rows = await sql<LanRow[]>`select * from printer_lan`;
+    const want = new Map(rows.filter((r) => r.enabled).map((r) => [r.printer_id, r]));
+    for (const [id, c] of conns) {
+      const r = want.get(id);
+      if (!r || `${r.host}|${r.serial}|${r.access_code}|${r.updated_at.getTime()}` !== c.version) {
+        c.client.end(true);
+        conns.delete(id);
+        if (!r) void setStatus(id, false, null);
+      }
+    }
+    for (const [id, r] of want) if (!conns.has(id)) {
+      try {
+        conns.set(id, connect(r));
+      } catch {
+        /* status already says why */
+      }
+    }
+  }
+
+  const tick = () => sync().catch((e) => log(`[watch] ${(e as Error).message}`));
+  void tick();
+  const timer = setInterval(tick, opts.pollMs ?? 30_000);
+  return {
+    sync: tick,
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      for (const c of conns.values()) c.client.end(true);
+      conns.clear();
+    },
+  };
+}

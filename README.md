@@ -64,6 +64,18 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
 - **Outline nesting** (Settings → Packing): a raster nest at 0.5 mm with quarter-turns, behind a setting.
   `parsec nest-bench` compares it with the box packer on a project.
 
+## Printer watching (P-9)
+
+- **Account → Your printers → Watch over LAN**: the printer's IP, serial and LAN access code. The code is sealed with
+  `PARSEC_SECRET_KEY` (AES-256-GCM) and never sent back; addresses must be on the local network; the printer's
+  self-signed TLS certificate is pinned on first connect.
+- **The watcher** (`src/domain/watcher.ts`, started by the server; `PARSEC_WATCH=off` disables it) keeps one MQTT
+  connection per watched printer (port 8883, user `bblp`), subscribes to its reports and asks once for a full one.
+  It never sends a print command. A job maps to its plate by the 3MF's name (`parsec-[project-]X1C-0042-…`): the plate
+  starts when the job starts and is done when it finishes; a failed or stopped print asks "did it fail?" on the queue.
+- **On the printer**: LAN Only mode plus Developer Mode (current firmware). That disconnects it from Bambu Cloud and the
+  Handy app; prints go from Bambu Studio on the local network.
+
 ## What it does
 
 - **Catalogue**: 669 part types / 7,505 pieces from `Print Order.md` (booklet order, pages, confidence flags), every STL

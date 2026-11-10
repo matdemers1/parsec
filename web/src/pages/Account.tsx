@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, Spinner } from "../components/bits.tsx";
 import { api, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
@@ -117,6 +117,7 @@ function Printers() {
   const mine = useQuery({ queryKey: ["printers"], queryFn: () => api<MyPrinter[]>("/api/printers") });
   const lib = useQuery({ queryKey: ["printer-library"], queryFn: () => api<LibraryPrinter[]>("/api/printer-library"), staleTime: Infinity });
   const [model, setModel] = useState("");
+  const [watching, setWatching] = useState<number | null>(null);
   const refresh = () => void qc.invalidateQueries();
   const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
   const add = useMutation({
@@ -157,11 +158,15 @@ function Printers() {
               >
                 Rename
               </button>
+              <button className="text-xs text-teal" onClick={() => setWatching(watching === p.id ? null : p.id)} aria-expanded={watching === p.id}>
+                Watch over LAN
+              </button>
               {p.projects.length === 0 && (
                 <button className="text-xs text-bad" onClick={() => confirm(`Remove ${p.name}?`) && remove.mutate(p.id)}>
                   Remove
                 </button>
               )}
+              {watching === p.id && <LanSettings printerId={p.id} name={p.name} />}
             </li>
           ))}
         </ul>
@@ -241,5 +246,100 @@ function AdminInvite() {
         </>
       )}
     </section>
+  );
+}
+
+interface Lan {
+  lan: { host: string; serial: string; enabled: boolean; pinned: boolean; hasCode: boolean } | null;
+  status: { connected: boolean; error: string | null; state: string | null; percent: number | null; updated_at: string } | null;
+}
+
+/**
+ * Watching a printer (PARSEC-T-9.2): Parsec listens to the printer's own status over your network, so plates start and
+ * finish themselves and a failed print asks you. The access code is sealed on the server and never shown again.
+ */
+function LanSettings({ printerId, name }: { printerId: number; name: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ["printer-lan", printerId], queryFn: () => api<Lan>(`/api/printers/${printerId}/lan`), refetchInterval: 5000 });
+  const [form, setForm] = useState<{ host: string; serial: string; accessCode: string; enabled: boolean } | null>(null);
+  useEffect(() => {
+    if (q.data && !form) setForm({ host: q.data.lan?.host ?? "", serial: q.data.lan?.serial ?? "", accessCode: "", enabled: q.data.lan?.enabled ?? true });
+  }, [q.data, form]);
+  const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
+  const save = useMutation({
+    mutationFn: () => api<Lan>(`/api/printers/${printerId}/lan`, { method: "PUT", json: { ...form, accessCode: form!.accessCode.trim() || undefined } }),
+    onSuccess: () => {
+      setForm((f) => f && { ...f, accessCode: "" });
+      toast({ text: `Saved. Parsec is connecting to ${name}…`, tone: "good" });
+      void qc.invalidateQueries({ queryKey: ["printer-lan", printerId] });
+    },
+    onError,
+  });
+  const forget = useMutation({
+    mutationFn: () => api(`/api/printers/${printerId}/lan`, { method: "DELETE" }),
+    onSuccess: () => {
+      setForm(null);
+      void qc.invalidateQueries({ queryKey: ["printer-lan", printerId] });
+    },
+    onError,
+  });
+  if (!q.data || !form) return <Spinner />;
+  const st = q.data.status;
+  return (
+    <div className="w-full space-y-3 border-t border-line pt-3">
+      <p className="text-xs text-muted">
+        On the printer, turn on <b>LAN Only mode</b> and then <b>Developer Mode</b> (Settings → WLAN/Network on the X1C; under the access code on newer
+        models). That's what lets Parsec read its status; it also disconnects the printer from Bambu Cloud and the Handy app, so you send prints from
+        Bambu Studio on your network. Parsec only listens: it never sends the printer a command.
+      </p>
+      {q.data.lan && (
+        <p className="text-xs">
+          {st?.connected ? (
+            <span className="text-good">● Connected{st.state ? `: ${st.state.toLowerCase()}${st.percent !== null && st.state === "RUNNING" ? ` ${st.percent}%` : ""}` : ""}</span>
+          ) : (
+            <span className={st?.error ? "text-bad" : "text-muted"}>○ Not connected{st?.error ? `: ${st.error}` : q.data.lan.enabled ? " yet" : " (turned off)"}</span>
+          )}
+          {q.data.lan.pinned && <span className="text-muted"> · certificate pinned</span>}
+        </p>
+      )}
+      <div className="grid gap-2 sm:grid-cols-3">
+        <label className="space-y-1">
+          <span className="label">IP address</span>
+          <input className="input py-1" placeholder="192.168.1.40" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} autoComplete="off" />
+        </label>
+        <label className="space-y-1">
+          <span className="label">Serial number</span>
+          <input className="input py-1 font-mono" placeholder="00M09A…" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} autoComplete="off" spellCheck={false} />
+        </label>
+        <label className="space-y-1">
+          <span className="label">Access code</span>
+          <input
+            className="input py-1 font-mono"
+            type="password"
+            placeholder={q.data.lan ? "saved (type to replace)" : "8 characters"}
+            value={form.accessCode}
+            onChange={(e) => setForm({ ...form, accessCode: e.target.value })}
+            autoComplete="new-password"
+            spellCheck={false}
+          />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" className="h-4 w-4" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
+          Watch this printer
+        </label>
+        <span className="flex-1" />
+        {q.data.lan && (
+          <button className="text-xs text-bad" onClick={() => confirm(`Forget ${name}'s LAN settings and access code?`) && forget.mutate()}>
+            Forget
+          </button>
+        )}
+        <button className="btn-primary py-1" disabled={save.isPending || !form.host.trim() || !form.serial.trim() || (!q.data.lan && !form.accessCode.trim())} onClick={() => save.mutate()}>
+          Save
+        </button>
+      </div>
+    </div>
   );
 }

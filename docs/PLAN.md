@@ -138,6 +138,24 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   here yet; the dev trench-run (three box parts) is 3 vs 3. Outline nesting stays opt-in: 23 s is too slow for every
   re-plan the Falcon's pages trigger, so the owner decides.
 
+#### P-9 notes (built 2026-11-10)
+
+- What's known without the printers (Bambu's own protocol notes and community clients): MQTT over TLS on 8883, user
+  `bblp`, password = LAN access code; reports on `device/<serial>/report` with `print.gcode_state` (IDLE, PREPARE,
+  RUNNING, PAUSE, FINISH, FAILED), `subtask_name` (the sent file's name), `mc_percent`, `mc_remaining_time`, layers and
+  `print_error`, often as partial updates. Since the January 2025 authorization firmware, third-party MQTT needs LAN
+  Only mode plus Developer Mode, which cuts the printer off from Bambu Cloud and Handy. That's the owner's call.
+- Built: migration 011 (printer_lan with the sealed code and pinned certificate; printer_status), the watcher (merges
+  partial reports, applies them in order per printer), Account settings, live status and the "did it fail?" question on
+  Queues and Home. Starts and finishes go through the same plate actions (and undo) as a tap, with no user on the event.
+  A finish for a plate Parsec never saw start is ignored (a re-plan can reuse its number). Failed or stopped: asked,
+  never decided. Plate files for projects other than the Falcon now carry the project slug, so a job names one plate.
+- Tested against a stand-in printer (aedes over TLS, self-signed, checking `bblp` and the code), in CI and in the
+  browser: start, partial progress, finish, failure question, read-only (only `pushall` requests), wrong code, changed
+  certificate. Not yet tried against the real X1C and H2S: T-9.1 waits for the owner to turn on LAN Only + Developer
+  Mode and enter the codes. Unknowns to check then: whether Nebula's Docker network reaches the printers, and the exact
+  `subtask_name` Bambu Studio sends for a plate opened from Parsec's 3MF.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).
