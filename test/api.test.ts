@@ -5,6 +5,7 @@ import { migrate, sql } from "../src/db/index.ts";
 import { upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
 import { replan, seedFilaments } from "../src/domain/service.ts";
+import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
 
@@ -35,6 +36,7 @@ beforeAll(async () => {
   }
   for (const s of sliceRows()) await sql`insert into part_slices (elem, scale, preset, grams, seconds) values (${s.elem}, ${s.scale}, ${s.preset}, ${s.grams}, ${s.seconds}) on conflict do nothing`;
   await seedFilaments(sql, "seed");
+  await loadSteps(sql, "seed");
   await replan(sql, null, "test");
   await upsertOwner({ sql, secretKey: config.secretKey, pepper: config.pepper }, EMAIL, PASSWORD);
 }, 120_000);
@@ -45,7 +47,7 @@ afterAll(async () => {
 
 describe("logged out (PARSEC-REQ-016, PARSEC-REQ-005)", () => {
   it("can read every public page's data", async () => {
-    for (const path of ["/api/overview", "/api/parts", "/api/queues", "/api/colours", "/api/settings", "/api/public/stats", "/api/progress/pages", "/api/auth/session"]) {
+    for (const path of ["/api/overview", "/api/parts", "/api/queues", "/api/colours", "/api/settings", "/api/public/stats", "/api/progress/pages", "/api/auth/session", "/api/stock", "/api/posts", "/api/timeline", "/api/steps"]) {
       expect((await req(path)).status, path).toBe(200);
     }
   });
@@ -63,12 +65,17 @@ describe("logged out (PARSEC-REQ-016, PARSEC-REQ-005)", () => {
       ["PATCH", "/api/settings", { scale: 3 }],
       ["POST", "/api/auth/totp/enrol"],
       ["POST", "/api/auth/password", { current: "x", next: "yyyyyyyyyyyyy" }],
+      ["POST", "/api/stock", { code: "10101", kind: "add", grams: 1000 }],
+      ["POST", "/api/posts"],
+      ["DELETE", "/api/posts/1"],
+      ["POST", "/api/steps/1/dryfit"],
+      ["POST", "/api/steps/1/glued", { confirm: true }],
     ];
     for (const [method, path, json] of calls) expect((await req(path, { method, json })).status, `${method} ${path}`).toBe(401);
   });
   it("gets 401 for every file, booklet and 3MF URL", async () => {
     const [plate] = await sql<{ id: number }[]>`select id from plates order by id limit 1`;
-    for (const path of ["/files/booklet", "/files/stl/4211445.stl", "/files/thumbs/4211445.png", "/files/print-order", `/api/plates/${plate.id}/3mf`, "/api/events"]) {
+    for (const path of ["/files/booklet/page/48.webp", "/files/booklet", "/files/stl/4211445.stl", "/files/thumbs/4211445.png", "/files/print-order", `/api/plates/${plate.id}/3mf`, "/api/events"]) {
       expect((await req(path)).status, path).toBe(401);
     }
   });
@@ -187,6 +194,67 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect((await req("/api/colours/Tan", { method: "PUT", cookie, json: { code: "10201" } })).status).toBe(200);
     const [pl] = await sql<{ filament_code: string }[]>`select filament_code from plates where 'Tan' = any(lego_colours) and status = 'queued' limit 1`;
     expect(pl.filament_code).toBe("10201");
+  });
+});
+
+describe("filament stock (PARSEC-REQ-006)", () => {
+  let cookie = "";
+  beforeAll(async () => {
+    cookie = (await signIn()).cookie;
+  });
+  it("counts, adds, drops by finished plates' grams, comes back on undo, and warns on shortfall", async () => {
+    const [p] = await sql<{ id: number; filament_code: string; grams: number; printer: string }[]>`
+      select id, filament_code, grams, printer from plates where status = 'queued' order by position limit 1`;
+    await sql`update plates set status = 'queued' where printer = ${p.printer} and status = 'printing'`;
+    const row = async () => ((await j(req("/api/stock"))) as { code: string; onHand: number; short: boolean; tracked: boolean }[]).find((r) => r.code === p.filament_code)!;
+    expect((await row()).tracked).toBe(false);
+    await req("/api/stock", { method: "POST", cookie, json: { code: p.filament_code, kind: "count", grams: 100 } });
+    expect((await row()).onHand).toBe(100);
+    expect((await row()).short).toBe(true);
+    await req("/api/stock", { method: "POST", cookie, json: { code: p.filament_code, kind: "add", grams: 100_000 } });
+    expect((await row()).short).toBe(false);
+    const done = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
+    expect((await row()).onHand).toBeCloseTo(100_100 - p.grams, 6);
+    await req(`/api/events/${done.eventId}/undo`, { method: "POST", cookie });
+    expect((await row()).onHand).toBe(100_100);
+  });
+});
+
+describe("assembly (PARSEC-REQ-007)", () => {
+  let cookie = "";
+  beforeAll(async () => {
+    cookie = (await signIn()).cookie;
+  });
+  it("has all 1379 steps and a buildable-to that follows the printed pieces", async () => {
+    const r = await j(req("/api/steps"));
+    expect(r.steps).toHaveLength(1379);
+    expect(r.buildableTo).toBeLessThan(1379);
+  });
+  it("dry-fit, then glued; gluing an un-dry-fit step needs confirmation", async () => {
+    expect((await req("/api/steps/2/glued", { method: "POST", cookie, json: {} })).status).toBe(409);
+    expect((await req("/api/steps/2/glued", { method: "POST", cookie, json: { confirm: true } })).status).toBe(200);
+    expect((await req("/api/steps/1/dryfit", { method: "POST", cookie, json: {} })).status).toBe(200);
+    expect((await req("/api/steps/1/glued", { method: "POST", cookie, json: {} })).status).toBe(200);
+    const r = await j(req("/api/steps"));
+    expect(r.glued).toBe(2);
+    await req("/api/steps/2/clear", { method: "POST", cookie, json: {} });
+    expect((await j(req("/api/steps"))).glued).toBe(1);
+  });
+});
+
+describe("posts", () => {
+  it("owner posts a photo; it shows up publicly", async () => {
+    const cookie = (await signIn()).cookie;
+    const sharp = (await import("sharp")).default;
+    const png = await sharp({ create: { width: 50, height: 40, channels: 3, background: "#468" } }).png().toBuffer();
+    const fd = new FormData();
+    fd.set("title", "First plate");
+    fd.append("photos", new File([new Uint8Array(png)], "a.png", { type: "image/png" }));
+    const res = await app.request("/api/posts", { method: "POST", body: fd, headers: { ...ORIGIN, Cookie: cookie } });
+    expect(res.status).toBe(200);
+    const posts = await j(req("/api/posts"));
+    expect(posts[0].title).toBe("First plate");
+    expect((await req(`/api/photos/${posts[0].photos[0].thumb}`)).status).toBe(200);
   });
 });
 

@@ -5,6 +5,7 @@ import { migrate, sql } from "../db/index.ts";
 import { upsertOwner } from "../auth/login.ts";
 import { bootstrap } from "../boot.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
+import { loadSteps, renderPages } from "../domain/booklet.ts";
 import { importCatalogue } from "../domain/catalogue.ts";
 import { replan, seedFilaments, type PlateRow } from "../domain/service.ts";
 import { SEED_DIR } from "../routes/api.ts";
@@ -15,6 +16,7 @@ const USAGE = `parsec <command>
   owner <email> [file]        create the owner or reset their password; the new password is written to
                               [file] (mode 600) or PARSEC_OWNER_PASSWORD is used. There is no sign-up route.
   renders                     pre-render every part thumbnail
+  booklet                     load the step map and render the step pages to WebP (owner-only images)
   plate3mf <printer> <seq> <out>   write one plate's 3MF (as the owner download would) to <out>
   bootstrap                   what the server does on first boot`;
 
@@ -58,6 +60,10 @@ async function main() {
       console.log(`${f.name}: ${p.pieces} pieces, ${p.preset}, ${p.filament_code} -> ${out}`);
       break;
     }
+    case "booklet":
+      console.log(`${await loadSteps(sql, SEED_DIR)} steps loaded`);
+      console.log(`${await renderPages(config.filesDir, config.dataDir)} pages rendered`);
+      break;
     case "bootstrap":
       await bootstrap(SEED_DIR);
       break;

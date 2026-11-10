@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
@@ -20,6 +21,9 @@ import {
   type PlateRow,
 } from "../domain/service.ts";
 import { DEFAULT_SETTINGS, PRINTERS, saveSettings, type Printer } from "../domain/settings.ts";
+import { buildableTo, pagePath, STEPS } from "../domain/booklet.ts";
+import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
+import { recordStock, stockReport } from "../domain/stock.ts";
 import { requireOwner, type Env } from "./auth.ts";
 
 export const SEED_DIR = resolve(process.env.SEED_DIR ?? "seed");
@@ -161,6 +165,40 @@ export function apiRoutes() {
     return sendFile(c, path, "image/png", undefined, "public, max-age=86400");
   });
 
+  r.get("/stock", async (c) => c.json(await stockReport(sql)));
+
+  r.get("/posts", async (c) => c.json(await sql`select id, at, title, body, photos from posts order by at desc limit 100`));
+
+  /** Day-by-day printing, for the timeline. */
+  r.get("/timeline", async (c) => {
+    const days = await sql<{ day: string; plates: number; pieces: number; grams: number }[]>`
+      select to_char(done_at at time zone 'America/New_York', 'YYYY-MM-DD') as day, count(*)::int as plates, sum(pieces)::int as pieces, sum(grams)::float as grams
+      from plates where status = 'done' group by 1 order by 1 desc limit 120`;
+    return c.json({ days });
+  });
+
+  r.get("/photos/:file", (c) => {
+    const file = c.req.param("file");
+    if (!/^[A-Za-z0-9_-]+(-t)?\.webp$/.test(file)) return c.json({ error: "not found" }, 404);
+    const path = join(config.dataDir, "photos", file);
+    if (!existsSync(path)) return c.json({ error: "not found" }, 404);
+    return sendFile(c, path, "image/webp", undefined, "public, max-age=31536000, immutable");
+  });
+
+  /** Steps and their state; public, because it carries no booklet imagery (pages are under /files). */
+  r.get("/steps", async (c) => {
+    const steps = await sql<{ step: number; page: number; dryfit_at: Date | null; glued_at: Date | null }[]>`select step, page, dryfit_at, glued_at from steps order by step`;
+    const b = await buildableTo(sql);
+    return c.json({
+      total: STEPS,
+      glued: steps.filter((x) => x.glued_at).length,
+      dryfit: steps.filter((x) => x.dryfit_at && !x.glued_at).length,
+      buildableTo: b.step,
+      blockedAtPage: b.blockedAtPage,
+      steps: steps.map((x) => ({ step: x.step, page: x.page, dryfitAt: x.dryfit_at, gluedAt: x.glued_at })),
+    });
+  });
+
   // ---------- owner only ----------
 
   const o = new Hono<Env>();
@@ -232,6 +270,58 @@ export function apiRoutes() {
     return c.json(await replan(sql, c.get("userId") ?? null, `settings ${Object.keys(body.data).join(", ")}`));
   });
 
+  o.post("/stock", async (c) => {
+    const body = z
+      .object({ code: z.string().min(1), kind: z.enum(["count", "add"]), grams: z.number().min(-100_000).max(1_000_000), note: z.string().max(200).optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "code, kind (count|add) and grams are required" }, 400);
+    const [f] = await sql`select 1 from filaments where code = ${body.data.code}`;
+    if (!f) return c.json({ error: "unknown filament" }, 400);
+    await recordStock(sql, body.data, c.get("userId") ?? null);
+    return c.json(await stockReport(sql));
+  });
+
+  o.post("/posts", bodyLimit({ maxSize: 6 * MAX_PHOTO_BYTES + 1_000_000, onError: (c) => c.json({ error: "upload too large" }, 413) }), async (c) => {
+    const form = await c.req.parseBody({ all: true });
+    const title = String(form["title"] ?? "").slice(0, 200);
+    const body = String(form["body"] ?? "").slice(0, 5000);
+    const files = ([] as unknown[]).concat(form["photos"] ?? []).filter((f): f is File => f instanceof File && f.size > 0);
+    if (!title && !body && files.length === 0) return c.json({ error: "a post needs words or a photo" }, 400);
+    if (files.length > 6) return c.json({ error: "six photos at most" }, 400);
+    const photos: StoredPhoto[] = [];
+    for (const f of files) {
+      if (f.size > MAX_PHOTO_BYTES) return c.json({ error: `${f.name} is over 25 MB` }, 400);
+      try {
+        photos.push(await storePhoto(config.dataDir, Buffer.from(await f.arrayBuffer())));
+      } catch {
+        return c.json({ error: `${f.name} isn't an image Parsec can read` }, 400);
+      }
+    }
+    const [row] = await sql<{ id: number }[]>`insert into posts (title, body, photos) values (${title}, ${body}, ${sql.json(photos as never)}) returning id`;
+    await sql`insert into events (user_id, action, after) values (${c.get("userId") ?? null}, 'post', ${sql.json({ id: row.id, photos: photos.length })})`;
+    return c.json({ id: row.id, photos });
+  });
+
+  o.delete("/posts/:id", async (c) => {
+    const r1 = await sql`delete from posts where id = ${Number(c.req.param("id"))}`;
+    return r1.count ? c.json({ ok: true }) : c.json({ error: "no such post" }, 404);
+  });
+
+  /** Dry-fit, then glue (PLAN.md D15). Gluing a step that was never dry-fit needs `confirm`. */
+  o.post("/steps/:n/:action{dryfit|glued|clear}", async (c) => {
+    const n = Number(c.req.param("n"));
+    const action = c.req.param("action");
+    const body = (await c.req.json().catch(() => ({}))) as { confirm?: boolean };
+    const [st] = await sql<{ dryfit_at: Date | null; glued_at: Date | null }[]>`select dryfit_at, glued_at from steps where step = ${n}`;
+    if (!st) return c.json({ error: "no such step" }, 404);
+    if (action === "glued" && !st.dryfit_at && !body.confirm) return c.json({ error: "this step was never dry-fit", needsConfirm: true }, 409);
+    if (action === "dryfit") await sql`update steps set dryfit_at = coalesce(dryfit_at, now()) where step = ${n}`;
+    else if (action === "glued") await sql`update steps set glued_at = coalesce(glued_at, now()), dryfit_at = coalesce(dryfit_at, now()) where step = ${n}`;
+    else await sql`update steps set dryfit_at = null, glued_at = null where step = ${n}`;
+    await sql`insert into events (user_id, action, after) values (${c.get("userId") ?? null}, ${`step_${action}`}, ${sql.json({ step: n, before: st } as never)})`;
+    return c.json({ ok: true });
+  });
+
   r.route("/", o);
   return r;
 }
@@ -259,6 +349,13 @@ export function fileRoutes() {
     const res = sendFile(c, path, "application/pdf");
     res.headers.set("Content-Disposition", 'inline; filename="Instruction Booklet.pdf"');
     return res;
+  });
+  r.get("/booklet/page/:file", (c) => {
+    const m = /^(\d{1,3})\.webp$/.exec(c.req.param("file"));
+    if (!m) return c.json({ error: "not found" }, 404);
+    const path = pagePath(config.dataDir, Number(m[1]));
+    if (!existsSync(path)) return c.json({ error: "page not rendered yet" }, 404);
+    return sendFile(c, path, "image/webp", undefined, "private, max-age=86400");
   });
   r.get("/print-order", (c) => sendFile(c, join(config.filesDir, "Print Order.md"), "text/markdown; charset=utf-8"));
   return r;

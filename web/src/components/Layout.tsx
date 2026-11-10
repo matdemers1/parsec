@@ -3,9 +3,12 @@ import { useSession, useSignOut } from "../lib/session.tsx";
 
 const NAV = [
   { to: "/", label: "Progress", end: true },
+  { to: "/log", label: "Log" },
   { to: "/queues", label: "Queues" },
+  { to: "/build", label: "Build" },
   { to: "/parts", label: "Parts" },
   { to: "/colours", label: "Colours" },
+  { to: "/stock", label: "Filament" },
 ];
 
 export function Logo({ className = "" }: { className?: string }) {

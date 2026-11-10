@@ -1,0 +1,155 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { Bar, Spinner, Swatch } from "../components/bits.tsx";
+import { api, type Overview, type Post, type StepsReport } from "../lib/api.ts";
+import { date, int, kg, pct } from "../lib/format.ts";
+import { useSession } from "../lib/session.tsx";
+import { useToast } from "../lib/toast.tsx";
+
+type Day = { day: string; plates: number; pieces: number; grams: number };
+
+/** The public build log (PARSEC-REQ-009): progress, ETA, running weight and the owner's photo posts. */
+export default function Timeline() {
+  const { owner } = useSession();
+  const ov = useQuery({ queryKey: ["overview"], queryFn: () => api<Overview>("/api/overview") });
+  const posts = useQuery({ queryKey: ["posts"], queryFn: () => api<Post[]>("/api/posts") });
+  const tl = useQuery({ queryKey: ["timeline"], queryFn: () => api<{ days: Day[] }>("/api/timeline") });
+  const steps = useQuery({ queryKey: ["steps"], queryFn: () => api<StepsReport>("/api/steps") });
+  if (!ov.data || !posts.data || !tl.data) return <Spinner />;
+  const o = ov.data;
+  // Interleave posts and printing days, newest first.
+  const items = [
+    ...posts.data.map((p) => ({ kind: "post" as const, at: p.at, post: p })),
+    ...tl.data.days.map((d) => ({ kind: "day" as const, at: `${d.day}T23:59:00`, day: d })),
+  ].sort((a, b) => (a.at < b.at ? 1 : -1));
+  return (
+    <div className="mx-auto max-w-3xl space-y-5">
+      <h1 className="font-display text-3xl font-bold">Build log</h1>
+      <section className="card space-y-4 p-4 sm:p-5">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <Fig label="Printed" value={pct(o.progress.percent)} sub={`${int(o.progress.pieces)} / ${int(o.progress.of)} pcs`} />
+          <Fig label="Weight so far" value={kg(o.progress.gramsDone)} sub={`of ~${kg(o.progress.gramsTotal)}`} />
+          <Fig label="ETA" value={date(o.eta.date)} sub={`${Math.round(o.eta.days)} days`} />
+          <Fig label="Glued" value={steps.data ? pct((100 * steps.data.glued) / steps.data.total) : "—"} sub={steps.data ? `${steps.data.glued} / ${steps.data.total} steps` : ""} />
+        </div>
+        <Bar value={o.progress.pieces} of={o.progress.of} className="h-3" />
+        <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+          {o.byColour.slice(0, 10).map((c) => (
+            <li key={c.colour} className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="flex items-center gap-1.5">
+                  <Swatch hex={c.hex} size="h-3 w-3" /> {c.colour}
+                </span>
+                <span className="text-muted tabular">{pct(c.pieces ? (100 * c.done) / c.pieces : 0, 0)}</span>
+              </div>
+              <Bar value={c.done} of={c.pieces} colour={c.hex === "#05131D" ? "#4a4f57" : c.hex} className="h-1.5" />
+            </li>
+          ))}
+        </ul>
+      </section>
+      {owner && <Composer />}
+      {items.length === 0 && <p className="card p-6 text-center text-sm text-muted">Nothing printed yet. The first plate will show up here.</p>}
+      <ol className="space-y-4">
+        {items.map((it) =>
+          it.kind === "post" ? (
+            <PostCard key={`p${it.post.id}`} post={it.post} owner={owner} />
+          ) : (
+            <li key={`d${it.day.day}`} className="flex items-center gap-3 px-1 text-sm text-ink2">
+              <span className="h-2 w-2 rounded-full bg-teal" />
+              <span>
+                <b className="text-ink">{date(`${it.day.day}T12:00:00`)}</b> · {it.day.plates} plate{it.day.plates === 1 ? "" : "s"} off the bed, {int(it.day.pieces)} pieces, {kg(it.day.grams)}
+              </span>
+            </li>
+          ),
+        )}
+      </ol>
+    </div>
+  );
+}
+
+function Fig({ label, value, sub }: { label: string; value: string; sub: string }) {
+  return (
+    <div>
+      <div className="label">{label}</div>
+      <div className="font-display text-2xl font-bold tabular">{value}</div>
+      <div className="text-xs text-muted">{sub}</div>
+    </div>
+  );
+}
+
+function PostCard({ post, owner }: { post: Post; owner: boolean }) {
+  const qc = useQueryClient();
+  return (
+    <li className="card overflow-hidden">
+      {post.photos.length > 0 && (
+        <div className={`grid gap-0.5 ${post.photos.length > 1 ? "grid-cols-2" : ""}`}>
+          {post.photos.map((ph) => (
+            <a key={ph.file} href={`/api/photos/${ph.file}`} target="_blank" rel="noreferrer">
+              <img src={`/api/photos/${ph.thumb}`} alt={post.title || "Build photo"} loading="lazy" className="aspect-[4/3] w-full bg-bg2 object-cover" />
+            </a>
+          ))}
+        </div>
+      )}
+      <div className="space-y-1 p-4">
+        <div className="text-xs text-muted">{date(post.at)}</div>
+        {post.title && <h2 className="font-display text-xl font-bold">{post.title}</h2>}
+        {post.body && <p className="whitespace-pre-line text-sm text-ink2">{post.body}</p>}
+        {owner && (
+          <button
+            className="pt-1 text-xs text-muted hover:text-bad"
+            onClick={async () => {
+              if (!confirm("Delete this post?")) return;
+              await api(`/api/posts/${post.id}`, { method: "DELETE" });
+              void qc.invalidateQueries({ queryKey: ["posts"] });
+            }}
+          >
+            Delete post
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function Composer() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const send = useMutation({
+    mutationFn: (fd: FormData) => fetch("/api/posts", { method: "POST", body: fd, credentials: "same-origin" }).then(async (r) => (r.ok ? r.json() : Promise.reject(new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? r.statusText)))),
+    onSuccess: () => {
+      toast({ text: "Posted. Photos were resized and their location data removed.", tone: "good" });
+      setOpen(false);
+      void qc.invalidateQueries({ queryKey: ["posts"] });
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  if (!open)
+    return (
+      <button className="btn-primary w-full" onClick={() => setOpen(true)}>
+        New post
+      </button>
+    );
+  return (
+    <form
+      className="card space-y-3 p-4"
+      onSubmit={(e: FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        send.mutate(new FormData(e.currentTarget));
+      }}
+    >
+      <input className="input" name="title" placeholder="Title" maxLength={200} />
+      <textarea className="input min-h-[96px] py-2" name="body" placeholder="What happened?" maxLength={5000} />
+      <input className="block w-full text-sm text-ink2 file:mr-3 file:rounded-lg file:border-0 file:bg-card file:px-3 file:py-2 file:text-ink" type="file" name="photos" accept="image/*" multiple />
+      <p className="text-xs text-muted">Photos are re-encoded on upload: resized, turned upright, and stripped of EXIF and GPS before anyone can see them.</p>
+      <div className="flex gap-2">
+        <button className="btn-primary flex-1" disabled={send.isPending}>
+          {send.isPending ? "Uploading…" : "Post"}
+        </button>
+        <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

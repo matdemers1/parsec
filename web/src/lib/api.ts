@@ -129,3 +129,33 @@ export interface ColourReport {
   used: { code: string; kg: number; colours: string[]; spools: number }[];
   confirmed: boolean;
 }
+
+export interface StockRow {
+  code: string;
+  name: string;
+  hex: string;
+  tracked: boolean;
+  onHand: number;
+  usedSinceCount: number;
+  needNext: number;
+  nextPlates: number;
+  needAll: number;
+  short: boolean;
+}
+
+export interface Post {
+  id: number;
+  at: string;
+  title: string;
+  body: string;
+  photos: { file: string; thumb: string; w: number; h: number }[];
+}
+
+export interface StepsReport {
+  total: number;
+  glued: number;
+  dryfit: number;
+  buildableTo: number;
+  blockedAtPage: number | null;
+  steps: { step: number; page: number; dryfitAt: string | null; gluedAt: string | null }[];
+}

@@ -5,6 +5,7 @@ import { PlateActions, PlateSummary } from "../components/plates.tsx";
 import { api, type Overview, type Printer, type Queue } from "../lib/api.ts";
 import { date, hours, int, kg, pct, printerName } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
+import { useStock } from "./Stock.tsx";
 
 export function PrinterCard({ printer, queue, overview }: { printer: Printer; queue: Queue; overview: Overview }) {
   const { owner } = useSession();
@@ -54,10 +55,12 @@ export function PrinterCard({ printer, queue, overview }: { printer: Printer; qu
 export default function Home() {
   const { owner } = useSession();
   const ov = useQuery({ queryKey: ["overview"], queryFn: () => api<Overview>("/api/overview"), refetchInterval: 60_000 });
+  const stock = useStock();
   const qs = useQuery({ queryKey: ["queues", 6], queryFn: () => api<Record<Printer, Queue>>("/api/queues?limit=6"), refetchInterval: 60_000 });
   if (!ov.data || !qs.data) return <Spinner />;
   const o = ov.data;
   const t = o.totals;
+  const short = owner ? (stock.data ?? []).filter((r) => r.short) : [];
   const printers = (
     <div className="grid gap-4 md:grid-cols-2">
       <PrinterCard printer="x1c" queue={qs.data.x1c} overview={o} />
@@ -66,6 +69,11 @@ export default function Home() {
   );
   return (
     <div className="space-y-6">
+      {short.length > 0 && (
+        <Link to="/stock" className="block rounded-2xl border border-bad/50 bg-bad/10 p-3 text-sm">
+          <b className="text-bad">Filament running short:</b> {short.map((r) => r.name).join(", ")} — the next plates need more than is on hand. →
+        </Link>
+      )}
       {/* At the printer, the owner wants the queues first. */}
       {owner && printers}
       <section className="relative overflow-hidden rounded-3xl border border-line bg-gradient-to-br from-card to-bg2 p-5 sm:p-8">
