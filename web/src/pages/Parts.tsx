@@ -21,7 +21,7 @@ export default function Parts() {
   const list = useMemo(() => {
     if (!q.data) return [];
     return q.data.parts.filter((p) => {
-      if (search && !p.elem.includes(search.trim())) return false;
+      if (search && !`${p.elem} ${p.name}`.toLowerCase().includes(search.trim().toLowerCase())) return false;
       if (colour && p.colour !== colour) return false;
       switch (filter) {
         case "strength":
@@ -97,10 +97,10 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
   });
   return (
     <li className="card flex gap-3 p-3">
-      <PartThumb elem={p.elem} size={84} />
+      <PartThumb elem={p.elem} size={84} v={falcon ? "" : `${p.filament}`} />
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-sm font-semibold">{p.elem}</span>
+          <span className={`truncate text-sm font-semibold ${falcon ? "font-mono" : ""}`}>{falcon ? p.elem : p.name || p.elem}</span>
           <Swatch hex={p.hex} label={p.colour} size="h-3 w-3" />
           <span className="truncate text-xs text-muted">{p.colour}</span>
         </div>

@@ -9,7 +9,10 @@ import Account from "./pages/Account.tsx";
 import Build from "./pages/Build.tsx";
 import Colours from "./pages/Colours.tsx";
 import Home from "./pages/Home.tsx";
+import Import from "./pages/Import.tsx";
+import ImportReview from "./pages/ImportReview.tsx";
 import Invite from "./pages/Invite.tsx";
+import Materials from "./pages/Materials.tsx";
 import Parts from "./pages/Parts.tsx";
 import PlatePage from "./pages/PlatePage.tsx";
 import Projects from "./pages/Projects.tsx";
@@ -31,6 +34,9 @@ const projectPages = (
     <Route path="plates/:id" element={gate(<PlatePage />)} />
     <Route path="parts" element={gate(<Parts />)} />
     <Route path="colours" element={gate(<Colours />)} />
+    <Route path="materials" element={gate(<Materials />)} />
+    <Route path="import" element={gate(<Import />)} />
+    <Route path="import/:id" element={gate(<ImportReview />)} />
     <Route path="stock" element={gate(<Stock />)} />
     <Route path="log" element={gate(<Timeline />)} />
     <Route path="build" element={gate(<Build />)} />

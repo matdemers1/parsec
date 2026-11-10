@@ -33,9 +33,10 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
   );
 }
 
-export function PartThumb({ elem, size = 56, className = "" }: { elem: string; size?: number; className?: string }) {
+/** `v` changes the URL when the render would change (a generic part's orientation or filament). */
+export function PartThumb({ elem, size = 56, className = "", v = "" }: { elem: string; size?: number; className?: string; v?: string }) {
   const { base } = useProject();
-  return <img src={`${base}/renders/${elem}.png`} alt={`Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-bg2 object-contain ${className}`} style={{ width: size, height: size }} />;
+  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={`Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-bg2 object-contain ${className}`} style={{ width: size, height: size }} />;
 }
 
 export function Empty({ children }: { children: ReactNode }) {

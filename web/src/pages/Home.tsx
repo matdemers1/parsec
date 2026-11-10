@@ -76,17 +76,20 @@ export default function Home() {
         <h1 className="font-display text-3xl font-bold">{info.name}</h1>
         <Empty>
           No parts yet.{" "}
-          {isOwner
-            ? o.printers.length === 0
-              ? "Add printers in Settings; uploading a folder of STLs comes next."
-              : "Uploading a folder of STLs comes next."
-            : "Check back once the owner adds some."}
+          {canEdit ? (o.printers.length === 0 && isOwner ? "Add printers in Settings, then import a folder of STLs." : "Import a folder of STLs, a zip or a 3MF to get started.") : "Check back once the owner adds some."}
         </Empty>
-        {isOwner && (
-          <Link to={to("/settings")} className="btn-ghost">
-            Project settings →
-          </Link>
-        )}
+        <div className="flex gap-2">
+          {canEdit && (
+            <Link to={to("/import")} className="btn-primary">
+              Import parts →
+            </Link>
+          )}
+          {isOwner && (
+            <Link to={to("/settings")} className="btn-ghost">
+              Project settings
+            </Link>
+          )}
+        </div>
       </div>
     );
   return (

@@ -25,6 +25,22 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
 - **Storage**: each non-v1 project gets `PROJECTS_DIR/<id>/{source,data}` (`/tank/parsec/projects` on Nebula); uploads
   count against a per-user quota (10 GiB default).
 
+## Importing parts (P-6)
+
+- **Upload** (`/import`, editors): drop a folder, a zip or a 3MF. Files go up in 8 MB chunks at explicit offsets, so a
+  reload or a dropped connection resumes; each file's SHA-256 is checked, and bytes the project already has aren't sent.
+- **Importers** (`src/domain/importers/`), all producing the same part list: folder (`wall_x12.stl` is 12 of `wall`,
+  subfolders are sections, a CSV with `file, qty, name, section, filament, preset` overrides), zip (unpacked with a
+  count and size cap), 3MF (objects to STLs, copies counted, Bambu plates as sections), and the v1 Print Order.md.
+- **Review** (`/import/<id>`): every part measured and laid on its largest flat face, fit-checked against the project's
+  printers, and sliced on the server before anything is committed; names, quantities, sections, orientation, preset and
+  filament are editable. Commit plans plates; discard deletes the draft.
+- **Slicing** (`slicer/`, docs/SPIKE-T6.1-linux-slicer.md): Bambu Studio 2.09's Linux CLI in its own container on an
+  internal network, behind a tiny HTTP wrapper; the app queues jobs per part × printer model × preset (`slice_jobs`),
+  runs two at a time, retries, and re-plans when a project's queue drains. On the Mac, `BAMBU_CLI` slices locally.
+  Build the image on Nebula with `slicer/build.sh`.
+- **Materials** (`/materials`): filament per section or per part; the v1 build keeps its LEGO colour mapping.
+
 ## What it does
 
 - **Catalogue**: 669 part types / 7,505 pieces from `Print Order.md` (booklet order, pages, confidence flags), every STL

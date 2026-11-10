@@ -75,7 +75,7 @@ export function Layout() {
   const { signedIn, session } = useSession();
   const signOut = useSignOut();
   const loc = useLocation();
-  const { to, falcon, isOwner, info, slug } = useProject();
+  const { to, falcon, isOwner, canEdit, info, slug } = useProject();
   // Account-level pages (/projects, /account) sit outside any project: their nav points at the default project.
   const NAV = [
     { to: to("/"), label: "Progress", end: true },
@@ -83,8 +83,9 @@ export function Layout() {
     { to: to("/queues"), label: "Queues" },
     ...(falcon ? [{ to: to("/build"), label: "Build" }] : []),
     { to: to("/parts"), label: "Parts" },
-    ...(falcon ? [{ to: to("/colours"), label: "Colours" }] : []),
+    ...(falcon ? [{ to: to("/colours"), label: "Colours" }] : info ? [{ to: to("/materials"), label: "Materials" }] : []),
     { to: to("/stock"), label: "Filament" },
+    ...(canEdit && info && !falcon ? [{ to: to("/import"), label: "Import" }] : []),
     ...(isOwner ? [{ to: to("/settings"), label: "Settings" }] : []),
   ];
   return (

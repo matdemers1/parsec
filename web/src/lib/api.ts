@@ -144,7 +144,9 @@ interface Agg {
 export interface Part {
   elem: string;
   n: number;
+  name: string;
   colour: string;
+  filament: string | null;
   hex: string;
   qty: number;
   page: number;
