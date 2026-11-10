@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
-import { createLibrary, indexLibrary, parseVault, type Library } from "../src/domain/library.ts";
+import { createLibrary, indexLibrary, libraryThumb, parseVault, type Library } from "../src/domain/library.ts";
+import { seedFilaments } from "../src/domain/service.ts";
 import { resolveVault, type VaultFile } from "../src/domain/vault.ts";
 import { writeStl } from "../src/domain/stl.ts";
 import { createApp } from "../src/server.ts";
@@ -162,6 +163,57 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     expect((await req("/api/libraries/vault/colours", "friend", { method: "PUT", json: { body: "10101", dark: "10105", accent: "10300" } })).status).toBe(403);
     expect((await req("/api/libraries/vault/colours", "owner", { method: "PUT", json: { body: "nope", dark: "10105", accent: "10300" } })).status).toBe(400);
     expect((await req(`/api/libraries/vault/kits/${theirs.id}`, "friend", { method: "DELETE" })).status).toBe(200);
+  });
+
+
+  it("prints N of a kit into a project: parts kept as modelled, one section per container, hardware totalled (T-10.3)", async () => {
+    await seedFilaments(sql, "seed");
+    // Outlines and thumbnails, as `parsec library index` makes them.
+    await sql`update library_files set mtime = null where library_id = ${lib.id}`;
+    await indexLibrary(sql, lib, () => {});
+    for (const f of await sql<{ id: number; path: string; mtime: Date | null }[]>`select id, path, mtime from library_files where library_id = ${lib.id} and type = 'stl'`) libraryThumb(lib, f);
+    const d = await j(req("/api/libraries/vault", "owner"));
+    const id = (t: string) => d.files.find((f: { title: string }) => f.title === t).id;
+    const kit = await j(req("/api/libraries/vault/kits", "owner", { method: "POST", json: {
+      name: "Test drawer", items: [{ fileId: id("S3 Module 1F"), qty: 1, role: "body" }, { fileId: id("S1F"), qty: 1, role: "body" }, { fileId: id("Springs"), qty: 1, role: "accent" }, { fileId: id("L3 Module 1F"), qty: 1, role: "body" }],
+      hardware: [{ item: "M4 × 14 mm bolt", qty: 4 }] } }));
+    const P = "/api/p/storage-wall";
+    // Not into the Falcon, and not before the library is attached or at another scale.
+    expect((await req("/api/kits/print", "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1 } })).status).toBe(403);
+    const other = await j(req("/api/projects", "owner", { method: "POST", json: { name: "Elsewhere" } }));
+    expect((await req(`/api/p/${other.slug}/kits/print`, "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1 } })).status).toBe(403);
+    const r = await j(req(`${P}/kits/print`, "friend", { method: "POST", json: { library: "vault", kitId: kit.id, count: 2 } }));
+    expect(r).toMatchObject({ sections: 2, parts: 4 });
+    await j(req(`${P}/kits/print`, "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1 } }));
+    const parts = await sql<{ elem: string; name: string; qty: number; down: string; fixed_down: boolean; supports: boolean; filament_code: string }[]>`
+      select elem, name, qty, down, fixed_down, supports, filament_code from parts where project_id = (select id from projects where slug = 'storage-wall') order by name`;
+    expect(parts.map((p) => [p.name, p.qty, p.down, p.fixed_down, p.supports, p.filament_code])).toEqual([
+      ["L3 Module 1F", 3, "-z", true, false, "10104"],
+      ["S1F", 3, "-z", true, true, "10104"],
+      ["S3 Module 1F", 3, "-z", true, false, "10104"],
+      ["Springs", 3, "-z", true, false, "10300"],
+    ]);
+    const board = await j(req(`${P}/board`, "owner"));
+    expect(board.sections.map((s: { name: string }) => s.name)).toEqual(["Test drawer #1", "Test drawer #2", "Test drawer #3"]);
+    expect(board.sections[2].steps[0].parts.map((p: { qty: number }) => p.qty)).toEqual([1, 1, 1, 1]);
+    expect(await j(req(`${P}/hardware`, "owner"))).toMatchObject({ totals: [{ item: "M4 × 14 mm bolt", qty: 12 }], prints: [{ count: 2 }, { count: 1 }] });
+    // The L module is 330 mm wide: the H2S takes it, the X1C doesn't; and it isn't tipped over to fit.
+    const lpart = (await j(req(`${P}/parts`, "owner"))).parts.find((p: { name: string }) => p.name === "L3 Module 1F");
+    expect(lpart).toMatchObject({ printers: ["h2s"], needsSplit: false });
+    // Pictures and downloads come from the library.
+    const elem = parts.find((p) => p.name === "S1F")!.elem;
+    expect((await req(`${P}/renders/${elem}.png`, "owner")).headers.get("content-type")).toBe("image/png");
+    const stl = await req(`/files/p/storage-wall/stl/${elem}.stl`, "owner");
+    expect(stl.headers.get("content-disposition")).toContain("S1F (Turn On Supports).stl");
+    // The plate 3MF (streamed) turns supports on for the facade, and every plate has outlines for the editor.
+    const plates = await sql<{ id: number; layout: { elem: string }[] }[]>`select id, layout from plates where project_id = (select id from projects where slug = 'storage-wall') and status = 'queued'`;
+    const withFacade = plates.find((p) => p.layout.some((l) => l.elem === elem))!;
+    const files = unzipSync(new Uint8Array(await (await req(`${P}/plates/${withFacade.id}/3mf`, "owner")).arrayBuffer()));
+    const settings = strFromU8(files["Metadata/model_settings.config"]);
+    expect(settings).toContain('<metadata key="enable_support" value="1"/>');
+    expect(Object.keys(files).filter((f) => f.startsWith("3D/Objects/")).length).toBeGreaterThan(0);
+    const plate = await j(req(`${P}/plates/${withFacade.id}`, "owner"));
+    expect(Object.keys(plate.footprints).length).toBeGreaterThan(0);
   });
 
 });

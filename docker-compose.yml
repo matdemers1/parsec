@@ -36,7 +36,9 @@ services:
       PROJECTS_DIR: /projects
       LIBRARY_DIR: /library
       SLICER_URL: http://slicer:8796
-      SLICE_CONCURRENCY: ${SLICE_CONCURRENCY:-2}
+      # One at a time: a big library part takes most of the slicer's memory (PARSEC-T-10.3).
+      SLICE_CONCURRENCY: ${SLICE_CONCURRENCY:-1}
+      SLICE_MAX_TRIS: ${SLICE_MAX_TRIS:-2000000}
       PORT: "8795"
     volumes:
       # The v1 build's source files, read-only (PARSEC-REQ-015); its renders, plate 3MFs and photos, writable.
@@ -68,11 +70,12 @@ services:
     image: parsec-slicer:${SLICER_VERSION:-02.09.01.70}
     restart: unless-stopped
     environment:
-      SLICER_JOBS: ${SLICE_CONCURRENCY:-2}
+      SLICER_JOBS: ${SLICE_CONCURRENCY:-1}
     networks: [slicing]
     read_only: true
     tmpfs: [/tmp, /home/slicer]
-    mem_limit: 2g
+    # Bambu Studio needs ~1.1 GB per million triangles; parts over SLICE_MAX_TRIS are estimated, not sliced.
+    mem_limit: 3g
 
   # Nightly compressed dump to tank (the live database sits on the NVMe); keeps 30 days.
   backup:

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { zipSync, strToU8 } from "fflate";
-import { bounds, indexMesh, downRotation, orientedSize, type Down, type Triangles } from "./stl.ts";
+import { strToU8, Zip, ZipDeflate, zipSync } from "fflate";
+import { bounds, indexMesh, downRotation, orientedSize, type Down, type IndexedMesh, type Triangles } from "./stl.ts";
 import type { Preset } from "./settings.ts";
 
 /**
@@ -33,6 +33,8 @@ export interface ThreeMfInput {
   meshes: Map<string, Triangles>;
   /** Elements printed with no brim (Bambu's auto brim otherwise decides per object). */
   noBrim?: Set<string>;
+  /** Elements printed with supports on (Bambu's per-object enable_support). */
+  supports?: Set<string>;
   title: string;
 }
 
@@ -69,33 +71,37 @@ export function itemTransform(scale: number, down: Down, rot: number, x: number,
   return [...t, x, y, z].map(num).join(" ");
 }
 
-function meshXml(objectId: number, tris: Triangles): { xml: string; faces: number } {
-  const { vertices, triangles } = indexMesh(tris);
-  const parts: string[] = [];
-  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS}>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n`);
-  parts.push(`  <object id="${objectId}" p:UUID="${randomUUID()}" type="model">\n   <mesh>\n    <vertices>\n`);
-  for (let i = 0; i < vertices.length; i += 3) parts.push(`     <vertex x="${num(vertices[i])}" y="${num(vertices[i + 1])}" z="${num(vertices[i + 2])}"/>\n`);
-  parts.push("    </vertices>\n    <triangles>\n");
-  for (let i = 0; i < triangles.length; i += 3) parts.push(`     <triangle v1="${triangles[i]}" v2="${triangles[i + 1]}" v3="${triangles[i + 2]}"/>\n`);
-  parts.push("    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build/>\n</model>\n");
-  return { xml: parts.join(""), faces: triangles.length / 3 };
+/** One object's model file, in pieces small enough to stream (a VAULT module's is hundreds of MB of XML). */
+function* meshXml(objectId: number, mesh: IndexedMesh): Generator<string> {
+  const { vertices, triangles } = mesh;
+  yield `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS}>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n`;
+  yield `  <object id="${objectId}" p:UUID="${randomUUID()}" type="model">\n   <mesh>\n    <vertices>\n`;
+  const BATCH = 20_000;
+  for (let i = 0; i < vertices.length; i += BATCH * 3) {
+    const out: string[] = [];
+    for (let k = i; k < Math.min(vertices.length, i + BATCH * 3); k += 3) out.push(`     <vertex x="${num(vertices[k])}" y="${num(vertices[k + 1])}" z="${num(vertices[k + 2])}"/>\n`);
+    yield out.join("");
+  }
+  yield "    </vertices>\n    <triangles>\n";
+  for (let i = 0; i < triangles.length; i += BATCH * 3) {
+    const out: string[] = [];
+    for (let k = i; k < Math.min(triangles.length, i + BATCH * 3); k += 3) out.push(`     <triangle v1="${triangles[k]}" v2="${triangles[k + 1]}" v3="${triangles[k + 2]}"/>\n`);
+    yield out.join("");
+  }
+  yield "    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build/>\n</model>\n";
 }
 
-export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
-  const files: Record<string, Uint8Array> = {};
-  const elems = [...new Set(input.pieces.map((p) => p.elem))];
-  // Mesh objects get ids 1..M inside their own files; build objects M+1.. in the main model.
-  const meshIds = new Map<string, { id: number; path: string; faces: number; size: [number, number, number] }>();
-  elems.forEach((e, i) => {
-    const tris = input.meshes.get(e);
-    if (!tris) throw new Error(`no mesh for ${e}`);
-    const id = i + 1;
-    const path = `3D/Objects/${e}.model`;
-    const { xml, faces } = meshXml(id, tris);
-    files[path] = strToU8(xml);
-    meshIds.set(e, { id, path, faces, size: bounds(tris).size });
-  });
+interface MeshInfo {
+  id: number;
+  path: string;
+  faces: number;
+  size: [number, number, number];
+}
 
+/** Every file but the meshes: the build (one item per piece), per-object settings, and the printer/preset/filament settings. */
+function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, MeshInfo>, seedDir: string): Record<string, Uint8Array> {
+  const files: Record<string, Uint8Array> = {};
+  const elems = [...meshIds.keys()];
   const today = new Date().toISOString().slice(0, 10);
   const objects: string[] = [];
   const items: string[] = [];
@@ -110,7 +116,7 @@ export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
     items.push(`  <item objectid="${oid}" p:UUID="${randomUUID()}" transform="${itemTransform(input.scale, p.down, p.rot, p.x, p.y, (orientedSize(mesh.size, p.down)[2] * input.scale) / 2)}" printable="1"/>\n`);
     const name = esc(`${p.elem}.stl`);
     settings.push(
-      `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="1"/>\n${input.noBrim?.has(p.elem) ? '    <metadata key="brim_type" value="no_brim"/>\n' : ""}    <metadata face_count="${mesh.faces}"/>\n` +
+      `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="1"/>\n${input.noBrim?.has(p.elem) ? '    <metadata key="brim_type" value="no_brim"/>\n' : ""}${input.supports?.has(p.elem) ? '    <metadata key="enable_support" value="1"/>\n' : ""}    <metadata face_count="${mesh.faces}"/>\n` +
         `    <part id="1" subtype="normal_part">\n      <metadata key="name" value="${name}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n` +
         `      <metadata key="source_file" value="${name}"/>\n      <metadata key="source_object_id" value="0"/>\n      <metadata key="source_volume_id" value="0"/>\n` +
         `      <mesh_stat face_count="${mesh.faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n    </part>\n  </object>\n`,
@@ -150,5 +156,58 @@ export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
     `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n` +
       ` <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n</Relationships>\n`,
   );
-  return zipSync(files, { level: 6 });
+  return files;
+}
+
+/** A plate 3MF in memory, for meshes given as triangle soups (the v1 build's parts: small). */
+export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
+  const files: Record<string, Uint8Array> = {};
+  const meshIds = new Map<string, MeshInfo>();
+  // Mesh objects get ids 1..M inside their own files; build objects M+1.. in the main model.
+  [...new Set(input.pieces.map((p) => p.elem))].forEach((e, i) => {
+    const tris = input.meshes.get(e);
+    if (!tris) throw new Error(`no mesh for ${e}`);
+    const path = `3D/Objects/${e}.model`;
+    const mesh = indexMesh(tris);
+    files[path] = strToU8([...meshXml(i + 1, mesh)].join(""));
+    meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: bounds(tris).size });
+  });
+  return zipSync({ ...files, ...packageFiles(input, meshIds, seedDir) }, { level: 6 });
+}
+
+/**
+ * The same 3MF streamed to a file, for meshes already indexed (readStlIndexed): the XML is generated and deflated a
+ * batch at a time, so a plate with a 4-million-triangle part never holds more than the indexed mesh in memory.
+ */
+export function write3mfFile(input: Omit<ThreeMfInput, "meshes"> & { meshes: Map<string, IndexedMesh & { size: [number, number, number] }> }, seedDir: string, outPath: string) {
+  const tmp = `${outPath}.part`;
+  const fd = openSync(tmp, "w");
+  try {
+    let failed: Error | null = null;
+    const zip = new Zip((err, chunk) => {
+      if (err) failed = err;
+      else writeSync(fd, chunk);
+    });
+    const meshIds = new Map<string, MeshInfo>();
+    [...new Set(input.pieces.map((p) => p.elem))].forEach((e, i) => {
+      const mesh = input.meshes.get(e);
+      if (!mesh) throw new Error(`no mesh for ${e}`);
+      const path = `3D/Objects/${e}.model`;
+      const entry = new ZipDeflate(path, { level: 6 });
+      zip.add(entry);
+      for (const piece of meshXml(i + 1, mesh)) entry.push(strToU8(piece));
+      entry.push(new Uint8Array(0), true);
+      meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: mesh.size });
+    });
+    for (const [path, bytes] of Object.entries(packageFiles(input, meshIds, seedDir))) {
+      const entry = new ZipDeflate(path, { level: 6 });
+      zip.add(entry);
+      entry.push(bytes, true);
+    }
+    zip.end();
+    if (failed) throw failed;
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, outPath);
 }

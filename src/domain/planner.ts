@@ -131,7 +131,7 @@ export function plan(input: PlanInput): Plan {
       if (pc.at > maxPage) break;
       if (planned[i] || pc.group !== seed.group) continue;
       if (plate.layout.length > 0 && plate.seconds + pc.part.est.seconds > target) continue;
-      const o = orientationFor(pc.part.size, pc.part.down, s.scale, bed);
+      const o = orientationFor(pc.part.size, pc.part.down, s.scale, bed, pc.part.fixedDown);
       if (!o) continue;
       if (nest) {
         const [key, outline] = shapeOf(pc.part, o);
@@ -175,7 +175,7 @@ export function plan(input: PlanInput): Plan {
       });
     if (plate.layout.length === 0) {
       // Defensive: a piece that fits the bed by size but not after spacing. Place it alone, centred.
-      const o = orientationFor(seed.part.size, seed.part.down, s.scale, bed)!;
+      const o = orientationFor(seed.part.size, seed.part.down, s.scale, bed, seed.part.fixedDown)!;
       plate.layout.push({ elem: seed.part.elem, x: bed.x / 2, y: bed.y / 2, w: o.w, d: o.d, h: o.h, rot: 0, down: o.down });
       plate.items.set(seed.part.elem, 1);
       plate.grams = seed.part.est.grams;

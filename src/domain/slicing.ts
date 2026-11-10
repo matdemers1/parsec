@@ -9,8 +9,9 @@ import { orientationFor } from "./fit.ts";
 import { printerLibrary } from "./printers.ts";
 import { projectById, projectDirs } from "./projects.ts";
 import { getSettings, projectPrinters, type Preset } from "./settings.ts";
-import { fitMesh, fitSize, readStl, type Down, type FitScale } from "./stl.ts";
-import { write3mf } from "./threemf.ts";
+import { libraryFilePath } from "./library.ts";
+import { fitMesh, fitSize, readStl, readStlIndexed, type Down, type FitScale } from "./stl.ts";
+import { write3mf, write3mfFile } from "./threemf.ts";
 
 /**
  * Slicing on the server (PARSEC-REQ-023, PARSEC-T-6.1). Every part of a generic project gets sliced for each printer
@@ -93,8 +94,8 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
   if (!project || project.kind === "falcon") return 0;
   const s = await getSettings(sql, projectId);
   const printers = await projectPrinters(sql, projectId);
-  const parts = await sql<{ elem: string; size_x: number | null; size_y: number | null; size_z: number | null; down: Down; fit_scale: FitScale }[]>`
-    select elem, size_x, size_y, size_z, down, fit_scale from parts where project_id = ${projectId}`;
+  const parts = await sql<{ elem: string; size_x: number | null; size_y: number | null; size_z: number | null; down: Down; fit_scale: FitScale; fixed_down: boolean; library_file_id: number | null; preset: Preset; tris: number | null }[]>`
+    select elem, size_x, size_y, size_z, down, fit_scale, fixed_down, library_file_id, coalesce(preset_override, preset_auto) as preset, tris from parts where project_id = ${projectId}`;
   const have = new Set(
     (await sql<{ elem: string; model: string; preset: string }[]>`
       select elem, model, preset from part_slices where project_id = ${projectId} and scale = ${s.scale}
@@ -105,10 +106,15 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
   let added = 0;
   for (const p of parts) {
     if (p.size_x === null) continue;
+    // Too big for the slicer's memory (a 4M-triangle VAULT module needs ~4.5 GB): its grams and hours are estimated
+    // from its volume, calibrated by the project's sliced parts. Its 3MF is still made in full.
+    if ((p.tris ?? 0) > SLICE_MAX_TRIS) continue;
     const size = fitSize([p.size_x, p.size_y!, p.size_z!], p.fit_scale);
-    const models = new Set(printers.filter((pr) => orientationFor(size, p.down, s.scale, pr.bed)).map((pr) => pr.model));
+    const models = new Set(printers.filter((pr) => orientationFor(size, p.down, s.scale, pr.bed, p.fixed_down)).map((pr) => pr.model));
+    // Library parts can be huge: slice only the preset they print in (the other falls back to a volume estimate).
+    const presets: Preset[] = p.library_file_id ? [p.preset] : ["strength", "standard"];
     for (const model of models)
-      for (const preset of ["strength", "standard"] as const) {
+      for (const preset of presets) {
         if (have.has(`${p.elem}|${model}|${preset}`)) continue;
         const r = await sql`
           insert into slice_jobs (project_id, elem, model, scale, preset) values (${projectId}, ${p.elem}, ${model}, ${s.scale}, ${preset})
@@ -133,13 +139,41 @@ interface Job {
 export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<Uint8Array> {
   const project = await projectById(sql, job.project_id);
   if (!project) throw new SliceError("project is gone");
-  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean }[]>`
-    select stl, size_x, size_y, size_z, down, fit_scale, no_brim from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
+  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null }[]>`
+    select stl, size_x, size_y, size_z, down, fit_scale, no_brim, fixed_down, supports, library_file_id from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
   if (!part) throw new SliceError("part is gone");
   const lib = printerLibrary(seedDir).find((p) => p.key === job.model);
   if (!lib) throw new SliceError(`no printer model ${job.model}`);
-  const o = orientationFor(fitSize([part.size_x, part.size_y, part.size_z], part.fit_scale), part.down, Number(job.scale), lib.bed);
+  const o = orientationFor(fitSize([part.size_x, part.size_y, part.size_z], part.fit_scale), part.down, Number(job.scale), lib.bed, part.fixed_down);
   if (!o) throw new SliceError(`doesn't fit the ${lib.name}`);
+  if (part.library_file_id) {
+    // A library part (PARSEC-T-10.3): read straight from the library, indexed as it streams in, and the 3MF streamed to disk.
+    const src = await libraryFilePath(sql, part.library_file_id);
+    if (!src) throw new SliceError(`library file for ${job.elem} is missing`);
+    const dir = mkdtempSync(join(tmpdir(), "parsec-job-"));
+    try {
+      const out = join(dir, "job.3mf");
+      write3mfFile(
+        {
+          model: job.model,
+          preset: job.preset,
+          scale: Number(job.scale),
+          filament: { name: "PLA", hex: "#808080" },
+          bedType: "Textured PEI Plate",
+          pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
+          meshes: new Map([[job.elem, readStlIndexed(src)]]),
+          noBrim: part.no_brim ? new Set([job.elem]) : undefined,
+          supports: part.supports ? new Set([job.elem]) : undefined,
+          title: job.elem,
+        },
+        seedDir,
+        out,
+      );
+      return readFileSync(out);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
   const path = stlPath(projectDirs(project).files, part.stl);
   if (!path) throw new SliceError(`STL ${part.stl} is missing`);
   return write3mf(
@@ -159,6 +193,8 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
 }
 
 export const MAX_ATTEMPTS = 3;
+/** Parts with more triangles than this aren't sent to the slicer (see ensureSlices). */
+export const SLICE_MAX_TRIS = Number(process.env.SLICE_MAX_TRIS ?? 2_000_000);
 
 /** Take the next due job, or null. Skips locked rows, so several workers never take the same one. */
 async function claim(sql: Sql): Promise<Job | null> {

@@ -6,6 +6,7 @@ import { loadParts, totals, type PartView } from "./model.ts";
 import { filamentSwaps, plan, type LayoutItem } from "./planner.ts";
 import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { ensureSlices } from "./slicing.ts";
+import type { Poly } from "../shared/geom.ts";
 import { attachNeeds, stageReport } from "./steps.ts";
 import { stlPath } from "./assets.ts";
 import { footprintCached } from "./footprint.ts";
@@ -70,7 +71,17 @@ export async function attachOutlines(sql: Sql, projectId: number, parts: PartVie
   const project = await projectById(sql, projectId);
   if (!project) return;
   const dirs = projectDirs(project);
+  // Library parts' outlines come from the index (PARSEC-T-10.3).
+  const lib = new Map(
+    (await sql<{ id: number; footprint: Poly[] | null }[]>`
+      select f.id, f.footprint from library_files f join parts p on p.library_file_id = f.id where p.project_id = ${projectId}`).map((r) => [r.id, r.footprint]),
+  );
   for (const p of parts) {
+    if (p.libraryFileId) {
+      const fp = lib.get(p.libraryFileId);
+      if (fp) p.outline = fp;
+      continue;
+    }
     const src = stlPath(dirs.files, p.stl);
     if (!src) continue;
     p.outline = footprintCached(dirs.data, p.elem, p.down, JSON.stringify(p.fitScale), () => fitMesh(readStl(src), p.fitScale));

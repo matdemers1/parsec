@@ -29,6 +29,12 @@ export interface PartView {
   vol: number;
   down: Down;
   fitScale: FitScale;
+  /** Printed only on its modelled side (library parts); the fit check and planner don't try others. */
+  fixedDown: boolean;
+  /** Printed with supports on (library files marked "Turn On Supports"). */
+  supports: boolean;
+  /** Read from a model library rather than the project's own files (PARSEC-T-10.3). */
+  libraryFileId: number | null;
   fitNote: string;
   /** Printed with no brim, rather than Bambu's auto brim. */
   noBrim: boolean;
@@ -65,6 +71,9 @@ interface PartRow {
   fit_scale?: number[] | null;
   fit_note?: string;
   no_brim?: boolean;
+  fixed_down?: boolean;
+  supports?: boolean;
+  library_file_id?: number | null;
 }
 
 export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
@@ -86,7 +95,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
     const size = fitSize([r.size_x, r.size_y, r.size_z], fitScale);
     const vol = fitScale ? r.vol_mm3 * fitScale[0] * fitScale[1] * fitScale[2] : r.vol_mm3;
     const preset = r.preset_override ?? r.preset_auto;
-    const fit = fitPart(size, r.down, s.scale, printers);
+    const fit = fitPart(size, r.down, s.scale, printers, r.fixed_down ?? false);
     const first = printers.find((p) => p.id === fit.printers[0]);
     const sl = slicesFor(byElem.get(r.elem) ?? [], first?.model);
     const estBoth = {
@@ -108,6 +117,9 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
       vol,
       down: r.down,
       fitScale,
+      fixedDown: r.fixed_down ?? false,
+      supports: r.supports ?? false,
+      libraryFileId: r.library_file_id ?? null,
       fitNote: r.fit_note ?? "",
       noBrim: r.no_brim ?? false,
       preset,

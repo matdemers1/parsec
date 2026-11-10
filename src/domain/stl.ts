@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 
 /** A triangle soup: 9 floats per triangle (x1 y1 z1 x2 y2 z2 x3 y3 z3). */
 export type Triangles = Float32Array;
@@ -278,4 +278,88 @@ export function writeStl(t: Triangles, name = "parsec"): Buffer {
     for (let k = 0; k < 9; k++) buf.writeFloatLE(t[i * 9 + k], o + 12 + k * 4);
   }
   return buf;
+}
+
+/**
+ * An indexed mesh straight from an STL file, without holding the file or a triangle soup in memory (PARSEC-T-10.3):
+ * binary STLs are read in blocks and their corners merged by exact float value in an open-addressing table, so a
+ * 4-million-triangle VAULT module takes ~150 MB rather than the gigabytes a soup plus string keys would. Centred on the
+ * bounding box like indexMesh. ASCII files (small, in practice) go the ordinary way.
+ */
+export function readStlIndexed(path: string): IndexedMesh & { size: [number, number, number] } {
+  const fd = openSync(path, "r");
+  try {
+    const head = Buffer.alloc(84);
+    readSync(fd, head, 0, 84, 0);
+    const n = head.readUInt32LE(80);
+    if (84 + n * 50 !== fstatSync(fd).size) {
+      const t = readStl(path);
+      return { ...indexMesh(t), size: bounds(t).size };
+    }
+    // Table of vertex ids, sized to a power of two at least twice the likely vertex count (a closed mesh has ~n/2).
+    let cap = 1 << Math.ceil(Math.log2(Math.max(64, n * 2)));
+    let slots = new Int32Array(cap).fill(-1);
+    let verts = new Float32Array(Math.max(48, Math.ceil(n * 0.6) * 3));
+    let bits = new Uint32Array(verts.buffer);
+    let count = 0;
+    const tris = new Uint32Array(n * 3);
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    const f32 = new Float32Array(3), u32 = new Uint32Array(f32.buffer);
+    const hash = (a: number, b: number, c: number) => (Math.imul(a, 0x9e3779b1) ^ Math.imul(b ^ (b >>> 15), 0x85ebca77) ^ Math.imul(c ^ (c >>> 13), 0xc2b2ae3d)) >>> 0;
+    const grow = () => {
+      cap *= 2;
+      slots = new Int32Array(cap).fill(-1);
+      for (let v = 0; v < count; v++) {
+        let s = hash(bits[v * 3], bits[v * 3 + 1], bits[v * 3 + 2]) & (cap - 1);
+        while (slots[s] !== -1) s = (s + 1) & (cap - 1);
+        slots[s] = v;
+      }
+    };
+    const vertex = (): number => {
+      const a = u32[0], b = u32[1], c = u32[2];
+      let s = hash(a, b, c) & (cap - 1);
+      for (;;) {
+        const v = slots[s];
+        if (v === -1) break;
+        if (bits[v * 3] === a && bits[v * 3 + 1] === b && bits[v * 3 + 2] === c) return v;
+        s = (s + 1) & (cap - 1);
+      }
+      if ((count + 1) * 3 > verts.length) {
+        const bigger = new Float32Array(verts.length * 2);
+        bigger.set(verts);
+        verts = bigger;
+        bits = new Uint32Array(verts.buffer);
+      }
+      verts.set(f32, count * 3);
+      for (let k = 0; k < 3; k++) {
+        if (f32[k] < lo[k]) lo[k] = f32[k];
+        if (f32[k] > hi[k]) hi[k] = f32[k];
+      }
+      slots[s] = count;
+      if (++count * 2 > cap) grow();
+      return count - 1;
+    };
+    const BLOCK = 50 * 160_000;
+    const buf = Buffer.alloc(BLOCK);
+    for (let t = 0; t < n; ) {
+      const take = Math.min(n - t, BLOCK / 50);
+      readSync(fd, buf, 0, take * 50, 84 + t * 50);
+      for (let i = 0; i < take; i++) {
+        const o = i * 50 + 12;
+        for (let corner = 0; corner < 3; corner++) {
+          f32[0] = buf.readFloatLE(o + corner * 12);
+          f32[1] = buf.readFloatLE(o + corner * 12 + 4);
+          f32[2] = buf.readFloatLE(o + corner * 12 + 8);
+          tris[(t + i) * 3 + corner] = vertex();
+        }
+      }
+      t += take;
+    }
+    const c = [0, 1, 2].map((k) => (lo[k] + hi[k]) / 2);
+    const vertices = verts.slice(0, count * 3);
+    for (let v = 0; v < count; v++) for (let k = 0; k < 3; k++) vertices[v * 3 + k] -= c[k];
+    return { vertices, triangles: tris, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] };
+  } finally {
+    closeSync(fd);
+  }
 }

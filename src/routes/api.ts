@@ -54,6 +54,8 @@ import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
 import { boardRoutes } from "./board.ts";
 import { libraryRoutes } from "./library.ts";
+import { libraryFilePath, thumbPath } from "../domain/library.ts";
+import { printKit, projectHardware } from "../domain/kitprint.ts";
 import { markStep, NeedsConfirm } from "../domain/steps.ts";
 
 export const SEED_DIR = resolve(process.env.SEED_DIR ?? "seed");
@@ -276,11 +278,19 @@ function projectRoutes() {
   /** Public part render: our own STL render in the part's colour, studs up, no lettering. */
   r.get("/renders/:file", pub, async (c) => {
     const elem = param(c, "file").replace(/\.png$/, "");
-    const [p] = await sql<{ stl: string; hex: string | null; down: Down }[]>`
-      select p.stl, coalesce(m.lego_hex, f.hex) as hex, p.down from parts p
+    const [p] = await sql<{ stl: string; hex: string | null; down: Down; library_file_id: number | null }[]>`
+      select p.stl, coalesce(m.lego_hex, f.hex) as hex, p.down, p.library_file_id from parts p
       left join colour_map m on m.project_id = p.project_id and m.lego = p.colour left join filaments f on f.code = p.filament_code
       where p.project_id = ${pid(c)} and p.elem = ${elem}`;
     if (!p) return c.json({ error: "no such part" }, 404);
+    if (p.library_file_id) {
+      // A library part: the indexer's thumbnail, as modelled (rendering it here would need the whole mesh).
+      const [lf] = await sql<{ id: number; mtime: Date | null; slug: string }[]>`
+        select f.id, f.mtime, l.slug from library_files f join libraries l on l.id = f.library_id where f.id = ${p.library_file_id}`;
+      const thumb = lf && thumbPath({ slug: lf.slug }, lf);
+      if (!thumb || !existsSync(thumb)) return c.json({ error: "thumbnail not made yet" }, 404);
+      return sendFile(c, thumb, "image/png", undefined, `${c.get("project").public ? "public" : "private"}, max-age=3600`);
+    }
     const dirs = projectDirs(c.get("project"));
     const generic = c.get("project").kind !== "falcon";
     const path = ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", generic ? { down: p.down } : undefined);
@@ -378,6 +388,18 @@ function projectRoutes() {
     const b = ((await body(c)) ?? {}) as { dryRun?: boolean };
     return c.json(await replan(sql, pid(c), uid(c), "asked", { dryRun: b.dryRun === true }));
   });
+
+  // ---------- edit: kits (P-10) ----------
+
+  /** Print N of a library kit into this project (PARSEC-T-10.3). */
+  r.post("/kits/print", edit, async (c) => {
+    const b = z.object({ library: z.string().min(1).max(60), kitId: z.number().int(), count: z.number().int().min(1).max(50) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await printKit(sql, c.get("project"), c.get("userId")!, b.data));
+  });
+
+  /** The hardware this project's kits need (bolts, rods…), totalled, and the kits printed. */
+  r.get("/hardware", pub, async (c) => c.json(await projectHardware(sql, pid(c))));
 
   // ---------- edit: the plate editor (P-8) ----------
 
@@ -850,8 +872,17 @@ export function apiRoutes() {
 export function fileRoutes() {
   const files = new Hono<Env>();
   const safe = (name: string) => !name.includes("/") && !name.includes("\\") && !name.startsWith(".");
-  files.get("/stl/:name", edit, (c) => {
+  files.get("/stl/:name", edit, async (c) => {
     const name = param(c, "name");
+    // A library part (PARSEC-T-10.3): its file straight from the library, under its own name.
+    const [lp] = await sql<{ library_file_id: number; path: string }[]>`
+      select p.library_file_id, f.path from parts p join library_files f on f.id = p.library_file_id
+      where p.project_id = ${c.get("project").id} and p.elem = ${name.replace(/\.stl$/i, "")}`;
+    if (lp) {
+      const src = await libraryFilePath(sql, lp.library_file_id);
+      if (!src) return c.json({ error: "not found" }, 404);
+      return sendFile(c, src, "model/stl", lp.path.split("/").pop());
+    }
     const path = join(projectDirs(c.get("project")).files, name);
     if (!safe(name) || !/\.stl$/i.test(name) || !existsSync(path)) return c.json({ error: "not found" }, 404);
     return sendFile(c, path, "model/stl", name);

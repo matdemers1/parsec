@@ -197,6 +197,7 @@ export default function Board() {
       </div>
 
       <StageSummaryBar stages={d.stages} pieces={d.pieces} steps={d.steps} falcon={!d.editable} />
+      <HardwareCard />
       {isOwner && <StageEditor stages={d.stages} />}
 
       <DndContext sensors={sensors} collisionDetection={collide} onDragStart={onStart} onDragOver={onOver} onDragEnd={onEnd} onDragCancel={() => (setDragging(null), setLayout(null))}>
@@ -678,5 +679,26 @@ function PartSheet({ step, elem, part, stages, canEdit, onClose }: { step: Board
         })}
       </ul>
     </Sheet>
+  );
+}
+
+/** What the kits printed into this project need from the hardware shop (PARSEC-T-10.3). */
+function HardwareCard() {
+  const { base } = useProject();
+  const q = useQuery({ queryKey: [base, "hardware"], queryFn: () => api<{ prints: { id: number; name: string; count: number }[]; totals: { item: string; qty: number }[] }>(`${base}/hardware`) });
+  if (!q.data || q.data.prints.length === 0) return null;
+  return (
+    <section className="card space-y-2 p-4 text-sm">
+      <h2 className="font-display text-lg font-bold">Hardware to buy</h2>
+      <ul className="grid gap-1 sm:grid-cols-2">
+        {q.data.totals.map((h) => (
+          <li key={h.item} className="flex justify-between gap-2 rounded-lg bg-bg2 px-3 py-1.5">
+            <span>{h.item}</span>
+            <b className="tabular">{h.qty}</b>
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-muted">For {q.data.prints.map((p) => `${p.count} × ${p.name}`).join(", ")}.</p>
+    </section>
   );
 }

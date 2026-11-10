@@ -3,6 +3,8 @@ import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { config } from "../config.ts";
 import type { Sql } from "../db/index.ts";
 import { Forbidden, NotFound } from "./projects.ts";
+import type { Poly } from "../shared/geom.ts";
+import { footprintOf } from "./footprint.ts";
 import { renderPng, THUMB_VIEW } from "./render.ts";
 import { bounds, indexMesh, readStl, volume } from "./stl.ts";
 
@@ -49,6 +51,14 @@ export function libraryPath(lib: Pick<Library, "dir">, path: string): string {
   const p = resolve(root, path);
   if (p !== root && !p.startsWith(root + sep)) throw new NotFound("no such file");
   return p;
+}
+
+/** Where a library file is on disk, for the server's own use (no access check: callers have already made theirs). */
+export async function libraryFilePath(sql: Sql, fileId: number): Promise<string | null> {
+  const [f] = await sql<{ dir: string; path: string }[]>`select l.dir, f.path from library_files f join libraries l on l.id = f.library_id where f.id = ${fileId}`;
+  if (!f) return null;
+  const p = libraryPath({ dir: f.dir }, f.path);
+  return existsSync(p) ? p : null;
 }
 
 // ---------- reading VAULT's names (profile 'vault-ussa') ----------
@@ -224,7 +234,10 @@ const BODY_CHECK_TRIS = 250_000;
 export async function indexLibrary(sql: Sql, lib: Library, log = console.log) {
   const root = libraryRoot(lib);
   if (!existsSync(root)) throw new NotFound(`library folder ${lib.dir} isn't there`);
-  const known = new Map((await sql<{ path: string; bytes: number; mtime: Date | null }[]>`select path, bytes, mtime from library_files where library_id = ${lib.id}`).map((r) => [r.path, r]));
+  const known = new Map(
+    (await sql<{ path: string; bytes: number; mtime: Date | null; outlined: boolean; type: string }[]>`
+      select path, bytes, mtime, footprint is not null as outlined, type from library_files where library_id = ${lib.id}`).map((r) => [r.path, r]),
+  );
   const seen = new Set<string>();
   let added = 0, measured = 0;
   for (const path of walk(root)) {
@@ -234,28 +247,30 @@ export async function indexLibrary(sql: Sql, lib: Library, log = console.log) {
     const st = statSync(join(root, path));
     const prev = known.get(path);
     const p = parse(lib.profile, path);
-    if (prev && Number(prev.bytes) === st.size && prev.mtime && prev.mtime.getTime() === Math.floor(st.mtimeMs)) {
+    // Unchanged, and (for models) already outlined.
+    if (prev && Number(prev.bytes) === st.size && prev.mtime && prev.mtime.getTime() === Math.floor(st.mtimeMs) && (prev.outlined || prev.type !== "stl")) {
       // Unchanged bytes: keep the measurements, but read the name again (cheap), so parser fixes reach old rows.
       await sql`update library_files set title = ${p.title}, kind = ${p.kind}, family = ${p.family}, depth = ${p.depth}, height = ${p.height}, part = ${p.part},
         variant = ${p.variant}, supports = ${p.supports}, tpu = ${p.tpu} where library_id = ${lib.id} and path = ${path}`;
       continue;
     }
-    let m: { tris: number; size: number[]; vol: number; bodies: number | null } | null = null;
+    let m: { tris: number; size: number[]; vol: number; bodies: number | null; footprint: Poly[] } | null = null;
     if (isStl) {
       const t = readStl(join(root, path));
       const b = bounds(t);
       const tris = t.length / 9;
-      m = { tris, size: b.size, vol: Math.abs(volume(t)), bodies: tris <= BODY_CHECK_TRIS ? countBodies(t) : null };
+      // The outline as modelled ('-z' down), for the plate editor and outline nesting when it's printed (PARSEC-T-10.3).
+      m = { tris, size: b.size, vol: Math.abs(volume(t)), bodies: tris <= BODY_CHECK_TRIS ? countBodies(t) : null, footprint: footprintOf(t, "-z") };
       measured++;
     }
     await sql`
-      insert into library_files (library_id, path, type, title, kind, family, depth, height, part, variant, supports, tpu, bytes, tris, size_x, size_y, size_z, vol_mm3, bodies, mtime)
+      insert into library_files (library_id, path, type, title, kind, family, depth, height, part, variant, supports, tpu, bytes, tris, size_x, size_y, size_z, vol_mm3, bodies, mtime, footprint)
       values (${lib.id}, ${path}, ${isStl ? "stl" : "doc"}, ${p.title}, ${p.kind}, ${p.family}, ${p.depth}, ${p.height}, ${p.part}, ${p.variant}, ${p.supports}, ${p.tpu},
-        ${st.size}, ${m?.tris ?? null}, ${m?.size[0] ?? null}, ${m?.size[1] ?? null}, ${m?.size[2] ?? null}, ${m?.vol ?? null}, ${m?.bodies ?? null}, ${new Date(Math.floor(st.mtimeMs))})
+        ${st.size}, ${m?.tris ?? null}, ${m?.size[0] ?? null}, ${m?.size[1] ?? null}, ${m?.size[2] ?? null}, ${m?.vol ?? null}, ${m?.bodies ?? null}, ${new Date(Math.floor(st.mtimeMs))}, ${m ? sql.json(m.footprint as never) : null})
       on conflict (library_id, path) do update set type = excluded.type, title = excluded.title, kind = excluded.kind, family = excluded.family, depth = excluded.depth,
         height = excluded.height, part = excluded.part, variant = excluded.variant, supports = excluded.supports, tpu = excluded.tpu, bytes = excluded.bytes,
         tris = excluded.tris, size_x = excluded.size_x, size_y = excluded.size_y, size_z = excluded.size_z, vol_mm3 = excluded.vol_mm3, bodies = excluded.bodies,
-        mtime = excluded.mtime`;
+        mtime = excluded.mtime, footprint = excluded.footprint`;
     added++;
     if (added % 50 === 0) log(`[library] ${lib.slug}: ${added} files read`);
   }

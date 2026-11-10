@@ -4,8 +4,9 @@ import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { mul, renderPng, rotX, THUMB_VIEW, type Mat3 } from "./render.ts";
 import type { PlateRow } from "./service.ts";
-import { downRotation, fitMesh, readStl, type Down, type FitScale, type Triangles } from "./stl.ts";
-import { write3mf } from "./threemf.ts";
+import { libraryFilePath } from "./library.ts";
+import { bounds, downRotation, fitMesh, indexMesh, readStl, readStlIndexed, type Down, type FitScale, type IndexedMesh, type Triangles } from "./stl.ts";
+import { write3mf, write3mfFile } from "./threemf.ts";
 
 /** Renders and plate 3MFs, cached on disk (tank/parsec on the server). */
 
@@ -81,43 +82,60 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const [f] = await sql<{ name: string; hex: string }[]>`select name, hex from filaments where code = ${plate.filament_code}`;
   const filament = f ?? { name: plate.filament_code, hex: "#808080" };
   const [printer] = await sql<{ code: string; model: string }[]>`select code, model from printers where id = ${plate.printer_id}`;
-  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean }[]>`
-    select elem, stl, fit_scale, no_brim from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
+  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean; supports: boolean; library_file_id: number | null }[]>`
+    select elem, stl, fit_scale, no_brim, supports, library_file_id from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
   const stls = new Map(rows.map((r) => [r.elem, r.stl]));
   const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
-  // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim.
+  // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim. 6: supports, library parts.
   const [project] = await sql<{ slug: string; kind: string }[]>`select slug, kind from projects where id = ${plate.project_id}`;
   const generic = project?.kind === "falcon" ? [] : [project?.slug];
   const key = createHash("sha256")
-    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim]), 5, ...generic]))
+    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id]), 6, ...generic]))
     .digest("hex")
     .slice(0, 16);
   const name = plateFilename(plate, printer.code, filament.name, project?.kind === "falcon" ? undefined : project?.slug);
   const dir = join(opts.dataDir, "plates");
   const path = join(dir, `${plate.id}-${key}.3mf`);
   if (!existsSync(path)) {
-    const meshes = new Map<string, Triangles>();
-    for (const [elem, stl] of stls) {
-      const src = stlPath(opts.filesDir, stl);
-      if (!src) throw new Error(`STL missing for ${elem}`);
-      meshes.set(elem, fitMesh(readStl(src), fits.get(elem) ?? null));
-    }
-    const bytes = write3mf(
-      {
-        model: printer.model,
-        preset: plate.preset,
-        scale: Number(plate.scale),
-        filament,
-        bedType: opts.bedType,
-        pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),
-        meshes,
-        noBrim: new Set(rows.filter((r) => r.no_brim).map((r) => r.elem)),
-        title: name.replace(/\.3mf$/, ""),
-      },
-      opts.seedDir,
-    );
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path, bytes);
+    const base = {
+      model: printer.model,
+      preset: plate.preset,
+      scale: Number(plate.scale),
+      filament,
+      bedType: opts.bedType,
+      pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),
+      noBrim: new Set(rows.filter((r) => r.no_brim).map((r) => r.elem)),
+      supports: new Set(rows.filter((r) => r.supports).map((r) => r.elem)),
+      title: name.replace(/\.3mf$/, ""),
+    };
+    const meshFor = async (r: (typeof rows)[number]) => {
+      if (r.library_file_id) {
+        const src = await libraryFilePath(sql, r.library_file_id);
+        if (!src) throw new Error(`library file missing for ${r.elem}`);
+        return src;
+      }
+      const src = stlPath(opts.filesDir, stls.get(r.elem)!);
+      if (!src) throw new Error(`STL missing for ${r.elem}`);
+      return src;
+    };
+    if (rows.some((r) => r.library_file_id)) {
+      // Library parts can be millions of triangles: index each as it's read and stream the 3MF to disk (PARSEC-T-10.3).
+      const meshes = new Map<string, IndexedMesh & { size: [number, number, number] }>();
+      for (const r of rows) {
+        const src = await meshFor(r);
+        if (r.library_file_id) meshes.set(r.elem, readStlIndexed(src));
+        else {
+          const t = fitMesh(readStl(src), fits.get(r.elem) ?? null);
+          meshes.set(r.elem, { ...indexMesh(t), size: bounds(t).size });
+        }
+      }
+      write3mfFile({ ...base, meshes }, opts.seedDir, path);
+    } else {
+      const meshes = new Map<string, Triangles>();
+      for (const r of rows) meshes.set(r.elem, fitMesh(readStl(await meshFor(r)), fits.get(r.elem) ?? null));
+      writeFileSync(path, write3mf({ ...base, meshes }, opts.seedDir));
+    }
   }
   return { path, name, bytes: () => readFileSync(path) };
 }

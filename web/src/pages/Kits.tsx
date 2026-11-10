@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { FAMILIES, heightsFor, roofsFor, type DrawerRoof, type RecipeOptions, type Role } from "../../../src/domain/vault.ts";
 import { Empty, Spinner, Swatch } from "../components/bits.tsx";
-import { api } from "../lib/api.ts";
+import { api, type ProjectListItem } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
 import type { LibraryData, LibFile } from "./Library.tsx";
 import { mb } from "./Library.tsx";
@@ -396,8 +396,9 @@ export function KitPage() {
       </div>
       <p className="text-sm text-muted">
         {draft.recipe ? "Made from the VAULT recipe" : "Put together by hand"}
-        {!draft.mine && ` by ${draft.owner}`}. Printing a kit (N containers at once) comes next.
+        {!draft.mine && ` by ${draft.owner}`}.
       </p>
+      <PrintKit slug={slug!} kit={draft} dirty={dirty} />
       <Checks checks={draft.checks} onDone={canEdit ? (i) => setDraft({ ...draft, checks: draft.checks.filter((_, k) => k !== i) }) : undefined} />
       <ItemList
         slug={slug!}
@@ -480,5 +481,72 @@ export function KitPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Print N of this kit into a project (PARSEC-T-10.3): one board section per container, parts kept as modelled with
+ * supports where needed, in the kit's colours, then the queue re-plans. The project has to use this library.
+ */
+function PrintKit({ slug, kit, dirty }: { slug: string; kit: Kit; dirty: boolean }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const projects = useQuery({ queryKey: ["projects", true], queryFn: () => api<ProjectListItem[]>("/api/projects") });
+  const mine = (projects.data ?? []).filter((p) => (p.role === "owner" || p.role === "edit") && p.kind !== "falcon");
+  const [target, setTarget] = useState("");
+  const [count, setCount] = useState(1);
+  const chosen = mine.find((p) => p.slug === target) ?? mine.find((p) => p.libraries.includes(slug));
+  const print = useMutation({
+    mutationFn: () => api<{ sections: number; plates: number }>(`/api/p/${chosen!.slug}/kits/print`, { method: "POST", json: { library: slug, kitId: kit.id, count } }),
+    onSuccess: (r) => {
+      toast({ text: `Added ${r.sections} × ${kit.name} to ${chosen!.name}; the queue re-planned into ${r.plates} plates`, tone: "good" });
+      void qc.invalidateQueries();
+      nav(`/p/${chosen!.slug}/steps`);
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  if (!projects.data) return null;
+  return (
+    <section className="card space-y-2 p-4 text-sm">
+      <h2 className="font-display text-lg font-bold">Print</h2>
+      {mine.length === 0 ? (
+        <p className="text-muted">
+          Kits print into a project of their own. <Link className="text-teal" to="/projects">Make one</Link>, attach this library in its Settings, and come back.
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <input className="input !w-20 py-1 tabular" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Math.max(1, Math.min(50, Number(e.target.value))))} aria-label="How many containers" />
+            <span>× this kit into</span>
+            <select className="input !w-auto min-w-0 flex-1 py-1" value={chosen?.slug ?? ""} onChange={(e) => setTarget(e.target.value)} aria-label="Project">
+              {mine.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.name}
+                  {p.libraries.includes(slug) ? "" : " (library not attached)"}
+                </option>
+              ))}
+            </select>
+            <button className="btn-primary py-1" disabled={!chosen || !chosen.libraries.includes(slug) || print.isPending || dirty} onClick={() => print.mutate()}>
+              {print.isPending ? "Adding…" : `Print ${count}`}
+            </button>
+          </div>
+          {dirty && <p className="text-xs text-warn">Save your changes first: printing uses the saved kit.</p>}
+          {chosen && !chosen.libraries.includes(slug) && (
+            <p className="text-xs text-muted">
+              {chosen.name} doesn't use this library yet: attach it in{" "}
+              <Link className="text-teal" to={`/p/${chosen.slug}/settings`}>
+                its Settings
+              </Link>{" "}
+              (the project's owner can).
+            </p>
+          )}
+          <p className="text-xs text-muted">
+            {count} container{count === 1 ? "" : "s"}: {kit.items.reduce((a, i) => a + i.qty, 0) * count} pieces, each container its own section on the Steps board.
+            {kit.hardware.length > 0 && ` Hardware: ${kit.hardware.map((h) => `${h.qty * count} × ${h.item}`).join(", ")}.`}
+          </p>
+        </>
+      )}
+    </section>
   );
 }

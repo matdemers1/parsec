@@ -31,14 +31,14 @@ export function fitsAnyOrientation(size: [number, number, number], scale: number
 
 /**
  * The orientation to print in: the part's chosen resting side first (studs up for most), otherwise
- * whichever other side fits, lowest first.
+ * whichever other side fits, lowest first. `fixed`: only the chosen side (purchased files come oriented to print).
  */
-export function orientationFor(size: [number, number, number], down: Down, scale: number, bed: Bed): Orientation | null {
+export function orientationFor(size: [number, number, number], down: Down, scale: number, bed: Bed, fixed = false): Orientation | null {
   const option = (d: Down): Orientation => {
     const [w, dd, h] = orientedSize(size, d).map((v) => v * scale);
     return { down: d, w, d: dd, h };
   };
-  const options = [option(down), ...DOWNS.filter((d) => d !== down).map(option).sort((p, q) => p.h - q.h)];
+  const options = fixed ? [option(down)] : [option(down), ...DOWNS.filter((d) => d !== down).map(option).sort((p, q) => p.h - q.h)];
   for (const o of options) {
     if (o.h > bed.z) continue;
     if ((o.w <= bed.x && o.d <= bed.y) || (o.w <= bed.y && o.d <= bed.x)) return o;
@@ -46,9 +46,9 @@ export function orientationFor(size: [number, number, number], down: Down, scale
   return null;
 }
 
-export function fitPart(size: [number, number, number], down: Down, scale: number, printers: PrinterProfile[]): Fit {
+export function fitPart(size: [number, number, number], down: Down, scale: number, printers: PrinterProfile[], fixed = false): Fit {
   const on: Record<number, Orientation | null> = {};
-  for (const p of printers) on[p.id] = orientationFor(size, down, scale, p.bed);
+  for (const p of printers) on[p.id] = orientationFor(size, down, scale, p.bed, fixed);
   const ok = printers.filter((p) => on[p.id] !== null).map((p) => p.id);
   return { on, printers: ok, needsSplit: ok.length === 0, limited: ok.length > 0 && ok.length < printers.length };
 }

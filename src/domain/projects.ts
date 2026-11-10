@@ -62,10 +62,12 @@ export async function roleIn(sql: Sql, projectId: number, userId: string | undef
 
 /** Projects a user belongs to, plus every public one, for the switcher. */
 export async function listProjects(sql: Sql, userId: string | undefined) {
-  return sql<{ id: number; slug: string; name: string; kind: string; public: boolean; role: Role | null; parts: number; pieces: number }[]>`
+  return sql<{ id: number; slug: string; name: string; kind: string; public: boolean; role: Role | null; parts: number; pieces: number; libraries: string[] }[]>`
     select p.id, p.slug, p.name, p.kind, p.public, m.role,
       (select count(*)::int from parts where project_id = p.id and import_id is null) as parts,
-      (select coalesce(sum(qty), 0)::int from parts where project_id = p.id and import_id is null) as pieces
+      (select coalesce(sum(qty), 0)::int from parts where project_id = p.id and import_id is null) as pieces,
+      -- Model libraries it uses, for its members only (PARSEC-REQ-030).
+      case when m.role is null then '{}'::text[] else array(select l.slug from project_libraries pl join libraries l on l.id = pl.library_id where pl.project_id = p.id) end as libraries
     from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
     where m.role is not null or p.public
     order by (m.role is null), p.id`;

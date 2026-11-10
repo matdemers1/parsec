@@ -65,6 +65,8 @@ export interface ProjectListItem {
   role: Role | null;
   parts: number;
   pieces: number;
+  /** Model libraries it uses (members only). */
+  libraries: string[];
 }
 
 export interface Filament {
