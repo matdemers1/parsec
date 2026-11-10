@@ -191,6 +191,11 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   baseplates. gridfinity-rebuilt-openscad is MIT (Kenneth Hodson); Gridfinity itself is MIT (Zack Freedman). The
   OpenSCAD dev build's Manifold backend renders a bin in 0.1–0.4 s. VAULT drawer grids: S 3 cells across, M 5, L 6
   (38 mm spare), depth = cells front to back; boxes 37.5 / 85.5 / 181.5 mm take 4 / 11 / 24-unit bins with the lip.
+- **Grid planner (T-11.5), 2026-11-10:** the owner wants Gridfinity planning outside VAULT drawers too: pick a
+  baseplate W × D, one height for every bin, and draw/drag bins onto it. The Kits tab became "VAULT kits" and a
+  "Grid planner" tab sits beside it. A plan is saved as a kit (recipe `gridfinity-plan`) with the plan as its options;
+  PUT only replaces options when sent, so editing the file list keeps the plan. Pointer handlers read the drag and the
+  plan from refs: fast drags outran renders and left moves half-done.
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.

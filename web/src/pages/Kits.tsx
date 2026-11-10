@@ -5,6 +5,7 @@ import { FAMILIES, fillName, fillsFor, heightsFor, roofsFor, type DrawerRoof, ty
 import { Empty, Spinner, Swatch } from "../components/bits.tsx";
 import { ModelDialog } from "../components/ModelView.tsx";
 import { FillDrawer } from "./Gridfinity.tsx";
+import { GridPlanner, PlanMap, type GridPlan } from "./GridPlanner.tsx";
 import { api, type ProjectListItem } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
 import type { LibraryData, LibFile } from "./Library.tsx";
@@ -40,7 +41,7 @@ interface KitSummary {
   mine: boolean;
   owner: string;
 }
-interface Kit {
+export interface Kit {
   id: number;
   name: string;
   recipe: string | null;
@@ -91,11 +92,14 @@ function RoleSwatch({ role, colours, filaments }: { role: Role; colours: Record<
   return <Swatch hex={f?.hex ?? "#888888"} label={f ? `${ROLES.find(([r]) => r === role)![1]}: PLA Basic ${f.name}` : role} />;
 }
 
-export function KitsTab({ lib }: { lib: LibraryData }) {
+const MADE_BY: Record<string, string> = { "vault-ussa": "Made from the VAULT recipe", "gridfinity-fill": "Bins to fill a VAULT drawer", "gridfinity-plan": "Laid out in the grid planner" };
+
+/** A library's kits: its recipe up top (or, for Gridfinity, the grid planner or a VAULT drawer's bins), saved kits below. */
+export function KitsTab({ lib, planner = false }: { lib: LibraryData; planner?: boolean }) {
   const kits = useQuery({ queryKey: ["kits", lib.slug], queryFn: () => api<KitSummary[]>(`/api/libraries/${lib.slug}/kits`) });
   return (
     <div className="space-y-4">
-      {lib.recipes ? <MakeKit lib={lib} /> : lib.generated ? <FillDrawer lib={lib} /> : <Empty>This library has no recipes; build kits by hand from its files.</Empty>}
+      {lib.recipes ? <MakeKit lib={lib} /> : lib.generated ? planner ? <GridPlanner lib={lib} /> : <FillDrawer lib={lib} /> : <Empty>This library has no recipes; build kits by hand from its files.</Empty>}
       <section className="space-y-2">
         <h2 className="label">Saved kits</h2>
         {!kits.data ? (
@@ -412,8 +416,8 @@ export function KitPage() {
   const matches = adding.trim().length >= 2 ? lib.data.files.filter((f) => f.type === "stl" && !draft.items.some((i) => i.fileId === f.id) && `${f.title} ${f.path}`.toLowerCase().includes(adding.toLowerCase())).slice(0, 8) : [];
   return (
     <div className="mx-auto max-w-3xl space-y-4 pb-16">
-      <Link to={`/library/${slug}?tab=kits`} className="text-sm text-teal">
-        ← {lib.data.name} kits
+      <Link to={`/library/${slug}?tab=${draft.recipe === "gridfinity-plan" ? "plan" : "kits"}`} className="text-sm text-teal">
+        ← {lib.data.name} {draft.recipe === "gridfinity-plan" ? "grid planner" : "kits"}
       </Link>
       <div className="flex flex-wrap items-center gap-2">
         {canEdit ? (
@@ -426,9 +430,19 @@ export function KitPage() {
         </a>
       </div>
       <p className="text-sm text-muted">
-        {draft.recipe ? "Made from the VAULT recipe" : "Put together by hand"}
+        {MADE_BY[draft.recipe ?? ""] ?? "Put together by hand"}
         {!draft.mine && ` by ${draft.owner}`}.
       </p>
+      {draft.recipe === "gridfinity-plan" && draft.options && (
+        <div className="card flex flex-wrap items-end gap-4 p-3">
+          <PlanMap plan={draft.options as unknown as GridPlan} />
+          {canEdit && (
+            <Link className="btn-ghost" to={`/library/${slug}?tab=plan&kit=${draft.id}`}>
+              Lay it out again
+            </Link>
+          )}
+        </div>
+      )}
       <PrintKit slug={slug!} kit={draft} dirty={dirty} ownLibrary={!!lib.data?.mine} />
       <Checks checks={draft.checks} onDone={canEdit ? (i) => setDraft({ ...draft, checks: draft.checks.filter((_, k) => k !== i) }) : undefined} />
       <ItemList

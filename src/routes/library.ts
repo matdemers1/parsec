@@ -7,7 +7,7 @@ import { sql } from "../db/index.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
 import { baseplatePieces, generateFile, isGenerated } from "../domain/generate.ts";
-import { binHeight, binPath, cellsIn, CELL, FILL_LAYOUTS, fillLayout, unitsUnder, type FillLayout } from "../domain/gridfinity.ts";
+import { binHeight, binPath, cellsIn, CELL, FILL_LAYOUTS, fillLayout, planBins, planEmpty, planProblem, readName, unitsUnder, type FillLayout } from "../domain/gridfinity.ts";
 import { printKitNewProject } from "../domain/kitprint.ts";
 import { libraryFor, libraryPath, libraryPreview, libraryThumb, previewPath, thumbPath, visibleLibraries, type Library } from "../domain/library.ts";
 import { NotFound } from "../domain/projects.ts";
@@ -56,6 +56,25 @@ const CONTENT: Record<string, string> = { stl: "model/stl", pdf: "application/pd
 const typeOf = (path: string) => CONTENT[path.split(".").pop()!.toLowerCase()] ?? "application/octet-stream";
 const ascii = (s: string) => s.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'");
 const disposition = (kind: "attachment" | "inline", name: string) => `${kind}; filename="${ascii(name)}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+
+const fmtUnits = (h: number) => String(Math.round(h * 10) / 10);
+
+/** A grid planner layout (PARSEC-T-11.5); the domain checks fit and overlap. */
+const planInput = z.object({
+  w: z.number().int().min(1).max(30),
+  d: z.number().int().min(1).max(30),
+  h: z.number().min(1).max(30).multipleOf(0.5),
+  lip: z.boolean().optional(),
+  tabs: z.boolean().optional(),
+  scoop: z.boolean().optional(),
+  holes: z.enum(["refined", "magnets", "none"]).optional(),
+  baseplate: z.boolean().optional(),
+  magnets: z.boolean().optional(),
+  bins: z
+    .array(z.object({ x: z.number().int().min(0), y: z.number().int().min(0), w: z.number().int().min(1).max(12), d: z.number().int().min(1).max(12), divx: z.number().int().min(0).max(12).optional(), divy: z.number().int().min(0).max(12).optional() }))
+    .min(1)
+    .max(900),
+});
 
 const fileView = (f: FileRow) => ({
   id: f.id,
@@ -130,6 +149,13 @@ export function libraryRoutes() {
    * biggest bed you have (the owner's, if you have no printers). Anyone who can see the library can; each file is
    * made once and shared. Returns the files with how many of each.
    */
+  /** The biggest bed you have, else the library owner's, else a 256 mm square. */
+  const bedFor = async (userId: string, l: Library) => {
+    const [bed] = await sql<{ x: number; y: number }[]>`
+      select bed_x as x, bed_y as y from printers where owner_id = ${userId} or owner_id = ${l.owner_id}
+      order by (owner_id = ${userId}) desc, bed_x * bed_y desc limit 1`;
+    return bed ?? { x: 256, y: 256 };
+  };
   const generateInput = z.union([
     z.object({
       bin: z.object({
@@ -155,10 +181,7 @@ export function libraryRoutes() {
     let note: string | null = null;
     if ("bin" in b.data) want = [{ path: binPath(b.data.bin), qty: 1 }];
     else {
-      const [bed] = await sql<{ x: number; y: number }[]>`
-        select bed_x as x, bed_y as y from printers where owner_id = ${c.get("userId")!} or owner_id = ${l.owner_id}
-        order by (owner_id = ${c.get("userId")!}) desc, bed_x * bed_y desc limit 1`;
-      const plan = baseplatePieces(b.data.plate, bed ?? { x: 256, y: 256 });
+      const plan = baseplatePieces(b.data.plate, await bedFor(c.get("userId")!, l));
       want = plan.pieces;
       if (plan.cut[0] * plan.cut[1] > 1) note = `Cut into ${plan.cut[0] * plan.cut[1]} pieces to fit your bed${plan.leftover ? `; ${Math.round(plan.leftover[0])} × ${Math.round(plan.leftover[1])} mm of the floor is left round the grid` : ""}.`;
     }
@@ -227,6 +250,41 @@ export function libraryRoutes() {
       checks,
       missing: [],
     });
+  });
+
+  /**
+   * A freeform layout from the grid planner (PARSEC-T-11.5): a baseplate of any size with bins placed by hand, all one
+   * height. The files are made and returned as a kit recipe to save; the plan itself is saved as the kit's options.
+   */
+  r.post("/libraries/:lib/plan", requireUser, async (c) => {
+    const l = await lib(c);
+    if (!isGenerated(l)) return c.json({ error: "this library's files aren't generated" }, 400);
+    const b = planInput.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const p = b.data;
+    const problem = planProblem(p);
+    if (problem) return c.json({ error: problem }, 400);
+    const bins = planBins(p);
+    if (bins.length > 40) return c.json({ error: `${bins.length} different bins; 40 at most in one plan` }, 400);
+    const lip = p.lip ?? true;
+    const checks = [`Every bin ${fmtUnits(p.h)} units tall: ${binHeight(p.h, lip).toFixed(1)} mm${lip ? " with the stacking lip" : ""}, standing on the baseplate.`];
+    const empty = planEmpty(p);
+    if (empty > 0) checks.push(`${empty} of the ${p.w * p.d} cells ${empty === 1 ? "is" : "are"} left empty.`);
+    const want = bins.map((x) => ({ ...x, why: "" }));
+    if (p.baseplate ?? true) {
+      const plate = baseplatePieces({ w: p.w, d: p.d, magnets: p.magnets }, await bedFor(c.get("userId")!, l));
+      const pieces = plate.cut[0] * plate.cut[1];
+      for (const x of plate.pieces) want.push({ ...x, why: pieces > 1 ? `the ${p.w}×${p.d} baseplate, in ${pieces} pieces to fit your bed` : `the ${p.w}×${p.d} baseplate` });
+      if (pieces > 1) checks.push(`The baseplate is cut into ${pieces} pieces to fit your bed; they butt together.`);
+    }
+    const items = [];
+    for (const w of want) {
+      const row = await fileOf(l, await generateFile(sql, l, w.path));
+      const o = readName(w.path);
+      const why = w.why || (o?.model === "bin" ? `${o.o.w}×${o.o.d} cells${w.qty > 1 ? `, ${w.qty} of them` : ""}` : "");
+      items.push({ fileId: row.id, title: row.title, qty: w.qty, role: "body" as const, why });
+    }
+    return c.json({ name: `${p.w}×${p.d} grid, ${p.bins.length} bin${p.bins.length === 1 ? "" : "s"} ${fmtUnits(p.h)} units tall`, grid: [p.w, p.d], units: p.h, items, hardware: [], checks, missing: [] });
   });
 
   /** The light copy for the 3D view (PARSEC-T-10.4), in the indexer's binary format (src/domain/preview.ts). */
@@ -307,7 +365,7 @@ export function libraryRoutes() {
   const kitInput = z.object({
     name: z.string().trim().min(1).max(120),
     recipe: z.string().max(40).nullable().optional(),
-    options: options.nullable().optional(),
+    options: z.union([options, planInput]).nullable().optional(),
     notes: z.string().max(4000).optional(),
     checks: z.array(z.string().max(500)).max(30).optional(),
     items: z.array(z.object({ fileId: z.number().int(), qty: z.number().int().min(1).max(999), role: z.enum(["body", "dark", "accent"]) })).max(500),

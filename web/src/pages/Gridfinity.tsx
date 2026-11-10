@@ -9,13 +9,13 @@ import type { LibFile, LibraryData, LibrarySummary } from "./Library.tsx";
 import { mb } from "./Library.tsx";
 
 /**
- * A generated Gridfinity library (PARSEC-P-11): make a bin or a baseplate of any size (T-11.3), or the bins that fill a
- * VAULT drawer (T-11.4). Files are made by OpenSCAD on Nebula the first time anyone asks for them, then kept.
+ * A generated Gridfinity library (PARSEC-P-11): make a bin or a baseplate of any size (T-11.3), the bins that fill a
+ * VAULT drawer (T-11.4), or any layout in the grid planner (T-11.5, GridPlanner.tsx). Files are made by OpenSCAD on Nebula the first time anyone asks for them, then kept.
  */
 
-type Holes = "refined" | "magnets" | "none";
+export type Holes = "refined" | "magnets" | "none";
 
-function Num({ label, value, onChange, min, max, step = 1, suffix }: { label: string; value: number; onChange: (n: number) => void; min: number; max: number; step?: number; suffix?: string }) {
+export function Num({ label, value, onChange, min, max, step = 1, suffix }: { label: string; value: number; onChange: (n: number) => void; min: number; max: number; step?: number; suffix?: string }) {
   return (
     <label className="flex items-center gap-1.5 text-sm">
       <span className="label">{label}</span>
@@ -25,7 +25,7 @@ function Num({ label, value, onChange, min, max, step = 1, suffix }: { label: st
   );
 }
 
-function Tick({ label, on, set }: { label: string; on: boolean; set: (v: boolean) => void }) {
+export function Tick({ label, on, set }: { label: string; on: boolean; set: (v: boolean) => void }) {
   return (
     <label className="flex items-center gap-2 text-sm">
       <input type="checkbox" className="h-4 w-4" checked={on} onChange={(e) => set(e.target.checked)} /> {label}
@@ -33,7 +33,7 @@ function Tick({ label, on, set }: { label: string; on: boolean; set: (v: boolean
   );
 }
 
-const HOLES: [Holes, string][] = [
+export const HOLES: [Holes, string][] = [
   ["refined", "Refined holes (no magnets needed)"],
   ["magnets", "Magnet holes (6 × 2 mm)"],
   ["none", "Plain base"],
@@ -234,7 +234,7 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
   return (
     <section className="card space-y-3 p-4">
       <div>
-        <h2 className="font-display text-lg font-bold">Fill a VAULT drawer</h2>
+        <h2 className="font-display text-lg font-bold">VAULT drawer kit</h2>
         <p className="text-xs text-muted">Bins sized to the drawer's Gridfinity baseplate and as tall as its box takes. Save it, then add it to the same project as the drawers.</p>
       </div>
       {chips("Size", ["S", "M", "L"] as const, o.family, (family) => set({ family }))}

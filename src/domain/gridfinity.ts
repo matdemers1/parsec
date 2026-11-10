@@ -207,3 +207,57 @@ export function fillLayout(W: number, D: number, layout: FillLayout): { w: numbe
     return { w, d, qty };
   });
 }
+
+// ---------- the grid planner (PARSEC-T-11.5) ----------
+
+/** A bin placed on a plan: its front-left cell (x across, y from the back) and its size in cells. */
+export interface PlanBin {
+  x: number;
+  y: number;
+  w: number;
+  d: number;
+  divx?: number;
+  divy?: number;
+}
+
+/** A freeform layout: a baseplate W × D cells, every bin the same height, placed by hand. Saved as a kit's options. */
+export interface GridPlan {
+  w: number;
+  d: number;
+  h: number;
+  lip?: boolean;
+  tabs?: boolean;
+  scoop?: boolean;
+  holes?: Holes;
+  baseplate?: boolean;
+  magnets?: boolean;
+  bins: PlanBin[];
+}
+
+/** What's wrong with a plan (a bin off the grid, two on one cell), or null. */
+export function planProblem(p: GridPlan): string | null {
+  const taken = new Map<number, number>();
+  for (const [i, b] of p.bins.entries()) {
+    if (b.x < 0 || b.y < 0 || b.x + b.w > p.w || b.y + b.d > p.d) return `bin ${i + 1} (${b.w}×${b.d}) runs off the ${p.w}×${p.d} grid`;
+    for (let x = b.x; x < b.x + b.w; x++)
+      for (let y = b.y; y < b.y + b.d; y++) {
+        const other = taken.get(y * p.w + x);
+        if (other !== undefined) return `bins ${other + 1} and ${i + 1} overlap`;
+        taken.set(y * p.w + x, i);
+      }
+  }
+  return null;
+}
+
+/** A plan's bins as files with counts, in the order first placed. */
+export function planBins(p: GridPlan): { path: string; qty: number }[] {
+  const out = new Map<string, number>();
+  for (const b of p.bins) {
+    const path = binPath({ w: b.w, d: b.d, h: p.h, divx: b.divx ?? 1, divy: b.divy ?? 1, scoop: p.scoop ?? true, tabs: p.tabs ?? true, lip: p.lip ?? true, holes: p.holes ?? "refined" });
+    out.set(path, (out.get(path) ?? 0) + 1);
+  }
+  return [...out].map(([path, qty]) => ({ path, qty }));
+}
+
+/** Cells no bin covers. */
+export const planEmpty = (p: GridPlan) => p.w * p.d - p.bins.reduce((a, b) => a + b.w * b.d, 0);

@@ -393,6 +393,28 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
       const kit = await j(req("/api/libraries/gridfinity/kits", "owner", { method: "POST", json: { name: fill.name, items: fill.items.map(({ fileId, qty, role }: { fileId: number; qty: number; role: string }) => ({ fileId, qty, role })) } }));
       const made = await j(req(`/api/libraries/gridfinity/kits/${kit.id}/new-project`, "owner", { method: "POST", json: { name: "Drawer bins", count: 3, start: false } }));
       expect(made).toMatchObject({ sections: 3 });
+
+      // The grid planner (T-11.5): a 4 × 3 baseplate, bins placed by hand at 5 units; one cell left empty.
+      const plan = { w: 4, d: 3, h: 5, bins: [{ x: 0, y: 0, w: 2, d: 2 }, { x: 2, y: 0, w: 2, d: 1, divx: 2, divy: 1 }, { x: 2, y: 1, w: 1, d: 1 }, { x: 0, y: 2, w: 1, d: 1 }, { x: 1, y: 2, w: 1, d: 1 }, { x: 2, y: 2, w: 2, d: 1 }] };
+      const laid = await j(req("/api/libraries/gridfinity/plan", "owner", { method: "POST", json: plan }));
+      expect(laid).toMatchObject({ grid: [4, 3], units: 5 });
+      expect(laid.items.map((i: { title: string; qty: number }) => [i.title, i.qty])).toEqual([
+        ["Bin 2x2x5", 1], ["Bin 1x2x5 - 1x2 compartments", 1], ["Bin 1x1x5", 3], ["Bin 1x2x5", 1], ["Baseplate 3x4", 1],
+      ]);
+      expect(laid.checks.join(" ")).toContain("1 of the 12 cells is left empty");
+      // Overlapping or off the grid: refused before anything is made.
+      const was1 = asked.length;
+      expect((await req("/api/libraries/gridfinity/plan", "owner", { method: "POST", json: { ...plan, bins: [...plan.bins, { x: 3, y: 1, w: 1, d: 2 }] } })).status).toBe(400);
+      expect((await req("/api/libraries/gridfinity/plan", "owner", { method: "POST", json: { ...plan, bins: [{ x: 3, y: 0, w: 2, d: 1 }] } })).status).toBe(400);
+      expect(asked.length).toBe(was1);
+      // Saved with the plan as its options, so it can be laid out again; a later list edit keeps the plan.
+      const items = laid.items.map(({ fileId, qty, role }: { fileId: number; qty: number; role: string }) => ({ fileId, qty, role }));
+      const pk = await j(req("/api/libraries/gridfinity/kits", "owner", { method: "POST", json: { name: laid.name, recipe: "gridfinity-plan", options: plan, items } }));
+      expect((await j(req(`/api/libraries/gridfinity/kits/${pk.id}`, "owner"))).options).toMatchObject({ w: 4, d: 3, h: 5 });
+      await j(req(`/api/libraries/gridfinity/kits/${pk.id}`, "owner", { method: "PUT", json: { name: "Desk tray", items } }));
+      expect((await j(req(`/api/libraries/gridfinity/kits/${pk.id}`, "owner"))).options.bins).toHaveLength(6);
+      await j(req(`/api/libraries/gridfinity/kits/${pk.id}`, "owner", { method: "PUT", json: { name: "Desk tray", options: { ...plan, bins: plan.bins.slice(0, 2) }, items } }));
+      expect((await j(req(`/api/libraries/gridfinity/kits/${pk.id}`, "owner"))).options.bins).toHaveLength(2);
     } finally {
       config.scadUrl = was;
       server.close();

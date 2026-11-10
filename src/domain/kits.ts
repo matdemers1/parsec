@@ -1,4 +1,5 @@
 import type { Sql } from "../db/index.ts";
+import type { GridPlan } from "./gridfinity.ts";
 import type { Library } from "./library.ts";
 import { Forbidden, NotFound } from "./projects.ts";
 import { resolveVault, VAULT_COLOURS, type RecipeOptions, type Role, type VaultFile } from "./vault.ts";
@@ -44,7 +45,7 @@ export async function resolveRecipe(sql: Sql, lib: Library, userId: string, opti
 export interface KitInput {
   name: string;
   recipe?: string | null;
-  options?: RecipeOptions | null;
+  options?: RecipeOptions | GridPlan | null;
   notes?: string;
   checks?: string[];
   items: { fileId: number; qty: number; role: Role }[];
@@ -55,7 +56,7 @@ export interface Kit {
   id: number;
   name: string;
   recipe: string | null;
-  options: RecipeOptions | null;
+  options: RecipeOptions | GridPlan | null;
   notes: string;
   checks: string[];
   mine: boolean;
@@ -74,7 +75,7 @@ export async function listKits(sql: Sql, lib: Library, userId: string) {
 }
 
 export async function getKit(sql: Sql, lib: Library, userId: string, id: number): Promise<Kit> {
-  const [k] = await sql<{ id: number; name: string; recipe: string | null; options: RecipeOptions | null; notes: string; checks: string[]; owner_id: string; email: string; updated_at: Date }[]>`
+  const [k] = await sql<{ id: number; name: string; recipe: string | null; options: RecipeOptions | GridPlan | null; notes: string; checks: string[]; owner_id: string; email: string; updated_at: Date }[]>`
     select k.*, u.email from kits k join users u on u.id = k.owner_id where k.id = ${id} and k.library_id = ${lib.id}`;
   if (!k) throw new NotFound("no such kit");
   const items = await sql<{ file_id: number; title: string; path: string; qty: number; role: Role; supports: boolean; size_x: number | null; size_y: number | null; size_z: number | null; bytes: number }[]>`
@@ -129,7 +130,9 @@ async function mayChange(sql: Sql, lib: Library, userId: string, id: number) {
 export async function updateKit(sql: Sql, lib: Library, userId: string, id: number, input: KitInput) {
   await mayChange(sql, lib, userId, id);
   await sql.begin(async (tx) => {
-    await tx`update kits set name = ${input.name}, notes = ${input.notes ?? ""}, checks = ${tx.json(input.checks ?? [])}, updated_at = now() where id = ${id}`;
+    // Options only change when sent (a grid plan laid out again); editing the list keeps them.
+    await tx`update kits set name = ${input.name}, notes = ${input.notes ?? ""}, checks = ${tx.json(input.checks ?? [])},
+      options = ${input.options === undefined ? tx`options` : input.options ? tx.json(input.options as never) : null}, updated_at = now() where id = ${id}`;
     await writeItems(tx as unknown as Sql, lib, id, input);
   });
 }

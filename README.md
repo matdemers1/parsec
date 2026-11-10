@@ -110,8 +110,11 @@ Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
   allow-listed parameter wrapper). Files are made the first time anyone asks and kept under DATA_DIR; the name carries
   the parameters (`Bins/2x3/Bin 2x3x6 - 1x2 compartments.stl`), so indexing, previews, kits and downloads work as for
   VAULT. Files tab: **Make any size** (bins: cells, units, compartments, scoop, tabs, lip, holes; baseplates: cells or
-  a floor in mm, cut into pieces that fit your biggest bed). Kits tab: **Fill a VAULT drawer** (grid from VAULT's
-  own drawer baseplate, height from its box, five layouts), saved as a kit to add as a group. Set up with
+  a floor in mm, cut into pieces that fit your biggest bed). **Grid planner** tab: a baseplate of any size and one
+  height for every bin; draw bins by dragging across cells, drag or click sizes in, move them, give them compartments,
+  fill the gaps; saved as a kit with the plan kept, so it can be laid out again (`web/src/pages/GridPlanner.tsx`,
+  `POST /libraries/:lib/plan`). **VAULT kits** tab: the bins that fill a VAULT drawer (grid from VAULT's own drawer
+  baseplate, height from its box, five layouts), saved as a kit to add as a group. Set up with
   `parsec library gridfinity <slug> <name>` and `parsec library generate <slug>` (117 standard files).
 - **Who sees it**: its owner, and members of projects it's attached to (project Settings → Model libraries). Everyone
   else, signed out or not, gets a 404; nothing is cached publicly.

@@ -124,7 +124,7 @@ export default function Library() {
   const [shown, setShown] = useState(PAGE);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [params, setParams] = useSearchParams();
-  const tab = params.get("tab") === "kits" ? "kits" : "files";
+  const tab = params.get("tab") === "kits" ? "kits" : params.get("tab") === "plan" ? "plan" : "files";
 
   const d = q.data;
   const models = useMemo(() => d?.files.filter((f) => f.type === "stl") ?? [], [d]);
@@ -180,13 +180,14 @@ export default function Library() {
       </div>
 
       <div className="flex gap-1 border-b border-line" role="tablist">
-        {(["files", "kits"] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === t ? "border-ginger text-ink" : "border-transparent text-muted"}`} onClick={() => setParams(t === "kits" ? { tab: "kits" } : {})}>
-            {t === "files" ? "Files" : "Kits"}
+        {(d.generated ? (["files", "plan", "kits"] as const) : (["files", "kits"] as const)).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === t ? "border-ginger text-ink" : "border-transparent text-muted"}`} onClick={() => setParams(t === "files" ? {} : { tab: t })}>
+            {t === "files" ? "Files" : t === "plan" ? "Grid planner" : d.generated ? "VAULT kits" : "Kits"}
           </button>
         ))}
       </div>
       {tab === "kits" && <KitsTab lib={d} />}
+      {tab === "plan" && d.generated && <KitsTab lib={d} planner />}
       {tab === "files" && docs.length > 0 && (
         <details className="card p-3 text-sm">
           <summary className="cursor-pointer font-semibold">Manuals and naming charts ({docs.length})</summary>
