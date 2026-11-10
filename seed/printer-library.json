@@ -1,0 +1,325 @@
+{
+ "bambu_profiles_version": "02.09.00.74",
+ "printers": [
+  {
+   "key": "a1",
+   "model": "Bambu Lab A1",
+   "name": "A1",
+   "bed": {
+    "x": 256.0,
+    "y": 256.0,
+    "z": 256.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab A1 0.4 nozzle",
+    "strength": "0.20mm Strength @BBL A1",
+    "standard": "0.20mm Standard @BBL A1",
+    "filament": "Bambu PLA Basic @BBL A1"
+   }
+  },
+  {
+   "key": "a1-mini",
+   "model": "Bambu Lab A1 mini",
+   "name": "A1 mini",
+   "bed": {
+    "x": 180.0,
+    "y": 180.0,
+    "z": 180.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab A1 mini 0.4 nozzle",
+    "strength": "0.20mm Strength @BBL A1M",
+    "standard": "0.20mm Standard @BBL A1M",
+    "filament": "Bambu PLA Basic @BBL A1M"
+   }
+  },
+  {
+   "key": "a2l",
+   "model": "Bambu Lab A2L",
+   "name": "A2L",
+   "bed": {
+    "x": 330.0,
+    "y": 320.0,
+    "z": 325.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab A2L 0.4 nozzle",
+    "strength": "0.20mm Standard @BBL A2L (X1C Strength walls and infill)",
+    "standard": "0.20mm Standard @BBL A2L",
+    "filament": "Bambu PLA Basic @BBL A2L 0.4 nozzle"
+   }
+  },
+  {
+   "key": "h2c",
+   "model": "Bambu Lab H2C",
+   "name": "H2C",
+   "bed": {
+    "x": 330.0,
+    "y": 320.0,
+    "z": 325.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 2,
+   "presets": {
+    "machine": "Bambu Lab H2C 0.4 nozzle",
+    "strength": "0.20mm Standard @BBL H2C (X1C Strength walls and infill)",
+    "standard": "0.20mm Standard @BBL H2C",
+    "filament": "Bambu PLA Basic @BBL H2C"
+   }
+  },
+  {
+   "key": "h2d",
+   "model": "Bambu Lab H2D",
+   "name": "H2D",
+   "bed": {
+    "x": 350.0,
+    "y": 320.0,
+    "z": 325.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 2,
+   "presets": {
+    "machine": "Bambu Lab H2D 0.4 nozzle",
+    "strength": "0.20mm Standard @BBL H2D (X1C Strength walls and infill)",
+    "standard": "0.20mm Standard @BBL H2D",
+    "filament": "Bambu PLA Basic @BBL H2D"
+   }
+  },
+  {
+   "key": "h2d-pro",
+   "model": "Bambu Lab H2D Pro",
+   "name": "H2D Pro",
+   "bed": {
+    "x": 350.0,
+    "y": 320.0,
+    "z": 325.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 2,
+   "presets": {
+    "machine": "Bambu Lab H2D Pro 0.4 nozzle",
+    "strength": "0.20mm Standard @BBL H2DP (X1C Strength walls and infill)",
+    "standard": "0.20mm Standard @BBL H2DP",
+    "filament": "Bambu PLA Basic @BBL H2DP"
+   }
+  },
+  {
+   "key": "h2s",
+   "model": "Bambu Lab H2S",
+   "name": "H2S",
+   "bed": {
+    "x": 340.0,
+    "y": 320.0,
+    "z": 340.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab H2S 0.4 nozzle",
+    "strength": "0.20mm Standard @BBL H2S (X1C Strength walls and infill)",
+    "standard": "0.20mm Standard @BBL H2S",
+    "filament": "Bambu PLA Basic @BBL H2S"
+   }
+  },
+  {
+   "key": "h3c",
+   "model": "Bambu Lab H3C",
+   "name": "H3C",
+   "bed": {
+    "x": 330.0,
+    "y": 320.0,
+    "z": 325.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab H3C 0.4 nozzle",
+    "strength": "0.20mm Standard @BBL H3C (X1C Strength walls and infill)",
+    "standard": "0.20mm Standard @BBL H3C",
+    "filament": "Bambu PLA Basic @BBL H3C"
+   }
+  },
+  {
+   "key": "p1p",
+   "model": "Bambu Lab P1P",
+   "name": "P1P",
+   "bed": {
+    "x": 256.0,
+    "y": 256.0,
+    "z": 250.0
+   },
+   "exclude": [
+    {
+     "x": 0.0,
+     "y": 0.0,
+     "w": 18.0,
+     "h": 28.0
+    }
+   ],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab P1P 0.4 nozzle",
+    "strength": "0.20mm Strength @BBL P1P",
+    "standard": "0.20mm Standard @BBL P1P",
+    "filament": "Bambu PLA Basic @BBL P1P"
+   }
+  },
+  {
+   "key": "p1s",
+   "model": "Bambu Lab P1S",
+   "name": "P1S",
+   "bed": {
+    "x": 256.0,
+    "y": 256.0,
+    "z": 250.0
+   },
+   "exclude": [
+    {
+     "x": 0.0,
+     "y": 0.0,
+     "w": 18.0,
+     "h": 28.0
+    }
+   ],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab P1S 0.4 nozzle",
+    "strength": "0.20mm Strength @BBL X1C",
+    "standard": "0.20mm Standard @BBL X1C",
+    "filament": "Bambu PLA Basic @BBL P1S 0.4 nozzle"
+   }
+  },
+  {
+   "key": "p2s",
+   "model": "Bambu Lab P2S",
+   "name": "P2S",
+   "bed": {
+    "x": 256.0,
+    "y": 256.0,
+    "z": 256.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab P2S 0.4 nozzle",
+    "strength": "0.20mm Standard @BBL P2S (X1C Strength walls and infill)",
+    "standard": "0.20mm Standard @BBL P2S",
+    "filament": "Bambu PLA Basic @BBL P2S"
+   }
+  },
+  {
+   "key": "x1",
+   "model": "Bambu Lab X1",
+   "name": "X1",
+   "bed": {
+    "x": 256.0,
+    "y": 256.0,
+    "z": 250.0
+   },
+   "exclude": [
+    {
+     "x": 0.0,
+     "y": 0.0,
+     "w": 18.0,
+     "h": 28.0
+    }
+   ],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab X1 0.4 nozzle",
+    "strength": "0.20mm Strength @BBL X1C",
+    "standard": "0.20mm Standard @BBL X1C",
+    "filament": "Bambu PLA Basic @BBL X1"
+   }
+  },
+  {
+   "key": "x1c",
+   "model": "Bambu Lab X1 Carbon",
+   "name": "X1 Carbon",
+   "bed": {
+    "x": 256.0,
+    "y": 256.0,
+    "z": 250.0
+   },
+   "exclude": [
+    {
+     "x": 0.0,
+     "y": 0.0,
+     "w": 18.0,
+     "h": 28.0
+    }
+   ],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab X1 Carbon 0.4 nozzle",
+    "strength": "0.20mm Strength @BBL X1C",
+    "standard": "0.20mm Standard @BBL X1C",
+    "filament": "Bambu PLA Basic @BBL X1C"
+   }
+  },
+  {
+   "key": "x1e",
+   "model": "Bambu Lab X1E",
+   "name": "X1E",
+   "bed": {
+    "x": 256.0,
+    "y": 256.0,
+    "z": 250.0
+   },
+   "exclude": [
+    {
+     "x": 0.0,
+     "y": 0.0,
+     "w": 18.0,
+     "h": 28.0
+    }
+   ],
+   "nozzle": 0.4,
+   "extruders": 1,
+   "presets": {
+    "machine": "Bambu Lab X1E 0.4 nozzle",
+    "strength": "0.20mm Strength @BBL X1C",
+    "standard": "0.20mm Standard @BBL X1C",
+    "filament": "Bambu PLA Basic @BBL X1C"
+   }
+  },
+  {
+   "key": "x2d",
+   "model": "Bambu Lab X2D",
+   "name": "X2D",
+   "bed": {
+    "x": 256.0,
+    "y": 256.0,
+    "z": 261.0
+   },
+   "exclude": [],
+   "nozzle": 0.4,
+   "extruders": 2,
+   "presets": {
+    "machine": "Bambu Lab X2D 0.4 nozzle",
+    "strength": "0.20mm Standard @BBL X2D (X1C Strength walls and infill)",
+    "standard": "0.20mm Standard @BBL X2D",
+    "filament": "Bambu PLA Basic @BBL X2D 0.4 nozzle"
+   }
+  }
+ ]
+}

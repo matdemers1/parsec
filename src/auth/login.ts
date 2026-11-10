@@ -103,7 +103,10 @@ export async function confirmTotpEnrolment({ sql, secretKey }: AuthDeps, userId:
   return true;
 }
 
-/** Create the one owner, or reset their password. Every existing session ends: a change is also a revocation. */
+/**
+ * Create an account or reset its password (the CLI's `owner`, and a password change). Every existing session ends: a
+ * change is also a revocation. The first account on a fresh install becomes the admin and owns what has no owner yet.
+ */
 export async function upsertOwner({ sql, pepper }: AuthDeps, email: string, password: string, displayName = ""): Promise<string> {
   const e = email.trim().toLowerCase();
   const passwordHash = await hashPassword(password, pepper);
@@ -114,6 +117,34 @@ export async function upsertOwner({ sql, pepper }: AuthDeps, email: string, pass
   await sql`
     insert into credentials (user_id, password_hash) values (${user.id}, ${passwordHash})
     on conflict (user_id) do update set password_hash = excluded.password_hash, password_updated_at = now()`;
+  await adoptIfFirst(sql, user.id);
   await sessions.revokeAllForUser(sql, user.id);
+  return user.id;
+}
+
+/** On a fresh install the first account is the admin: it owns the v1 build and the printers created with it. */
+export async function adoptIfFirst(sql: Sql, userId: string) {
+  await sql.begin(async (tx) => {
+    const [admin] = await tx`select 1 from users where is_admin`;
+    if (admin) return;
+    await tx`update users set is_admin = true, can_create_projects = true where id = ${userId}`;
+    await tx`insert into project_members (project_id, user_id, role)
+      select p.id, ${userId}, 'owner' from projects p where not exists (select 1 from project_members m where m.project_id = p.id and m.role = 'owner')
+      on conflict (project_id, user_id) do update set role = 'owner'`;
+    await tx`update printers set owner_id = ${userId} where owner_id is null`;
+  });
+}
+
+export class SignUpError extends Error {}
+
+/** A new account from an invite (the route checks the invite first). Refuses an email that already has one. */
+export async function signUp({ sql, pepper }: AuthDeps, input: { email: string; password: string; displayName?: string }): Promise<string> {
+  const e = input.email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new SignUpError("that doesn't look like an email address");
+  const passwordHash = await hashPassword(input.password, pepper);
+  const [user] = await sql<{ id: string }[]>`
+    insert into users (email, display_name) values (${e}, ${input.displayName?.trim() ?? ""}) on conflict (email) do nothing returning id`;
+  if (!user) throw new SignUpError("there's already an account with that email; sign in, then open the invite link again");
+  await sql`insert into credentials (user_id, password_hash) values (${user.id}, ${passwordHash})`;
   return user.id;
 }

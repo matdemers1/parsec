@@ -9,8 +9,9 @@ import * as login from "../auth/login.ts";
 import { verifyPassword } from "../auth/passwords.ts";
 import { OidcError, resolveIdentity, TX_COOKIE, type OidcClient } from "../auth/oidc.ts";
 import * as sessions from "../auth/sessions.ts";
+import { findInvite, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 
-export type Env = { Variables: { userId?: string; sessionId?: string } };
+export type Env = { Variables: { userId?: string; sessionId?: string; project: Project; role: Role | null } };
 
 const deps: login.AuthDeps = { sql, secretKey: config.secretKey, pepper: config.pepper };
 
@@ -38,8 +39,8 @@ export async function attachAuth(c: Context<Env>, next: Next) {
   await next();
 }
 
-/** Owner only: every mutating route and every file/booklet route (PARSEC-REQ-016). */
-export async function requireOwner(c: Context<Env>, next: Next) {
+/** Signed in as anyone. Project routes check the role on top (routes/api.ts). */
+export async function requireUser(c: Context<Env>, next: Next) {
   if (!c.get("userId")) return c.json({ error: "sign in first" }, 401);
   await next();
 }
@@ -57,6 +58,7 @@ export async function sameOrigin(c: Context, next: Next) {
 }
 
 const LoginBody = z.object({ email: z.string().min(1).max(320), password: z.string().min(1).max(1024), totpCode: z.string().max(16).optional() });
+const SignUpBody = z.object({ invite: z.string().min(10).max(100), email: z.string().min(3).max(320), password: z.string().min(12).max(1024), displayName: z.string().max(80).optional() });
 
 export function authRoutes(oidc: () => OidcClient | null) {
   const r = new Hono<Env>();
@@ -82,6 +84,30 @@ export function authRoutes(oidc: () => OidcClient | null) {
     }
   });
 
+  /** The only way to make an account: from an invite link (PARSEC-REQ-020). Two-factor is offered right after. */
+  r.post("/signup", async (c) => {
+    const parsed = SignUpBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "an invite, an email and a password of at least 12 characters are required" }, 400);
+    if (!(await findInvite(sql, parsed.data.invite))) return c.json({ error: "this invite link has been used or has expired" }, 404);
+    let userId: string;
+    try {
+      userId = await login.signUp(deps, parsed.data);
+    } catch (e) {
+      if (e instanceof login.SignUpError) return c.json({ error: e.message }, 400);
+      throw e;
+    }
+    try {
+      await redeemInvite(sql, parsed.data.invite, userId);
+    } catch (e) {
+      // Raced with another use of the same link: the account stays, without the access.
+      if (e instanceof NotFound) return c.json({ error: e.message }, 404);
+      throw e;
+    }
+    const s = await sessions.issue(sql, userId, "password", { ip: clientIp(c), userAgent: c.req.header("user-agent") });
+    sessions.writeSessionCookie(c, s.token, config.secure);
+    return c.json({ status: "signed_in" });
+  });
+
   r.post("/logout", async (c) => {
     const id = c.get("sessionId");
     if (id) await sessions.revoke(sql, id).catch(() => {});
@@ -93,17 +119,28 @@ export function authRoutes(oidc: () => OidcClient | null) {
   r.get("/session", async (c) => {
     const userId = c.get("userId");
     if (!userId) return c.json({ authenticated: false, oidcAvailable: oidc() !== null });
-    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; linked: number }[]>`
-      select u.email, u.display_name, c.totp_confirmed_at as totp, (select count(*)::int from identities i where i.user_id = u.id) as linked
+    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; is_admin: boolean; can_create_projects: boolean }[]>`
+      select u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.is_admin, u.can_create_projects,
+        (select count(*)::int from identities i where i.user_id = u.id) as linked
       from users u left join credentials c on c.user_id = u.id where u.id = ${userId}`;
-    return c.json({ authenticated: true, user: { email: u.email, displayName: u.display_name }, totpEnrolled: u.totp !== null, d3AuthLinked: u.linked > 0, oidcAvailable: oidc() !== null });
+    return c.json({
+      authenticated: true,
+      user: { id: userId, email: u.email, displayName: u.display_name },
+      hasPassword: u.has_password === true,
+      totpEnrolled: u.totp !== null,
+      d3AuthLinked: u.linked > 0,
+      isAdmin: u.is_admin,
+      canCreateProjects: u.can_create_projects,
+      oidcAvailable: oidc() !== null,
+    });
   });
 
-  r.post("/password", requireOwner, async (c) => {
+  r.post("/password", requireUser, async (c) => {
     const body = z.object({ current: z.string().min(1).max(1024), next: z.string().min(12).max(1024) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "the new password needs at least 12 characters" }, 400);
     const userId = c.get("userId")!;
     const [row] = await sql<{ email: string; hash: string }[]>`select u.email, c.password_hash as hash from users u join credentials c on c.user_id = u.id where u.id = ${userId}`;
+    if (!row) return c.json({ error: "this account signs in with D3 Auth and has no password" }, 400);
     if (!(await verifyPassword(row.hash, body.data.current, config.pepper))) return c.json({ error: "the current password is wrong" }, 400);
     // upsertOwner ends every session, this one included; issue a fresh one so the owner stays signed in here.
     await login.upsertOwner(deps, row.email, body.data.next);
@@ -113,12 +150,12 @@ export function authRoutes(oidc: () => OidcClient | null) {
     return c.body(null, 204);
   });
 
-  r.post("/totp/enrol", requireOwner, async (c) => {
+  r.post("/totp/enrol", requireUser, async (c) => {
     const { secret, uri } = await login.beginTotpEnrolment(deps, c.get("userId")!);
     return c.json({ secret, uri, qr: await QRCode.toDataURL(uri, { margin: 1, width: 220 }) });
   });
 
-  r.post("/totp/confirm", requireOwner, async (c) => {
+  r.post("/totp/confirm", requireUser, async (c) => {
     const body = z.object({ code: z.string().min(6).max(10) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: "a code is required" }, 400);
     if (!(await login.confirmTotpEnrolment(deps, c.get("userId")!, body.data.code))) return c.json({ error: "that code did not match" }, 400);
@@ -134,12 +171,14 @@ export function oidcRoutes(oidc: () => OidcClient | null) {
   const txCookie = (value: string, maxAge: number) =>
     [`${TX_COOKIE}=${value}`, "Path=/auth/oidc/callback", "HttpOnly", "SameSite=Lax", `Max-Age=${maxAge}`, ...(config.secure ? ["Secure"] : [])].join("; ");
 
-  /** `?link=1` from a signed-in session attaches the identity to the owner. */
+  /** `?link=1` from a signed-in session attaches the identity to that account; `?invite=<token>` signs up from an invite. */
   r.get("/start", async (c) => {
     const client = oidc();
     if (!client) return c.json({ error: "Sign in with D3 Auth is not set up yet" }, 503);
     const linkTo = c.req.query("link") === "1" ? c.get("userId") : undefined;
-    const { url, tx } = await client.beginSignIn(linkTo);
+    const invite = c.req.query("invite") || undefined;
+    if (invite && !(await findInvite(sql, invite))) return c.redirect(`/signin?${new URLSearchParams({ error: "this invite link has been used or has expired" })}`);
+    const { url, tx } = await client.beginSignIn({ linkToUserId: linkTo, invite });
     c.header("Set-Cookie", txCookie(tx, 600));
     return c.redirect(url);
   });
@@ -153,9 +192,20 @@ export function oidcRoutes(oidc: () => OidcClient | null) {
     try {
       const completed = await client.completeSignIn(new URL(c.req.url.replace(/^https?:\/\/[^/]+/, ""), config.baseUrl), tx, c.req.query("state") ?? "");
       const userId = await resolveIdentity(sql, completed);
+      let to = "/";
+      if (completed.invite) {
+        const inv = await redeemInvite(sql, completed.invite, userId).catch((e) => {
+          if (e instanceof NotFound) return null;
+          throw e;
+        });
+        if (inv?.projectId) {
+          const [p] = await sql<{ slug: string }[]>`select slug from projects where id = ${inv.projectId}`;
+          if (p) to = `/p/${p.slug}`;
+        }
+      }
       const s = await sessions.issue(sql, userId, "oidc", { ip: clientIp(c), userAgent: c.req.header("user-agent"), idTokenSub: completed.sub });
       sessions.writeSessionCookie(c, s.token, config.secure);
-      return c.redirect("/");
+      return c.redirect(to);
     } catch (e) {
       if (e instanceof OidcError) return c.redirect(`/signin?${new URLSearchParams({ error: e.message })}`);
       throw e;

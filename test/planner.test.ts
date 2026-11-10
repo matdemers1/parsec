@@ -1,17 +1,20 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { proposeMapping, type Filament } from "../src/domain/colours.ts";
+import { totals } from "../src/domain/model.ts";
 import { MaxRects } from "../src/domain/pack.ts";
-import { BED_EXCLUDE, filamentSwaps, plan } from "../src/domain/planner.ts";
-import { DEFAULT_SETTINGS } from "../src/domain/settings.ts";
+import { filamentSwaps, plan } from "../src/domain/planner.ts";
+import { DEFAULT_SETTINGS, type PrinterProfile } from "../src/domain/settings.ts";
 import { readFileSync } from "node:fs";
-import { fixtureParts } from "./helpers.ts";
+import { FALCON_PRINTERS, fixtureParts, H2S, X1C } from "./helpers.ts";
 
 const palette = (JSON.parse(readFileSync("seed/bambu-pla-basic.json", "utf8")) as { filaments: Filament[] }).filaments;
 const parts = fixtureParts();
 const kg = new Map<string, number>();
 for (const p of parts) kg.set(p.colour, (kg.get(p.colour) ?? 0) + (p.est.grams * p.qty) / 1000);
 const map = new Map(proposeMapping([...kg].map(([lego, k]) => ({ lego, kg: k })), palette).map((p) => [p.lego, p.code]));
-const result = plan({ parts, colourMap: map, settings: DEFAULT_SETTINGS, locked: new Map() });
+const result = plan({ parts, colourMap: map, settings: DEFAULT_SETTINGS, printers: FALCON_PRINTERS, locked: new Map() });
+const byId = new Map<number, PrinterProfile>(FALCON_PRINTERS.map((p) => [p.id, p]));
 
 describe("plate planner (PARSEC-REQ-014)", () => {
   it("plans every non-split piece exactly once", () => {
@@ -25,7 +28,8 @@ describe("plate planner (PARSEC-REQ-014)", () => {
   });
   it("keeps every piece on its bed, clear of the excluded corner, with no overlaps", () => {
     for (const pl of result.plates) {
-      const bed = DEFAULT_SETTINGS.beds[pl.printer];
+      const printer = byId.get(pl.printerId)!;
+      const bed = printer.bed;
       const boxes = pl.layout.map((l) => ({ x0: l.x - l.w / 2, x1: l.x + l.w / 2, y0: l.y - l.d / 2, y1: l.y + l.d / 2, h: l.h }));
       for (const b of boxes) {
         expect(b.x0).toBeGreaterThanOrEqual(-1e-6);
@@ -33,7 +37,7 @@ describe("plate planner (PARSEC-REQ-014)", () => {
         expect(b.x1).toBeLessThanOrEqual(bed.x + 1e-6);
         expect(b.y1).toBeLessThanOrEqual(bed.y + 1e-6);
         expect(b.h).toBeLessThanOrEqual(bed.z + 1e-6);
-        for (const e of BED_EXCLUDE[pl.printer]) expect(b.x0 >= e.x + e.w || b.y0 >= e.y + e.h).toBe(true);
+        for (const e of printer.exclude) expect(b.x0 >= e.x + e.w || b.y0 >= e.y + e.h).toBe(true);
       }
       for (let i = 0; i < boxes.length; i++)
         for (let j = i + 1; j < boxes.length; j++) {
@@ -53,8 +57,8 @@ describe("plate planner (PARSEC-REQ-014)", () => {
     }
   });
   it("sends H2S-only parts to the H2S and balances the rest", () => {
-    for (const pl of result.plates) for (const l of pl.layout) if (parts.find((p) => p.elem === l.elem)!.fit.h2sOnly) expect(pl.printer).toBe("h2s");
-    const ratio = result.hours.x1c / result.hours.h2s;
+    for (const pl of result.plates) for (const l of pl.layout) if (parts.find((p) => p.elem === l.elem)!.fit.limited) expect(pl.printerId).toBe(H2S.id);
+    const ratio = result.hours.get(X1C.id)! / result.hours.get(H2S.id)!;
     expect(ratio).toBeGreaterThan(0.95);
     expect(ratio).toBeLessThan(1.05);
   });
@@ -65,12 +69,29 @@ describe("plate planner (PARSEC-REQ-014)", () => {
   it("skips pieces already printing or done", () => {
     const first = result.plates[0];
     const locked = new Map(first.items);
-    const again = plan({ parts, colourMap: map, settings: DEFAULT_SETTINGS, locked });
+    const again = plan({ parts, colourMap: map, settings: DEFAULT_SETTINGS, printers: FALCON_PRINTERS, locked });
     const total = again.plates.reduce((a, p) => a + p.layout.length, 0);
     expect(total).toBe(7489 - first.layout.length);
   });
   it("counts filament swaps per printer", () => {
-    expect(filamentSwaps([{ printer: "x1c", filamentCode: "a" }, { printer: "h2s", filamentCode: "b" }, { printer: "x1c", filamentCode: "a" }, { printer: "x1c", filamentCode: "c" }])).toEqual({ x1c: 1, h2s: 0 });
+    expect(filamentSwaps([{ printerId: 1, filamentCode: "a" }, { printerId: 2, filamentCode: "b" }, { printerId: 1, filamentCode: "a" }, { printerId: 1, filamentCode: "c" }])).toEqual({ 1: 1, 2: 0 });
+  });
+  it("adds a third printer: an A1 joins the rotation and takes only what fits its bed", () => {
+    const a1: PrinterProfile = { id: 3, code: "a1", name: "A1", model: "a1", bed: { x: 256, y: 256, z: 256 }, exclude: [], nozzle: 0.4 };
+    const three = [...FALCON_PRINTERS, a1];
+    const p3 = fixtureParts({}, three);
+    const r = plan({ parts: p3, colourMap: map, settings: DEFAULT_SETTINGS, printers: three, locked: new Map() });
+    expect(r.plates.some((pl) => pl.printerId === a1.id)).toBe(true);
+    expect(r.plates.reduce((a, p) => a + p.layout.length, 0)).toBe(7489);
+    for (const pl of r.plates.filter((x) => x.printerId === a1.id)) for (const l of pl.layout) expect(l.h).toBeLessThanOrEqual(256 + 1e-6);
+    // Three printers share the hours roughly evenly.
+    const hours = [...r.hours.values()];
+    expect(Math.max(...hours) / Math.min(...hours)).toBeLessThan(1.1);
+  });
+  it("with no printer that fits, a part needs splitting", () => {
+    const mini: PrinterProfile = { id: 9, code: "a1-mini", name: "A1 mini", model: "a1-mini", bed: { x: 180, y: 180, z: 180 }, exclude: [], nozzle: 0.4 };
+    const small = fixtureParts({}, [mini]);
+    expect(small.filter((p) => p.fit.needsSplit).length).toBeGreaterThan(3);
   });
 });
 
@@ -80,4 +101,29 @@ describe("MaxRects", () => {
     expect(m.insert(40, 90)).toMatchObject({ rotated: true });
     expect(m.insert(200, 10)).toBeNull();
   });
+});
+
+describe("the v1 build as project 1 (PARSEC-REQ-019)", () => {
+  // What the code deployed before P-5 computed for the same catalogue (test/fixtures/v1-plan.json).
+  const v1 = JSON.parse(readFileSync("test/fixtures/v1-plan.json", "utf8")) as Record<string, { totals: Record<string, unknown> & { h2sOnly: unknown }; needsSplit: string[]; hours: Record<string, number>; plateCount: number; platesDigest: string }>;
+  const code = new Map(FALCON_PRINTERS.map((p) => [p.id, p.code]));
+  for (const scale of [2.5, 3]) {
+    it(`totals and every plate are unchanged at ${scale * 100}%`, () => {
+      const ps = fixtureParts({ scale });
+      const kg2 = new Map<string, number>();
+      for (const p of ps) kg2.set(p.colour, (kg2.get(p.colour) ?? 0) + (p.est.grams * p.qty) / 1000);
+      const m = new Map(proposeMapping([...kg2].map(([lego, k]) => ({ lego, kg: k })), palette).map((p) => [p.lego, p.code]));
+      const r = plan({ parts: ps, colourMap: m, settings: { ...DEFAULT_SETTINGS, scale }, printers: FALCON_PRINTERS, locked: new Map() });
+      const want = v1[String(scale)];
+      const { limited, ...t } = totals(ps);
+      const { h2sOnly, ...wantT } = want.totals;
+      expect(t).toEqual(wantT);
+      expect(limited).toEqual(h2sOnly);
+      expect(r.needsSplit.map((p) => p.elem)).toEqual(want.needsSplit);
+      expect(Object.fromEntries([...r.hours].map(([id, h]) => [code.get(id), h]))).toEqual(want.hours);
+      expect(r.plates).toHaveLength(want.plateCount);
+      const plates = r.plates.map((p) => ({ printer: code.get(p.printerId), filament: p.filamentCode, preset: p.preset, grams: p.grams, seconds: p.seconds, minPage: p.minPage, layout: p.layout }));
+      expect(createHash("sha256").update(JSON.stringify(plates)).digest("hex")).toBe(want.platesDigest);
+    });
+  }
 });

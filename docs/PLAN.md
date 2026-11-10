@@ -70,6 +70,16 @@ Foreman stores only the phase names, so the exit demos live here.
 
 Overnight goal: finish P-0 and P-1 end to end (deployed and demoed), then carry on into P-2 and P-3 if time allows. P-4 only on the owner's go.
 
+### v2: any multi-part print project (added 2026-11-10)
+
+Parsec grows from the Falcon tracker into a tracker for any big multi-part print. The first outside user is a friend printing a tabletop trench-run board for an X-Wing miniatures game (tens to hundreds of pieces). v1 is Falcon-shaped: no `project_id`, and `Printer = "x1c" | "h2s"`. So P-5 is the refactor, and nothing after it starts until P-5 is done. REQ-019..029, T-5.1..T-9.2.
+
+- **PARSEC-P-5 Projects, sharing and printers as data.** The owner's project switcher shows the Falcon, with totals unchanged (7,505 pieces, same kg), next to a second, empty project. A friend accepts an invite, signs in (GL-001), and sees only the projects shared with them; on a view-only project they can't edit. Adding an A1 printer profile puts it in that project's queues and fit check. The root of parsec.dormice.ai still opens on the Falcon's public page.
+- **PARSEC-P-6 STL folder import.** The friend drags the trench-run folder into the browser. The upload survives a page reload, and quantities come from `_xN` suffixes or a CSV. The review screen shows every part auto-oriented, with grams and hours sliced on Nebula, and any part that fits no printer is flagged. Committing produces plates and queues. The Linux CLI matches the Mac's grams within 3% on 20 Falcon parts, or the spike says why not.
+- **PARSEC-P-7 Steps board and stages.** The friend creates sections ("trench segment 3", "tower B"), drags parts between them and reorders them on a phone, and the queue follows. They define print → supports off → prime → paint → placed and bulk-advance 12 pieces. The Falcon shows printed → dry-fit → glued with its v1 numbers intact.
+- **PARSEC-P-8 Plate editor.** Open a plate, drag a part to another plate, pin both plates, and re-plan. Pinned, printed and printing plates are untouched, and the change in plates, grams and hours is shown before applying. The 3MF opens in Bambu Studio with the edited layout. The outline-nesting benchmark on the trench run reports its plate count against the bounding-box packer.
+- **PARSEC-P-9 Stretch: printer watching.** A print finishing on the X1C marks its plate done without a tap, and a failed print prompts "mark failed?". Read-only MQTT only; manual check-off still works.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).

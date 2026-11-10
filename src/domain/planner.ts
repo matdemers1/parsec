@@ -1,21 +1,16 @@
 import { MaxRects } from "./pack.ts";
 import { orientationFor } from "./fit.ts";
 import type { PartView } from "./model.ts";
-import type { Preset, Printer, Settings } from "./settings.ts";
+import type { Preset, PrinterProfile, Settings } from "./settings.ts";
 import type { Down } from "./stl.ts";
 
 /**
- * The plate planner (PARSEC-REQ-014). Walks pieces in booklet order; each plate is one filament and one
- * preset, filled with pieces of that group needed within `lookaheadPages` of the plate's first piece,
- * packed onto the printer's bed, up to `targetPlateHours`. Parts only the H2S takes go to the H2S; the rest
- * go to whichever printer has fewer queued hours. Parts that fit neither bed are held out ('needs split').
+ * The plate planner (PARSEC-REQ-014). Walks pieces in build order; each plate is one filament and one preset,
+ * filled with pieces of that group needed within `lookaheadPages` of the plate's first piece, packed onto the
+ * printer's bed, up to `targetPlateHours`. Each plate goes to whichever printer that takes its first piece has the
+ * fewest queued hours (ties: the project's first printer), so a part only one printer takes goes there. Parts
+ * that fit no printer are held out ('needs split').
  */
-
-/** Areas Bambu Studio won't print on, from the printers' machine profiles (front-left purge/cutter zone). */
-export const BED_EXCLUDE: Record<Printer, { x: number; y: number; w: number; h: number }[]> = {
-  x1c: [{ x: 0, y: 0, w: 18, h: 28 }],
-  h2s: [],
-};
 
 export interface LayoutItem {
   elem: string;
@@ -32,7 +27,7 @@ export interface LayoutItem {
 }
 
 export interface PlannedPlate {
-  printer: Printer;
+  printerId: number;
   filamentCode: string;
   legoColours: string[];
   preset: Preset;
@@ -48,16 +43,19 @@ export interface PlanInput {
   /** LEGO colour -> filament code. */
   colourMap: Map<string, string>;
   settings: Settings;
+  /** The project's printers, in order. Part fits were computed against these. */
+  printers: PrinterProfile[];
   /** Pieces already on printing or done plates: never planned again. */
   locked: Map<string, number>;
-  /** Hours already committed per printer (printing plates). */
-  startHours?: Record<Printer, number>;
+  /** Hours already committed per printer id (printing plates). */
+  startHours?: Map<number, number>;
 }
 
 export interface Plan {
   plates: PlannedPlate[];
   needsSplit: PartView[];
-  hours: Record<Printer, number>;
+  /** Planned hours per printer id. */
+  hours: Map<number, number>;
 }
 
 interface Piece {
@@ -67,7 +65,7 @@ interface Piece {
 }
 
 export function plan(input: PlanInput): Plan {
-  const { parts, colourMap, settings: s, locked } = input;
+  const { parts, colourMap, settings: s, locked, printers } = input;
   const pieces: Piece[] = [];
   const needsSplit: PartView[] = [];
   const ordered = [...parts].sort((a, b) => a.page - b.page || a.n - b.n);
@@ -83,7 +81,7 @@ export function plan(input: PlanInput): Plan {
   }
 
   const planned = new Uint8Array(pieces.length);
-  const hours: Record<Printer, number> = { ...(input.startHours ?? { x1c: 0, h2s: 0 }) };
+  const hours = new Map(printers.map((p) => [p.id, input.startHours?.get(p.id) ?? 0]));
   const plates: PlannedPlate[] = [];
   const target = s.targetPlateHours * 3600;
   const half = s.spacingMm / 2;
@@ -93,15 +91,17 @@ export function plan(input: PlanInput): Plan {
     while (cursor < pieces.length && planned[cursor]) cursor++;
     if (cursor >= pieces.length) break;
     const seed = pieces[cursor];
-    const printer: Printer = seed.part.fit.h2sOnly ? "h2s" : hours.x1c <= hours.h2s ? "x1c" : "h2s";
-    const bed = s.beds[printer];
+    const printer = printers
+      .filter((p) => seed.part.fit.on[p.id])
+      .reduce((a, b) => (hours.get(b.id)! < hours.get(a.id)! ? b : a));
+    const bed = printer.bed;
     const packer = new MaxRects(
       bed.x - s.spacingMm,
       bed.y - s.spacingMm,
-      BED_EXCLUDE[printer].map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm })),
+      printer.exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm })),
     );
     const [code, preset] = seed.group.split("|") as [string, Preset];
-    const plate: PlannedPlate = { printer, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.part.page, layout: [], items: new Map() };
+    const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.part.page, layout: [], items: new Map() };
     const maxPage = seed.part.page + s.lookaheadPages;
 
     for (let i = cursor; i < pieces.length; i++) {
@@ -140,19 +140,20 @@ export function plan(input: PlanInput): Plan {
       plate.legoColours = [seed.part.colour];
       planned[cursor] = 1;
     }
-    hours[printer] += plate.seconds / 3600;
+    hours.set(printer.id, hours.get(printer.id)! + plate.seconds / 3600);
     plates.push(plate);
   }
   return { plates, needsSplit, hours };
 }
 
-/** Filament swaps: consecutive plates on one printer with different filaments. */
-export function filamentSwaps(plates: Pick<PlannedPlate, "printer" | "filamentCode">[]): Record<Printer, number> {
-  const out: Record<Printer, number> = { x1c: 0, h2s: 0 };
-  const last: Partial<Record<Printer, string>> = {};
+/** Filament swaps per printer id: consecutive plates on one printer with different filaments. */
+export function filamentSwaps(plates: Pick<PlannedPlate, "printerId" | "filamentCode">[]): Record<number, number> {
+  const out: Record<number, number> = {};
+  const last = new Map<number, string>();
   for (const p of plates) {
-    if (last[p.printer] !== undefined && last[p.printer] !== p.filamentCode) out[p.printer]++;
-    last[p.printer] = p.filamentCode;
+    out[p.printerId] ??= 0;
+    if (last.has(p.printerId) && last.get(p.printerId) !== p.filamentCode) out[p.printerId]++;
+    last.set(p.printerId, p.filamentCode);
   }
   return out;
 }

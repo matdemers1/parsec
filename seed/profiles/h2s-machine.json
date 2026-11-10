@@ -11,6 +11,7 @@
   "Standard"
  ],
  "default_print_profile": "0.20mm Standard @BBL H2S",
+ "default_wipe_tower_pos": "0.644x0.977",
  "deretract_speed_extruder_change": [
   "30",
   "30",
@@ -56,6 +57,11 @@
  "group_algo_with_time": "0",
  "head_wrap_detect_zone": [],
  "hotend_cooling_rate": [
+  "2",
+  "2",
+  "2"
+ ],
+ "hotend_cooling_rate_on_rack": [
   "2",
   "2",
   "2"
@@ -234,15 +240,10 @@
   "2"
  ],
  "nozzle_height": "4",
- "nozzle_type": [
-  "hardened_steel",
-  "hardened_steel",
-  "hardened_steel"
- ],
  "nozzle_volume": [
-  "32",
-  "32",
-  "32"
+  "145",
+  "148",
+  "148"
  ],
  "physical_extruder_map": [
   "0"

@@ -17,7 +17,12 @@
     "ams_filament_unload_time_ams": "0",
     "ams_filament_unload_time_ams_lite": "0",
     "ams_filament_unload_time_n3f_s": "0",
+    "ams_nozzle_idx": [
+        "0"
+    ],
     "apply_scarf_seam_on_circles": "1",
+    "aux_fan_independent_control": "0",
+    "aux_fan_standard_side": "right",
     "auxiliary_fan": "1",
     "avoid_crossing_wall_includes_support": "0",
     "bed_custom_model": "",
@@ -57,10 +62,20 @@
     "close_fan_the_first_x_layers": [
         "1"
     ],
+    "close_optional_fan_first_x_layers": [
+        "1"
+    ],
     "compatible_printers_condition": "",
     "complete_print_exhaust_fan_speed": [
         "70"
     ],
+    "conformal_hub_radius": "0",
+    "conformal_infill": "0",
+    "conformal_link_flip_layers": "0",
+    "conformal_link_keep_layers": "1",
+    "conformal_pole": "layer",
+    "conformal_ray_count": "0",
+    "conformal_stagger": "none",
     "cool_plate_temp": [
         "35"
     ],
@@ -108,6 +123,7 @@
         "Standard"
     ],
     "default_print_profile": "0.20mm Standard @BBL H2S",
+    "default_wipe_tower_pos": "0.644,0.977",
     "deretraction_speed": [
         "30",
         "30",
@@ -131,7 +147,7 @@
     ],
     "elefant_foot_compensation": "0.15",
     "embedding_wall_into_infill": "0",
-    "enable_arc_fitting": "1",
+    "enable_arc_fitting": "0",
     "enable_circle_compensation": "0",
     "enable_filament_dynamic_map": "0",
     "enable_height_slowdown": [
@@ -157,7 +173,7 @@
     "enable_prime_tower": "1",
     "enable_support": "0",
     "enable_support_ironing": "0",
-    "enable_tower_interface_features": "1",
+    "enable_tower_interface_features": "0",
     "enable_wrapping_detection": "0",
     "enforce_support_layers": "0",
     "eng_plate_temp": [
@@ -179,7 +195,17 @@
     "extruder_max_nozzle_count": [
         "1"
     ],
+    "extruder_nozzle_count": [
+        "1"
+    ],
+    "extruder_nozzle_diameter": [
+        "0.4"
+    ],
+    "extruder_nozzle_slot": [],
     "extruder_nozzle_stats": [],
+    "extruder_nozzle_volume_type": [
+        "Standard"
+    ],
     "extruder_offset": [
         "0x0"
     ],
@@ -212,7 +238,7 @@
         "25"
     ],
     "filament_change_length": [
-        "5"
+        "4"
     ],
     "filament_change_length_nc": [
         "10"
@@ -224,7 +250,7 @@
         "10"
     ],
     "filament_cost": [
-        "19.99"
+        "15.99"
     ],
     "filament_density": [
         "1.26"
@@ -259,6 +285,9 @@
     "filament_diameter": [
         "1.75"
     ],
+    "filament_diameter_map": [
+        "0.4"
+    ],
     "filament_enable_overhang_speed": [
         "1"
     ],
@@ -282,6 +311,9 @@
     ],
     "filament_flush_volumetric_speed": [
         "0"
+    ],
+    "filament_idle_travel_cooling_enabled": [
+        "1"
     ],
     "filament_ids": [
         "GFA00"
@@ -354,8 +386,14 @@
     "filament_pre_cooling_temperature_nc": [
         "0"
     ],
+    "filament_pre_heating_enabled": [
+        "1"
+    ],
     "filament_preheat_temperature_delta": [
         "0"
+    ],
+    "filament_prime_tower_speed_factor_curve": [
+        ""
     ],
     "filament_prime_volume": [
         "30"
@@ -384,7 +422,13 @@
     "filament_retract_length_nc": [
         "14"
     ],
+    "filament_retract_length_toolchange": [
+        "nil"
+    ],
     "filament_retract_restart_extra": [
+        "nil"
+    ],
+    "filament_retract_restart_extra_toolchange": [
         "nil"
     ],
     "filament_retract_when_changing_layer": [
@@ -471,10 +515,16 @@
     "filename_format": "{input_filename_base}_{filament_type[0]}_{print_time}.gcode",
     "fill_multiline": "1",
     "filter_out_gap_fill": "0",
+    "fins_extrude_safe_temp": [
+        "57"
+    ],
     "first_layer_print_sequence": [
         "0"
     ],
     "first_x_layer_fan_speed": [
+        "0"
+    ],
+    "first_x_layer_optional_fan_speed": [
         "0"
     ],
     "first_x_layer_part_fan_speed": [
@@ -541,6 +591,7 @@
         "0"
     ],
     "group_algo_with_time": "0",
+    "handle_hotend_as_extruder": "0",
     "has_filament_switcher": "0",
     "has_scarf_joint_seam": "0",
     "head_wrap_detect_zone": [],
@@ -566,6 +617,11 @@
         "55"
     ],
     "hotend_cooling_rate": [
+        "2",
+        "2",
+        "2"
+    ],
+    "hotend_cooling_rate_on_rack": [
         "2",
         "2",
         "2"
@@ -598,6 +654,7 @@
         "500"
     ],
     "initial_layer_flow_ratio": "1",
+    "initial_layer_infill_line_width": "0.5",
     "initial_layer_infill_speed": [
         "105",
         "105",
@@ -815,9 +872,13 @@
     "min_layer_height": [
         "0.08"
     ],
+    "min_temperature_when_ec": [
+        "-1"
+    ],
     "minimum_sparse_infill_area": "15",
     "mmu_segmented_region_interlocking_depth": "0",
     "mmu_segmented_region_max_width": "0",
+    "modifier_ignore_infill": "0",
     "monotonic_travel_into_wall": "45%",
     "name": "project_settings",
     "no_slow_down_for_cooling_on_outwalls": [
@@ -844,21 +905,22 @@
     "nozzle_temperature_range_low": [
         "190"
     ],
-    "nozzle_type": [
-        "hardened_steel",
-        "hardened_steel",
-        "hardened_steel"
-    ],
     "nozzle_volume": [
-        "32",
-        "32",
-        "32"
+        "145",
+        "148",
+        "148"
     ],
     "nozzle_volume_type": [
         "Standard"
     ],
     "only_one_wall_first_layer": "0",
     "ooze_prevention": "0",
+    "optional_cooling_fan_speed": [
+        "75"
+    ],
+    "optional_fan_full_speed_layer": [
+        "0"
+    ],
     "other_layers_print_sequence": [
         "0"
     ],
@@ -913,6 +975,9 @@
     "override_process_overhang_speed": [
         "0"
     ],
+    "periodic_modifier": "0",
+    "periodic_modifier_apply_layers": "1",
+    "periodic_modifier_skip_layers": "1",
     "physical_extruder_map": [
         "0"
     ],
@@ -925,19 +990,37 @@
     "pressure_advance": [
         "0.02"
     ],
+    "prime_tower_acceleration": "0",
     "prime_tower_brim_width": "3",
     "prime_tower_enable_framework": "0",
     "prime_tower_extra_rib_length": "0",
+    "prime_tower_feedrate_factor": "1",
     "prime_tower_fillet_wall": "1",
     "prime_tower_flat_ironing": "1",
     "prime_tower_infill_gap": "150%",
+    "prime_tower_ironing_speed": "10",
     "prime_tower_lift_height": "-1",
     "prime_tower_lift_speed": "90",
+    "prime_tower_line_ironing": "1",
+    "prime_tower_line_width": "0",
     "prime_tower_max_speed": "90",
+    "prime_tower_ramming_line_width": "0",
     "prime_tower_rib_wall": "1",
     "prime_tower_rib_width": "8",
+    "prime_tower_side_scrape": "0",
+    "prime_tower_side_scrape_along_length": "2",
+    "prime_tower_side_scrape_face": "front_back",
+    "prime_tower_side_scrape_height": "1.5",
+    "prime_tower_side_scrape_length": "2",
+    "prime_tower_side_scrape_point_spacing": "1",
+    "prime_tower_side_scrape_speed": "1400",
+    "prime_tower_side_scrape_wall_gap": "0.2",
     "prime_tower_skip_points": "1",
+    "prime_tower_tail_slowdown_volume": "10",
+    "prime_tower_tail_speed_factor": "100%",
     "prime_tower_width": "60",
+    "prime_tower_wipe_distance": "0",
+    "prime_tower_wipe_speed": "0",
     "prime_volume_mode": "Default",
     "print_compatible_printers": [
         "Bambu Lab H2S 0.4 nozzle"
@@ -1158,6 +1241,7 @@
         "30x-3",
         "54x245"
     ],
+    "sub_top_surface_pattern": "monotonic",
     "supertack_plate_temp": [
         "40"
     ],
@@ -1210,6 +1294,7 @@
     "support_top_z_distance": "0.2",
     "support_type": "tree(auto)",
     "symmetric_infill_y_axis": "0",
+    "sync_auxiliary_fan_to_second_fan": "0",
     "temperature_vitrification": [
         "45"
     ],
@@ -1276,11 +1361,12 @@
     "tree_support_branch_diameter": "2",
     "tree_support_branch_diameter_angle": "5",
     "tree_support_branch_distance": "5",
+    "tree_support_tip_diameter": "0.8",
     "tree_support_wall_count": "-1",
     "upward_compatible_machine": [],
     "use_firmware_retraction": "0",
     "use_relative_e_distances": "1",
-    "version": "02.08.02.60",
+    "version": "02.09.01.70",
     "vertical_shell_speed": [
         "80%",
         "80%",

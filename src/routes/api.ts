@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { config } from "../config.ts";
@@ -13,25 +13,52 @@ import {
   overview,
   plateAction,
   printedByElem,
+  projectModel,
   replan,
-  settingsAndParts,
   undo,
   UNDO_WINDOW_MS,
   type PlateAction,
   type PlateRow,
 } from "../domain/service.ts";
-import { DEFAULT_SETTINGS, PRINTERS, saveSettings, type Printer } from "../domain/settings.ts";
-import { buildableTo, pagePath, STEPS } from "../domain/booklet.ts";
+import { DEFAULT_SETTINGS, projectPrinters, saveSettings } from "../domain/settings.ts";
+import { buildableTo, pagePath } from "../domain/booklet.ts";
 import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
+import { addPrinter, printerLibrary, removePrinter, renamePrinter, userPrinters } from "../domain/printers.ts";
+import {
+  atLeast,
+  createInvite,
+  createProject,
+  defaultProject,
+  findInvite,
+  Forbidden,
+  listProjects,
+  members,
+  NotFound,
+  pendingInvites,
+  projectBySlug,
+  projectDirs,
+  redeemInvite,
+  revokeInvite,
+  roleIn,
+  setMemberRole,
+  setProjectPrinters,
+  storageUsage,
+  updateProject,
+  type Role,
+} from "../domain/projects.ts";
 import { recordStock, stockReport } from "../domain/stock.ts";
-import { requireOwner, type Env } from "./auth.ts";
+import { requireUser, type Env } from "./auth.ts";
 
 export const SEED_DIR = resolve(process.env.SEED_DIR ?? "seed");
 const BED_TYPE = process.env.BED_TYPE ?? "Textured PEI Plate";
 
-const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: string }>) => ({
+type PrinterNames = Map<number, { code: string; name: string }>;
+
+const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: string }>, printers: PrinterNames) => ({
   id: p.id,
-  printer: p.printer,
+  printerId: p.printer_id,
+  printer: printers.get(p.printer_id)?.code ?? String(p.printer_id),
+  printerName: printers.get(p.printer_id)?.name ?? "",
   seq: p.seq,
   status: p.status,
   position: p.position,
@@ -52,6 +79,10 @@ async function filamentMap() {
   return new Map((await sql<{ code: string; name: string; hex: string }[]>`select code, name, hex from filaments`).map((f) => [f.code, { name: f.name, hex: f.hex }]));
 }
 
+async function printerNames(): Promise<PrinterNames> {
+  return new Map((await sql<{ id: number; code: string; name: string }[]>`select id, code, name from printers`).map((p) => [p.id, { code: p.code, name: p.name }]));
+}
+
 function sendFile(c: Context, path: string, type: string, filename?: string, cache = "private, max-age=3600") {
   const size = statSync(path).size;
   const headers: Record<string, string> = { "Content-Type": type, "Content-Length": String(size), "Cache-Control": cache };
@@ -59,32 +90,64 @@ function sendFile(c: Context, path: string, type: string, filename?: string, cac
   return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers });
 }
 
-export function apiRoutes() {
+const bad = (c: Context, error: z.ZodError) => c.json({ error: error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") }, 400);
+const body = async (c: Context) => c.req.json().catch(() => null);
+
+/**
+ * Resolve the project (from `:slug`, or the default project under plain /api) and check access (PARSEC-REQ-020).
+ * 'public': anyone, if the project is public; members otherwise. A role: signed in with at least that role.
+ * A private project a visitor can't see is a 404, so its name doesn't leak.
+ */
+const access = (need: "public" | Role) => async (c: Context<Env>, next: Next) => {
+  const slug = c.req.param("slug");
+  const project = slug ? await projectBySlug(sql, slug) : await defaultProject(sql);
+  if (!project) return c.json({ error: "no such project" }, 404);
+  const userId = c.get("userId");
+  const role = await roleIn(sql, project.id, userId);
+  const visible = project.public || role !== null;
+  if (need !== "public" && !userId) return c.json({ error: "sign in first" }, 401);
+  if (!visible) return c.json({ error: "no such project" }, 404);
+  if (need !== "public" && !atLeast(role, need)) return c.json({ error: `this needs ${need} access to ${project.name}` }, 403);
+  c.set("project", project);
+  c.set("role", role);
+  await next();
+};
+const pub = access("public");
+const edit = access("edit");
+const owner = access("owner");
+const falconOnly = async (c: Context<Env>, next: Next) => {
+  if (c.get("project").kind !== "falcon") return c.json({ error: "this project has no booklet or LEGO colours" }, 404);
+  await next();
+};
+
+const pid = (c: Context<Env>) => c.get("project").id;
+/** A path parameter; the route only matches when it's there. */
+const param = (c: Context, name: string) => c.req.param(name) ?? "";
+const uid = (c: Context<Env>) => c.get("userId") ?? null;
+
+/** Everything about one project. Mounted at /api/p/:slug and, for the default project, at /api. */
+function projectRoutes() {
   const r = new Hono<Env>();
 
-  r.onError((e, c) => {
-    if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
-    console.error("[api]", e);
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500);
+  // ---------- read: public projects to anyone, private ones to members ----------
+
+  r.get("/project", pub, async (c) => {
+    const p = c.get("project");
+    const def = await defaultProject(sql);
+    return c.json({ id: p.id, slug: p.slug, name: p.name, kind: p.kind, public: p.public, role: c.get("role"), isDefault: def?.id === p.id, printers: await projectPrinters(sql, p.id) });
   });
 
-  // ---------- public, read-only ----------
+  r.get("/overview", pub, async (c) => c.json(await overview(sql, pid(c))));
 
-  r.get("/overview", async (c) => c.json(await overview(sql)));
-
-  /** Slim stats for the dormice.ai resident card. */
-  r.get("/public/stats", async (c) => {
-    const o = await overview(sql);
-    return c.json({ printed: o.progress.pieces, total: o.progress.of, percent: Number(o.progress.percent.toFixed(2)), kgPrinted: Number((o.progress.gramsDone / 1000).toFixed(2)), kgTotal: Number((o.progress.gramsTotal / 1000).toFixed(1)), etaDate: o.eta.date });
-  });
-
-  r.get("/parts", async (c) => {
-    const { s, parts } = await settingsAndParts(sql);
-    const printed = await printedByElem(sql);
-    const planned = new Map((await sql<{ elem: string; n: number }[]>`select elem, sum(count)::int as n from plate_items group by elem`).map((x) => [x.elem, x.n]));
-    const hex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map`).map((x) => [x.lego, x.lego_hex]));
+  r.get("/parts", pub, async (c) => {
+    const { s, printers, parts } = await projectModel(sql, pid(c));
+    const printed = await printedByElem(sql, pid(c));
+    const planned = new Map((await sql<{ elem: string; n: number }[]>`select elem, sum(count)::int as n from plate_items where project_id = ${pid(c)} group by elem`).map((x) => [x.elem, x.n]));
+    const hex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${pid(c)}`).map((x) => [x.lego, x.lego_hex]));
+    const code = new Map(printers.map((p) => [p.id, p.code]));
     return c.json({
       scale: s.scale,
+      printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name })),
       parts: parts.map((p) => ({
         elem: p.elem,
         n: p.n,
@@ -99,7 +162,7 @@ export function apiRoutes() {
         presetAuto: p.presetAuto,
         presetRule: p.presetRule,
         presetOverridden: p.presetOverridden,
-        printers: PRINTERS.filter((pr) => p.fit[pr] !== null),
+        printers: p.fit.printers.map((id) => code.get(id)!),
         needsSplit: p.fit.needsSplit,
         grams: p.est.grams,
         hours: p.est.seconds / 3600,
@@ -107,34 +170,49 @@ export function apiRoutes() {
         printed: printed.get(p.elem) ?? 0,
         planned: planned.get(p.elem) ?? 0,
       })),
-      unprintable: (await sql<{ elem: string }[]>`select elem from unprintable_parts order by elem`).map((x) => x.elem),
+      unprintable: (await sql<{ elem: string }[]>`select elem from unprintable_parts where project_id = ${pid(c)} order by elem`).map((x) => x.elem),
     });
   });
 
-  r.get("/queues", async (c) => {
+  r.get("/queues", pub, async (c) => {
     const limit = Math.min(Number(c.req.query("limit") ?? 12), 500);
-    const filaments = await filamentMap();
-    const out: Record<string, unknown> = {};
-    for (const pr of PRINTERS) {
-      const printing = await sql<PlateRow[]>`select * from plates where printer = ${pr} and status = 'printing'`;
-      const queued = await sql<PlateRow[]>`select * from plates where printer = ${pr} and status = 'queued' order by position limit ${limit}`;
-      const recent = await sql<PlateRow[]>`select * from plates where printer = ${pr} and status = 'done' order by done_at desc limit 3`;
-      out[pr] = { printing: printing.map((p) => plateView(p, filaments)), queued: queued.map((p) => plateView(p, filaments)), recent: recent.map((p) => plateView(p, filaments)) };
+    const [filaments, names] = [await filamentMap(), await printerNames()];
+    const out = [];
+    for (const pr of await projectPrinters(sql, pid(c))) {
+      const printing = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'printing'`;
+      const queued = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'queued' order by position limit ${limit}`;
+      const recent = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'done' order by done_at desc limit 3`;
+      // Is the printer busy with another project's plate?
+      const [elsewhere] = await sql<{ project: string; seq: number }[]>`
+        select pj.name as project, p.seq from plates p join projects pj on pj.id = p.project_id
+        where p.printer_id = ${pr.id} and p.status = 'printing' and p.project_id <> ${pid(c)}`;
+      out.push({
+        id: pr.id,
+        code: pr.code,
+        name: pr.name,
+        bed: pr.bed,
+        exclude: pr.exclude,
+        busyElsewhere: elsewhere ?? null,
+        printing: printing.map((p) => plateView(p, filaments, names)),
+        queued: queued.map((p) => plateView(p, filaments, names)),
+        recent: recent.map((p) => plateView(p, filaments, names)),
+      });
     }
-    return c.json(out);
+    return c.json({ printers: out });
   });
 
-  r.get("/plates/:id", async (c) => {
-    const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(c.req.param("id"))}`;
+  r.get("/plates/:id", pub, async (c) => {
+    const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
     if (!p) return c.json({ error: "no such plate" }, 404);
-    return c.json({ ...plateView(p, await filamentMap()), layout: p.layout });
+    const [pr] = await sql<{ bed_x: number; bed_y: number; bed_z: number; exclude: unknown }[]>`select bed_x, bed_y, bed_z, exclude from printers where id = ${p.printer_id}`;
+    return c.json({ ...plateView(p, await filamentMap(), await printerNames()), layout: p.layout, bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z }, exclude: pr.exclude });
   });
 
-  r.get("/colours", async (c) => c.json(await colourReport(sql)));
+  r.get("/colours", pub, async (c) => c.json(await colourReport(sql, pid(c))));
 
-  r.get("/progress/pages", async (c) => {
-    const { parts } = await settingsAndParts(sql);
-    const printed = await printedByElem(sql);
+  r.get("/progress/pages", pub, async (c) => {
+    const { parts } = await projectModel(sql, pid(c));
+    const printed = await printedByElem(sql, pid(c));
     // Pieces needed by each booklet page, and how many of them are printed.
     const pages = new Map<number, { page: number; pieces: number; done: number }>();
     for (const p of parts) {
@@ -145,7 +223,7 @@ export function apiRoutes() {
     }
     const list = [...pages.values()].sort((a, b) => a.page - b.page);
     // The booklet page up to which every needed piece is printed: how far assembly can go.
-    let buildableTo = 47;
+    let buildableTo = list.length ? list[0].page - 1 : 0;
     for (const e of list) {
       if (e.done < e.pieces) break;
       buildableTo = e.page;
@@ -153,45 +231,47 @@ export function apiRoutes() {
     return c.json({ pages: list, buildableTo });
   });
 
-  r.get("/settings", async (c) => c.json({ settings: (await settingsAndParts(sql)).s, defaults: DEFAULT_SETTINGS }));
+  r.get("/settings", pub, async (c) => c.json({ settings: c.get("project").settings, defaults: DEFAULT_SETTINGS }));
 
-  /** Public part render: our own STL render in the part's LEGO colour, studs up, no lettering. */
-  r.get("/renders/:file", async (c) => {
-    const elem = c.req.param("file").replace(/\.png$/, "");
-    const [p] = await sql<{ stl: string; lego_hex: string | null }[]>`select p.stl, m.lego_hex from parts p left join colour_map m on m.lego = p.colour where p.elem = ${elem}`;
+  /** Public part render: our own STL render in the part's colour, studs up, no lettering. */
+  r.get("/renders/:file", pub, async (c) => {
+    const elem = param(c, "file").replace(/\.png$/, "");
+    const [p] = await sql<{ stl: string; lego_hex: string | null }[]>`
+      select p.stl, m.lego_hex from parts p left join colour_map m on m.project_id = p.project_id and m.lego = p.colour where p.project_id = ${pid(c)} and p.elem = ${elem}`;
     if (!p) return c.json({ error: "no such part" }, 404);
-    const path = ensureRender(config.filesDir, config.dataDir, elem, p.stl, p.lego_hex ?? "#888888");
+    const dirs = projectDirs(c.get("project"));
+    const path = ensureRender(dirs.files, dirs.data, elem, p.stl, p.lego_hex ?? "#888888");
     if (!path) return c.json({ error: "no STL" }, 404);
-    return sendFile(c, path, "image/png", undefined, "public, max-age=86400");
+    return sendFile(c, path, "image/png", undefined, c.get("project").public ? "public, max-age=86400" : "private, max-age=86400");
   });
 
-  r.get("/stock", async (c) => c.json(await stockReport(sql)));
+  r.get("/stock", pub, async (c) => c.json(await stockReport(sql, pid(c))));
 
-  r.get("/posts", async (c) => c.json(await sql`select id, at, title, body, photos from posts order by at desc limit 100`));
+  r.get("/posts", pub, async (c) => c.json(await sql`select id, at, title, body, photos from posts where project_id = ${pid(c)} order by at desc limit 100`));
 
   /** Day-by-day printing, for the timeline. */
-  r.get("/timeline", async (c) => {
+  r.get("/timeline", pub, async (c) => {
     const days = await sql<{ day: string; plates: number; pieces: number; grams: number }[]>`
       select to_char(done_at at time zone 'America/New_York', 'YYYY-MM-DD') as day, count(*)::int as plates, sum(pieces)::int as pieces, sum(grams)::float as grams
-      from plates where status = 'done' group by 1 order by 1 desc limit 120`;
+      from plates where project_id = ${pid(c)} and status = 'done' group by 1 order by 1 desc limit 120`;
     return c.json({ days });
   });
 
-  r.get("/photos/:file", (c) => {
-    const file = c.req.param("file");
+  r.get("/photos/:file", pub, (c) => {
+    const file = param(c, "file");
     if (!/^[A-Za-z0-9_-]+(-t)?\.webp$/.test(file)) return c.json({ error: "not found" }, 404);
-    const path = join(config.dataDir, "photos", file);
+    const path = join(projectDirs(c.get("project")).data, "photos", file);
     if (!existsSync(path)) return c.json({ error: "not found" }, 404);
-    return sendFile(c, path, "image/webp", undefined, "public, max-age=31536000, immutable");
+    return sendFile(c, path, "image/webp", undefined, c.get("project").public ? "public, max-age=31536000, immutable" : "private, max-age=31536000, immutable");
   });
 
-  /** Steps and their state; public, because it carries no booklet imagery (pages are under /files). */
-  r.get("/steps", async (c) => {
+  /** Steps and their state; readable like the rest, because it carries no booklet imagery (pages are under /files). */
+  r.get("/steps", pub, async (c) => {
     const steps = await sql<{ step: number; page: number; x: number | null; y: number | null; dryfit_at: Date | null; glued_at: Date | null }[]>`
-      select step, page, x, y, dryfit_at, glued_at from steps order by step`;
-    const b = await buildableTo(sql);
+      select step, page, x, y, dryfit_at, glued_at from steps where project_id = ${pid(c)} order by step`;
+    const b = await buildableTo(sql, pid(c));
     return c.json({
-      total: STEPS,
+      total: steps.length,
       glued: steps.filter((x) => x.glued_at).length,
       dryfit: steps.filter((x) => x.dryfit_at && !x.glued_at).length,
       buildableTo: b.step,
@@ -201,166 +281,295 @@ export function apiRoutes() {
     });
   });
 
-  // ---------- owner only ----------
+  // ---------- edit: running the build ----------
 
-  const o = new Hono<Env>();
-  o.use("*", requireOwner);
-
-  o.post("/plates/:id/:action{start|done|failed}", async (c) => {
-    const result = await plateAction(sql, Number(c.req.param("id")), c.req.param("action") as PlateAction, c.get("userId") ?? null);
-    return c.json({ plate: plateView(result.plate, await filamentMap()), eventId: result.eventId, undoSeconds: UNDO_WINDOW_MS / 1000 });
+  r.post("/plates/:id/:action{start|done|failed}", edit, async (c) => {
+    const result = await plateAction(sql, pid(c), Number(param(c, "id")), param(c, "action") as PlateAction, uid(c));
+    return c.json({ plate: plateView(result.plate, await filamentMap(), await printerNames()), eventId: result.eventId, undoSeconds: UNDO_WINDOW_MS / 1000 });
   });
 
-  o.post("/events/:id/undo", async (c) => {
-    await undo(sql, Number(c.req.param("id")), c.get("userId") ?? null);
+  r.post("/events/:id/undo", edit, async (c) => {
+    await undo(sql, pid(c), Number(param(c, "id")), uid(c));
     return c.json({ ok: true });
   });
 
-  o.get("/events", async (c) => {
-    const rows = await sql`select e.id, e.at, e.action, e.plate_id, e.after, e.undone_at, p.printer, p.seq from events e left join plates p on p.id = e.plate_id order by e.id desc limit 50`;
+  r.get("/events", edit, async (c) => {
+    const rows = await sql`
+      select e.id, e.at, e.action, e.plate_id, e.after, e.undone_at, pr.code as printer, p.seq, u.email as "by"
+      from events e left join plates p on p.id = e.plate_id left join printers pr on pr.id = p.printer_id left join users u on u.id = e.user_id
+      where e.project_id = ${pid(c)} order by e.id desc limit 50`;
     return c.json(rows);
   });
 
-  o.get("/plates/:id/3mf", async (c) => {
-    const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(c.req.param("id"))}`;
+  r.get("/plates/:id/3mf", edit, async (c) => {
+    const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
     if (!p) return c.json({ error: "no such plate" }, 404);
-    const f = await plate3mf(sql, p, { filesDir: config.filesDir, dataDir: config.dataDir, seedDir: SEED_DIR, bedType: BED_TYPE });
+    const dirs = projectDirs(c.get("project"));
+    const f = await plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE });
     return sendFile(c, f.path, "model/3mf", f.name, "private, no-store");
   });
 
-  o.post("/plan", async (c) => c.json(await replan(sql, c.get("userId") ?? null, "owner asked")));
+  r.post("/plan", edit, async (c) => c.json(await replan(sql, pid(c), uid(c), "asked")));
 
-  o.patch("/parts/:elem", async (c) => {
-    const body = z.object({ preset: z.enum(["strength", "standard"]).nullable() }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "preset must be strength, standard or null" }, 400);
-    const r1 = await sql`update parts set preset_override = ${body.data.preset} where elem = ${c.req.param("elem")}`;
+  r.patch("/parts/:elem", edit, async (c) => {
+    const b = z.object({ preset: z.enum(["strength", "standard"]).nullable() }).safeParse(await body(c));
+    if (!b.success) return c.json({ error: "preset must be strength, standard or null" }, 400);
+    const r1 = await sql`update parts set preset_override = ${b.data.preset} where project_id = ${pid(c)} and elem = ${param(c, "elem")}`;
     if (r1.count === 0) return c.json({ error: "no such part" }, 404);
-    return c.json(await replan(sql, c.get("userId") ?? null, `preset ${c.req.param("elem")} -> ${body.data.preset ?? "auto"}`));
+    return c.json(await replan(sql, pid(c), uid(c), `preset ${param(c, "elem")} -> ${b.data.preset ?? "auto"}`));
   });
 
-  o.put("/colours/:lego", async (c) => {
-    const body = z.object({ code: z.string().min(1) }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "code is required" }, 400);
-    const [f] = await sql`select 1 from filaments where code = ${body.data.code}`;
+  r.put("/colours/:lego", edit, falconOnly, async (c) => {
+    const b = z.object({ code: z.string().min(1) }).safeParse(await body(c));
+    if (!b.success) return c.json({ error: "code is required" }, 400);
+    const [f] = await sql`select 1 from filaments where code = ${b.data.code}`;
     if (!f) return c.json({ error: "unknown filament" }, 400);
-    const r1 = await sql`update colour_map set code = ${body.data.code}, confirmed = true where lego = ${c.req.param("lego")}`;
+    const r1 = await sql`update colour_map set code = ${b.data.code}, confirmed = true where project_id = ${pid(c)} and lego = ${param(c, "lego")}`;
     if (r1.count === 0) return c.json({ error: "no such colour" }, 404);
-    return c.json(await replan(sql, c.get("userId") ?? null, `colour ${c.req.param("lego")} -> ${body.data.code}`));
+    return c.json(await replan(sql, pid(c), uid(c), `colour ${param(c, "lego")} -> ${b.data.code}`));
   });
 
-  o.post("/colours/confirm", async (c) => {
-    await sql`update colour_map set confirmed = true`;
-    await sql`insert into events (user_id, action) values (${c.get("userId") ?? null}, 'colours_confirmed')`;
+  r.post("/colours/confirm", edit, falconOnly, async (c) => {
+    await sql`update colour_map set confirmed = true where project_id = ${pid(c)}`;
+    await sql`insert into events (user_id, project_id, action) values (${uid(c)}, ${pid(c)}, 'colours_confirmed')`;
     return c.json({ ok: true });
   });
 
-  o.patch("/settings", async (c) => {
-    const bed = z.object({ name: z.string(), x: z.number().positive(), y: z.number().positive(), z: z.number().positive() });
-    const body = z
-      .object({
-        scale: z.number().min(0.5).max(5).optional(),
-        nozzle: z.number().positive().optional(),
-        beds: z.object({ x1c: bed, h2s: bed }).optional(),
-        lookaheadPages: z.number().int().min(0).max(500).optional(),
-        targetPlateHours: z.number().min(1).max(72).optional(),
-        spacingMm: z.number().min(1).max(30).optional(),
-        utilisation: z.number().min(0.05).max(1).optional(),
-      })
-      .safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: body.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") }, 400);
-    await saveSettings(sql, body.data);
-    return c.json(await replan(sql, c.get("userId") ?? null, `settings ${Object.keys(body.data).join(", ")}`));
-  });
-
-  o.post("/stock", async (c) => {
-    const body = z
+  r.post("/stock", edit, async (c) => {
+    const b = z
       .object({ code: z.string().min(1), kind: z.enum(["count", "add"]), grams: z.number().min(-100_000).max(1_000_000), note: z.string().max(200).optional() })
-      .safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "code, kind (count|add) and grams are required" }, 400);
-    const [f] = await sql`select 1 from filaments where code = ${body.data.code}`;
+      .safeParse(await body(c));
+    if (!b.success) return c.json({ error: "code, kind (count|add) and grams are required" }, 400);
+    const [f] = await sql`select 1 from filaments where code = ${b.data.code}`;
     if (!f) return c.json({ error: "unknown filament" }, 400);
-    await recordStock(sql, body.data, c.get("userId") ?? null);
-    return c.json(await stockReport(sql));
+    await recordStock(sql, pid(c), b.data, uid(c));
+    return c.json(await stockReport(sql, pid(c)));
   });
 
-  o.post("/posts", bodyLimit({ maxSize: 6 * MAX_PHOTO_BYTES + 1_000_000, onError: (c) => c.json({ error: "upload too large" }, 413) }), async (c) => {
+  r.post("/posts", edit, bodyLimit({ maxSize: 6 * MAX_PHOTO_BYTES + 1_000_000, onError: (c) => c.json({ error: "upload too large" }, 413) }), async (c) => {
     const form = await c.req.parseBody({ all: true });
     const title = String(form["title"] ?? "").slice(0, 200);
-    const body = String(form["body"] ?? "").slice(0, 5000);
+    const text = String(form["body"] ?? "").slice(0, 5000);
     const files = ([] as unknown[]).concat(form["photos"] ?? []).filter((f): f is File => f instanceof File && f.size > 0);
-    if (!title && !body && files.length === 0) return c.json({ error: "a post needs words or a photo" }, 400);
+    if (!title && !text && files.length === 0) return c.json({ error: "a post needs words or a photo" }, 400);
     if (files.length > 6) return c.json({ error: "six photos at most" }, 400);
     const photos: StoredPhoto[] = [];
     for (const f of files) {
       if (f.size > MAX_PHOTO_BYTES) return c.json({ error: `${f.name} is over 25 MB` }, 400);
       try {
-        photos.push(await storePhoto(config.dataDir, Buffer.from(await f.arrayBuffer())));
+        photos.push(await storePhoto(projectDirs(c.get("project")).data, Buffer.from(await f.arrayBuffer())));
       } catch {
         return c.json({ error: `${f.name} isn't an image Parsec can read` }, 400);
       }
     }
-    const [row] = await sql<{ id: number }[]>`insert into posts (title, body, photos) values (${title}, ${body}, ${sql.json(photos as never)}) returning id`;
-    await sql`insert into events (user_id, action, after) values (${c.get("userId") ?? null}, 'post', ${sql.json({ id: row.id, photos: photos.length })})`;
+    const [row] = await sql<{ id: number }[]>`insert into posts (project_id, title, body, photos) values (${pid(c)}, ${title}, ${text}, ${sql.json(photos as never)}) returning id`;
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'post', ${sql.json({ id: row.id, photos: photos.length })})`;
     return c.json({ id: row.id, photos });
   });
 
-  o.delete("/posts/:id", async (c) => {
-    const r1 = await sql`delete from posts where id = ${Number(c.req.param("id"))}`;
+  r.delete("/posts/:id", edit, async (c) => {
+    const r1 = await sql`delete from posts where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
     return r1.count ? c.json({ ok: true }) : c.json({ error: "no such post" }, 404);
   });
 
   /** Dry-fit, then glue (PLAN.md D15). Gluing a step that was never dry-fit needs `confirm`. */
-  o.post("/steps/:n/:action{dryfit|glued|clear}", async (c) => {
-    const n = Number(c.req.param("n"));
-    const action = c.req.param("action");
-    const body = (await c.req.json().catch(() => ({}))) as { confirm?: boolean };
-    const [st] = await sql<{ dryfit_at: Date | null; glued_at: Date | null }[]>`select dryfit_at, glued_at from steps where step = ${n}`;
+  r.post("/steps/:n/:action{dryfit|glued|clear}", edit, async (c) => {
+    const n = Number(param(c, "n"));
+    const action = param(c, "action");
+    const b = ((await body(c)) ?? {}) as { confirm?: boolean };
+    const [st] = await sql<{ dryfit_at: Date | null; glued_at: Date | null }[]>`select dryfit_at, glued_at from steps where project_id = ${pid(c)} and step = ${n}`;
     if (!st) return c.json({ error: "no such step" }, 404);
-    if (action === "glued" && !st.dryfit_at && !body.confirm) return c.json({ error: "this step was never dry-fit", needsConfirm: true }, 409);
-    if (action === "dryfit") await sql`update steps set dryfit_at = coalesce(dryfit_at, now()) where step = ${n}`;
-    else if (action === "glued") await sql`update steps set glued_at = coalesce(glued_at, now()), dryfit_at = coalesce(dryfit_at, now()) where step = ${n}`;
-    else await sql`update steps set dryfit_at = null, glued_at = null where step = ${n}`;
-    await sql`insert into events (user_id, action, after) values (${c.get("userId") ?? null}, ${`step_${action}`}, ${sql.json({ step: n, before: st } as never)})`;
+    if (action === "glued" && !st.dryfit_at && !b.confirm) return c.json({ error: "this step was never dry-fit", needsConfirm: true }, 409);
+    if (action === "dryfit") await sql`update steps set dryfit_at = coalesce(dryfit_at, now()) where project_id = ${pid(c)} and step = ${n}`;
+    else if (action === "glued") await sql`update steps set glued_at = coalesce(glued_at, now()), dryfit_at = coalesce(dryfit_at, now()) where project_id = ${pid(c)} and step = ${n}`;
+    else await sql`update steps set dryfit_at = null, glued_at = null where project_id = ${pid(c)} and step = ${n}`;
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, ${`step_${action}`}, ${sql.json({ step: n, before: st } as never)})`;
     return c.json({ ok: true });
   });
 
-  r.route("/", o);
+  // ---------- owner: settings, printers, people ----------
+
+  r.patch("/settings", owner, async (c) => {
+    const b = z
+      .object({
+        scale: z.number().min(0.1).max(10).optional(),
+        nozzle: z.number().positive().optional(),
+        lookaheadPages: z.number().int().min(0).max(500).optional(),
+        targetPlateHours: z.number().min(1).max(72).optional(),
+        spacingMm: z.number().min(1).max(30).optional(),
+        utilisation: z.number().min(0.05).max(1).optional(),
+      })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await saveSettings(sql, pid(c), b.data);
+    return c.json(await replan(sql, pid(c), uid(c), `settings ${Object.keys(b.data).join(", ")}`));
+  });
+
+  r.patch("/project", owner, async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(80).optional(), public: z.boolean().optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await updateProject(sql, pid(c), b.data);
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'project_updated', ${sql.json(b.data)})`;
+    return c.json({ ok: true });
+  });
+
+  /** Which of your printers this project prints on, in order. Changing it re-plans. */
+  r.put("/project/printers", owner, async (c) => {
+    const b = z.object({ printerIds: z.array(z.number().int()).max(20) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await setProjectPrinters(sql, pid(c), c.get("userId")!, b.data.printerIds);
+    return c.json(await replan(sql, pid(c), uid(c), "printers changed"));
+  });
+
+  r.get("/members", owner, async (c) => c.json({ members: await members(sql, pid(c)), invites: await pendingInvites(sql, pid(c)) }));
+
+  r.patch("/members/:userId", owner, async (c) => {
+    const b = z.object({ role: z.enum(["owner", "edit", "view"]).nullable() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await setMemberRole(sql, pid(c), param(c, "userId"), b.data.role);
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'member_role', ${sql.json({ user: param(c, "userId"), role: b.data.role })})`;
+    return c.json({ ok: true });
+  });
+
+  /** An invite link to this project. The token is shown once, here. */
+  r.post("/invites", owner, async (c) => {
+    const b = z.object({ role: z.enum(["edit", "view"]), note: z.string().max(200).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const inv = await createInvite(sql, c.get("userId")!, { projectId: pid(c), role: b.data.role, note: b.data.note });
+    return c.json({ url: new URL(`/invite/${inv.token}`, config.baseUrl).toString(), expiresAt: inv.expiresAt });
+  });
+
+  r.delete("/invites/:id", owner, async (c) => {
+    await revokeInvite(sql, pid(c), param(c, "id"));
+    return c.json({ ok: true });
+  });
+
   return r;
 }
 
-/** Owner-only source files: STLs, the booklet and its derived thumbnails (PARSEC-REQ-005). */
-export function fileRoutes() {
+/** Routes that aren't about one project: the switcher, your printers, invites, storage. */
+function accountRoutes() {
   const r = new Hono<Env>();
-  r.use("*", requireOwner);
+
+  /** Slim stats for the dormice.ai resident card: the default project. */
+  r.get("/public/stats", async (c) => {
+    const p = await defaultProject(sql);
+    if (!p) return c.json({ error: "no project" }, 404);
+    const o = await overview(sql, p.id);
+    return c.json({ printed: o.progress.pieces, total: o.progress.of, percent: Number(o.progress.percent.toFixed(2)), kgPrinted: Number((o.progress.gramsDone / 1000).toFixed(2)), kgTotal: Number((o.progress.gramsTotal / 1000).toFixed(1)), etaDate: o.eta.date });
+  });
+
+  r.get("/projects", async (c) => c.json(await listProjects(sql, c.get("userId"))));
+
+  r.post("/projects", requireUser, async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(80), public: z.boolean().optional(), printerIds: z.array(z.number().int()).max(20).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const p = await createProject(sql, c.get("userId")!, b.data);
+    return c.json({ id: p.id, slug: p.slug, name: p.name });
+  });
+
+  r.get("/printer-library", (c) => c.json(printerLibrary(SEED_DIR).map((p) => ({ key: p.key, name: p.name, bed: p.bed, exclude: p.exclude, extruders: p.extruders, presets: p.presets }))));
+
+  r.get("/printers", requireUser, async (c) => c.json(await userPrinters(sql, c.get("userId")!)));
+
+  r.post("/printers", requireUser, async (c) => {
+    const b = z.object({ model: z.string().min(1).max(40), name: z.string().trim().max(60).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await addPrinter(sql, SEED_DIR, c.get("userId")!, b.data));
+  });
+
+  r.patch("/printers/:id", requireUser, async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(60) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await renamePrinter(sql, c.get("userId")!, Number(param(c, "id")), b.data.name);
+    return c.json({ ok: true });
+  });
+
+  r.delete("/printers/:id", requireUser, async (c) => {
+    await removePrinter(sql, c.get("userId")!, Number(param(c, "id")));
+    return c.json({ ok: true });
+  });
+
+  r.get("/me/storage", requireUser, async (c) => c.json(await storageUsage(sql, c.get("userId")!)));
+
+  /** Admin: an invite that lets someone create their own projects (PARSEC-REQ-020). */
+  r.post("/invites", requireUser, async (c) => {
+    const [u] = await sql<{ is_admin: boolean }[]>`select is_admin from users where id = ${c.get("userId")!}`;
+    if (!u?.is_admin) return c.json({ error: "only the admin can invite people to create projects" }, 403);
+    const b = z.object({ note: z.string().max(200).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const inv = await createInvite(sql, c.get("userId")!, { canCreateProjects: true, note: b.data.note });
+    return c.json({ url: new URL(`/invite/${inv.token}`, config.baseUrl).toString(), expiresAt: inv.expiresAt });
+  });
+
+  /** What an invite link offers, for the page that accepts it. */
+  r.get("/invites/:token", async (c) => {
+    const inv = await findInvite(sql, param(c, "token"));
+    if (!inv) return c.json({ error: "this invite link has been used or has expired" }, 404);
+    return c.json({ projectName: inv.projectName, role: inv.role, canCreateProjects: inv.canCreateProjects, invitedBy: inv.invitedBy, expiresAt: inv.expiresAt });
+  });
+
+  r.post("/invites/:token/accept", requireUser, async (c) => {
+    const inv = await redeemInvite(sql, param(c, "token"), c.get("userId")!);
+    const [p] = inv.projectId ? await sql<{ slug: string }[]>`select slug from projects where id = ${inv.projectId}` : [];
+    return c.json({ ok: true, slug: p?.slug ?? null });
+  });
+
+  return r;
+}
+
+export function apiRoutes() {
+  const r = new Hono<Env>();
+  r.onError((e, c) => {
+    if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
+    if (e instanceof NotFound) return c.json({ error: e.message }, 404);
+    if (e instanceof Forbidden) return c.json({ error: e.message }, 403);
+    console.error("[api]", e);
+    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500);
+  });
+  r.route("/", accountRoutes());
+  const project = projectRoutes();
+  r.route("/p/:slug", project);
+  r.route("/", project);
+  r.all("*", (c) => c.json({ error: "not found" }, 404));
+  return r;
+}
+
+/** Source files: STLs, and for the v1 build the booklet and its derived thumbnails (PARSEC-REQ-005). Editors only. */
+export function fileRoutes() {
+  const files = new Hono<Env>();
   const safe = (name: string) => !name.includes("/") && !name.includes("\\") && !name.startsWith(".");
-  r.get("/stl/:name", (c) => {
-    const name = c.req.param("name");
-    const path = join(config.filesDir, name);
+  files.get("/stl/:name", edit, (c) => {
+    const name = param(c, "name");
+    const path = join(projectDirs(c.get("project")).files, name);
     if (!safe(name) || !/\.stl$/i.test(name) || !existsSync(path)) return c.json({ error: "not found" }, 404);
     return sendFile(c, path, "model/stl", name);
   });
-  r.get("/thumbs/:name", (c) => {
-    const name = c.req.param("name");
+  files.get("/thumbs/:name", edit, falconOnly, (c) => {
+    const name = param(c, "name");
     const path = join(config.filesDir, "print_order_thumbs", name);
     if (!safe(name) || !existsSync(path)) return c.json({ error: "not found" }, 404);
     return sendFile(c, path, "image/png");
   });
-  r.get("/booklet", (c) => {
+  files.get("/booklet", edit, falconOnly, (c) => {
     const path = join(config.filesDir, "Instruction Booklet.pdf");
     if (!existsSync(path)) return c.json({ error: "not found" }, 404);
     const res = sendFile(c, path, "application/pdf");
     res.headers.set("Content-Disposition", 'inline; filename="Instruction Booklet.pdf"');
     return res;
   });
-  r.get("/booklet/page/:file", (c) => {
-    const m = /^(\d{1,3})\.webp$/.exec(c.req.param("file"));
+  files.get("/booklet/page/:file", edit, falconOnly, (c) => {
+    const m = /^(\d{1,3})\.webp$/.exec(param(c, "file"));
     if (!m) return c.json({ error: "not found" }, 404);
     const path = pagePath(config.dataDir, Number(m[1]));
     if (!existsSync(path)) return c.json({ error: "page not rendered yet" }, 404);
     return sendFile(c, path, "image/webp", undefined, "private, max-age=86400");
   });
-  r.get("/print-order", (c) => sendFile(c, join(config.filesDir, "Print Order.md"), "text/markdown; charset=utf-8"));
+  files.get("/print-order", edit, falconOnly, (c) => sendFile(c, join(config.filesDir, "Print Order.md"), "text/markdown; charset=utf-8"));
+
+  const r = new Hono<Env>();
+  r.route("/p/:slug", files);
+  r.route("/", files);
+  r.all("*", (c) => c.json({ error: "not found" }, 404));
   return r;
 }
-
-export type { Printer };

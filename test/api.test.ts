@@ -31,13 +31,13 @@ beforeAll(async () => {
   await sql.unsafe("drop schema if exists public cascade; create schema public;");
   await migrate();
   for (const p of PART_ROWS) {
-    await sql`insert into parts (elem, n, colour, qty, page, steps, confidence, stl, vol_mm3, size_x, size_y, size_z, tris, down, preset_auto, preset_rule)
-      values (${p.elem}, ${p.n}, ${p.colour}, ${p.qty}, ${p.page}, ${p.steps}, ${p.confidence}, ${p.stl}, ${p.vol_mm3}, ${p.size_x}, ${p.size_y}, ${p.size_z}, ${p.tris}, ${p.down}, ${p.preset_auto}, ${p.preset_rule})`;
+    await sql`insert into parts (project_id, elem, n, colour, qty, page, steps, confidence, stl, vol_mm3, size_x, size_y, size_z, tris, down, preset_auto, preset_rule)
+      values (1, ${p.elem}, ${p.n}, ${p.colour}, ${p.qty}, ${p.page}, ${p.steps}, ${p.confidence}, ${p.stl}, ${p.vol_mm3}, ${p.size_x}, ${p.size_y}, ${p.size_z}, ${p.tris}, ${p.down}, ${p.preset_auto}, ${p.preset_rule})`;
   }
-  for (const s of sliceRows()) await sql`insert into part_slices (elem, scale, preset, grams, seconds) values (${s.elem}, ${s.scale}, ${s.preset}, ${s.grams}, ${s.seconds}) on conflict do nothing`;
+  for (const s of sliceRows()) await sql`insert into part_slices (project_id, elem, scale, preset, grams, seconds) values (1, ${s.elem}, ${s.scale}, ${s.preset}, ${s.grams}, ${s.seconds}) on conflict do nothing`;
   await seedFilaments(sql, "seed");
-  await loadSteps(sql, "seed");
-  await replan(sql, null, "test");
+  await loadSteps(sql, 1, "seed");
+  await replan(sql, 1, null, "test");
   await upsertOwner({ sql, secretKey: config.secretKey, pepper: config.pepper }, EMAIL, PASSWORD);
 }, 120_000);
 
@@ -79,9 +79,9 @@ describe("logged out (PARSEC-REQ-016, PARSEC-REQ-005)", () => {
       expect((await req(path)).status, path).toBe(401);
     }
   });
-  it("can't sign up: there is no such route", async () => {
-    // Unknown /api routes fall through to the owner guard, so it's a 401 rather than a 404; either way, no account.
-    expect([401, 404]).toContain((await req("/api/auth/signup", { method: "POST", json: { email: "x@y.z", password: "p" } })).status);
+  it("can't sign up without an invite", async () => {
+    expect((await req("/api/auth/signup", { method: "POST", json: { email: "x@y.z", password: "a-long-enough-password" } })).status).toBe(400);
+    expect((await req("/api/auth/signup", { method: "POST", json: { invite: "not-a-real-invite-token", email: "x@y.z", password: "a-long-enough-password" } })).status).toBe(404);
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from users`;
     expect(n).toBe(1);
   });
@@ -134,14 +134,16 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
   beforeAll(async () => {
     cookie = (await signIn()).cookie;
   });
-  const front = async (printer: string) => (await sql<{ id: number; pieces: number; position: number }[]>`select id, pieces, position from plates where printer = ${printer} and status = 'queued' order by position limit 1`)[0];
+  const front = async (printer: string) =>
+    (await sql<{ id: number; pieces: number; position: number }[]>`
+      select p.id, p.pieces, p.position from plates p join printers pr on pr.id = p.printer_id where pr.code = ${printer} and p.status = 'queued' order by p.position limit 1`)[0];
   const printed = async () => (await j(req("/api/overview"))).progress.pieces as number;
 
   it("start → done credits the plate's pieces; undo takes them back", async () => {
     const p = await front("x1c");
     expect((await req(`/api/plates/${p.id}/start`, { method: "POST", cookie })).status).toBe(200);
     // One plate printing per printer.
-    const second = (await sql<{ id: number }[]>`select id from plates where printer = 'x1c' and status = 'queued' order by position limit 1`)[0];
+    const second = await front("x1c");
     expect((await req(`/api/plates/${second.id}/start`, { method: "POST", cookie })).status).toBe(409);
     const before = await printed();
     const done = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
@@ -153,7 +155,7 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
   });
 
   it("failed puts the plate back at the front of the same queue", async () => {
-    const [p] = await sql<{ id: number }[]>`select id from plates where printer = 'x1c' and status = 'printing'`;
+    const [p] = await sql<{ id: number }[]>`select id from plates where printer_id = 1 and status = 'printing'`;
     expect((await req(`/api/plates/${p.id}/failed`, { method: "POST", cookie })).status).toBe(200);
     const f = await front("x1c");
     expect(f.id).toBe(p.id);
@@ -203,9 +205,9 @@ describe("filament stock (PARSEC-REQ-006)", () => {
     cookie = (await signIn()).cookie;
   });
   it("counts, adds, drops by finished plates' grams, comes back on undo, and warns on shortfall", async () => {
-    const [p] = await sql<{ id: number; filament_code: string; grams: number; printer: string }[]>`
-      select id, filament_code, grams, printer from plates where status = 'queued' order by position limit 1`;
-    await sql`update plates set status = 'queued' where printer = ${p.printer} and status = 'printing'`;
+    const [p] = await sql<{ id: number; filament_code: string; grams: number; printer_id: number }[]>`
+      select id, filament_code, grams, printer_id from plates where status = 'queued' order by position limit 1`;
+    await sql`update plates set status = 'queued' where printer_id = ${p.printer_id} and status = 'printing'`;
     const row = async () => ((await j(req("/api/stock"))) as { code: string; onHand: number; short: boolean; tracked: boolean }[]).find((r) => r.code === p.filament_code)!;
     expect((await row()).tracked).toBe(false);
     await req("/api/stock", { method: "POST", cookie, json: { code: p.filament_code, kind: "count", grams: 100 } });
@@ -266,5 +268,126 @@ describe("dormice card", () => {
   });
   it("is the README's numbers", () => {
     expect(readFileSync("seed/print-order.md", "utf8")).toContain("7,505 pieces");
+  });
+});
+
+describe("projects, sharing and printers as data (P-5: PARSEC-REQ-019..021)", () => {
+  let owner = "";
+  let friend = "";
+  let slug = "";
+  const FRIEND = { email: "friend@parsec.test", password: "friend-password-1234" };
+  const pieces = async (s = "") => (await j(req(`/api${s}/overview`, { cookie: owner }))).progress.of as number;
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+  });
+
+  it("the root is still the v1 build, and it's project 1 with 7,505 pieces", async () => {
+    const p = await j(req("/api/project"));
+    expect(p).toMatchObject({ id: 1, slug: "freighter", kind: "falcon", public: true, isDefault: true, role: null });
+    expect(p.printers.map((x: { code: string }) => x.code)).toEqual(["x1c", "h2s"]);
+    expect(await pieces()).toBe(7505);
+    expect(await pieces("/p/freighter")).toBe(7505);
+  });
+
+  it("the owner creates a second, private, empty project next to it", async () => {
+    const res = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Trench run" } }));
+    slug = res.slug;
+    expect(slug).toBe("trench-run");
+    const list = await j(req("/api/projects", { cookie: owner }));
+    expect(list.map((p: { slug: string; role: string }) => [p.slug, p.role])).toEqual([
+      ["freighter", "owner"],
+      ["trench-run", "owner"],
+    ]);
+    const o = await j(req(`/api/p/${slug}/overview`, { cookie: owner }));
+    expect(o.progress.of).toBe(0);
+    expect(o.printers.map((p: { code: string }) => p.code)).toEqual(["x1c", "h2s"]);
+    expect(await pieces()).toBe(7505);
+    // Private: a visitor can't tell it exists.
+    expect((await req(`/api/p/${slug}/overview`)).status).toBe(404);
+    expect((await j(req("/api/projects"))).map((p: { slug: string }) => p.slug)).toEqual(["freighter"]);
+  });
+
+  it("an invite link signs a friend up with view access to that project only", async () => {
+    const inv = await j(req(`/api/p/${slug}/invites`, { method: "POST", cookie: owner, json: { role: "view", note: "for Sam" } }));
+    const token = new URL(inv.url).pathname.split("/").pop()!;
+    expect(await j(req(`/api/invites/${token}`))).toMatchObject({ projectName: "Trench run", role: "view", canCreateProjects: false });
+    const res = await req("/api/auth/signup", { method: "POST", json: { invite: token, ...FRIEND } });
+    expect(res.status).toBe(200);
+    friend = (res.headers.get("set-cookie") ?? "").split(";")[0];
+    // Single use.
+    expect((await req("/api/auth/signup", { method: "POST", json: { invite: token, email: "other@parsec.test", password: "another-password-12" } })).status).toBe(404);
+    const list = await j(req("/api/projects", { cookie: friend }));
+    expect(list.map((p: { slug: string; role: string | null }) => [p.slug, p.role])).toEqual([
+      ["trench-run", "view"],
+      ["freighter", null],
+    ]);
+    const s = await j(req("/api/auth/session", { cookie: friend }));
+    expect(s).toMatchObject({ authenticated: true, isAdmin: false, canCreateProjects: false, totpEnrolled: false });
+  });
+
+  it("view-only can read but not change anything, here or on the v1 build", async () => {
+    expect((await req(`/api/p/${slug}/overview`, { cookie: friend })).status).toBe(200);
+    expect((await req(`/api/p/${slug}/plan`, { method: "POST", cookie: friend })).status).toBe(403);
+    expect((await req(`/api/p/${slug}/settings`, { method: "PATCH", cookie: friend, json: { scale: 1 } })).status).toBe(403);
+    expect((await req("/api/plan", { method: "POST", cookie: friend })).status).toBe(403);
+    expect((await req("/files/booklet", { cookie: friend })).status).toBe(403);
+    expect((await req("/api/projects", { method: "POST", cookie: friend, json: { name: "Mine" } })).status).toBe(403);
+    expect((await req("/api/invites", { method: "POST", cookie: friend, json: {} })).status).toBe(403);
+    expect((await req(`/api/p/${slug}/members`, { cookie: friend })).status).toBe(403);
+  });
+
+  it("the owner can raise them to edit, and then they can run the build", async () => {
+    const { members } = await j(req(`/api/p/${slug}/members`, { cookie: owner }));
+    const sam = members.find((m: { email: string }) => m.email === FRIEND.email);
+    expect((await req(`/api/p/${slug}/members/${sam.userId}`, { method: "PATCH", cookie: owner, json: { role: "edit" } })).status).toBe(200);
+    expect((await req(`/api/p/${slug}/plan`, { method: "POST", cookie: friend })).status).toBe(200);
+    // A project keeps at least one owner.
+    const me = members.find((m: { email: string }) => m.email === EMAIL);
+    expect((await req(`/api/p/${slug}/members/${me.userId}`, { method: "PATCH", cookie: owner, json: { role: "view" } })).status).toBe(403);
+  });
+
+  it("an admin invite lets them create their own project", async () => {
+    const inv = await j(req("/api/invites", { method: "POST", cookie: owner, json: { note: "own projects" } }));
+    const token = new URL(inv.url).pathname.split("/").pop()!;
+    expect((await req(`/api/invites/${token}/accept`, { method: "POST", cookie: friend })).status).toBe(200);
+    const mine = await j(req("/api/projects", { method: "POST", cookie: friend, json: { name: "Trench run", public: true } }));
+    expect(mine.slug).toBe("trench-run-2");
+    // They have no printers yet, so nothing fits.
+    expect((await j(req(`/api/p/${mine.slug}/project`, { cookie: friend }))).printers).toEqual([]);
+    expect((await req(`/api/p/${mine.slug}/overview`)).status).toBe(200);
+    expect(await j(req("/api/me/storage", { cookie: friend }))).toMatchObject({ quota: 10737418240, used: 0 });
+  });
+
+  it("adding an A1 puts it in the project's queues and fit check", async () => {
+    const lib = await j(req("/api/printer-library"));
+    expect(lib.map((p: { key: string }) => p.key)).toEqual(expect.arrayContaining(["x1c", "h2s", "a1", "a1-mini", "p1s", "h2d"]));
+    const a1 = await j(req("/api/printers", { method: "POST", cookie: owner, json: { model: "a1" } }));
+    expect(a1).toMatchObject({ code: "a1", name: "A1", bed: { x: 256, y: 256, z: 256 } });
+    // Someone else's printer can't be put on your project.
+    const theirs = await j(req("/api/printers", { method: "POST", cookie: friend, json: { model: "p1s" } }));
+    expect((await req("/api/project/printers", { method: "PUT", cookie: owner, json: { printerIds: [1, 2, theirs.id] } })).status).toBe(403);
+
+    const r = await j(req("/api/project/printers", { method: "PUT", cookie: owner, json: { printerIds: [1, 2, a1.id] } }));
+    expect(r.plates).toBeGreaterThan(0);
+    const q = await j(req("/api/queues"));
+    expect(q.printers.map((p: { code: string }) => p.code)).toEqual(["x1c", "h2s", "a1"]);
+    expect(q.printers[2].queued.length).toBeGreaterThan(0);
+    const parts = (await j(req("/api/parts"))).parts as { printers: string[] }[];
+    expect(parts.filter((p) => p.printers.includes("a1")).length).toBeGreaterThan(600);
+    expect(await pieces()).toBe(7505);
+    const [{ n }] = await sql<{ n: number }[]>`select coalesce(sum(i.count), 0)::int as n from plate_items i join plates p on p.id = i.plate_id where p.project_id = 1`;
+    expect(n).toBe(7489);
+    // A printer with printed plates stays on the project; one without can go.
+    expect((await req("/api/project/printers", { method: "PUT", cookie: owner, json: { printerIds: [1, a1.id] } })).status).toBe(403);
+    expect((await req("/api/project/printers", { method: "PUT", cookie: owner, json: { printerIds: [1, 2] } })).status).toBe(200);
+    expect((await req(`/api/printers/${a1.id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
+  });
+
+  it("removing someone takes their access away", async () => {
+    const { members } = await j(req(`/api/p/${slug}/members`, { cookie: owner }));
+    const sam = members.find((m: { email: string }) => m.email === FRIEND.email);
+    expect((await req(`/api/p/${slug}/members/${sam.userId}`, { method: "PATCH", cookie: owner, json: { role: null } })).status).toBe(200);
+    expect((await req(`/api/p/${slug}/overview`, { cookie: friend })).status).toBe(404);
   });
 });

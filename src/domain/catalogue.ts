@@ -65,7 +65,7 @@ function findFile(dir: string, name: string, listing: string[]): string | null {
  * Load the catalogue: Print Order.md from the files folder, every STL measured, sliced numbers from seed/.
  * Re-running is safe: parts are upserted, the owner's preset overrides are kept.
  */
-export async function importCatalogue(sql: Sql, filesDir: string, seedDir: string, log = console.log) {
+export async function importCatalogue(sql: Sql, projectId: number, filesDir: string, seedDir: string, log = console.log) {
   const md = readFileSync(join(filesDir, "Print Order.md"), "utf8");
   const { rows, unprintable } = parsePrintOrder(md);
   if (rows.length === 0) throw new Error("Print Order.md: no rows parsed");
@@ -86,16 +86,16 @@ export async function importCatalogue(sql: Sql, filesDir: string, seedDir: strin
   await sql.begin(async (tx) => {
     for (const p of parts) {
       await tx`
-        insert into parts (elem, n, colour, qty, page, steps, confidence, stl, vol_mm3, size_x, size_y, size_z, tris, down, features, preset_auto, preset_rule)
-        values (${p.elem}, ${p.n}, ${p.colour}, ${p.qty}, ${p.page}, ${p.steps}, ${p.confidence}, ${p.stl}, ${p.vol},
+        insert into parts (project_id, elem, n, colour, qty, page, steps, confidence, stl, vol_mm3, size_x, size_y, size_z, tris, down, features, preset_auto, preset_rule)
+        values (${projectId}, ${p.elem}, ${p.n}, ${p.colour}, ${p.qty}, ${p.page}, ${p.steps}, ${p.confidence}, ${p.stl}, ${p.vol},
           ${p.size?.[0] ?? null}, ${p.size?.[1] ?? null}, ${p.size?.[2] ?? null}, ${p.tris}, ${p.down}, ${tx.json(p.feats as never)}, ${p.preset.preset}, ${p.preset.rule})
-        on conflict (elem) do update set n = excluded.n, colour = excluded.colour, qty = excluded.qty, page = excluded.page,
+        on conflict (project_id, elem) do update set n = excluded.n, colour = excluded.colour, qty = excluded.qty, page = excluded.page,
           steps = excluded.steps, confidence = excluded.confidence, stl = excluded.stl, vol_mm3 = excluded.vol_mm3,
           size_x = excluded.size_x, size_y = excluded.size_y, size_z = excluded.size_z, tris = excluded.tris, down = excluded.down,
           features = excluded.features, preset_auto = excluded.preset_auto, preset_rule = excluded.preset_rule`;
     }
-    await tx`delete from unprintable_parts`;
-    for (const e of unprintable) await tx`insert into unprintable_parts (elem) values (${e}) on conflict do nothing`;
+    await tx`delete from unprintable_parts where project_id = ${projectId}`;
+    for (const e of unprintable) await tx`insert into unprintable_parts (project_id, elem) values (${projectId}, ${e}) on conflict do nothing`;
 
     const known = new Set(parts.map((p) => p.elem));
     const files: [string, "strength" | "standard"][] = [
@@ -111,13 +111,13 @@ export async function importCatalogue(sql: Sql, filesDir: string, seedDir: strin
       const data = JSON.parse(readFileSync(path, "utf8")) as (SliceRow & { preset?: "strength" | "standard" })[];
       for (const s of data) {
         if (s.g === undefined || s.sec === undefined || !known.has(s.elem)) continue;
-        await tx`insert into part_slices (elem, scale, preset, grams, seconds)
-          values (${s.elem}, ${s.scale}, ${s.preset ?? defaultPreset}, ${s.g}, ${s.sec})
-          on conflict (elem, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds`;
+        await tx`insert into part_slices (project_id, elem, scale, preset, grams, seconds)
+          values (${projectId}, ${s.elem}, ${s.scale}, ${s.preset ?? defaultPreset}, ${s.g}, ${s.sec})
+          on conflict (project_id, elem, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds`;
       }
     }
   });
-  const [{ pieces }] = await sql<{ pieces: number }[]>`select coalesce(sum(qty), 0)::int as pieces from parts`;
+  const [{ pieces }] = await sql<{ pieces: number }[]>`select coalesce(sum(qty), 0)::int as pieces from parts where project_id = ${projectId}`;
   log(`[import] ${parts.length} parts, ${pieces} pieces, ${measured} STLs measured, ${unprintable.length} without STL`);
   return { parts: parts.length, pieces, measured, unprintable: unprintable.length };
 }

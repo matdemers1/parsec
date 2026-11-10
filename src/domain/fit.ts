@@ -1,4 +1,4 @@
-import type { Bed, Printer, Settings } from "./settings.ts";
+import type { Bed, PrinterProfile } from "./settings.ts";
 import { DOWNS, orientedSize, type Down } from "./stl.ts";
 
 /** How a piece sits on the bed: which model direction rests on it, and the scaled footprint and height. */
@@ -10,11 +10,14 @@ export interface Orientation {
 }
 
 export interface Fit {
-  x1c: Orientation | null;
-  h2s: Orientation | null;
+  /** Per printer id: how it prints there, or null when it doesn't fit. */
+  on: Record<number, Orientation | null>;
+  /** Ids of the project's printers that take it, in project order. */
+  printers: number[];
+  /** Fits none of the project's printers: it needs splitting (or a bigger printer). */
   needsSplit: boolean;
-  /** Only the H2S takes it. */
-  h2sOnly: boolean;
+  /** Fits some of the project's printers but not all (v1: 'H2S only'). */
+  limited: boolean;
 }
 
 const sorted = (a: number[]) => [...a].sort((p, q) => p - q);
@@ -43,12 +46,9 @@ export function orientationFor(size: [number, number, number], down: Down, scale
   return null;
 }
 
-export function fitPart(size: [number, number, number], down: Down, s: Pick<Settings, "scale" | "beds">): Fit {
-  const x1c = orientationFor(size, down, s.scale, s.beds.x1c);
-  const h2s = orientationFor(size, down, s.scale, s.beds.h2s);
-  return { x1c, h2s, needsSplit: !x1c && !h2s, h2sOnly: !x1c && !!h2s };
-}
-
-export function printersFor(fit: Fit): Printer[] {
-  return (["x1c", "h2s"] as const).filter((p) => fit[p] !== null);
+export function fitPart(size: [number, number, number], down: Down, scale: number, printers: PrinterProfile[]): Fit {
+  const on: Record<number, Orientation | null> = {};
+  for (const p of printers) on[p.id] = orientationFor(size, down, scale, p.bed);
+  const ok = printers.filter((p) => on[p.id] !== null).map((p) => p.id);
+  return { on, printers: ok, needsSplit: ok.length === 0, limited: ok.length > 0 && ok.length < printers.length };
 }

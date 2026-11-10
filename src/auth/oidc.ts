@@ -3,9 +3,10 @@ import { createAuthClient, type AuthClient } from "@d3cloudio/auth-client";
 import type { Sql } from "../db/index.ts";
 
 /**
- * Sign in with D3 Auth — the second of the two login paths (GL-001), ported from Kurō. Parsec has one owner:
- * no just-in-time provisioning (an identity nobody has linked is refused), and linking happens only from a
- * signed-in session. Discovery failing at boot leaves the client null and every other route untouched.
+ * Sign in with D3 Auth — the second of the two login paths (GL-001), ported from Kurō. An identity nobody has linked
+ * is refused unless the sign-in started from an invite link, which creates the account (PARSEC-REQ-020). Linking an
+ * identity to an existing account happens only from a signed-in session. Discovery failing at boot leaves the
+ * client null and every other route untouched.
  */
 
 const TRANSACTION_TTL_MS = 10 * 60 * 1000;
@@ -17,19 +18,28 @@ interface PendingSignIn {
   nonce: string;
   expiresAt: number;
   linkToUserId?: string;
+  invite?: string;
 }
 
 export interface CompletedSignIn {
   iss: string;
   sub: string;
   email?: string;
+  name?: string;
   idToken: string;
   linkToUserId?: string;
+  /** The invite token the sign-in started from, if any. */
+  invite?: string;
+}
+
+export interface BeginOptions {
+  linkToUserId?: string;
+  invite?: string;
 }
 
 export interface OidcClient {
   issuer: string;
-  beginSignIn(linkToUserId?: string): Promise<{ url: string; tx: string }>;
+  beginSignIn(opts?: BeginOptions): Promise<{ url: string; tx: string }>;
   completeSignIn(callbackUrl: URL, tx: string, state: string): Promise<CompletedSignIn>;
   endSessionUrl(idToken: string, returnTo: string): Promise<string | null>;
 }
@@ -71,11 +81,18 @@ export async function createOidcClient(cfg: OidcConfig): Promise<OidcClient | nu
 
   return {
     issuer,
-    async beginSignIn(linkToUserId) {
+    async beginSignIn(opts = {}) {
       sweep();
       const start = await client.beginSignIn();
       const tx = randomBytes(32).toString("base64url");
-      pending.set(tx, { verifier: start.verifier, state: start.state, nonce: start.nonce, expiresAt: Date.now() + TRANSACTION_TTL_MS, ...(linkToUserId ? { linkToUserId } : {}) });
+      pending.set(tx, {
+        verifier: start.verifier,
+        state: start.state,
+        nonce: start.nonce,
+        expiresAt: Date.now() + TRANSACTION_TTL_MS,
+        ...(opts.linkToUserId ? { linkToUserId: opts.linkToUserId } : {}),
+        ...(opts.invite ? { invite: opts.invite } : {}),
+      });
       return { url: start.url, tx };
     },
     async completeSignIn(callbackUrl, tx, state) {
@@ -92,12 +109,15 @@ export async function createOidcClient(cfg: OidcConfig): Promise<OidcClient | nu
         throw new OidcError(error instanceof Error ? error.message : String(error));
       }
       const email = session.identity.claims["email"];
+      const name = session.identity.claims["name"];
       return {
         iss: session.identity.iss,
         sub: session.identity.sub,
         ...(typeof email === "string" ? { email } : {}),
+        ...(typeof name === "string" ? { name } : {}),
         idToken: session.idToken,
         ...(started.linkToUserId ? { linkToUserId: started.linkToUserId } : {}),
+        ...(started.invite ? { invite: started.invite } : {}),
       };
     },
     async endSessionUrl(idToken, returnTo) {
@@ -110,7 +130,11 @@ export async function createOidcClient(cfg: OidcConfig): Promise<OidcClient | nu
   };
 }
 
-/** Resolve a completed sign-in to the owner. **By (iss, sub), never by email** (GL-001). */
+/**
+ * Resolve a completed sign-in to an account. **By (iss, sub), never by email** (GL-001): an invite creates a new
+ * account for an unknown identity, and refuses if its email already belongs to someone (they link from Settings).
+ * The caller redeems the invite.
+ */
 export async function resolveIdentity(sql: Sql, completed: CompletedSignIn): Promise<string> {
   const claims = sql.json({ email: completed.email ?? null });
   const [existing] = await sql<{ id: string; user_id: string }[]>`select id, user_id from identities where iss = ${completed.iss} and sub = ${completed.sub}`;
@@ -121,6 +145,14 @@ export async function resolveIdentity(sql: Sql, completed: CompletedSignIn): Pro
   if (completed.linkToUserId) {
     await sql`insert into identities (user_id, iss, sub, last_login_at, claims) values (${completed.linkToUserId}, ${completed.iss}, ${completed.sub}, now(), ${claims})`;
     return completed.linkToUserId;
+  }
+  if (completed.invite) {
+    const email = (completed.email ?? `${completed.sub}@${new URL(completed.iss).hostname}`).toLowerCase();
+    const [user] = await sql<{ id: string }[]>`
+      insert into users (email, display_name) values (${email}, ${completed.name ?? ""}) on conflict (email) do nothing returning id`;
+    if (!user) throw new OidcError("There's already a Parsec account with this email. Sign in with your password, link D3 Auth from Settings, then open the invite again.");
+    await sql`insert into identities (user_id, iss, sub, last_login_at, claims) values (${user.id}, ${completed.iss}, ${completed.sub}, now(), ${claims})`;
+    return user.id;
   }
   throw new OidcError("This D3 Auth account is not linked to Parsec. Sign in with your password, then link it from Settings.");
 }

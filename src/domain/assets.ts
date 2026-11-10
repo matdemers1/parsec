@@ -9,9 +9,15 @@ import { write3mf } from "./threemf.ts";
 
 /** Renders and plate 3MFs, cached on disk (tank/parsec on the server). */
 
-let listing: string[] | null = null;
+const listings = new Map<string, string[]>();
+/** A file in a project's source folder, case-insensitively (the v1 folder has both .stl and .STL). */
 export function stlPath(filesDir: string, stl: string): string | null {
-  listing ??= readdirSync(filesDir);
+  let listing = listings.get(filesDir);
+  if (!listing || !listing.some((f) => f.toLowerCase() === stl.toLowerCase())) {
+    if (!existsSync(filesDir)) return null;
+    listing = readdirSync(filesDir);
+    listings.set(filesDir, listing);
+  }
   const hit = listing.find((f) => f.toLowerCase() === stl.toLowerCase());
   return hit ? join(filesDir, hit) : null;
 }
@@ -54,17 +60,21 @@ export function ensureRender(filesDir: string, dataDir: string, elem: string, st
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-export function plateFilename(p: Pick<PlateRow, "printer" | "seq">, filamentName: string) {
-  return `parsec-${p.printer.toUpperCase()}-${String(p.seq).padStart(4, "0")}-${slug(filamentName)}.3mf`;
+export function plateFilename(p: Pick<PlateRow, "seq">, printerCode: string, filamentName: string) {
+  return `parsec-${printerCode.toUpperCase()}-${String(p.seq).padStart(4, "0")}-${slug(filamentName)}.3mf`;
 }
 
 /** Build (or reuse) a plate's 3MF. The cache key covers everything that changes the file. */
 export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string; seedDir: string; bedType: string }) {
   const [f] = await sql<{ name: string; hex: string }[]>`select name, hex from filaments where code = ${plate.filament_code}`;
   const filament = f ?? { name: plate.filament_code, hex: "#808080" };
-  const stls = new Map((await sql<{ elem: string; stl: string }[]>`select elem, stl from parts where elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`).map((r) => [r.elem, r.stl]));
-  const key = createHash("sha256").update(JSON.stringify([plate.printer, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, 2])).digest("hex").slice(0, 16);
-  const name = plateFilename(plate, filament.name);
+  const [printer] = await sql<{ code: string; model: string }[]>`select code, model from printers where id = ${plate.printer_id}`;
+  const stls = new Map(
+    (await sql<{ elem: string; stl: string }[]>`select elem, stl from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`).map((r) => [r.elem, r.stl]),
+  );
+  // 3: Bambu Studio 2.09 templates and per-model printers (P-5).
+  const key = createHash("sha256").update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, 3])).digest("hex").slice(0, 16);
+  const name = plateFilename(plate, printer.code, filament.name);
   const dir = join(opts.dataDir, "plates");
   const path = join(dir, `${plate.id}-${key}.3mf`);
   if (!existsSync(path)) {
@@ -76,7 +86,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
     }
     const bytes = write3mf(
       {
-        printer: plate.printer,
+        model: printer.model,
         preset: plate.preset,
         scale: Number(plate.scale),
         filament,

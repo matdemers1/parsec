@@ -21,15 +21,20 @@ export interface StockRow {
   short: boolean;
 }
 
-export async function stockReport(sql: Sql): Promise<StockRow[]> {
+export async function stockReport(sql: Sql, projectId: number): Promise<StockRow[]> {
   const fil = await sql<{ code: string; name: string; hex: string }[]>`
     select distinct f.code, f.name, f.hex from filaments f
-    where f.code in (select code from colour_map) or f.code in (select code from stock_moves) order by f.name`;
-  const moves = await sql<{ code: string; at: Date; kind: "count" | "add"; grams: number }[]>`select code, at, kind, grams from stock_moves order by at, id`;
-  const done = await sql<{ code: string; done_at: Date; grams: number }[]>`select filament_code as code, done_at, grams from plates where status = 'done' and done_at is not null`;
-  // Upcoming per filament: what's printing now, then the queue (both printers, front first).
+    where f.code in (select code from colour_map where project_id = ${projectId})
+      or f.code in (select code from stock_moves where project_id = ${projectId})
+      or f.code in (select filament_code from plates where project_id = ${projectId})
+    order by f.name`;
+  const moves = await sql<{ code: string; at: Date; kind: "count" | "add"; grams: number }[]>`
+    select code, at, kind, grams from stock_moves where project_id = ${projectId} order by at, id`;
+  const done = await sql<{ code: string; done_at: Date; grams: number }[]>`
+    select filament_code as code, done_at, grams from plates where project_id = ${projectId} and status = 'done' and done_at is not null`;
+  // Upcoming per filament: what's printing now, then the queue (every printer, front first).
   const upcoming = await sql<{ code: string; grams: number; status: string }[]>`
-    select filament_code as code, grams, status from plates where status in ('printing', 'queued')
+    select filament_code as code, grams, status from plates where project_id = ${projectId} and status in ('printing', 'queued')
     order by case status when 'printing' then 0 else 1 end, position`;
   return fil.map((f) => {
     const mine = moves.filter((m) => m.code === f.code);
@@ -58,7 +63,7 @@ export async function stockReport(sql: Sql): Promise<StockRow[]> {
   });
 }
 
-export async function recordStock(sql: Sql, move: { code: string; kind: "count" | "add"; grams: number; note?: string }, userId: string | null) {
-  await sql`insert into stock_moves (code, kind, grams, note, user_id) values (${move.code}, ${move.kind}, ${move.grams}, ${move.note ?? ""}, ${userId})`;
-  await sql`insert into events (user_id, action, after) values (${userId}, 'stock', ${sql.json(move as never)})`;
+export async function recordStock(sql: Sql, projectId: number, move: { code: string; kind: "count" | "add"; grams: number; note?: string }, userId: string | null) {
+  await sql`insert into stock_moves (project_id, code, kind, grams, note, user_id) values (${projectId}, ${move.code}, ${move.kind}, ${move.grams}, ${move.note ?? ""}, ${userId})`;
+  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'stock', ${sql.json(move as never)})`;
 }

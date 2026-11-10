@@ -1,0 +1,259 @@
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { config } from "../config.ts";
+import type { Sql } from "../db/index.ts";
+import { DEFAULT_SETTINGS, withDefaults, type Settings } from "./settings.ts";
+
+/**
+ * Projects, who can see and change them, and where their files live (PARSEC-REQ-019, PARSEC-REQ-020).
+ * Roles: 'owner' manages members, printers and settings; 'edit' runs the build (plates, parts, steps, posts);
+ * 'view' reads. A public project's progress is readable by anyone; a private one only by its members.
+ */
+
+export type Role = "owner" | "edit" | "view";
+const RANK: Record<Role, number> = { view: 1, edit: 2, owner: 3 };
+export const atLeast = (role: Role | null, need: Role) => role !== null && RANK[role] >= RANK[need];
+
+export interface Project {
+  id: number;
+  slug: string;
+  name: string;
+  kind: "falcon" | "generic";
+  public: boolean;
+  settings: Settings;
+}
+
+interface ProjectRow {
+  id: number;
+  slug: string;
+  name: string;
+  kind: "falcon" | "generic";
+  public: boolean;
+  settings: Record<string, unknown>;
+}
+
+const fromRow = (r: ProjectRow): Project => ({ id: r.id, slug: r.slug, name: r.name, kind: r.kind, public: r.public, settings: withDefaults(r.settings) });
+
+export class NotFound extends Error {}
+export class Forbidden extends Error {}
+
+export async function projectBySlug(sql: Sql, slug: string): Promise<Project | null> {
+  const [r] = await sql<ProjectRow[]>`select id, slug, name, kind, public, settings from projects where slug = ${slug}`;
+  return r ? fromRow(r) : null;
+}
+
+export async function projectById(sql: Sql, id: number): Promise<Project | null> {
+  const [r] = await sql<ProjectRow[]>`select id, slug, name, kind, public, settings from projects where id = ${id}`;
+  return r ? fromRow(r) : null;
+}
+
+/** The project the site's root shows: the v1 build, unless DEFAULT_PROJECT names another. */
+export async function defaultProject(sql: Sql): Promise<Project | null> {
+  return (await projectBySlug(sql, config.defaultProject)) ?? projectById(sql, 1);
+}
+
+export async function roleIn(sql: Sql, projectId: number, userId: string | undefined): Promise<Role | null> {
+  if (!userId) return null;
+  const [m] = await sql<{ role: Role }[]>`select role from project_members where project_id = ${projectId} and user_id = ${userId}`;
+  return m?.role ?? null;
+}
+
+/** Projects a user belongs to, plus every public one, for the switcher. */
+export async function listProjects(sql: Sql, userId: string | undefined) {
+  return sql<{ id: number; slug: string; name: string; kind: string; public: boolean; role: Role | null; parts: number; pieces: number }[]>`
+    select p.id, p.slug, p.name, p.kind, p.public, m.role,
+      (select count(*)::int from parts where project_id = p.id) as parts,
+      (select coalesce(sum(qty), 0)::int from parts where project_id = p.id) as pieces
+    from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
+    where m.role is not null or p.public
+    order by (m.role is null), p.id`;
+}
+
+export const slugify = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40) || "project";
+
+/** A new, empty project owned by `userId`, printing on the given printers (theirs). */
+export async function createProject(sql: Sql, userId: string, input: { name: string; public?: boolean; printerIds?: number[] }): Promise<Project> {
+  return sql.begin(async (tx) => {
+    const [u] = await tx<{ can_create_projects: boolean }[]>`select can_create_projects from users where id = ${userId}`;
+    if (!u?.can_create_projects) throw new Forbidden("your account can't create projects; ask for an invite that allows it");
+    const base = slugify(input.name);
+    let slug = base;
+    for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
+    const [p] = await tx<ProjectRow[]>`
+      insert into projects (slug, name, public, settings) values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${tx.json({ ...DEFAULT_SETTINGS } as never)})
+      returning id, slug, name, kind, public, settings`;
+    await tx`insert into project_members (project_id, user_id, role) values (${p.id}, ${userId}, 'owner')`;
+    const ids = input.printerIds ?? (await tx<{ id: number }[]>`select id from printers where owner_id = ${userId} order by id`).map((r) => r.id);
+    let pos = 0;
+    for (const id of ids) {
+      const [mine] = await tx`select 1 from printers where id = ${id} and owner_id = ${userId}`;
+      if (!mine) throw new Forbidden(`printer ${id} isn't yours`);
+      await tx`insert into project_printers (project_id, printer_id, position) values (${p.id}, ${id}, ${pos++})`;
+    }
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${p.id}, 'project_created', ${tx.json({ slug, name: p.name })})`;
+    return fromRow(p);
+  });
+}
+
+export async function updateProject(sql: Sql, projectId: number, patch: { name?: string; public?: boolean }) {
+  if (patch.name !== undefined) await sql`update projects set name = ${patch.name.trim()} where id = ${projectId}`;
+  if (patch.public !== undefined) await sql`update projects set public = ${patch.public} where id = ${projectId}`;
+}
+
+/** Set which of the owner's printers this project prints on, in order. Printers with plates on them can't be dropped. */
+export async function setProjectPrinters(sql: Sql, projectId: number, userId: string, printerIds: number[]) {
+  return sql.begin(async (tx) => {
+    for (const id of printerIds) {
+      const [ok] = await tx`
+        select 1 from printers where id = ${id} and (owner_id = ${userId}
+          or exists (select 1 from project_printers where project_id = ${projectId} and printer_id = ${id}))`;
+      if (!ok) throw new Forbidden(`printer ${id} isn't yours`);
+    }
+    const dropped = await tx<{ code: string }[]>`
+      select distinct pr.code from plates p join printers pr on pr.id = p.printer_id
+      where p.project_id = ${projectId} and p.status in ('printing', 'done') and not (p.printer_id = any(${printerIds}::int[]))`;
+    if (dropped.length) throw new Forbidden(`${dropped.map((d) => d.code.toUpperCase()).join(", ")} has printed or is printing plates for this project; keep it`);
+    await tx`delete from project_printers where project_id = ${projectId}`;
+    let pos = 0;
+    for (const id of printerIds) await tx`insert into project_printers (project_id, printer_id, position) values (${projectId}, ${id}, ${pos++})`;
+  });
+}
+
+// ---------- members and invites ----------
+
+export async function members(sql: Sql, projectId: number) {
+  return sql<{ userId: string; email: string; displayName: string; role: Role; since: Date }[]>`
+    select u.id as "userId", u.email, u.display_name as "displayName", m.role, m.created_at as since
+    from project_members m join users u on u.id = m.user_id where m.project_id = ${projectId}
+    order by case m.role when 'owner' then 0 when 'edit' then 1 else 2 end, u.email`;
+}
+
+export async function setMemberRole(sql: Sql, projectId: number, userId: string, role: Role | null) {
+  return sql.begin(async (tx) => {
+    const [cur] = await tx<{ role: Role }[]>`select role from project_members where project_id = ${projectId} and user_id = ${userId} for update`;
+    if (!cur) throw new NotFound("not a member");
+    if (cur.role === "owner" && role !== "owner") {
+      const [{ n }] = await tx<{ n: number }[]>`select count(*)::int as n from project_members where project_id = ${projectId} and role = 'owner'`;
+      if (n <= 1) throw new Forbidden("a project needs at least one owner");
+    }
+    if (role === null) await tx`delete from project_members where project_id = ${projectId} and user_id = ${userId}`;
+    else await tx`update project_members set role = ${role} where project_id = ${projectId} and user_id = ${userId}`;
+  });
+}
+
+export const INVITE_DAYS = 14;
+export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
+
+export interface InviteSpec {
+  projectId?: number;
+  role?: "edit" | "view";
+  canCreateProjects?: boolean;
+  note?: string;
+}
+
+/** A single-use invite link. The token goes in the URL once; only its hash is kept. */
+export async function createInvite(sql: Sql, createdBy: string, spec: InviteSpec): Promise<{ token: string; expiresAt: Date }> {
+  if (!spec.projectId && !spec.canCreateProjects) throw new Forbidden("an invite needs a project or the right to create projects");
+  const token = randomBytes(24).toString("base64url");
+  const [row] = await sql<{ expires_at: Date }[]>`
+    insert into invites (token_hash, created_by, project_id, role, can_create_projects, note, expires_at)
+    values (${hashToken(token)}, ${createdBy}, ${spec.projectId ?? null}, ${spec.projectId ? (spec.role ?? "view") : null}, ${spec.canCreateProjects ?? false},
+      ${spec.note ?? ""}, now() + make_interval(days => ${INVITE_DAYS}))
+    returning expires_at`;
+  return { token, expiresAt: row.expires_at };
+}
+
+export interface InviteView {
+  id: string;
+  projectId: number | null;
+  projectName: string | null;
+  role: "edit" | "view" | null;
+  canCreateProjects: boolean;
+  invitedBy: string;
+  expiresAt: Date;
+}
+
+/** An unused, unexpired invite by its token, or null. */
+export async function findInvite(sql: Sql, token: string): Promise<InviteView | null> {
+  const [r] = await sql<InviteView[]>`
+    select i.id, i.project_id as "projectId", p.name as "projectName", i.role, i.can_create_projects as "canCreateProjects",
+      coalesce(nullif(u.display_name, ''), u.email) as "invitedBy", i.expires_at as "expiresAt"
+    from invites i join users u on u.id = i.created_by left join projects p on p.id = i.project_id
+    where i.token_hash = ${hashToken(token)} and i.used_at is null and i.expires_at > now()`;
+  return r ?? null;
+}
+
+/** Use an invite for `userId`: membership and/or project creation. Single use; a better role already held is kept. */
+export async function redeemInvite(sql: Sql, token: string, userId: string): Promise<InviteView> {
+  return sql.begin(async (tx) => {
+    const [inv] = await tx<{ id: string; project_id: number | null; role: "edit" | "view" | null; can_create_projects: boolean }[]>`
+      select id, project_id, role, can_create_projects from invites
+      where token_hash = ${hashToken(token)} and used_at is null and expires_at > now() for update`;
+    if (!inv) throw new NotFound("this invite link has been used or has expired");
+    if (inv.project_id && inv.role) {
+      await tx`
+        insert into project_members (project_id, user_id, role) values (${inv.project_id}, ${userId}, ${inv.role})
+        on conflict (project_id, user_id) do update set role = case
+          when project_members.role = 'owner' or (project_members.role = 'edit' and excluded.role = 'view') then project_members.role
+          else excluded.role end`;
+    }
+    if (inv.can_create_projects) await tx`update users set can_create_projects = true where id = ${userId}`;
+    await tx`update invites set used_at = now(), used_by = ${userId} where id = ${inv.id}`;
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${inv.project_id}, 'invite_used', ${tx.json({ invite: inv.id, role: inv.role })})`;
+    return (await tx<InviteView[]>`
+      select i.id, i.project_id as "projectId", p.name as "projectName", i.role, i.can_create_projects as "canCreateProjects",
+        coalesce(nullif(u.display_name, ''), u.email) as "invitedBy", i.expires_at as "expiresAt"
+      from invites i join users u on u.id = i.created_by left join projects p on p.id = i.project_id where i.id = ${inv.id}`)[0];
+  });
+}
+
+export async function pendingInvites(sql: Sql, projectId: number) {
+  return sql<{ id: string; role: string; note: string; createdAt: Date; expiresAt: Date }[]>`
+    select id, role, note, created_at as "createdAt", expires_at as "expiresAt" from invites
+    where project_id = ${projectId} and used_at is null and expires_at > now() order by created_at desc`;
+}
+
+export async function revokeInvite(sql: Sql, projectId: number, id: string) {
+  const r = await sql`update invites set expires_at = now() where id = ${id} and project_id = ${projectId} and used_at is null`;
+  if (r.count === 0) throw new NotFound("no such invite");
+}
+
+// ---------- storage (PARSEC-T-5.5) ----------
+
+/**
+ * Where a project's files live. The v1 build keeps its read-only source folder and its data folder; every other
+ * project gets PROJECTS_DIR/<id>/source (uploads) and PROJECTS_DIR/<id>/data (renders, 3MF cache, photos).
+ */
+export function projectDirs(p: Pick<Project, "id" | "kind">): { files: string; data: string } {
+  if (p.kind === "falcon") return { files: config.filesDir, data: config.dataDir };
+  const root = join(config.projectsDir, String(p.id));
+  return { files: join(root, "source"), data: join(root, "data") };
+}
+
+function dirBytes(dir: string): number {
+  if (!existsSync(dir)) return 0;
+  let n = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) n += dirBytes(path);
+    else if (e.isFile()) n += statSync(path).size;
+  }
+  return n;
+}
+
+/** Bytes a user's owned projects take under PROJECTS_DIR, against their quota. The v1 build's files don't count. */
+export async function storageUsage(sql: Sql, userId: string) {
+  const [u] = await sql<{ quota: number }[]>`select quota_bytes as quota from users where id = ${userId}`;
+  const owned = await sql<{ id: number; kind: "falcon" | "generic"; name: string }[]>`
+    select p.id, p.kind, p.name from projects p join project_members m on m.project_id = p.id where m.user_id = ${userId} and m.role = 'owner'`;
+  const projects = owned.filter((p) => p.kind !== "falcon").map((p) => ({ id: p.id, name: p.name, bytes: dirBytes(join(config.projectsDir, String(p.id))) }));
+  const used = projects.reduce((a, p) => a + p.bytes, 0);
+  return { quota: Number(u?.quota ?? 0), used, projects };
+}

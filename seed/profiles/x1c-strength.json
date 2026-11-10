@@ -74,6 +74,7 @@
   "500",
   "500"
  ],
+ "initial_layer_infill_line_width": "0.5",
  "initial_layer_infill_speed": [
   "105",
   "105"
@@ -157,10 +158,23 @@
  ],
  "prime_tower_brim_width": "3",
  "prime_tower_enable_framework": "0",
+ "prime_tower_feedrate_factor": "1",
  "prime_tower_flat_ironing": "0",
+ "prime_tower_ironing_speed": "10",
  "prime_tower_lift_height": "-1",
  "prime_tower_lift_speed": "90",
+ "prime_tower_line_ironing": "1",
  "prime_tower_max_speed": "90",
+ "prime_tower_side_scrape": "0",
+ "prime_tower_side_scrape_along_length": "2",
+ "prime_tower_side_scrape_face": "front_back",
+ "prime_tower_side_scrape_height": "1.5",
+ "prime_tower_side_scrape_length": "2",
+ "prime_tower_side_scrape_point_spacing": "1",
+ "prime_tower_side_scrape_speed": "1400",
+ "prime_tower_side_scrape_wall_gap": "0.2",
+ "prime_tower_tail_slowdown_volume": "10",
+ "prime_tower_tail_speed_factor": "100%",
  "prime_tower_width": "35",
  "print_extruder_id": [
   "1",

@@ -16,8 +16,12 @@ export const config = {
   pepper: req("AUTH_PEPPER", process.env.NODE_ENV === "production" ? undefined : "dev-only-pepper"),
   /** Where the source files live: STLs, Print Order.md, the booklet, print_order_thumbs. Read-only. */
   filesDir: process.env.FILES_DIR ?? `${process.env.HOME}/Documents/3D_Models/06_Brick_Millennium_Falcon_Set`,
-  /** Writable: renders, plate 3MF cache, photos. */
+  /** Writable: the v1 build's renders, plate 3MF cache, photos. */
   dataDir: process.env.DATA_DIR ?? "./tmp/data",
+  /** Writable: every other project's uploads and data, one folder per project id (PARSEC-T-5.5). */
+  projectsDir: process.env.PROJECTS_DIR ?? "./tmp/projects",
+  /** The project the site's root shows. */
+  defaultProject: process.env.DEFAULT_PROJECT ?? "freighter",
   d3auth: {
     issuer: process.env.D3AUTH_ISSUER || undefined,
     clientId: process.env.D3AUTH_CLIENT_ID || undefined,

@@ -16,6 +16,7 @@
   "Standard"
  ],
  "default_print_profile": "0.20mm Standard @BBL X1C",
+ "default_wipe_tower_pos": "0.644x0.977",
  "deretraction_speed": [
   "30",
   "30"
@@ -46,7 +47,7 @@
   "Direct Drive Standard,Direct Drive High Flow"
  ],
  "fan_direction": "left",
- "farthest_point_timelapse": "1",
+ "farthest_point_timelapse": "0",
  "from": "system",
  "gcode_flavor": "marlin",
  "grab_length": [
@@ -55,6 +56,10 @@
  "group_algo_with_time": "0",
  "head_wrap_detect_zone": [],
  "hotend_cooling_rate": [
+  "2",
+  "2"
+ ],
+ "hotend_cooling_rate_on_rack": [
   "2",
   "2"
  ],
@@ -198,10 +203,6 @@
   "0"
  ],
  "nozzle_height": "4.2",
- "nozzle_type": [
-  "hardened_steel",
-  "hardened_steel"
- ],
  "nozzle_volume": [
   "107",
   "107"
@@ -297,7 +298,8 @@
   "Bambu Lab P2S 0.4 nozzle",
   "Bambu Lab H2C 0.4 nozzle",
   "Bambu Lab X2D 0.4 nozzle",
-  "Bambu Lab A2L 0.4 nozzle"
+  "Bambu Lab A2L 0.4 nozzle",
+  "Bambu Lab H3C 0.4 nozzle"
  ],
  "wipe": [
   "1",

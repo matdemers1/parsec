@@ -3,12 +3,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { zipSync, strToU8 } from "fflate";
 import { indexMesh, downRotation, type Down, type Triangles } from "./stl.ts";
-import type { Preset, Printer } from "./settings.ts";
+import type { Preset } from "./settings.ts";
 
 /**
  * A Bambu Studio project 3MF for one plate (PARSEC-REQ-003): meshes in 3D/Objects, one build item per piece
  * carrying scale, rotation and position, and Metadata/project_settings.config taken from a template that
- * Bambu Studio's own CLI exported for that printer and preset (tools/profiles/make-templates.sh). Only the
+ * Bambu Studio's own CLI exported for that printer model and preset (tools/profiles/make-templates.sh). Only the
  * filament colour and bed type change, so the file opens with the right printer, preset and filament.
  */
 
@@ -22,7 +22,8 @@ export interface ThreeMfPiece {
 }
 
 export interface ThreeMfInput {
-  printer: Printer;
+  /** Printer model key in seed/printer-library.json, e.g. 'x1c'. */
+  model: string;
   preset: Preset;
   scale: number;
   filament: { name: string; hex: string };
@@ -35,11 +36,12 @@ export interface ThreeMfInput {
 
 const NS =
   'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"';
-const BAMBU_VERSION = "02.08.02.60";
+const BAMBU_VERSION = "02.09.01.70";
 
 const templateCache = new Map<string, Record<string, unknown>>();
-export function projectTemplate(seedDir: string, printer: Printer, preset: Preset): Record<string, unknown> {
-  const key = `${printer}-${preset}`;
+export function projectTemplate(seedDir: string, model: string, preset: Preset): Record<string, unknown> {
+  if (!/^[a-z0-9-]+$/.test(model)) throw new Error(`bad printer model ${model}`);
+  const key = `${model}-${preset}`;
   let t = templateCache.get(key);
   if (!t) {
     t = JSON.parse(readFileSync(join(seedDir, "profiles", `project-${key}.json`), "utf8")) as Record<string, unknown>;
@@ -126,7 +128,7 @@ export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
     `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${settings.join("")}  <plate>\n    <metadata key="plater_id" value="1"/>\n` +
       `    <metadata key="plater_name" value="${esc(input.title)}"/>\n    <metadata key="locked" value="false"/>\n${instances.join("")}  </plate>\n</config>\n`,
   );
-  const project = { ...projectTemplate(seedDir, input.printer, input.preset) };
+  const project = { ...projectTemplate(seedDir, input.model, input.preset) };
   project.filament_colour = [input.filament.hex.toUpperCase()];
   project.curr_bed_type = input.bedType;
   files["Metadata/project_settings.config"] = strToU8(JSON.stringify(project, null, 4));

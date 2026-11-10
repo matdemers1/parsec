@@ -1,7 +1,7 @@
 import type { Sql } from "../db/index.ts";
 import { estimate, fallbackRates, type Estimate, type Slice } from "./estimate.ts";
 import { fitPart, type Fit } from "./fit.ts";
-import type { Preset, Settings } from "./settings.ts";
+import type { Preset, PrinterProfile, Settings } from "./settings.ts";
 import type { Down } from "./stl.ts";
 
 /** A part with everything derived from the current settings (PARSEC-REQ-001): recomputed, never stored. */
@@ -47,13 +47,13 @@ interface PartRow {
   preset_override: Preset | null;
 }
 
-export async function loadParts(sql: Sql, s: Settings): Promise<PartView[]> {
-  const rows = await sql<PartRow[]>`select * from parts order by n`;
-  const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds from part_slices`;
-  return buildParts(rows, slices, s);
+export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
+  const rows = await sql<PartRow[]>`select * from parts where project_id = ${projectId} order by n`;
+  const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds from part_slices where project_id = ${projectId}`;
+  return buildParts(rows, slices, s, printers);
 }
 
-export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[], s: Settings): PartView[] {
+export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[], s: Settings, printers: PrinterProfile[]): PartView[] {
   const byElem = new Map<string, Slice[]>();
   for (const sl of slices) {
     const a = byElem.get(sl.elem) ?? [];
@@ -85,7 +85,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
       presetAuto: r.preset_auto,
       presetRule: r.preset_rule,
       presetOverridden: r.preset_override !== null,
-      fit: fitPart(size, r.down, s),
+      fit: fitPart(size, r.down, s.scale, printers),
       est: estBoth[preset],
       estBoth,
     };
@@ -99,7 +99,8 @@ export interface Totals {
   grams: Record<Preset | "mix", number>;
   seconds: Record<Preset | "mix", number>;
   split: { parts: number; pieces: number };
-  h2sOnly: { parts: number; pieces: number };
+  /** Fit some of the project's printers but not all. */
+  limited: { parts: number; pieces: number };
 }
 
 export function totals(parts: PartView[]): Totals {
@@ -110,7 +111,7 @@ export function totals(parts: PartView[]): Totals {
     grams: { strength: 0, standard: 0, mix: 0 },
     seconds: { strength: 0, standard: 0, mix: 0 },
     split: { parts: 0, pieces: 0 },
-    h2sOnly: { parts: 0, pieces: 0 },
+    limited: { parts: 0, pieces: 0 },
   };
   for (const p of parts) {
     t.pieces += p.qty;
@@ -124,9 +125,9 @@ export function totals(parts: PartView[]): Totals {
       t.split.parts++;
       t.split.pieces += p.qty;
     } else t.printablePieces += p.qty;
-    if (p.fit.h2sOnly) {
-      t.h2sOnly.parts++;
-      t.h2sOnly.pieces += p.qty;
+    if (p.fit.limited) {
+      t.limited.parts++;
+      t.limited.pieces += p.qty;
     }
   }
   return t;

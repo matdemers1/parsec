@@ -1,11 +1,10 @@
 import type { Sql } from "../db/index.ts";
 
-/** Project settings (PARSEC-REQ-001). Saved keys beat these defaults; changing one recomputes everything derived. */
+/** Project settings (PARSEC-REQ-001), per project. Saved keys beat these defaults; changing one recomputes everything derived. */
 export interface Settings {
   scale: number;
   nozzle: number;
-  beds: Record<Printer, Bed>;
-  /** Planner: how many booklet pages ahead a plate may pull same-colour pieces from. */
+  /** Planner: how many booklet pages (or steps) ahead a plate may pull same-colour pieces from. */
   lookaheadPages: number;
   /** Planner: stop filling a plate once its pieces add up to this many hours. */
   targetPlateHours: number;
@@ -15,41 +14,86 @@ export interface Settings {
   utilisation: number;
 }
 
-export type Printer = "x1c" | "h2s";
 export type Preset = "strength" | "standard";
-export const PRINTERS: Printer[] = ["x1c", "h2s"];
 
 export interface Bed {
-  name: string;
   x: number;
   y: number;
   z: number;
 }
 
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A printer a project prints on (PARSEC-REQ-021): a row in `printers`, made from a Bambu Studio profile. */
+export interface PrinterProfile {
+  id: number;
+  /** Short label for plate names and filenames: 'x1c' -> parsec-X1C-0042-black.3mf. */
+  code: string;
+  name: string;
+  /** Key in seed/printer-library.json; picks the 3MF template. */
+  model: string;
+  bed: Bed;
+  /** Areas Bambu Studio won't print on (e.g. the X1C's front-left purge corner). */
+  exclude: Rect[];
+  nozzle: number;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   scale: 2.5,
   nozzle: 0.4,
-  beds: {
-    x1c: { name: "X1 Carbon", x: 256, y: 256, z: 250 }, // 250: the X1C profile's printable_height
-    h2s: { name: "H2S", x: 340, y: 320, z: 340 },
-  },
   lookaheadPages: 40,
   targetPlateHours: 14,
   spacingMm: 4,
   utilisation: 0.6,
 };
 
-export async function getSettings(sql: Sql): Promise<Settings> {
-  const rows = await sql<{ key: string; value: unknown }[]>`select key, value from settings`;
+export function withDefaults(saved: Record<string, unknown>): Settings {
   const s: Record<string, unknown> = { ...DEFAULT_SETTINGS };
-  for (const r of rows) if (r.key in DEFAULT_SETTINGS) s[r.key] = r.value;
+  for (const [k, v] of Object.entries(saved)) if (k in DEFAULT_SETTINGS) s[k] = v;
   return s as unknown as Settings;
 }
 
-export async function saveSettings(sql: Sql, patch: Partial<Settings>) {
-  for (const [key, value] of Object.entries(patch)) {
-    if (!(key in DEFAULT_SETTINGS) || value === undefined) continue;
-    await sql`insert into settings (key, value) values (${key}, ${sql.json(value as never)})
-      on conflict (key) do update set value = excluded.value, updated_at = now()`;
-  }
+export async function getSettings(sql: Sql, projectId: number): Promise<Settings> {
+  const [row] = await sql<{ settings: Record<string, unknown> }[]>`select settings from projects where id = ${projectId}`;
+  return withDefaults(row?.settings ?? {});
+}
+
+export async function saveSettings(sql: Sql, projectId: number, patch: Partial<Settings>) {
+  const clean = Object.fromEntries(Object.entries(patch).filter(([k, v]) => k in DEFAULT_SETTINGS && v !== undefined));
+  await sql`update projects set settings = settings || ${sql.json(clean as never)} where id = ${projectId}`;
+}
+
+interface PrinterRow {
+  id: number;
+  code: string;
+  name: string;
+  model: string;
+  bed_x: number;
+  bed_y: number;
+  bed_z: number;
+  exclude: Rect[];
+  nozzle: number;
+}
+
+export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
+  id: r.id,
+  code: r.code,
+  name: r.name,
+  model: r.model,
+  bed: { x: r.bed_x, y: r.bed_y, z: r.bed_z },
+  exclude: r.exclude,
+  nozzle: r.nozzle,
+});
+
+/** The printers a project prints on, in queue order. */
+export async function projectPrinters(sql: Sql, projectId: number): Promise<PrinterProfile[]> {
+  const rows = await sql<PrinterRow[]>`
+    select p.* from printers p join project_printers pp on pp.printer_id = p.id
+    where pp.project_id = ${projectId} order by pp.position, p.id`;
+  return rows.map(printerFromRow);
 }
