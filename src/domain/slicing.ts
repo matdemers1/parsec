@@ -133,8 +133,8 @@ interface Job {
 export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<Uint8Array> {
   const project = await projectById(sql, job.project_id);
   if (!project) throw new SliceError("project is gone");
-  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale }[]>`
-    select stl, size_x, size_y, size_z, down, fit_scale from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
+  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean }[]>`
+    select stl, size_x, size_y, size_z, down, fit_scale, no_brim from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
   if (!part) throw new SliceError("part is gone");
   const lib = printerLibrary(seedDir).find((p) => p.key === job.model);
   if (!lib) throw new SliceError(`no printer model ${job.model}`);
@@ -151,6 +151,7 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       bedType: "Textured PEI Plate",
       pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
       meshes: new Map([[job.elem, fitMesh(readStl(path), part.fit_scale)]]),
+      noBrim: part.no_brim ? new Set([job.elem]) : undefined,
       title: job.elem,
     },
     seedDir,

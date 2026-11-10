@@ -57,6 +57,11 @@ describe("3MF writer (PARSEC-REQ-003)", () => {
     const t = /<item [^>]*transform="([^"]+)"/.exec(strFromU8(zip["3D/3dmodel.model"]))![1].split(" ").map(Number);
     expect(t[11]).toBeCloseTo(1.25);
   });
+  it("turns the brim off only on the parts asked for", () => {
+    const zip = unzipSync(write3mf({ model: "x1c", preset: "strength", scale: 2.5, filament: { name: "Black", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "pin", x: 50, y: 60, rot: 0, down: "-z" }, { elem: "brick", x: 90, y: 60, rot: 0, down: "-z" }], meshes: new Map([["pin", box(2, 2, 6)], ["brick", box(4, 4, 4)]]), noBrim: new Set(["pin"]), title: "t" }, "seed"));
+    const objects = strFromU8(zip["Metadata/model_settings.config"]).split("<object ").slice(1);
+    expect(objects.map((o) => [/value="(\w+)\.stl"/.exec(o)![1], o.includes('<metadata key="brim_type" value="no_brim"/>')])).toEqual([["pin", true], ["brick", false]]);
+  });
   it("has a template for every printer in the library (PARSEC-REQ-021)", () => {
     const lib = (JSON.parse(readFileSync("seed/printer-library.json", "utf8")) as { printers: { key: string; model: string; presets: { machine: string } }[] }).printers;
     expect(lib.length).toBeGreaterThanOrEqual(15);

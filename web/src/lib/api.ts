@@ -162,6 +162,8 @@ export interface Part {
   /** Clearance fit: multipliers on the project scale in the STL's own axes (x, y, z), or null. */
   fitScale: [number, number, number] | null;
   fitNote: string;
+  /** Printed with no brim, rather than Bambu's auto brim. */
+  noBrim: boolean;
   /** Codes of the project's printers that take it. */
   printers: string[];
   needsSplit: boolean;

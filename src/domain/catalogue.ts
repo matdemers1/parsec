@@ -5,14 +5,19 @@ import { falconImporter } from "./importers/falcon.ts";
 import { classifyPreset } from "./presets.ts";
 import { bounds, chooseDown, features, readStl, volume } from "./stl.ts";
 
+/** The Falcon's Technic pins and axle-pins: 2L, 3L, 1/2, 3/4, long with stop bush, axle-pins. All print with the pin along z. */
+export const PINS = ["4121715", "4211807", "4514553", "4143005", "4211483", "6013938", "4140801", "4140806", "4211865", "4206482", "4666579", "6015356", "6089119"];
+
 const PIN_FIT = { scale: [0.95, 0.95, 1] as [number, number, number], note: "Same as the black pin (fit test 2026-11-10 at 250%): 95% across; length kept." };
 
 /** Clearance fits found by test prints, given to a part when it is first catalogued (a later edit is never overwritten). Same as migrations 007 and 008. */
 export const FIT_DEFAULTS: Record<string, { scale: [number, number, number]; note: string }> = {
+  ...Object.fromEntries(PINS.map((e) => [e, PIN_FIT])),
   "4121715": { scale: [0.95, 0.95, 1], note: "Pin fit test 2026-11-10 at 250%: 95% across fit best; length kept." },
-  // Every other Technic pin and axle-pin: 2L, 3L, 1/2, 3/4, long with stop bush, axle-pins. All print with the pin along z.
-  ...Object.fromEntries(["4211807", "4514553", "4143005", "4211483", "6013938", "4140801", "4140806", "4211865", "4206482", "4666579", "6015356", "6089119"].map((e) => [e, PIN_FIT])),
 };
+
+/** Parts printed with no brim, given when first catalogued. Same as migration 009: a brim leaves a lip on a pin's end. */
+export const NO_BRIM = new Set(PINS);
 
 /** One row of the "Print order" table in Print Order.md. */
 export interface PrintOrderRow {
@@ -98,10 +103,10 @@ export async function importCatalogue(sql: Sql, projectId: number, filesDir: str
   await sql.begin(async (tx) => {
     for (const p of parts) {
       await tx`
-        insert into parts (project_id, elem, n, colour, qty, page, steps, confidence, stl, vol_mm3, size_x, size_y, size_z, tris, down, features, preset_auto, preset_rule, fit_scale, fit_note)
+        insert into parts (project_id, elem, n, colour, qty, page, steps, confidence, stl, vol_mm3, size_x, size_y, size_z, tris, down, features, preset_auto, preset_rule, fit_scale, fit_note, no_brim)
         values (${projectId}, ${p.elem}, ${p.n}, ${p.colour}, ${p.qty}, ${p.page}, ${p.steps}, ${p.confidence}, ${p.stl}, ${p.vol},
           ${p.size?.[0] ?? null}, ${p.size?.[1] ?? null}, ${p.size?.[2] ?? null}, ${p.tris}, ${p.down}, ${tx.json(p.feats as never)}, ${p.preset.preset}, ${p.preset.rule},
-          ${FIT_DEFAULTS[p.elem]?.scale ?? null}, ${FIT_DEFAULTS[p.elem]?.note ?? ""})
+          ${FIT_DEFAULTS[p.elem]?.scale ?? null}, ${FIT_DEFAULTS[p.elem]?.note ?? ""}, ${NO_BRIM.has(p.elem)})
         on conflict (project_id, elem) do update set n = excluded.n, colour = excluded.colour, qty = excluded.qty, page = excluded.page,
           steps = excluded.steps, confidence = excluded.confidence, stl = excluded.stl, vol_mm3 = excluded.vol_mm3,
           size_x = excluded.size_x, size_y = excluded.size_y, size_z = excluded.size_z, tris = excluded.tris, down = excluded.down,

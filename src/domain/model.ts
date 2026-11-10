@@ -27,6 +27,8 @@ export interface PartView {
   down: Down;
   fitScale: FitScale;
   fitNote: string;
+  /** Printed with no brim, rather than Bambu's auto brim. */
+  noBrim: boolean;
   preset: Preset;
   presetAuto: Preset;
   presetRule: string;
@@ -59,6 +61,7 @@ interface PartRow {
   preset_override: Preset | null;
   fit_scale?: number[] | null;
   fit_note?: string;
+  no_brim?: boolean;
 }
 
 export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
@@ -103,6 +106,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
       down: r.down,
       fitScale,
       fitNote: r.fit_note ?? "",
+      noBrim: r.no_brim ?? false,
       preset,
       presetAuto: r.preset_auto,
       presetRule: r.preset_rule,

@@ -77,13 +77,13 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const [f] = await sql<{ name: string; hex: string }[]>`select name, hex from filaments where code = ${plate.filament_code}`;
   const filament = f ?? { name: plate.filament_code, hex: "#808080" };
   const [printer] = await sql<{ code: string; model: string }[]>`select code, model from printers where id = ${plate.printer_id}`;
-  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null }[]>`
-    select elem, stl, fit_scale from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
+  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean }[]>`
+    select elem, stl, fit_scale, no_brim from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
   const stls = new Map(rows.map((r) => [r.elem, r.stl]));
   const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
-  // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit.
+  // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim.
   const key = createHash("sha256")
-    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale]), 4]))
+    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim]), 5]))
     .digest("hex")
     .slice(0, 16);
   const name = plateFilename(plate, printer.code, filament.name);
@@ -105,6 +105,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
         bedType: opts.bedType,
         pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),
         meshes,
+        noBrim: new Set(rows.filter((r) => r.no_brim).map((r) => r.elem)),
         title: name.replace(/\.3mf$/, ""),
       },
       opts.seedDir,
