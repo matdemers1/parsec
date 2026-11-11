@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { Sql } from "../db/index.ts";
 import { stlPath } from "./assets.ts";
 import { orientationFor } from "./fit.ts";
+import { DEFAULT_MATERIAL, MATERIALS, type Material } from "./materials.ts";
 import { printerLibrary } from "./printers.ts";
 import { projectById, projectDirs } from "./projects.ts";
 import { getSettings, projectPrinters, type Preset } from "./settings.ts";
@@ -117,7 +118,7 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
       for (const preset of presets) {
         if (have.has(`${p.elem}|${model}|${preset}`)) continue;
         const r = await sql`
-          insert into slice_jobs (project_id, elem, model, scale, preset) values (${projectId}, ${p.elem}, ${model}, ${s.scale}, ${preset})
+          insert into slice_jobs (project_id, elem, model, scale, preset, material) values (${projectId}, ${p.elem}, ${model}, ${s.scale}, ${preset}, ${project.material})
           on conflict (project_id, elem, model, scale, preset) where status in ('queued', 'running') do nothing`;
         added += r.count;
       }
@@ -132,6 +133,8 @@ interface Job {
   model: string;
   scale: number;
   preset: Preset;
+  /** What the project printed in when the job was queued (PLA Basic if not said). */
+  material?: Material;
   attempts: number;
 }
 
@@ -139,6 +142,7 @@ interface Job {
 export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<Uint8Array> {
   const project = await projectById(sql, job.project_id);
   if (!project) throw new SliceError("project is gone");
+  const material = job.material ?? DEFAULT_MATERIAL;
   const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null }[]>`
     select stl, size_x, size_y, size_z, down, fit_scale, no_brim, fixed_down, supports, library_file_id from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
   if (!part) throw new SliceError("part is gone");
@@ -158,7 +162,8 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
           model: job.model,
           preset: job.preset,
           scale: Number(job.scale),
-          filament: { name: "PLA", hex: "#808080" },
+          filament: { name: MATERIALS[material].name, hex: "#808080" },
+          material,
           bedType: "Textured PEI Plate",
           pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
           meshes: new Map([[job.elem, readStlIndexed(src)]]),
@@ -181,7 +186,8 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       model: job.model,
       preset: job.preset,
       scale: Number(job.scale),
-      filament: { name: "PLA", hex: "#808080" },
+      filament: { name: MATERIALS[material].name, hex: "#808080" },
+      material,
       bedType: "Textured PEI Plate",
       pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
       meshes: new Map([[job.elem, fitMesh(readStl(path), part.fit_scale)]]),
@@ -201,7 +207,7 @@ async function claim(sql: Sql): Promise<Job | null> {
   const [job] = await sql<Job[]>`
     update slice_jobs set status = 'running', started_at = now(), attempts = attempts + 1
     where id = (select id from slice_jobs where status = 'queued' and not_before <= now() order by id for update skip locked limit 1)
-    returning id, project_id, elem, model, scale, preset, attempts`;
+    returning id, project_id, elem, model, scale, preset, material, attempts`;
   return job ?? null;
 }
 
@@ -209,13 +215,20 @@ async function claim(sql: Sql): Promise<Job | null> {
 export async function runJob(sql: Sql, job: Job, backend: SliceBackend, seedDir: string): Promise<boolean> {
   try {
     const r = await backend.slice(await jobThreeMf(sql, job, seedDir));
-    await sql.begin(async (tx) => {
+    return await sql.begin(async (tx) => {
+      // The project changed material while this was slicing: the numbers are for the old one, and the job is dropped
+      // (the change queued the part again).
+      const [p] = await tx<{ material: Material }[]>`select material from projects where id = ${job.project_id}`;
+      if (p && p.material !== (job.material ?? DEFAULT_MATERIAL)) {
+        await tx`delete from slice_jobs where id = ${job.id}`;
+        return false;
+      }
       await tx`insert into part_slices (project_id, elem, model, scale, preset, grams, seconds)
         values (${job.project_id}, ${job.elem}, ${job.model}, ${job.scale}, ${job.preset}, ${r.grams}, ${r.seconds})
         on conflict (project_id, elem, model, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds`;
       await tx`update slice_jobs set status = 'done', finished_at = now(), error = null where id = ${job.id}`;
+      return true;
     });
-    return true;
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
     // A bad file won't get better; anything else (the service restarting, a timeout) gets two more tries.

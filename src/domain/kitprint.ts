@@ -1,6 +1,8 @@
 import type { Sql } from "../db/index.ts";
+import type { Filament } from "./colours.ts";
 import { libraryColours } from "./kits.ts";
 import type { Library } from "./library.ts";
+import { sameColour } from "./materials.ts";
 import { createProject, Forbidden, NotFound, type Project } from "./projects.ts";
 import { replan } from "./service.ts";
 
@@ -34,8 +36,16 @@ export async function printKit(sql: Sql, project: Project, userId: string, input
     from kit_items i join library_files f on f.id = i.file_id where i.kit_id = ${kit.id} order by i.file_id`;
   if (!items.length) throw new Forbidden("this kit has no files");
   const hardware = await sql<{ item: string; qty: number }[]>`select item, qty from kit_hardware where kit_id = ${kit.id}`;
-  const colours = libraryColours(lib);
-  const names = new Map((await sql<{ code: string; name: string }[]>`select code, name from filaments`).map((f) => [f.code, f.name]));
+  const all = await sql<(Filament & { material: string })[]>`select code, name, hex, material from filaments`;
+  const names = new Map(all.map((f) => [f.code, f.name]));
+  // Colour roles are set in one material (the designer's, PLA Basic); a project in another prints the same colours in its own.
+  const palette = all.filter((f) => f.material === project.material);
+  const colours = Object.fromEntries(
+    Object.entries(libraryColours(lib)).map(([role, code]) => {
+      const f = all.find((x) => x.code === code);
+      return [role, f && f.material !== project.material ? (sameColour(f, palette)?.code ?? code) : code];
+    }),
+  ) as ReturnType<typeof libraryColours>;
 
   const result = await sql.begin(async (tx) => {
     // Same lock as the planner: two prints into one project don't interleave their sections.

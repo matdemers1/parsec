@@ -184,7 +184,7 @@ export default function Home() {
               <div className="flex min-w-0 items-center gap-2 text-sm">
                 <Swatch hex={c.hex} label={c.colour} />
                 <span className="truncate">{c.colour}</span>
-                {c.filament && <span className="hidden truncate text-xs text-muted sm:inline">→ PLA Basic {c.filament.name}</span>}
+                {c.filament && <span className="hidden truncate text-xs text-muted sm:inline">→ {o.material?.name ?? "PLA Basic"} {c.filament.name}</span>}
               </div>
               <div className="text-right text-xs text-muted tabular">
                 {int(c.done)}/{int(c.pieces)} · {kg(c.grams)}
@@ -198,7 +198,7 @@ export default function Home() {
       <section className="card space-y-2 p-4 text-sm sm:p-5">
         <h2 className="font-display text-lg font-bold">{falcon ? "Hanging weight" : "Weight"}</h2>
         <p className="text-ink2">
-          Printed so far: <b className="text-ink">{kg(o.progress.gramsDone)}</b>. Finished, the model comes to roughly <b className="text-ink">{kg(o.progress.gramsTotal)}</b> of PLA
+          Printed so far: <b className="text-ink">{kg(o.progress.gramsDone)}</b>. Finished, the model comes to roughly <b className="text-ink">{kg(o.progress.gramsTotal)}</b> of {o.material && o.material.id !== "pla-basic" ? o.material.name : "PLA"}
           {falcon && " before any frame. That's a structural load: it needs anchoring into a ceiling joist (not an electrical box), and most likely a hidden internal frame"}.
         </p>
         {o.needsSplit.length > 0 && (

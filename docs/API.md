@@ -22,10 +22,10 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 
 | | |
 |---|---|
-| `GET /api/projects` | Projects you can see: `slug`, `name`, `kind`, `public`, `role` |
-| `POST /api/projects` | `{ name, public?, printerIds? }` → `{ id, slug, name }`. Gets all your printers unless you list ids |
+| `GET /api/projects` | Projects you can see: `slug`, `name`, `kind`, `public`, `material`, `role` |
+| `POST /api/projects` | `{ name, public?, printerIds?, material? }` → `{ id, slug, name, material }`. Gets all your printers unless you list ids. `material` is `"pla-basic"` (default) or `"petg-hf"` (names `"PLA Basic"`/`"PETG HF"` work too) |
 | `GET /api/printers` | Your printers: `id`, `code`, `model`, `bed` |
-| `GET /api/filaments` | Filament codes and names (Bambu PLA Basic and others) |
+| `GET /api/filaments?material=` | Bambu filament colours: `code`, `name`, `hex`, `material`, `materialName`. `?material=petg-hf` for one material |
 | `GET /api/me/storage` | Your upload quota and what's used |
 
 ## One project: `/api/p/:slug/…`
@@ -34,12 +34,33 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 
 | | |
 |---|---|
-| `GET overview` | Progress, ETA, per-printer queued/printing/done (`n`, `seconds`, `grams`), grams by filament, parts too big to print |
+| `GET project` | Name, `kind`, `public`, `material`, `materialName`, your `role`, printers |
+| `GET overview` | `material { id, name }`, progress, ETA, per-printer queued/printing/done (`n`, `seconds`, `grams`), grams by filament, parts too big to print |
 | `GET queues?limit=N` | `{ printers: [{ code, name, printing[], queued[], recent[], live }] }`; a plate has `seq`, `filament`, `pieces`, `hours`, `grams`, `preset`, `step` |
 | `GET parts` | Every part with size, quantity, preset, filament, fit, estimate, printed |
 | `GET stock` | Per filament: `onHand`, `needNext`, `needAll` grams, `short` |
 | `GET sources` | Models imported from elsewhere: `source { url, title, designer, license }`, `parts`, `committedAt` |
 | `POST plates/:id/start` · `done` · `failed` | Check a plate off (the same undo window as the app) |
+| `PATCH project` | (owner) `{ name?, public?, material? }`. A new material takes every part to the same colour in it (by name, else the nearest), re-slices and re-plans; printed plates stay as they were. The Falcon stays PLA Basic |
+
+### Materials
+
+A project prints in one material, **PLA Basic** (`pla-basic`, the default) or **PETG HF** (`petg-hf`). It decides the
+colours its parts can take, the slicer profiles (Bambu's stock `Bambu PETG HF @BBL <printer>` for PETG HF, on the
+Textured PEI plate), the grams (PETG HF weighs 1.28 g/cm³ in Bambu's profile, PLA Basic 1.26) and the filament
+settings in its plate 3MFs.
+
+| PETG HF colour | Code | | PETG HF colour | Code |
+|---|---|---|---|---|
+| Black | 33102 | | Blue | 33600 |
+| White | 33100 | | Lake Blue | 33601 |
+| Gray | 33101 | | Green | 33500 |
+| Dark Gray | 33103 | | Lime Green | 33501 |
+| Orange | 33300 | | Forest Green | 33502 |
+| Red | 33200 | | Yellow | 33400 |
+| Peanut Brown | 33801 | | Cream | 33401 |
+
+From Bambu Studio 2.09's `filaments_color_codes.json`. There is no PETG HF Light Gray or Silver.
 
 ### Adding models
 
@@ -51,7 +72,7 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
    # → { "path": "Drawer bins.3mf", "duplicate": false, "size": 1830211 }
    ```
 
-   `.3mf`, `.zip`, `.stl` and `.csv` (a manifest of quantities, filaments and sections). The same bytes twice are noticed
+   `.3mf`, `.zip`, `.stl` and `.csv` (a manifest: see below). The same bytes twice are noticed
    (`duplicate: true`, the existing path). For very large files there's the resumable upload the app uses
    (`POST uploads`, `PUT uploads/:id?offset=`, `POST uploads/:id/complete`).
 
@@ -61,8 +82,21 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 
 3. **Review.** `GET imports/:id`: each part's size, quantity, section, filament, preset, which printers fit it, and its
    sliced grams and hours (`slicing: "slicing"` until done, usually a minute or two). Change a part with
-   `PATCH imports/:id/parts/:elem` `{ name?, qty?, preset?: "strength"|"standard", filament?, down?, section? }`, or take
+   `PATCH imports/:id/parts/:elem` `{ name?, qty?, preset?: "strength"|"standard", filament? (a code of the project's material), down?, section? }`, or take
    parts out with `POST imports/:id/drop` `{ elems: [...] }`.
+
+   **Manifest CSV.** A header row, then one row per STL; columns by name, any order, comma or semicolon. `file` is
+   required; the rest are optional: `name`, `qty`, `section`, `filament`, `preset` (`Strength` or `Standard`). The
+   filament is a colour **of the project's material**, by code or name, with or without the material:
+   `33102`, `Black`, `PETG HF Black` in a PETG HF project. A code or name of the other material (`10101`,
+   `PLA Basic Black`) becomes the same colour in the project's material, with a warning; a colour the material doesn't
+   make is a warning and the part prints in the material's Black.
+
+   ```csv
+   file,name,qty,section,filament,preset
+   shelf.stl,Shelf,2,Frame,33103,Strength
+   latch.stl,Latch,8,Hardware,PETG HF Orange,Standard
+   ```
 
 4. **Commit** with `POST imports/:id/commit`: the parts join the project and the plates are re-planned. Or
    `POST imports/:id/discard`.
@@ -80,8 +114,8 @@ tools only.
 
 | Tool | Does |
 |---|---|
-| `list_projects`, `list_printers`, `list_filaments` | What there is |
-| `create_project` | A new project (write) |
+| `list_projects`, `list_printers`, `list_filaments` | What there is (`list_filaments` takes `material`) |
+| `create_project` | A new project (write); `material`: `pla-basic` or `petg-hf` |
 | `project_summary` | Progress, finish date, hours and kg left per printer, kg by filament, stock against need |
 | `queue` | What each printer is printing and what's next |
 | `list_files`, `upload_command` | Uploaded files; the exact `curl` line to upload a local file (token from `$PARSEC_TOKEN`) |

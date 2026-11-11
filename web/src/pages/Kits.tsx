@@ -66,7 +66,8 @@ const ROLES: [Role, string][] = [
 ];
 const ROOF_NAMES: Record<DrawerRoof, string> = { grid: "Grid roof (with handle)", table: "Table roof", bowl: "Bowl roof", heavyweight: "Heavyweight roof", "under-table": "Under-table mount", none: "No roof (stacks under another)" };
 
-const useFilaments = () => useQuery({ queryKey: ["filaments-all"], queryFn: () => api<Filament[]>("/api/filaments"), staleTime: Infinity });
+// Colour roles are PLA Basic, the designer's; a PETG HF project prints the same colours in PETG HF.
+const useFilaments = () => useQuery({ queryKey: ["filaments-pla"], queryFn: () => api<Filament[]>("/api/filaments?material=pla-basic"), staleTime: Infinity });
 
 export function Thumb({ slug, id, size = 44 }: { slug: string; id: number; size?: number }) {
   return (
@@ -359,7 +360,7 @@ function ColoursCard({ lib }: { lib: LibraryData }) {
   return (
     <section className="card space-y-2 p-4 text-sm">
       <h2 className="font-display text-lg font-bold">Kit colours</h2>
-      <p className="text-muted">Each kit part has a colour role; printing a kit uses these filaments (PLA Basic). The defaults are the designer's.</p>
+      <p className="text-muted">Each kit part has a colour role; printing a kit uses these filaments (PLA Basic; a PETG HF project takes the same colour in PETG HF). The defaults are the designer's.</p>
       <div className="grid gap-2 sm:grid-cols-3">
         {ROLES.map(([role, label]) => (
           <label key={role} className="space-y-1">

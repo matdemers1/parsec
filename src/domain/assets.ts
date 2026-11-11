@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { mul, renderPng, rotX, THUMB_VIEW, type Mat3 } from "./render.ts";
 import type { PlateRow } from "./service.ts";
+import { DEFAULT_MATERIAL, type Material } from "./materials.ts";
 import { libraryFilePath } from "./library.ts";
 import { bounds, downRotation, fitMesh, indexMesh, readStl, readStlIndexed, type Down, type FitScale, type IndexedMesh, type Triangles } from "./stl.ts";
 import { write3mf, write3mfFile } from "./threemf.ts";
@@ -87,8 +88,10 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const stls = new Map(rows.map((r) => [r.elem, r.stl]));
   const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
   // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim. 6: supports, library parts.
-  const [project] = await sql<{ slug: string; kind: string }[]>`select slug, kind from projects where id = ${plate.project_id}`;
-  const generic = project?.kind === "falcon" ? [] : [project?.slug];
+  const [project] = await sql<{ slug: string; kind: string; material: Material }[]>`select slug, kind, material from projects where id = ${plate.project_id}`;
+  const material = project?.material ?? DEFAULT_MATERIAL;
+  // PLA Basic projects keep the keys (and cached files) they had before materials (PARSEC-T-13.1).
+  const generic = [...(project?.kind === "falcon" ? [] : [project?.slug]), ...(material === DEFAULT_MATERIAL ? [] : [material])];
   const key = createHash("sha256")
     .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id]), 6, ...generic]))
     .digest("hex")
@@ -103,6 +106,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
       preset: plate.preset,
       scale: Number(plate.scale),
       filament,
+      material,
       bedType: opts.bedType,
       pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),
       noBrim: new Set(rows.filter((r) => r.no_brim).map((r) => r.elem)),

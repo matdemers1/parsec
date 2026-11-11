@@ -2,6 +2,7 @@ import type { Sql } from "../db/index.ts";
 import type { Poly } from "../shared/geom.ts";
 import { estimate, fallbackRates, slicesFor, type Estimate, type Slice } from "./estimate.ts";
 import { fitPart, type Fit } from "./fit.ts";
+import type { Material } from "./materials.ts";
 import type { Preset, PrinterProfile, Settings } from "./settings.ts";
 import { fitSize, type Down, type FitScale } from "./stl.ts";
 
@@ -80,17 +81,18 @@ interface PartRow {
 export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
   const rows = await sql<PartRow[]>`select * from parts where project_id = ${projectId} and import_id is null order by n`;
   const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model from part_slices where project_id = ${projectId}`;
-  return buildParts(rows, slices, s, printers);
+  const [p] = await sql<{ material: Material }[]>`select material from projects where id = ${projectId}`;
+  return buildParts(rows, slices, s, printers, p?.material);
 }
 
-export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[], s: Settings, printers: PrinterProfile[]): PartView[] {
+export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[], s: Settings, printers: PrinterProfile[], material?: Material): PartView[] {
   const byElem = new Map<string, Slice[]>();
   for (const sl of slices) {
     const a = byElem.get(sl.elem) ?? [];
     a.push({ scale: Number(sl.scale), preset: sl.preset, grams: sl.grams, seconds: sl.seconds, model: sl.model ?? "" });
     byElem.set(sl.elem, a);
   }
-  const rates = fallbackRates(rows.map((r) => ({ vol: r.vol_mm3, slices: byElem.get(r.elem) ?? [] })), s.scale);
+  const rates = fallbackRates(rows.map((r) => ({ vol: r.vol_mm3, slices: byElem.get(r.elem) ?? [] })), s.scale, material);
   return rows.map((r) => {
     const fitScale = (r.fit_scale as FitScale | undefined) ?? null;
     const size = fitSize([r.size_x, r.size_y, r.size_z], fitScale);

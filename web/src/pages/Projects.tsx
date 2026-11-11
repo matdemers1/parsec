@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
-import { api, type MyPrinter, type ProjectListItem } from "../lib/api.ts";
+import { api, MATERIALS, type Material, type MyPrinter, type ProjectListItem } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
@@ -58,10 +58,11 @@ function NewProject() {
   const printers = useQuery({ queryKey: ["printers"], queryFn: () => api<MyPrinter[]>("/api/printers") });
   const [name, setName] = useState("");
   const [isPublic, setPublic] = useState(false);
+  const [material, setMaterial] = useState<Material>("pla-basic");
   const [picked, setPicked] = useState<number[] | null>(null);
   const ids = picked ?? (printers.data ?? []).map((p) => p.id);
   const create = useMutation({
-    mutationFn: () => api<{ slug: string }>("/api/projects", { method: "POST", json: { name, public: isPublic, printerIds: ids } }),
+    mutationFn: () => api<{ slug: string }>("/api/projects", { method: "POST", json: { name, public: isPublic, printerIds: ids, material } }),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["projects"] });
       nav(`/p/${r.slug}`);
@@ -88,6 +89,17 @@ function NewProject() {
             ))}
           </div>
         )}
+      </div>
+      <div>
+        <div className="label mb-1">Material</div>
+        <div className="flex flex-wrap gap-2">
+          {MATERIALS.map((m) => (
+            <label key={m.id} className="chip cursor-pointer gap-2 py-1.5" title={m.note}>
+              <input type="radio" name="material" checked={material === m.id} onChange={() => setMaterial(m.id)} />
+              {m.name}
+            </label>
+          ))}
+        </div>
       </div>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" className="h-5 w-5" checked={isPublic} onChange={(e) => setPublic(e.target.checked)} />

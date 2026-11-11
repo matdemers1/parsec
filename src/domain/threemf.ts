@@ -3,12 +3,13 @@ import { closeSync, openSync, readFileSync, renameSync, writeSync } from "node:f
 import { join } from "node:path";
 import { strToU8, Zip, ZipDeflate, zipSync } from "fflate";
 import { bounds, indexMesh, downRotation, orientedSize, type Down, type IndexedMesh, type Triangles } from "./stl.ts";
+import { DEFAULT_MATERIAL, MATERIALS, type Material } from "./materials.ts";
 import type { Preset } from "./settings.ts";
 
 /**
  * A Bambu Studio project 3MF for one plate (PARSEC-REQ-003): meshes in 3D/Objects, one build item per piece
  * carrying scale, rotation and position, and Metadata/project_settings.config taken from a template that
- * Bambu Studio's own CLI exported for that printer model and preset (tools/profiles/make-templates.sh). Only the
+ * Bambu Studio's own CLI exported for that printer model, preset and material (tools/profiles/make-templates.sh). Only the
  * filament colour and bed type change, so the file opens with the right printer, preset and filament.
  */
 
@@ -27,6 +28,8 @@ export interface ThreeMfInput {
   preset: Preset;
   scale: number;
   filament: { name: string; hex: string };
+  /** Picks the filament profile in the template; PLA Basic if left out. */
+  material?: Material;
   bedType: string;
   pieces: ThreeMfPiece[];
   /** Mesh per element, 1:1 (clearance fit already applied), in the STL's own axes. Each piece rests on the bed at its own height. */
@@ -43,9 +46,9 @@ const NS =
 const BAMBU_VERSION = "02.09.01.70";
 
 const templateCache = new Map<string, Record<string, unknown>>();
-export function projectTemplate(seedDir: string, model: string, preset: Preset): Record<string, unknown> {
+export function projectTemplate(seedDir: string, model: string, preset: Preset, material: Material = DEFAULT_MATERIAL): Record<string, unknown> {
   if (!/^[a-z0-9-]+$/.test(model)) throw new Error(`bad printer model ${model}`);
-  const key = `${model}-${preset}`;
+  const key = `${model}-${preset}${MATERIALS[material].suffix}`;
   let t = templateCache.get(key);
   if (!t) {
     t = JSON.parse(readFileSync(join(seedDir, "profiles", `project-${key}.json`), "utf8")) as Record<string, unknown>;
@@ -139,7 +142,7 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
     `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${settings.join("")}  <plate>\n    <metadata key="plater_id" value="1"/>\n` +
       `    <metadata key="plater_name" value="${esc(input.title)}"/>\n    <metadata key="locked" value="false"/>\n${instances.join("")}  </plate>\n</config>\n`,
   );
-  const project = { ...projectTemplate(seedDir, input.model, input.preset) };
+  const project = { ...projectTemplate(seedDir, input.model, input.preset, input.material) };
   project.filament_colour = [input.filament.hex.toUpperCase()];
   project.curr_bed_type = input.bedType;
   files["Metadata/project_settings.config"] = strToU8(JSON.stringify(project, null, 4));

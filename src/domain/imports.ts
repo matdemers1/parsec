@@ -3,7 +3,8 @@ import { stlPath } from "./assets.ts";
 import { falconImporter } from "./importers/falcon.ts";
 import { folderImporter } from "./importers/folder.ts";
 import { threemfImporter } from "./importers/threemf.ts";
-import type { ImportedPart, Importer } from "./importers/types.ts";
+import type { ImportedPart, Importer, ManifestFilament } from "./importers/types.ts";
+import { MATERIALS, type Material } from "./materials.ts";
 import { zipImporter } from "./importers/zip.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { replan } from "./service.ts";
@@ -22,7 +23,8 @@ import type { Preset } from "./settings.ts";
 
 export const IMPORTERS: Importer[] = [threemfImporter, zipImporter, folderImporter, falconImporter];
 
-export const DEFAULT_FILAMENT = "10101"; // PLA Basic Black
+/** A part with no filament named prints in the material's Black (PLA Basic 10101, PETG HF 33102). */
+export const defaultFilament = (material: Material) => MATERIALS[material].black;
 
 /** Where an import's models came from (PARSEC-T-12.2): a model page, its designer and license, for credit. */
 export interface ImportSource {
@@ -37,8 +39,8 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
   const known = new Set((await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id}`).map((r) => r.path));
   const missing = paths.filter((p) => !known.has(p));
   if (missing.length) throw new NotFound(`not in this project's files: ${missing.slice(0, 3).join(", ")}`);
-  const filaments = await sql<{ code: string; name: string }[]>`select code, name from filaments`;
-  const ctx = { sql, project, userId, filaments };
+  const filaments = await sql<ManifestFilament[]>`select code, name, hex, material from filaments`;
+  const ctx = { sql, project, userId, filaments, material: project.material };
   const parts: ImportedPart[] = [];
   const warnings: string[] = [];
   const used: string[] = [];
@@ -94,7 +96,7 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
       insert into parts (project_id, import_id, elem, n, name, colour, qty, page, steps, stl, vol_mm3, size_x, size_y, size_z, tris, down, preset_auto, preset_rule, filament_code)
       values (${project.id}, ${imp.id}, ${key}, ${++n}, ${p.name}, '', ${p.qty}, ${page0 + 1 + sections.indexOf(p.section)}, ${p.section}, ${p.stl},
         ${volume(tris)}, ${b.size[0]}, ${b.size[1]}, ${b.size[2]}, ${tris.length / 9}, ${down}, ${p.preset ?? "standard"},
-        ${p.preset ? "set by the manifest" : "generic part: Standard unless you pick Strength"}, ${p.filament ?? DEFAULT_FILAMENT})`;
+        ${p.preset ? "set by the manifest" : "generic part: Standard unless you pick Strength"}, ${p.filament ?? defaultFilament(project.material)})`;
   }
   await syncColours(sql, project.id);
   await sql`update imports set warnings = ${sql.json(warnings)} where id = ${imp.id}`;
@@ -132,8 +134,8 @@ export async function editDraftPart(sql: Sql, project: Project, importId: number
   if (!p) throw new NotFound("no such draft part");
   if (e.down && !DOWNS.includes(e.down)) throw new Forbidden("bad orientation");
   if (e.filament) {
-    const [f] = await sql`select 1 from filaments where code = ${e.filament}`;
-    if (!f) throw new Forbidden("unknown filament");
+    const [f] = await sql`select 1 from filaments where code = ${e.filament} and material = ${project.material}`;
+    if (!f) throw new Forbidden(`unknown filament: not a ${MATERIALS[project.material].name} colour code`);
   }
   await sql`
     update parts set

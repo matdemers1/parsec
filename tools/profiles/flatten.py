@@ -1,6 +1,6 @@
 """Build Parsec's printer library from Bambu Studio's system profiles (PARSEC-REQ-021): every Bambu printer with a
-0.4 nozzle, its bed, height and excluded zones, and its 0.20mm Strength/Standard and PLA Basic presets, flattened
-(resolving `inherits`) into seed/profiles/ for the 3MF writer. Printers with no system Strength preset get their
+0.4 nozzle, its bed, height and excluded zones, and its 0.20mm Strength/Standard presets and a filament preset per
+material (PLA Basic, PETG HF: PARSEC-T-13.1), flattened (resolving `inherits`) into seed/profiles/ for the 3MF writer. Printers with no system Strength preset get their
 Standard preset with the X1C Strength walls and infill. Run on a Mac with Bambu Studio installed:
 python3 tools/profiles/flatten.py, then tools/profiles/make-templates.sh."""
 import json, os
@@ -9,6 +9,8 @@ ROOT = "/Applications/BambuStudio.app/Contents/Resources/profiles/BBL"
 OUT = os.path.join(os.path.dirname(__file__), "..", "..", "seed", "profiles")
 # The owner's two printers keep the keys their plates and filenames already use.
 KEYS = {"Bambu Lab X1 Carbon": "x1c", "Bambu Lab H2S": "h2s"}
+# Material -> (filament preset prefix, file suffix). PLA Basic keeps the unsuffixed names it always had.
+MATERIALS = {"pla-basic": ("Bambu PLA Basic @", ""), "petg-hf": ("Bambu PETG HF @", "-petg-hf")}
 
 
 def index(kind):
@@ -51,10 +53,11 @@ for machine in sorted(n for n in RAW["machine"] if n.endswith(" 0.4 nozzle") and
     key = KEYS.get(model) or model.replace("Bambu Lab ", "").lower().replace(" ", "-")
     strength = compatible("process", machine, lambda n: n.startswith("0.20mm Strength @"))
     standard = compatible("process", machine, lambda n: n.startswith("0.20mm Standard @"))
-    filament = compatible("filament", machine, lambda n: n.startswith("Bambu PLA Basic @"))
-    if not standard or not filament:
-        print("skip", machine, "(no Standard preset or PLA Basic)")
+    filaments = {m: compatible("filament", machine, lambda n, pre=pre: n.startswith(pre)) for m, (pre, _) in MATERIALS.items()}
+    if not standard or not all(filaments.values()):
+        print("skip", machine, "(no Standard preset or a filament preset is missing)", {m: bool(f) for m, f in filaments.items()})
         continue
+    filament = filaments["pla-basic"]
     std = flat("process", standard[0])
     if strength:
         stg = flat("process", strength[0])
@@ -62,7 +65,9 @@ for machine in sorted(n for n in RAW["machine"] if n.endswith(" 0.4 nozzle") and
         stg = dict(std)
         stg["wall_loops"] = x1c_strength["wall_loops"]
         stg["sparse_infill_density"] = x1c_strength["sparse_infill_density"]
-    for suffix, d in (("machine", m), ("standard", std), ("strength", stg), ("filament", flat("filament", filament[0]))):
+    out = [("machine", m), ("standard", std), ("strength", stg)]
+    out += [(f"filament{MATERIALS[mat][1]}", flat("filament", names[0])) for mat, names in filaments.items()]
+    for suffix, d in out:
         json.dump(d, open(os.path.join(OUT, f"{key}-{suffix}.json"), "w"), indent=1, sort_keys=True)
     area = rect(m["printable_area"])
     library.append({
@@ -78,6 +83,7 @@ for machine in sorted(n for n in RAW["machine"] if n.endswith(" 0.4 nozzle") and
             "strength": strength[0] if strength else f"{standard[0]} (X1C Strength walls and infill)",
             "standard": standard[0],
             "filament": filament[0],
+            "filaments": {mat: names[0] for mat, names in filaments.items()},
         },
     })
     print(key, model, library[-1]["bed"], library[-1]["exclude"], library[-1]["presets"]["strength"])

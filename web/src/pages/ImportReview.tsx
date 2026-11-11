@@ -47,7 +47,7 @@ const DOWNS: [string, string][] = [
 /** The review screen (PARSEC-T-6.3): fix anything the importer guessed before the parts go into the plan. */
 export default function ImportReview() {
   const { id } = useParams();
-  const { base, to } = useProject();
+  const { base, to, info } = useProject();
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -57,7 +57,7 @@ export default function ImportReview() {
     // Grams and hours fill in as Nebula slices.
     refetchInterval: (query) => (query.state.data?.parts.some((p) => p.slicing === "slicing") ? 3000 : false),
   });
-  const filaments = useQuery({ queryKey: ["filaments"], queryFn: () => api<{ filaments: Filament[] }>(`${base}/colours`).then((r) => r.filaments), staleTime: Infinity });
+  const filaments = useQuery({ queryKey: [base, "filaments", info?.material], queryFn: () => api<{ filaments: Filament[] }>(`${base}/colours`).then((r) => r.filaments), staleTime: Infinity });
   const refresh = () => void qc.invalidateQueries({ queryKey: [base, "import", id] });
   const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
   const edit = useMutation({ mutationFn: ({ elem, ...body }: { elem: string } & Record<string, unknown>) => api(`${base}/imports/${id}/parts/${encodeURIComponent(elem)}`, { method: "PATCH", json: body }), onSuccess: refresh, onError });
@@ -173,7 +173,7 @@ export default function ImportReview() {
                       <select className="input col-span-2 py-1 text-xs" aria-label="Filament" value={p.filament ?? ""} onChange={(e) => edit.mutate({ elem: p.elem, filament: e.target.value })}>
                         {fil.map((f) => (
                           <option key={f.code} value={f.code}>
-                            PLA Basic {f.name}
+                            {info?.materialName ?? "PLA Basic"} {f.name}
                           </option>
                         ))}
                       </select>

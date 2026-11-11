@@ -8,10 +8,11 @@ import { useToast } from "../lib/toast.tsx";
 /** Which filament each part prints in (PARSEC-T-6.5): a whole section at once, or part by part. */
 export default function Materials() {
   const { base, canEdit, falcon, info } = useProject();
+  const material = info?.materialName ?? "PLA Basic";
   const qc = useQueryClient();
   const toast = useToast();
   const parts = useQuery({ queryKey: [base, "parts"], queryFn: () => api<{ parts: Part[] }>(`${base}/parts`) });
-  const fil = useQuery({ queryKey: ["filaments"], queryFn: () => api<ColourReport>(`${base}/colours`).then((r) => r.filaments), staleTime: Infinity });
+  const fil = useQuery({ queryKey: [base, "filaments", info?.material], queryFn: () => api<ColourReport>(`${base}/colours`).then((r) => r.filaments), staleTime: Infinity });
   const set = useMutation({
     mutationFn: (body: { code: string; elems?: string[]; section?: string }) => api<{ changed: number; plates: number }>(`${base}/materials`, { method: "PUT", json: body }),
     onSuccess: (r) => {
@@ -31,7 +32,7 @@ export default function Materials() {
       {value === "" && <option value="">mixed…</option>}
       {fil.data!.map((f) => (
         <option key={f.code} value={f.code}>
-          PLA Basic {f.name}
+          {material} {f.name}
         </option>
       ))}
     </select>

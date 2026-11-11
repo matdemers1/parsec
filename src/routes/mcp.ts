@@ -41,15 +41,20 @@ const TOOLS: Tool[] = [
     schema: { type: "object", properties: {} },
     run: async (_a, call) => {
       const ps = (await call("GET", "/api/projects")) as Json[];
-      return ps.map((p) => ({ slug: p.slug, name: p.name, role: p.role ?? null, public: p.public }));
+      return ps.map((p) => ({ slug: p.slug, name: p.name, role: p.role ?? null, public: p.public, material: p.material }));
     },
   },
   {
     name: "create_project",
-    description: "Make a new project. It gets all your printers unless you name printer ids (from list_printers).",
+    description:
+      "Make a new project. It gets all your printers unless you name printer ids (from list_printers). material is what it prints in: pla-basic (the default) or petg-hf (Bambu PETG HF); it picks the colours, slicer profiles and 3MF settings.",
     write: true,
-    schema: { type: "object", properties: { name: { type: "string" }, public: { type: "boolean" }, printerIds: { type: "array", items: { type: "integer" } } }, required: ["name"] },
-    run: (a, call) => call("POST", "/api/projects", { name: a.name, public: a.public ?? false, ...(a.printerIds ? { printerIds: a.printerIds } : {}) }),
+    schema: {
+      type: "object",
+      properties: { name: { type: "string" }, public: { type: "boolean" }, printerIds: { type: "array", items: { type: "integer" } }, material: { type: "string", enum: ["pla-basic", "petg-hf"] } },
+      required: ["name"],
+    },
+    run: (a, call) => call("POST", "/api/projects", { name: a.name, public: a.public ?? false, ...(a.printerIds ? { printerIds: a.printerIds } : {}), ...(a.material ? { material: a.material } : {}) }),
   },
   {
     name: "list_printers",
@@ -63,9 +68,10 @@ const TOOLS: Tool[] = [
     schema: { type: "object", properties: { project: P }, required: ["project"] },
     run: async (a, call) => {
       const base = `/api/p/${enc(String(a.project))}`;
-      const o = (await call("GET", `${base}/overview`)) as Json & { progress: Json; eta: Json; printers: Json[]; byColour: Json[]; needsSplit: Json[] };
+      const o = (await call("GET", `${base}/overview`)) as Json & { material: Json; progress: Json; eta: Json; printers: Json[]; byColour: Json[]; needsSplit: Json[] };
       const stock = (await call("GET", `${base}/stock`)) as Json[];
       return {
+        material: o.material,
         progress: { piecesPrinted: o.progress.pieces, pieces: o.progress.of, percent: round(Number(o.progress.percent)), kgPrinted: round(Number(o.progress.gramsDone) / 1000, 2), kgTotal: round(Number(o.progress.gramsTotal) / 1000, 2) },
         finish: { date: String(o.eta.date).slice(0, 10), printerHoursLeft: round(Number(o.eta.remainingPrinterHours)), utilisation: o.eta.utilisation },
         printers: o.printers.map((p) => {
@@ -198,12 +204,13 @@ const TOOLS: Tool[] = [
   },
   {
     name: "list_filaments",
-    description: "Filament codes and names (Bambu PLA Basic and others) for edit_import_part.",
-    schema: { type: "object", properties: { search: { type: "string" } } },
+    description:
+      "Bambu filament codes and names with their material (pla-basic: PLA Basic, petg-hf: PETG HF), for edit_import_part and manifests. A project only takes colours of its own material.",
+    schema: { type: "object", properties: { search: { type: "string" }, material: { type: "string", enum: ["pla-basic", "petg-hf"] } } },
     run: async (a, call) => {
-      const fs = (await call("GET", "/api/filaments")) as Json[];
+      const fs = (await call("GET", `/api/filaments${a.material ? `?material=${enc(String(a.material))}` : ""}`)) as Json[];
       const q = String(a.search ?? "").toLowerCase();
-      return fs.filter((f) => !q || String(f.name).toLowerCase().includes(q) || String(f.code).includes(q)).map((f) => ({ code: f.code, name: f.name }));
+      return fs.filter((f) => !q || String(f.name).toLowerCase().includes(q) || String(f.code).includes(q)).map((f) => ({ code: f.code, name: f.name, material: f.material }));
     },
   },
   {

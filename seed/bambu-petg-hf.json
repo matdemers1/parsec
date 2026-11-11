@@ -1,0 +1,75 @@
+{
+ "source": "Bambu Studio 02.09.01.70 resources/profiles/BBL/filament/filaments_color_codes.json (fila_id GFG02, PETG HF), copied 2026-11-11",
+ "filaments": [
+  {
+   "code": "33300",
+   "name": "Orange",
+   "hex": "#F75403"
+  },
+  {
+   "code": "33600",
+   "name": "Blue",
+   "hex": "#002E96"
+  },
+  {
+   "code": "33601",
+   "name": "Lake Blue",
+   "hex": "#1F79E5"
+  },
+  {
+   "code": "33101",
+   "name": "Gray",
+   "hex": "#ADB1B2"
+  },
+  {
+   "code": "33103",
+   "name": "Dark Gray",
+   "hex": "#515151"
+  },
+  {
+   "code": "33500",
+   "name": "Green",
+   "hex": "#00AE42"
+  },
+  {
+   "code": "33501",
+   "name": "Lime Green",
+   "hex": "#6EE53C"
+  },
+  {
+   "code": "33502",
+   "name": "Forest Green",
+   "hex": "#39541A"
+  },
+  {
+   "code": "33102",
+   "name": "Black",
+   "hex": "#000000"
+  },
+  {
+   "code": "33801",
+   "name": "Peanut Brown",
+   "hex": "#875718"
+  },
+  {
+   "code": "33200",
+   "name": "Red",
+   "hex": "#BC0900"
+  },
+  {
+   "code": "33100",
+   "name": "White",
+   "hex": "#FFFFFF"
+  },
+  {
+   "code": "33400",
+   "name": "Yellow",
+   "hex": "#FFD00B"
+  },
+  {
+   "code": "33401",
+   "name": "Cream",
+   "hex": "#F9DFB9"
+  }
+ ]
+}

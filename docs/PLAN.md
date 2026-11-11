@@ -206,6 +206,19 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   and a guard keeps every token off sign-in, tokens, invites, members and LAN codes. The MCP endpoint is hand-rolled
   JSON-RPC (stateless, no SSE) whose tools call the app's own routes with the caller's credentials, so access rules
   live in one place. `imports.source` keeps credit; `parts.import_id` is cleared on commit, so sources are per import.
+- **Materials (P-13, T-13.1), 2026-11-11:** the owner's printer console (119 parts beside the H2S and X1C, hot purge in
+  its chutes) needs PETG HF, so a project now has a material: PLA Basic (default; every existing project, the Falcon
+  for good) or PETG HF (migration 017: projects.material, filaments.material, slice_jobs.material). Colours are
+  Bambu Studio 2.09's PETG HF list (14, codes 33xxx; no Light Gray or Silver). `tools/profiles/flatten.py` also
+  flattens each printer's stock `Bambu PETG HF @BBL …` profile and `make-templates.sh` exports
+  `project-<printer>-<preset>-petg-hf.json` for all 15 printers (dual-nozzle ones included); PLA files are
+  byte-identical. Bambu's profile has PETG HF at 1.28 g/cm³ (not 1.27) and a 0.95 flow ratio against PLA's 0.98, so a
+  part comes out ~1.5% *lighter* in PETG HF: a 73 cm³ console strut, Standard, sliced 34.68 g PETG HF vs 35.21 g PLA
+  on the Mac and 34.68 / 35.22 g on Nebula, on both H2S and X1C. Volume-only estimates scale by density. Switching a
+  project's material takes each part to the same colour by name, else the nearest (PLA Light Gray → PETG HF Gray),
+  drops its slices and re-plans; jobs sliced for the old material are thrown away. A manifest names colours of the
+  project's material; the other material's codes or names are translated with a warning. Kit colour roles stay PLA
+  Basic and are translated the same way when a kit prints into a PETG HF project.
 - **For T-10.3:** nothing in the live app may read a whole VAULT mesh. Part renders, outlines and estimates have to come
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.

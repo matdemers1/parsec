@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { DEFAULT_MATERIAL, MATERIAL_IDS, MATERIALS, sameColour, type Material } from "../materials.ts";
 import { projectDirs } from "../projects.ts";
-import { keyFor, type ImportContext, type ImportedPart, type Importer, type ImportResult } from "./types.ts";
+import { keyFor, type ImportContext, type ImportedPart, type Importer, type ImportResult, type ManifestFilament } from "./types.ts";
 
 /**
  * A folder of STLs (PARSEC-REQ-022). Quantity from a `_xN` suffix (`wall_x12.stl` is 12 of `wall`) or a manifest CSV;
  * each subfolder is a section. A CSV anywhere in the selection can set, per file: qty, name, section, filament
- * (Bambu code or name) and preset. Columns are matched by header name; the file column is required.
+ * (Bambu code or name, in the project's material) and preset. Columns are matched by header name; the file column is
+ * required.
  */
 
 /** `wall_x12.stl` -> { name: 'wall', qty: 12 }. Also `wall-x12`, `wall x12`, `wall_12x`. */
@@ -67,7 +69,43 @@ const HEADERS: Record<string, string[]> = {
   preset: ["preset", "profile"],
 };
 
-export function readManifest(text: string, filaments: { code: string; name: string }[], warnings: string[], source: string): Map<string, ManifestRow> {
+/** 'Bambu PETG HF Black', 'PETG HF Black', 'petg-hf black' -> { material: 'petg-hf', name: 'black' }. */
+function splitMaterial(v: string): { material: Material | null; name: string } {
+  const s = v.trim().toLowerCase().replace(/^bambu\s+/, "");
+  for (const m of MATERIAL_IDS) {
+    for (const prefix of [MATERIALS[m].name.toLowerCase(), m]) if (s.startsWith(`${prefix} `)) return { material: m, name: s.slice(prefix.length).trim() };
+  }
+  return { material: null, name: s };
+}
+
+/**
+ * A manifest's filament cell -> a filament of the project's material (PARSEC-T-13.1): its code, or its name with or
+ * without the material ('Black', 'PETG HF Black'). A colour of another material ('10101', 'PLA Basic Black') becomes
+ * the same colour in this one, with a warning saying so; a colour this material doesn't make is a warning.
+ */
+export function resolveFilament(cell: string, filaments: ManifestFilament[], material: Material): { code?: string; warning?: string } {
+  const mat = (f: ManifestFilament) => f.material ?? DEFAULT_MATERIAL;
+  const mine = filaments.filter((f) => mat(f) === material);
+  const v = cell.trim().toLowerCase();
+  const { material: said, name } = splitMaterial(v);
+  const byCode = filaments.find((f) => f.code === v);
+  const hit = byCode ?? (said ? filaments.find((f) => mat(f) === said && f.name.toLowerCase() === name) : mine.find((f) => f.name.toLowerCase() === name));
+  const label = MATERIALS[material].name;
+  if (hit && mat(hit) === material) return { code: hit.code };
+  if (hit) {
+    const same = sameColour({ code: hit.code, name: hit.name, hex: hit.hex ?? "#808080" }, mine.map((f) => ({ code: f.code, name: f.name, hex: f.hex ?? "#808080" })));
+    if (same) {
+      const exact = same.name.toLowerCase() === hit.name.toLowerCase();
+      return {
+        code: same.code,
+        warning: `'${cell}' is ${MATERIALS[mat(hit)].name} ${hit.name}; this project prints ${label}, so ${label} ${same.name} (${same.code})${exact ? "" : ", the nearest colour"}`,
+      };
+    }
+  }
+  return { warning: `no Bambu ${label} filament called '${cell}'` };
+}
+
+export function readManifest(text: string, filaments: ManifestFilament[], warnings: string[], source: string, material: Material = DEFAULT_MATERIAL): Map<string, ManifestRow> {
   const out = new Map<string, ManifestRow>();
   const [head, ...rows] = parseCsv(text);
   if (!head) return out;
@@ -89,10 +127,9 @@ export function readManifest(text: string, filaments: { code: string; name: stri
     if (c.name >= 0 && r[c.name]?.trim()) m.name = r[c.name].trim().slice(0, 120);
     if (c.section >= 0 && r[c.section]?.trim()) m.section = r[c.section].trim().slice(0, 80);
     if (c.filament >= 0 && r[c.filament]?.trim()) {
-      const v = r[c.filament].trim().toLowerCase();
-      const f = filaments.find((x) => x.code === v || x.name.toLowerCase() === v || x.name.toLowerCase() === v.replace(/^pla basic\s+/, ""));
-      if (f) m.filament = f.code;
-      else warnings.push(`${source}: ${file}: no Bambu PLA Basic filament called '${r[c.filament]}'`);
+      const f = resolveFilament(r[c.filament], filaments, material);
+      if (f.code) m.filament = f.code;
+      if (f.warning) warnings.push(`${source}: ${file}: ${f.warning}`);
     }
     if (c.preset >= 0 && r[c.preset]?.trim()) {
       const p = r[c.preset].trim().toLowerCase();
@@ -110,7 +147,7 @@ export function partsFromFiles(ctx: ImportContext, stls: string[], csvs: string[
   const manifest = new Map<string, ManifestRow>();
   for (const csv of csvs) {
     const text = readFileSync(join(projectDirs(ctx.project).files, csv), "utf8");
-    for (const [k, v] of readManifest(text, ctx.filaments, warnings, csv)) manifest.set(k, v);
+    for (const [k, v] of readManifest(text, ctx.filaments, warnings, csv, ctx.material)) manifest.set(k, v);
   }
   const used = new Set<string>();
   const parts: ImportedPart[] = stls.map((path) => {

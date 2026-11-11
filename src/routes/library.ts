@@ -4,6 +4,7 @@ import { PassThrough, Readable } from "node:stream";
 import { Zip, ZipPassThrough } from "fflate";
 import { Hono, type Context } from "hono";
 import { sql } from "../db/index.ts";
+import { MATERIAL_IDS, MATERIALS, parseMaterial, type Material } from "../domain/materials.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
 import { baseplatePieces, generateFile, isGenerated } from "../domain/generate.ts";
@@ -99,8 +100,15 @@ export function libraryRoutes() {
   const r = new Hono<Env>();
   const lib = (c: Context<Env>) => libraryFor(sql, c.get("userId"), param(c, "lib"));
 
-  /** Bambu PLA Basic colours, for kit colour roles. */
-  r.get("/filaments", async (c) => c.json(await sql`select code, name, hex from filaments order by name`));
+  /** Bambu filament colours with their material (PARSEC-T-13.1); `?material=petg-hf` (or `PETG HF`) for one material. */
+  r.get("/filaments", async (c) => {
+    const want = c.req.query("material");
+    const material = want === undefined ? null : parseMaterial(want);
+    if (want !== undefined && !material) return c.json({ error: `material is one of ${MATERIAL_IDS.join(", ")}` }, 400);
+    const rows = await sql<{ code: string; name: string; hex: string; material: Material }[]>`
+      select code, name, hex, material from filaments where ${material ? sql`material = ${material}` : sql`true`} order by name, material`;
+    return c.json(rows.map((f) => ({ ...f, materialName: MATERIALS[f.material].name })));
+  });
 
   r.get("/libraries", requireUser, async (c) => {
     const libs = await visibleLibraries(sql, c.get("userId"));

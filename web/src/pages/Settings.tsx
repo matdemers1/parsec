@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
 import { ReplanButton } from "../components/plates.tsx";
-import { api, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
+import { api, MATERIALS, type Material, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
 import { ago, date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useSession } from "../lib/session.tsx";
@@ -44,9 +44,9 @@ function ProjectCard() {
   const refresh = useRefresh();
   const [name, setName] = useState(info!.name);
   const save = useMutation({
-    mutationFn: (patch: { name?: string; public?: boolean }) => api(`${base}/project`, { method: "PATCH", json: patch }),
-    onSuccess: () => {
-      toast({ text: "Saved", tone: "good" }, 3000);
+    mutationFn: (patch: { name?: string; public?: boolean; material?: Material }) => api<{ plates?: number }>(`${base}/project`, { method: "PATCH", json: patch }),
+    onSuccess: (r) => {
+      toast({ text: r.plates !== undefined ? `Saved; re-slicing, re-planned into ${r.plates} plates` : "Saved", tone: "good" }, 3000);
       refresh();
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
@@ -76,6 +76,29 @@ function ProjectCard() {
               {info!.isDefault ? "/" : `/p/${info!.slug}`}
             </span>
           )}
+        </span>
+      </label>
+      <label className="flex flex-wrap items-center gap-3 text-sm">
+        <b>Material</b>
+        <select
+          className="input !w-auto py-1"
+          aria-label="Material"
+          value={info!.material}
+          disabled={info!.kind === "falcon" || save.isPending}
+          onChange={(e) => {
+            const m = MATERIALS.find((x) => x.id === e.target.value)!;
+            if (confirm(`Print this project in ${m.name}? Every part takes the same colour in ${m.name}, is sliced again with its profiles, and the queue re-plans. Printed plates stay as they were.`))
+              save.mutate({ material: m.id });
+          }}
+        >
+          {MATERIALS.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+        <span className="text-xs text-muted">
+          {info!.kind === "falcon" ? "The v1 build maps LEGO colours to PLA Basic." : "Colours, slicer profiles and the 3MFs' filament settings follow it."}
         </span>
       </label>
     </section>

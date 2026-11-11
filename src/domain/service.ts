@@ -10,18 +10,21 @@ import type { Poly } from "../shared/geom.ts";
 import { attachNeeds, stageReport } from "./steps.ts";
 import { stlPath } from "./assets.ts";
 import { footprintCached } from "./footprint.ts";
-import { projectById, projectDirs } from "./projects.ts";
+import { DEFAULT_MATERIAL, MATERIALS, materialFilaments, sameColour, type Material } from "./materials.ts";
+import { Forbidden, NotFound, projectById, projectDirs } from "./projects.ts";
 import { fitMesh, readStl } from "./stl.ts";
 
 /** Everything the routes do to plates, colours and progress, in one place so routes stay thin. Always per project. */
 
 export async function seedFilaments(sql: Sql, seedDir: string) {
-  const path = join(seedDir, "bambu-pla-basic.json");
-  if (!existsSync(path)) return;
-  const { filaments } = JSON.parse(readFileSync(path, "utf8")) as { filaments: Filament[] };
-  for (const f of filaments) {
-    await sql`insert into filaments (code, name, hex) values (${f.code}, ${f.name}, ${f.hex})
-      on conflict (code) do update set name = excluded.name, hex = excluded.hex`;
+  for (const [material, m] of Object.entries(MATERIALS)) {
+    const path = join(seedDir, m.seed);
+    if (!existsSync(path)) continue;
+    const { filaments } = JSON.parse(readFileSync(path, "utf8")) as { filaments: Filament[] };
+    for (const f of filaments) {
+      await sql`insert into filaments (code, name, hex, material) values (${f.code}, ${f.name}, ${f.hex}, ${material})
+        on conflict (code) do update set name = excluded.name, hex = excluded.hex, material = excluded.material`;
+    }
   }
 }
 
@@ -37,7 +40,8 @@ export async function ensureColourMap(sql: Sql, projectId: number, all: PartView
   // Generic parts carry their own filament; only LEGO-coloured parts need mapping.
   const parts = all.filter((p) => !p.filament);
   if (parts.length === 0) return;
-  const palette = await sql<Filament[]>`select code, name, hex from filaments`;
+  const project = await projectById(sql, projectId);
+  const palette = await materialFilaments(sql, project?.material ?? DEFAULT_MATERIAL);
   if (palette.length === 0) throw new Error("no filaments seeded");
   const kg = kgByColour(parts);
   const proposals = proposeMapping([...kg].map(([lego, k]) => ({ lego, kg: k })), palette);
@@ -45,6 +49,35 @@ export async function ensureColourMap(sql: Sql, projectId: number, all: PartView
     await sql`insert into colour_map (project_id, lego, lego_hex, auto_code, code) values (${projectId}, ${p.lego}, ${p.legoHex}, ${p.code}, ${p.code})
       on conflict (project_id, lego) do update set lego_hex = excluded.lego_hex, auto_code = excluded.auto_code`;
   }
+}
+
+/**
+ * Switch what a project prints in (PARSEC-T-13.1): every part's filament becomes the same colour in the new material,
+ * its slices are dropped and queued again, and the queue is re-planned. Done and printing plates keep what they were
+ * printed in. The v1 build maps LEGO colours to PLA Basic and stays PLA.
+ */
+export async function setProjectMaterial(sql: Sql, projectId: number, material: Material, userId: string | null): Promise<ReplanResult | null> {
+  const project = await projectById(sql, projectId);
+  if (!project) throw new NotFound("no such project");
+  if (project.kind === "falcon") throw new Forbidden("the v1 build maps LEGO colours to PLA Basic; it stays PLA");
+  if (project.material === material) return null;
+  const palette = await materialFilaments(sql, material);
+  if (!palette.length) throw new Error(`no ${MATERIALS[material].name} filaments seeded`);
+  const used = await sql<Filament[]>`
+    select f.code, f.name, f.hex from filaments f where f.material <> ${material}
+      and f.code in (select filament_code from parts where project_id = ${projectId})`;
+  await sql.begin(async (tx) => {
+    await tx`update projects set material = ${material} where id = ${projectId}`;
+    for (const f of used) {
+      const to = sameColour(f, palette)!;
+      await tx`update parts set filament_code = ${to.code}, colour = ${to.name} where project_id = ${projectId} and filament_code = ${f.code}`;
+    }
+    await tx`delete from part_slices where project_id = ${projectId}`;
+    // Jobs for the old material go; a running one drops itself when it finishes (runJob).
+    await tx`delete from slice_jobs where project_id = ${projectId} and status <> 'running'`;
+    await tx`insert into events (user_id, project_id, action, before, after) values (${userId}, ${projectId}, 'material', ${tx.json({ material: project.material })}, ${tx.json({ material })})`;
+  });
+  return replan(sql, projectId, userId, `material ${MATERIALS[material].name}`);
 }
 
 export async function colourMap(sql: Sql, projectId: number): Promise<Map<string, string>> {
@@ -282,6 +315,7 @@ export async function overview(sql: Sql, projectId: number) {
   const printed = await printedByElem(sql, projectId);
   const map = await colourMap(sql, projectId);
   const filaments = new Map((await sql<Filament[]>`select code, name, hex from filaments`).map((f) => [f.code, f]));
+  const material = (await projectById(sql, projectId))?.material ?? DEFAULT_MATERIAL;
   const legoHex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${projectId}`).map((r) => [r.lego, r.lego_hex]));
 
   let piecesDone = 0, gramsDone = 0;
@@ -320,6 +354,7 @@ export async function overview(sql: Sql, projectId: number) {
 
   return {
     settings: s,
+    material: { id: material, name: MATERIALS[material].name },
     totals: t,
     progress: {
       pieces: piecesDone,
@@ -344,7 +379,8 @@ export async function colourReport(sql: Sql, projectId: number) {
   const { parts } = await projectModel(sql, projectId);
   const kg = kgByColour(parts);
   const rows = await sql<{ lego: string; lego_hex: string; auto_code: string; code: string; confirmed: boolean }[]>`select * from colour_map where project_id = ${projectId}`;
-  const filaments = await sql<Filament[]>`select code, name, hex from filaments order by name`;
+  const project = await projectById(sql, projectId);
+  const filaments = await materialFilaments(sql, project?.material ?? DEFAULT_MATERIAL);
   const pieces = new Map<string, number>();
   for (const p of parts) pieces.set(p.colour, (pieces.get(p.colour) ?? 0) + p.qty);
   const perFilament = new Map<string, { code: string; kg: number; colours: string[] }>();

@@ -993,3 +993,113 @@ describe("API tokens, one-request uploads and the MCP endpoint (P-12: PARSEC-T-1
     expect((await rpc(write, "tools/list")).status).toBe(401);
   });
 });
+
+describe("materials: PLA Basic or PETG HF per project (P-13: PARSEC-T-13.1)", () => {
+  let owner = "";
+  let P = "";
+  // What the slicer was asked to slice: the filament profile and bed in each job's 3MF.
+  const seen: { filament: string; type: string; bed: string }[] = [];
+  const capture: SliceBackend = {
+    name: "capture",
+    slice: async (tmf) => {
+      const cfg = JSON.parse(strFromU8(unzipSync(tmf)["Metadata/project_settings.config"]));
+      seen.push({ filament: cfg.filament_settings_id[0], type: cfg.filament_type[0], bed: cfg.curr_bed_type });
+      return { grams: 10, seconds: 600 };
+    },
+  };
+  async function sliceAll() {
+    for (;;) {
+      const [job] = await sql<{ id: number; project_id: number; elem: string; model: string; scale: number; preset: "strength" | "standard"; material: "pla-basic" | "petg-hf"; attempts: number }[]>`
+        update slice_jobs set status = 'running', attempts = attempts + 1 where id = (select id from slice_jobs where status = 'queued' order by id limit 1)
+        returning id, project_id, elem, model, scale, preset, material, attempts`;
+      if (!job) return;
+      await runJob(sql, job, capture, "seed");
+    }
+  }
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+  });
+
+  it("lists PETG HF colours with Bambu's codes, by material", async () => {
+    const petg = await j(req("/api/filaments?material=PETG%20HF"));
+    expect(petg.length).toBe(14);
+    expect(petg.every((f: { material: string; materialName: string }) => f.material === "petg-hf" && f.materialName === "PETG HF")).toBe(true);
+    const by = Object.fromEntries(petg.map((f: { name: string; code: string }) => [f.name, f.code]));
+    expect(by).toMatchObject({ Black: "33102", White: "33100", Gray: "33101", "Dark Gray": "33103", Orange: "33300", Blue: "33600", Red: "33200", Green: "33500", Yellow: "33400" });
+    const all = await j(req("/api/filaments"));
+    expect(all.find((f: { code: string }) => f.code === "10101")).toMatchObject({ name: "Black", material: "pla-basic" });
+    expect((await req("/api/filaments?material=abs")).status).toBe(400);
+  });
+
+  it("a PETG HF project: manifest colours resolve in PETG HF, jobs slice with PETG HF profiles on Textured PEI, plates carry them", async () => {
+    expect((await req("/api/projects", { method: "POST", cookie: owner, json: { name: "Console", material: "nylon" } })).status).toBe(400);
+    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Console", material: "PETG HF" } }));
+    expect(p.material).toBe("petg-hf");
+    P = `/api/p/${p.slug}`;
+    expect(await j(req(`${P}/project`, { cookie: owner }))).toMatchObject({ material: "petg-hf", materialName: "PETG HF" });
+    const files = {
+      "rail.stl": writeStl(box(60, 20, 10)),
+      "clip.stl": writeStl(box(10, 10, 5)),
+      "panel.stl": writeStl(box(50, 50, 3)),
+      "chute.stl": writeStl(box(30, 30, 40)),
+      "foot.stl": writeStl(box(20, 20, 8)),
+    };
+    for (const [name, bytes] of Object.entries(files)) await req(`${P}/source-files?name=${name}`, { method: "POST", cookie: owner, body: new Uint8Array(bytes) });
+    const csv = "file,qty,filament\nrail.stl,2,33103\nclip.stl,10,PETG HF Orange\npanel.stl,1,white\nchute.stl,1,10101\nfoot.stl,4,10104\n";
+    await req(`${P}/source-files?name=manifest.csv`, { method: "POST", cookie: owner, body: strToU8(csv) });
+    const d = await j(req(`${P}/imports`, { method: "POST", cookie: owner, json: { paths: [...Object.keys(files), "manifest.csv"] } }));
+    const draft = await j(req(`${P}/imports/${d.id}`, { cookie: owner }));
+    const fil = Object.fromEntries(draft.parts.map((x: { name: string; filament: string }) => [x.name, x.filament]));
+    // Codes and names in PETG HF; PLA Basic Black is PETG HF Black; PLA Basic Light Gray (no PETG HF one) the nearest, Gray.
+    expect(fil).toEqual({ rail: "33103", clip: "33300", panel: "33100", chute: "33102", foot: "33101" });
+    const warnings = draft.warnings.join("\n");
+    expect(warnings).toMatch(/'10101' is PLA Basic Black; this project prints PETG HF, so PETG HF Black \(33102\)/);
+    expect(warnings).toMatch(/'10104' is PLA Basic Light Gray; .* PETG HF Gray \(33101\), the nearest colour/);
+    expect(warnings).not.toMatch(/no Bambu PLA Basic/);
+    // Only PETG HF colours can be picked for a PETG HF project.
+    expect((await req(`${P}/imports/${d.id}/parts/${draft.parts[0].elem}`, { method: "PATCH", cookie: owner, json: { filament: "10101" } })).status).toBe(403);
+    const jobs = await sql<{ material: string }[]>`select distinct material from slice_jobs where project_id = ${p.id}`;
+    expect(jobs.map((x) => x.material)).toEqual(["petg-hf"]);
+    seen.length = 0;
+    await sliceAll();
+    expect(seen.length).toBeGreaterThan(0);
+    for (const s of seen) {
+      expect(s.filament).toMatch(/^Bambu PETG HF @BBL (X1C|H2S)$/);
+      expect(s).toMatchObject({ type: "PETG", bed: "Textured PEI Plate" });
+    }
+    await j(req(`${P}/imports/${d.id}/commit`, { method: "POST", cookie: owner }));
+    const q = await j(req(`${P}/queues`, { cookie: owner }));
+    const plate = q.printers.flatMap((x: { queued: unknown[] }) => x.queued)[0] as { id: number; filament: { code: string } };
+    expect(plate.filament.code).toMatch(/^33/);
+    const res = await req(`${P}/plates/${plate.id}/3mf`, { cookie: owner });
+    expect(res.status).toBe(200);
+    const cfg = JSON.parse(strFromU8(unzipSync(new Uint8Array(await res.arrayBuffer()))["Metadata/project_settings.config"]));
+    expect(cfg.filament_settings_id[0]).toMatch(/^Bambu PETG HF @BBL /);
+    expect(cfg.filament_density).toEqual(["1.28"]);
+    expect(cfg.curr_bed_type).toBe("Textured PEI Plate");
+    expect((await j(req(`${P}/overview`, { cookie: owner }))).material).toEqual({ id: "petg-hf", name: "PETG HF" });
+    // Stock takes the project's own material only.
+    expect((await req(`${P}/stock`, { method: "POST", cookie: owner, json: { code: "10101", kind: "add", grams: 1000 } })).status).toBe(400);
+    expect((await req(`${P}/stock`, { method: "POST", cookie: owner, json: { code: "33102", kind: "add", grams: 1000 } })).status).toBe(200);
+  });
+
+  it("switching to PLA Basic takes each colour across, re-slices with PLA profiles, and the v1 build stays PLA", async () => {
+    const r = await j(req(`${P}/project`, { method: "PATCH", cookie: owner, json: { material: "pla-basic" } }));
+    expect(r.plates).toBeGreaterThan(0);
+    const parts = await sql<{ name: string; filament_code: string; colour: string }[]>`
+      select name, filament_code, colour from parts where project_id = (select id from projects where slug = ${P.split("/").pop()!}) order by name`;
+    expect(Object.fromEntries(parts.map((x) => [x.name, [x.filament_code, x.colour]]))).toEqual({
+      chute: ["10101", "Black"],
+      clip: ["10300", "Orange"],
+      foot: ["10103", "Gray"],
+      panel: ["10100", "Jade White"],
+      rail: ["10105", "Dark Gray"],
+    });
+    seen.length = 0;
+    await sliceAll();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((s) => s.filament.startsWith("Bambu PLA Basic @BBL ") && s.type === "PLA")).toBe(true);
+    expect((await req("/api/project", { method: "PATCH", cookie: owner, json: { material: "petg-hf" } })).status).toBe(403);
+    expect((await j(req("/api/project"))).material).toBe("pla-basic");
+  });
+});

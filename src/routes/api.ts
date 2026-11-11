@@ -15,6 +15,7 @@ import {
   printedByElem,
   projectModel,
   replan,
+  setProjectMaterial,
   undo,
   UNDO_WINDOW_MS,
   type PlateAction,
@@ -58,6 +59,7 @@ import { libraryRoutes } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
 import { kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
 import { markStep, NeedsConfirm } from "../domain/steps.ts";
+import { MATERIAL_IDS, MATERIALS, parseMaterial } from "../domain/materials.ts";
 
 /** Where imported models came from (PARSEC-T-12.2). */
 export const importSource = z.object({
@@ -125,6 +127,9 @@ const falconOnly = async (c: Context<Env>, next: Next) => {
   await next();
 };
 
+/** A project's material: 'pla-basic' or 'petg-hf', or their names ('PETG HF'). */
+const materialField = z.string().transform((v, ctx) => parseMaterial(v) ?? (ctx.addIssue({ code: "custom", message: `material is one of ${MATERIAL_IDS.join(", ")}` }), z.NEVER));
+
 /** Everything about one project. Mounted at /api/p/:slug and, for the default project, at /api. */
 function projectRoutes() {
   const r = new Hono<Env>();
@@ -138,7 +143,7 @@ function projectRoutes() {
     const libraries = c.get("role")
       ? await sql<{ slug: string; name: string }[]>`select l.slug, l.name from libraries l join project_libraries pl on pl.library_id = l.id where pl.project_id = ${p.id} order by l.name`
       : [];
-    return c.json({ id: p.id, slug: p.slug, name: p.name, kind: p.kind, public: p.public, role: c.get("role"), isDefault: def?.id === p.id, printers: await projectPrinters(sql, p.id), libraries });
+    return c.json({ id: p.id, slug: p.slug, name: p.name, kind: p.kind, public: p.public, material: p.material, materialName: MATERIALS[p.material].name, role: c.get("role"), isDefault: def?.id === p.id, printers: await projectPrinters(sql, p.id), libraries });
   });
 
   r.route("/", boardRoutes());
@@ -516,8 +521,8 @@ function projectRoutes() {
       .object({ code: z.string().min(1), kind: z.enum(["count", "add"]), grams: z.number().min(-100_000).max(1_000_000), note: z.string().max(200).optional() })
       .safeParse(await body(c));
     if (!b.success) return c.json({ error: "code, kind (count|add) and grams are required" }, 400);
-    const [f] = await sql`select 1 from filaments where code = ${b.data.code}`;
-    if (!f) return c.json({ error: "unknown filament" }, 400);
+    const [f] = await sql`select 1 from filaments where code = ${b.data.code} and material = ${c.get("project").material}`;
+    if (!f) return c.json({ error: `unknown filament: not a ${MATERIALS[c.get("project").material].name} colour code` }, 400);
     await recordStock(sql, pid(c), b.data, uid(c));
     return c.json(await stockReport(sql, pid(c)));
   });
@@ -629,7 +634,7 @@ function projectRoutes() {
     const jobs = new Map(
       (await sql<{ elem: string; status: string }[]>`
         select elem, case when bool_or(status in ('queued', 'running')) then 'slicing' when bool_or(status = 'failed') then 'failed' else 'done' end as status
-        from slice_jobs where project_id = ${pid(c)} and elem in ${sql(rows.length ? rows.map((r) => r.elem as string) : [""])} group by elem`).map((j) => [j.elem, j.status]),
+        from slice_jobs where project_id = ${pid(c)} and material = ${c.get("project").material} and elem in ${sql(rows.length ? rows.map((r) => r.elem as string) : [""])} group by elem`).map((j) => [j.elem, j.status]),
     );
     const code = new Map(printers.map((p) => [p.id, p.code]));
     const views = buildParts(rows as never, slices, s, printers);
@@ -692,8 +697,8 @@ function projectRoutes() {
     if (c.get("project").kind === "falcon") return c.json({ error: "the v1 build maps LEGO colours on the Colours page" }, 400);
     const b = z.object({ code: z.string().min(1).max(20), elems: z.array(z.string()).max(5000).optional(), section: z.string().max(80).optional() }).safeParse(await body(c));
     if (!b.success || (!b.data.elems && b.data.section === undefined)) return c.json({ error: "a filament code and either elems or a section" }, 400);
-    const [f] = await sql<{ name: string }[]>`select name from filaments where code = ${b.data.code}`;
-    if (!f) return c.json({ error: "unknown filament" }, 400);
+    const [f] = await sql<{ name: string }[]>`select name from filaments where code = ${b.data.code} and material = ${c.get("project").material}`;
+    if (!f) return c.json({ error: `unknown filament: not a ${MATERIALS[c.get("project").material].name} colour code` }, 400);
     const r1 = b.data.elems
       ? await sql`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and elem in ${sql(b.data.elems.length ? b.data.elems : [""])}`
       : await sql`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and steps = ${b.data.section!}`;
@@ -720,11 +725,16 @@ function projectRoutes() {
   });
 
   r.patch("/project", owner, async (c) => {
-    const b = z.object({ name: z.string().trim().min(1).max(80).optional(), public: z.boolean().optional() }).safeParse(await body(c));
+    const b = z.object({ name: z.string().trim().min(1).max(80).optional(), public: z.boolean().optional(), material: materialField.optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    await updateProject(sql, pid(c), b.data);
-    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'project_updated', ${sql.json(b.data)})`;
-    return c.json({ ok: true });
+    const { material, ...rest } = b.data;
+    if (Object.keys(rest).length) {
+      await updateProject(sql, pid(c), rest);
+      await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'project_updated', ${sql.json(rest)})`;
+    }
+    // A new material re-maps every part's colour, drops its slices and re-plans (PARSEC-T-13.1).
+    const replanned = material ? await setProjectMaterial(sql, pid(c), material, uid(c)) : null;
+    return c.json({ ok: true, ...(replanned ?? {}) });
   });
 
   /** Which of your printers this project prints on, in order. Changing it re-plans. */
@@ -793,10 +803,12 @@ function accountRoutes() {
   r.get("/projects", async (c) => c.json(await listProjects(sql, c.get("userId"))));
 
   r.post("/projects", requireUser, async (c) => {
-    const b = z.object({ name: z.string().trim().min(1).max(80), public: z.boolean().optional(), printerIds: z.array(z.number().int()).max(20).optional() }).safeParse(await body(c));
+    const b = z
+      .object({ name: z.string().trim().min(1).max(80), public: z.boolean().optional(), printerIds: z.array(z.number().int()).max(20).optional(), material: materialField.optional() })
+      .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const p = await createProject(sql, c.get("userId")!, b.data);
-    return c.json({ id: p.id, slug: p.slug, name: p.name });
+    return c.json({ id: p.id, slug: p.slug, name: p.name, material: p.material });
   });
 
   r.get("/printer-library", (c) => c.json(printerLibrary(SEED_DIR).map((p) => ({ key: p.key, name: p.name, bed: p.bed, exclude: p.exclude, extruders: p.extruders, presets: p.presets }))));

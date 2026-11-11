@@ -3,6 +3,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.ts";
 import type { Sql } from "../db/index.ts";
+import { DEFAULT_MATERIAL, type Material } from "./materials.ts";
 import { DEFAULT_SETTINGS, withDefaults, type Settings } from "./settings.ts";
 import { createStages } from "./steps.ts";
 
@@ -22,6 +23,8 @@ export interface Project {
   name: string;
   kind: "falcon" | "generic";
   public: boolean;
+  /** What it prints in (PARSEC-T-13.1). */
+  material: Material;
   settings: Settings;
 }
 
@@ -31,21 +34,22 @@ interface ProjectRow {
   name: string;
   kind: "falcon" | "generic";
   public: boolean;
+  material: Material;
   settings: Record<string, unknown>;
 }
 
-const fromRow = (r: ProjectRow): Project => ({ id: r.id, slug: r.slug, name: r.name, kind: r.kind, public: r.public, settings: withDefaults(r.settings) });
+const fromRow = (r: ProjectRow): Project => ({ id: r.id, slug: r.slug, name: r.name, kind: r.kind, public: r.public, material: r.material, settings: withDefaults(r.settings) });
 
 export class NotFound extends Error {}
 export class Forbidden extends Error {}
 
 export async function projectBySlug(sql: Sql, slug: string): Promise<Project | null> {
-  const [r] = await sql<ProjectRow[]>`select id, slug, name, kind, public, settings from projects where slug = ${slug}`;
+  const [r] = await sql<ProjectRow[]>`select id, slug, name, kind, public, material, settings from projects where slug = ${slug}`;
   return r ? fromRow(r) : null;
 }
 
 export async function projectById(sql: Sql, id: number): Promise<Project | null> {
-  const [r] = await sql<ProjectRow[]>`select id, slug, name, kind, public, settings from projects where id = ${id}`;
+  const [r] = await sql<ProjectRow[]>`select id, slug, name, kind, public, material, settings from projects where id = ${id}`;
   return r ? fromRow(r) : null;
 }
 
@@ -62,8 +66,8 @@ export async function roleIn(sql: Sql, projectId: number, userId: string | undef
 
 /** Projects a user belongs to, plus every public one, for the switcher. */
 export async function listProjects(sql: Sql, userId: string | undefined) {
-  return sql<{ id: number; slug: string; name: string; kind: string; public: boolean; role: Role | null; parts: number; pieces: number; libraries: string[] }[]>`
-    select p.id, p.slug, p.name, p.kind, p.public, m.role,
+  return sql<{ id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[] }[]>`
+    select p.id, p.slug, p.name, p.kind, p.public, p.material, m.role,
       (select count(*)::int from parts where project_id = p.id and import_id is null) as parts,
       (select coalesce(sum(qty), 0)::int from parts where project_id = p.id and import_id is null) as pieces,
       -- Model libraries it uses, for its members only (PARSEC-REQ-030).
@@ -85,7 +89,7 @@ export const slugify = (s: string) =>
 /** A new project's planner may pull pieces from this many steps ahead (the booklet's 40 pages is far too loose for a few sections). */
 export const GENERIC_LOOKAHEAD = 3;
 
-export async function createProject(sql: Sql, userId: string, input: { name: string; public?: boolean; printerIds?: number[] }): Promise<Project> {
+export async function createProject(sql: Sql, userId: string, input: { name: string; public?: boolean; printerIds?: number[]; material?: Material }): Promise<Project> {
   return sql.begin(async (tx) => {
     const [u] = await tx<{ can_create_projects: boolean }[]>`select can_create_projects from users where id = ${userId}`;
     if (!u?.can_create_projects) throw new Forbidden("your account can't create projects; ask for an invite that allows it");
@@ -93,8 +97,9 @@ export async function createProject(sql: Sql, userId: string, input: { name: str
     let slug = base;
     for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
     const [p] = await tx<ProjectRow[]>`
-      insert into projects (slug, name, public, settings) values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD } as never)})
-      returning id, slug, name, kind, public, settings`;
+      insert into projects (slug, name, public, material, settings)
+      values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${input.material ?? DEFAULT_MATERIAL}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD } as never)})
+      returning id, slug, name, kind, public, material, settings`;
     await tx`insert into project_members (project_id, user_id, role) values (${p.id}, ${userId}, 'owner')`;
     await createStages(tx as unknown as Sql, p.id);
     const ids = input.printerIds ?? (await tx<{ id: number }[]>`select id from printers where owner_id = ${userId} order by id`).map((r) => r.id);
@@ -104,7 +109,7 @@ export async function createProject(sql: Sql, userId: string, input: { name: str
       if (!mine) throw new Forbidden(`printer ${id} isn't yours`);
       await tx`insert into project_printers (project_id, printer_id, position) values (${p.id}, ${id}, ${pos++})`;
     }
-    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${p.id}, 'project_created', ${tx.json({ slug, name: p.name })})`;
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${p.id}, 'project_created', ${tx.json({ slug, name: p.name, material: p.material })})`;
     return fromRow(p);
   });
 }

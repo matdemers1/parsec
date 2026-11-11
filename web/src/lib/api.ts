@@ -43,12 +43,22 @@ export interface PrinterProfile {
   nozzle: number;
 }
 
+/** What a project prints in (PARSEC-T-13.1). */
+export type Material = "pla-basic" | "petg-hf";
+export const MATERIALS: { id: Material; name: string; note: string }[] = [
+  { id: "pla-basic", name: "PLA Basic", note: "Bambu PLA Basic" },
+  { id: "petg-hf", name: "PETG HF", note: "Bambu PETG HF: heat-tolerant, Textured PEI plate" },
+];
+
 export interface ProjectInfo {
   id: number;
   slug: string;
   name: string;
   kind: "falcon" | "generic";
   public: boolean;
+  material: Material;
+  /** 'PLA Basic' or 'PETG HF'. */
+  materialName: string;
   role: Role | null;
   isDefault: boolean;
   printers: PrinterProfile[];
@@ -62,6 +72,7 @@ export interface ProjectListItem {
   name: string;
   kind: string;
   public: boolean;
+  material: Material;
   role: Role | null;
   parts: number;
   pieces: number;
@@ -155,6 +166,7 @@ export interface Settings {
 
 export interface Overview {
   settings: Settings;
+  material: { id: Material; name: string };
   totals: {
     parts: number;
     pieces: number;

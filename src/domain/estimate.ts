@@ -1,3 +1,4 @@
+import { DEFAULT_MATERIAL, MATERIALS, type Material } from "./materials.ts";
 import type { Preset } from "./settings.ts";
 
 export interface Slice {
@@ -69,10 +70,21 @@ export const DEFAULT_RATES: Record<Preset, { gramsPerMm3: number; secondsPerMm3:
   strength: { gramsPerMm3: 0.0008, secondsPerMm3: 0.07 },
 };
 
+/** DEFAULT_RATES for a material: the same volume of PETG HF weighs 1.28/1.26 of PLA Basic's. */
+export function defaultRates(material: Material = DEFAULT_MATERIAL): Record<Preset, { gramsPerMm3: number; secondsPerMm3: number }> {
+  const k = MATERIALS[material].density / MATERIALS["pla-basic"].density;
+  if (k === 1) return DEFAULT_RATES;
+  return {
+    standard: { ...DEFAULT_RATES.standard, gramsPerMm3: DEFAULT_RATES.standard.gramsPerMm3 * k },
+    strength: { ...DEFAULT_RATES.strength, gramsPerMm3: DEFAULT_RATES.strength.gramsPerMm3 * k },
+  };
+}
+
 /** Median grams and seconds per scaled mm³ across sliced parts, per preset, at the scale nearest `scale`. */
 export function fallbackRates(
   rows: { vol: number; slices: Slice[] }[],
   scale: number,
+  material: Material = DEFAULT_MATERIAL,
 ): Record<Preset, { gramsPerMm3: number; secondsPerMm3: number }> {
   const out = {} as Record<Preset, { gramsPerMm3: number; secondsPerMm3: number }>;
   for (const preset of ["strength", "standard"] as const) {
@@ -86,7 +98,7 @@ export function fallbackRates(
       g.push(e.grams / v);
       t.push(e.seconds / v);
     }
-    out[preset] = g.length ? { gramsPerMm3: median(g), secondsPerMm3: median(t) } : DEFAULT_RATES[preset];
+    out[preset] = g.length ? { gramsPerMm3: median(g), secondsPerMm3: median(t) } : defaultRates(material)[preset];
   }
   return out;
 }

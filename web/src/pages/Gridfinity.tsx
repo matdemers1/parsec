@@ -193,7 +193,7 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
   const qc = useQueryClient();
   const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<LibrarySummary[]>("/api/libraries") });
   const vaults = (libs.data ?? []).filter((l) => l.profile === "vault-ussa");
-  const filaments = useQuery({ queryKey: ["filaments-all"], queryFn: () => api<{ code: string; name: string; hex: string }[]>("/api/filaments"), staleTime: Infinity });
+  const filaments = useQuery({ queryKey: ["filaments-pla"], queryFn: () => api<{ code: string; name: string; hex: string }[]>("/api/filaments?material=pla-basic"), staleTime: Infinity });
   const [o, setO] = useState({ family: "S" as "S" | "M" | "L", depth: 3, height: "1F" as "1F" | "2F" | "4F", layout: "pairs" as FillLayout, lip: true, holes: "refined" as Holes, split: 1, h: 0 });
   const set = (p: Partial<typeof o>) => setO((x) => ({ ...x, ...p }));
   const vault = vaults[0]?.slug;

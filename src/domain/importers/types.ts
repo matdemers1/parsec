@@ -1,4 +1,5 @@
 import type { Sql } from "../../db/index.ts";
+import type { Material } from "../materials.ts";
 import type { Project } from "../projects.ts";
 import type { Preset } from "../settings.ts";
 
@@ -27,8 +28,18 @@ export interface ImportContext {
   sql: Sql;
   project: Project;
   userId: string | null;
-  /** Bambu PLA Basic, for matching a CSV's filament column by code or name. */
-  filaments: { code: string; name: string }[];
+  /** Every Bambu filament Parsec knows, for matching a CSV's filament column by code or name in the project's material. */
+  filaments: ManifestFilament[];
+  /** What the project prints in (PARSEC-T-13.1). */
+  material: Material;
+}
+
+/** A filament a manifest may name; no material means PLA Basic. */
+export interface ManifestFilament {
+  code: string;
+  name: string;
+  hex?: string;
+  material?: Material;
 }
 
 export interface ImportResult {
