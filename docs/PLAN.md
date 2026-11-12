@@ -289,7 +289,7 @@ never sends it) had `script-src 'self'`, which blocks compiling WebAssembly on S
 (WASM only, JS eval still off; tested), and a reader that throws three frames running says so instead of scanning
 forever. Checked with the built app under that header and the native detector switched off.
 
-**Open for the owner.** What a Bambu box barcode actually scans as (one scan settles it). Which label printer and
+**Open for the owner.** Which label printer and
 tape width the QR labels are for. Whether filament not bought from Bambu (no barcode mapping, no RFID) needs anything
 beyond "add a spool by hand".
 
