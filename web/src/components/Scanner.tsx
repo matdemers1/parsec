@@ -118,6 +118,9 @@ export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
         v.srcObject = stream;
         await v.play();
         const detect = await getDetector();
+        // A frame with nothing readable just returns nothing; a decoder that throws on frame after frame is broken
+        // (it couldn't load, say), and saying so beats scanning forever.
+        let failures = 0;
         const tick = async () => {
           if (stopped || done.current) return;
           if (v.readyState >= 2 && v.videoWidth) {
@@ -127,9 +130,14 @@ export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
             ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
             try {
               const [hit] = await detect(ctx.getImageData(0, 0, canvas.width, canvas.height));
+              failures = 0;
               if (hit) return read(hit);
-            } catch {
-              // A frame that won't decode; try the next.
+            } catch (e) {
+              if (++failures >= 3) {
+                setError(`The barcode reader failed: ${(e as Error).message}`);
+                setOn(false);
+                return;
+              }
             }
           }
           timer = window.setTimeout(tick, 250);

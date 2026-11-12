@@ -318,6 +318,9 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
     expect(sh.barcodes[0].spools).toBe(2);
 
     expect((await req("/api/shelf/scan", { method: "POST", cookie, json: { text: "   " } })).status).toBe(400);
+    // The page may compile the WebAssembly barcode reader (iPhone Safari has no BarcodeDetector), and still not eval.
+    const csp = (await req("/healthz")).headers.get("content-security-policy")!;
+    expect(csp).toMatch(/script-src 'self' 'wasm-unsafe-eval'(;|$)/);
     expect((await req("/api/shelf/barcodes", { method: "DELETE", cookie, json: { text: "012345678905" } })).status).toBe(200);
     expect((await j(req("/api/shelf/scan", { method: "POST", cookie, json: { text: "012345678905" } }))).known).toBeNull();
   });
