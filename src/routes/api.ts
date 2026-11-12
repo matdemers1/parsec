@@ -50,7 +50,7 @@ import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, footprints, LayoutProblem, movePieces, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
-import { addSpools, listSpools, projectStock, removeSpool, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
+import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
@@ -813,7 +813,13 @@ function accountRoutes() {
   r.get("/shelf", requireUser, async (c) => {
     const me = c.get("userId")!;
     const started = await shelfStarted(sql, me);
-    return c.json({ started, filaments: await shelfReport(sql, me), spools: await listSpools(sql, me), starting: started ? [] : await startingCounts(sql, me) });
+    return c.json({
+      started,
+      filaments: await shelfReport(sql, me),
+      spools: await listSpools(sql, me),
+      barcodes: await listBarcodes(sql, me),
+      starting: started ? [] : await startingCounts(sql, me),
+    });
   });
 
   /** Set the shelf up from confirmed starting counts (an empty list starts it empty). */
@@ -845,6 +851,29 @@ function accountRoutes() {
 
   r.delete("/shelf/spools/:id", requireUser, async (c) => {
     await removeSpool(sql, c.get("userId")!, Number(param(c, "id")));
+    return c.json({ ok: true });
+  });
+
+  /** A scanned box (PARSEC-T-14.2): a barcode Parsec knows adds its spool; an unknown one comes back to be named. */
+  r.post("/shelf/scan", requireUser, async (c) => {
+    const b = z.object({ text: z.string().max(500) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await scanBarcode(sql, c.get("userId")!, b.data.text));
+  });
+
+  r.post("/shelf/barcodes", requireUser, async (c) => {
+    const b = z
+      .object({ text: z.string().min(1).max(500), format: z.string().max(40).optional(), code: filamentCode, grams: z.number().positive().max(10_000) })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    if (!(await knownFilament(b.data.code))) return c.json({ error: `unknown filament ${b.data.code}` }, 400);
+    return c.json(await learnBarcode(sql, c.get("userId")!, b.data));
+  });
+
+  r.delete("/shelf/barcodes", requireUser, async (c) => {
+    const b = z.object({ text: z.string().min(1).max(500) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await forgetBarcode(sql, c.get("userId")!, b.data.text);
     return c.json({ ok: true });
   });
 

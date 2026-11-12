@@ -273,6 +273,14 @@ charges. Nothing is charged until the shelf is set up, and the starting count al
 off, so no history is replayed. The shelf owner of a project is its first owner. `POST /stock` answers 410.
 Spools aren't loaded on printers yet (T-14.4), so a plate can't yet say which spool it really came from.
 
+**T-14.2 built (2026-11-12).** Migration 020: `barcodes` (owner, text, format, filament, grams) and `spools.barcode`.
+The Filament shelf page has "Scan a box": the camera (a frame every 250 ms), a photo (`capture="environment"`), or the
+text field, which a USB/Bluetooth keyboard-wedge scanner types into and ends with Enter. Detection uses the browser's
+`BarcodeDetector` where it has one (Chrome; macOS Chrome too) and otherwise zxing-wasm 3.1.6 (MIT), lazy-loaded: a 37 kB
+chunk plus its 947 kB WASM, served from Parsec's own assets (its default `locateFile` points at jsDelivr; overridden).
+Every scan shows its raw text and symbology. Checked in the dev app with a generated EAN-13 through both detectors;
+the camera itself only works on a real device (the Browser pane blocks it).
+
 **Open for the owner.** What a Bambu box barcode actually scans as (one scan settles it). Which label printer and
 tape width the QR labels are for. Whether filament not bought from Bambu (no barcode mapping, no RFID) needs anything
 beyond "add a spool by hand".

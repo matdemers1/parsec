@@ -307,6 +307,18 @@ export interface Spool {
   plates: number;
 }
 
+/** A barcode Parsec has learned (PARSEC-T-14.2): scanning it adds a spool of this. */
+export interface KnownBarcode {
+  text: string;
+  format: string;
+  code: string;
+  name: string;
+  hex: string;
+  material: string;
+  grams: number;
+  spools: number;
+}
+
 /** Your filament shelf (PARSEC-P-14): spools shared by every project you own. */
 export interface Shelf {
   started: boolean;
@@ -324,6 +336,7 @@ export interface Shelf {
     projects: { slug: string; name: string; needAll: number }[];
   }[];
   spools: Spool[];
+  barcodes: KnownBarcode[];
   /** Before it's set up: each filament's count from the old per-project stock, the largest where projects differ. */
   starting: { code: string; name: string; hex: string; grams: number; from: string[] }[];
 }

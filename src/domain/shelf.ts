@@ -199,11 +199,12 @@ export async function startShelf(sql: Sql, ownerId: string, counts: { code: stri
 
 export class ShelfError extends Error {}
 
-export async function addSpools(sql: Sql, ownerId: string, input: { code: string; grams: number; count: number; note?: string }) {
+export async function addSpools(sql: Sql, ownerId: string, input: { code: string; grams: number; count: number; note?: string; barcode?: string }) {
   return sql.begin(async (tx) => {
     const ids: number[] = [];
     for (let i = 0; i < input.count; i++) {
-      const [r] = await tx<{ id: number }[]>`insert into spools (owner_id, code, grams, note) values (${ownerId}, ${input.code}, ${input.grams}, ${input.note ?? ""}) returning id`;
+      const [r] = await tx<{ id: number }[]>`
+        insert into spools (owner_id, code, grams, note, barcode) values (${ownerId}, ${input.code}, ${input.grams}, ${input.note ?? ""}, ${input.barcode ?? null}) returning id`;
       ids.push(r.id);
     }
     // Adding a spool sets the shelf up too: from now on finished plates are charged to it.
@@ -262,4 +263,61 @@ export async function chargePlate(tx: Sql, plateId: number) {
 /** A done plate isn't done any more (undo): its grams go back on the shelf. */
 export async function unchargePlate(tx: Sql, plateId: number) {
   await tx`delete from spool_charges where plate_id = ${plateId}`;
+}
+
+// ---------- scanning (PARSEC-T-14.2) ----------
+
+/** A barcode as Parsec keeps it: trimmed, control characters gone, and a 12-digit UPC-A as its 13-digit EAN. */
+export function normalizeBarcode(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  const t = text.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  return /^\d{12}$/.test(t) ? `0${t}` : t;
+}
+
+export interface KnownBarcode {
+  text: string;
+  format: string;
+  code: string;
+  name: string;
+  hex: string;
+  material: string;
+  grams: number;
+  /** Spools added by scanning it. */
+  spools: number;
+}
+
+export async function listBarcodes(sql: Sql, ownerId: string): Promise<KnownBarcode[]> {
+  return sql<KnownBarcode[]>`
+    select b.text, b.format, b.code, f.name, f.hex, f.material, b.grams,
+      (select count(*)::int from spools s where s.owner_id = b.owner_id and s.barcode = b.text) as spools
+    from barcodes b join filaments f on f.code = b.code where b.owner_id = ${ownerId} order by f.material, f.name, b.text`;
+}
+
+/**
+ * A scanned barcode. One Parsec knows adds a spool of what it stands for at once; an unknown one comes back as is, for
+ * the owner to say what it is (learnBarcode).
+ */
+export async function scanBarcode(sql: Sql, ownerId: string, raw: string) {
+  const text = normalizeBarcode(raw);
+  if (!text) throw new ShelfError("that scan was empty");
+  const [known] = (await listBarcodes(sql, ownerId)).filter((b) => b.text === text);
+  if (!known) return { text, known: null, spoolId: null };
+  const [spoolId] = await addSpools(sql, ownerId, { code: known.code, grams: known.grams, count: 1, barcode: text });
+  return { text, known, spoolId };
+}
+
+/** Remember what a barcode stands for, and add the spool it was scanned for. */
+export async function learnBarcode(sql: Sql, ownerId: string, input: { text: string; format?: string; code: string; grams: number }) {
+  const text = normalizeBarcode(input.text);
+  if (!text) throw new ShelfError("that scan was empty");
+  await sql`
+    insert into barcodes (owner_id, text, format, code, grams) values (${ownerId}, ${text}, ${input.format ?? ""}, ${input.code}, ${input.grams})
+    on conflict (owner_id, text) do update set format = excluded.format, code = excluded.code, grams = excluded.grams`;
+  const [spoolId] = await addSpools(sql, ownerId, { code: input.code, grams: input.grams, count: 1, barcode: text });
+  return { text, spoolId };
+}
+
+export async function forgetBarcode(sql: Sql, ownerId: string, raw: string) {
+  const r = await sql`delete from barcodes where owner_id = ${ownerId} and text = ${normalizeBarcode(raw)}`;
+  if (r.count === 0) throw new ShelfError("Parsec doesn't know that barcode");
 }

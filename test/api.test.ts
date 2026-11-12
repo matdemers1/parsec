@@ -295,6 +295,32 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
     expect((await row()).onHand).toBe(100_100 - 29_200);
     expect((await req(`/api/stock`, { method: "POST", cookie, json: { code, kind: "add", grams: 1000 } })).status).toBe(410);
   });
+
+  it("scanning: an unknown barcode asks once, then every box of it is one scan (PARSEC-T-14.2)", async () => {
+    const shelf = async () => j(req("/api/shelf", { cookie }));
+    const before = (await shelf()).spools.length;
+    // A 12-digit UPC-A and its 13-digit EAN reading are the same barcode.
+    const first = await j(req("/api/shelf/scan", { method: "POST", cookie, json: { text: " 012345678905\n" } }));
+    expect(first).toEqual({ text: "0012345678905", known: null, spoolId: null });
+    expect((await shelf()).spools.length).toBe(before);
+    expect((await req("/api/shelf/barcodes", { method: "POST", cookie, json: { text: "012345678905", code: "99999", grams: 1000 } })).status).toBe(400);
+    const learnt = await j(req("/api/shelf/barcodes", { method: "POST", cookie, json: { text: "012345678905", format: "UPC-A", code: "33102", grams: 1000 } }));
+    expect(learnt.text).toBe("0012345678905");
+    let sh = await shelf();
+    expect(sh.spools.find((x: { id: number }) => x.id === learnt.spoolId)).toMatchObject({ code: "33102", grams: 1000, status: "sealed" });
+    expect(sh.barcodes).toEqual([expect.objectContaining({ text: "0012345678905", format: "UPC-A", code: "33102", grams: 1000, spools: 1 })]);
+
+    const again = await j(req("/api/shelf/scan", { method: "POST", cookie, json: { text: "0012345678905" } }));
+    expect(again.known).toMatchObject({ code: "33102", name: "Black", material: "petg-hf" });
+    expect(again.spoolId).toBeGreaterThan(learnt.spoolId);
+    sh = await shelf();
+    expect(sh.spools.length).toBe(before + 2);
+    expect(sh.barcodes[0].spools).toBe(2);
+
+    expect((await req("/api/shelf/scan", { method: "POST", cookie, json: { text: "   " } })).status).toBe(400);
+    expect((await req("/api/shelf/barcodes", { method: "DELETE", cookie, json: { text: "012345678905" } })).status).toBe(200);
+    expect((await j(req("/api/shelf/scan", { method: "POST", cookie, json: { text: "012345678905" } }))).known).toBeNull();
+  });
 });
 
 describe("assembly (PARSEC-REQ-007)", () => {

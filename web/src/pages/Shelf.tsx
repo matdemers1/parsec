@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, Empty, FilamentTag, Spinner } from "../components/bits.tsx";
-import { api, type Shelf as ShelfData, type Spool, type SpoolStatus } from "../lib/api.ts";
+import { Scanner, type Read } from "../components/Scanner.tsx";
+import { api, type KnownBarcode, type Shelf as ShelfData, type Spool, type SpoolStatus } from "../lib/api.ts";
 import { date, kg } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
@@ -57,6 +58,7 @@ export default function Shelf() {
           <b className="text-bad">Running short:</b> {short.map((f) => `${f.name} (${kg(f.needNext - f.onHand)} more for the next plates)`).join(", ")}
         </div>
       )}
+      <ScanPanel barcodes={s.barcodes} />
       <AddSpools />
       {s.filaments.length === 0 ? (
         <Empty>No spools yet. Add what's on your shelf above.</Empty>
@@ -67,6 +69,7 @@ export default function Shelf() {
           ))}
         </ul>
       )}
+      {s.barcodes.length > 0 && <Barcodes barcodes={s.barcodes} />}
     </div>
   );
 }
@@ -132,9 +135,199 @@ function StartShelf({ shelf }: { shelf: ShelfData }) {
   );
 }
 
+function useFilaments() {
+  return useQuery({ queryKey: ["filaments"], queryFn: () => api<FilamentOption[]>("/api/filaments") });
+}
+
+function FilamentSelect({ value, onChange, label }: { value: string; onChange: (code: string) => void; label?: string }) {
+  const fil = useFilaments();
+  const groups = [...new Set((fil.data ?? []).map((f) => f.materialName))];
+  return (
+    <select className="input" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">Filament…</option>
+      {groups.map((g) => (
+        <optgroup key={g} label={g}>
+          {(fil.data ?? [])
+            .filter((f) => f.materialName === g)
+            .map((f) => (
+              <option key={f.code} value={f.code}>
+                {f.name} ({f.code})
+              </option>
+            ))}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
+function SizeSelect({ value, onChange }: { value: number; onChange: (grams: number) => void }) {
+  return (
+    <select className="input" aria-label="Spool size" value={value} onChange={(e) => onChange(Number(e.target.value))}>
+      {SIZES.map((s) => (
+        <option key={s.grams} value={s.grams}>
+          {s.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const materialName = (m: string) => (m === "petg-hf" ? "PETG HF" : "PLA Basic");
+
+type ScanResult = { text: string; format: string; known: KnownBarcode | null; spoolId: number | null };
+
+/**
+ * Scan a box (PARSEC-T-14.2). A barcode Parsec knows adds its spool straight away; a new one asks once what it is.
+ * Every scan shows its raw text and symbology, so what a maker's barcode holds is plain to see.
+ */
+function ScanPanel({ barcodes }: { barcodes: KnownBarcode[] }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const fil = useFilaments();
+  const [open, setOpen] = useState(false);
+  const [round, setRound] = useState(0);
+  const [result, setResult] = useState<ScanResult | null>(null);
+  const [code, setCode] = useState("");
+  const [grams, setGrams] = useState(1000);
+  const next = () => {
+    setResult(null);
+    setCode("");
+    setRound((r) => r + 1);
+  };
+  const fail = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
+  const scan = useMutation({
+    mutationFn: (r: Read) => api<Omit<ScanResult, "format">>("/api/shelf/scan", { method: "POST", json: { text: r.text } }).then((x) => ({ ...x, format: r.format })),
+    onSuccess: (r) => {
+      setResult(r);
+      if (r.known) void qc.invalidateQueries();
+    },
+    onError: (e) => {
+      fail(e);
+      next();
+    },
+  });
+  const learn = useMutation({
+    mutationFn: () => api<{ text: string; spoolId: number }>("/api/shelf/barcodes", { method: "POST", json: { text: result!.text, format: result!.format === "typed" ? "" : result!.format, code, grams } }),
+    onSuccess: (r) => {
+      const f = fil.data?.find((x) => x.code === code);
+      setResult({ ...result!, known: f ? { text: r.text, format: result!.format, code, name: f.name, hex: f.hex, material: f.material, grams, spools: 1 } : null, spoolId: r.spoolId });
+      void qc.invalidateQueries();
+    },
+    onError: fail,
+  });
+  const undo = useMutation({
+    mutationFn: (id: number) => api(`/api/shelf/spools/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      toast({ text: "Spool taken off again", tone: "good" }, 3000);
+      void qc.invalidateQueries();
+      next();
+    },
+    onError: fail,
+  });
+  if (!open)
+    return (
+      <button className="btn-primary w-full" onClick={() => setOpen(true)}>
+        Scan a box
+      </button>
+    );
+  return (
+    <section className="card space-y-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-display text-lg font-bold">Scan a box</h2>
+        <button className="text-xs text-teal" onClick={() => setOpen(false)}>
+          Close
+        </button>
+      </div>
+      {!result ? (
+        <>
+          <p className="text-sm text-muted">
+            Point the camera at the barcode on the box or spool label. The first time Parsec sees one, you say what it is
+            {barcodes.length ? ` (it knows ${barcodes.length === 1 ? "1 barcode" : `${barcodes.length} barcodes`} so far)` : ""}.
+          </p>
+          {scan.isPending ? <Spinner /> : <Scanner key={round} onRead={(r) => scan.mutate(r)} />}
+        </>
+      ) : (
+        <div className="space-y-3">
+          <p className="rounded-xl bg-bg2 px-3 py-2 font-mono text-xs break-all">
+            {result.text} <span className="text-muted">· {result.format === "typed" ? "typed" : result.format}</span>
+          </p>
+          {result.known && result.spoolId ? (
+            <>
+              <p className="flex flex-wrap items-center gap-2 text-sm">
+                Added <FilamentTag name={result.known.name} hex={result.known.hex} /> {materialName(result.known.material)}, {result.known.grams >= 1000 ? `${result.known.grams / 1000} kg` : `${result.known.grams} g`}{" "}
+                <span className="text-muted">(spool #{result.spoolId})</span>
+              </p>
+              <div className="flex gap-2">
+                <button className="btn-primary flex-1" onClick={next}>
+                  Scan the next one
+                </button>
+                <button className="btn-ghost" disabled={undo.isPending} onClick={() => undo.mutate(result.spoolId!)}>
+                  Undo
+                </button>
+              </div>
+            </>
+          ) : (
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (code) learn.mutate();
+              }}
+            >
+              <p className="text-sm">
+                <b>New barcode.</b> What is it? Parsec remembers, so the next box of it is one scan.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-[1fr_8rem]">
+                <FilamentSelect value={code} onChange={setCode} label="Filament" />
+                <SizeSelect value={grams} onChange={setGrams} />
+              </div>
+              <div className="flex gap-2">
+                <button className="btn-primary flex-1" disabled={!code || learn.isPending}>
+                  Remember it and add the spool
+                </button>
+                <button type="button" className="btn-ghost" onClick={next}>
+                  Skip
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The barcodes Parsec has learned, to correct or forget one. */
+function Barcodes({ barcodes }: { barcodes: KnownBarcode[] }) {
+  const action = useShelfAction();
+  const forget = useMutation(action((text: string) => api("/api/shelf/barcodes", { method: "DELETE", json: { text } }), "Barcode forgotten"));
+  return (
+    <details className="card p-4">
+      <summary className="cursor-pointer font-display text-lg font-bold">Barcodes Parsec knows ({barcodes.length})</summary>
+      <p className="mt-2 text-xs text-muted">Scanning one adds a spool of it. Forget one that was named wrong, and the next scan asks again.</p>
+      <ul className="mt-3 space-y-2">
+        {barcodes.map((b) => (
+          <li key={b.text} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-bg2 px-3 py-2 text-sm">
+            <span className="min-w-0 flex-1">
+              <FilamentTag name={b.name} hex={b.hex} /> <span className="text-xs text-muted">{materialName(b.material)} · {kg(b.grams)}</span>
+              <span className="mt-0.5 block font-mono text-xs break-all text-muted">
+                {b.text}
+                {b.format && ` · ${b.format}`} · {b.spools === 1 ? "1 spool" : `${b.spools} spools`}
+              </span>
+            </span>
+            <button className="text-xs text-bad" disabled={forget.isPending} onClick={() => confirm(`Forget ${b.text}?`) && forget.mutate(b.text)}>
+              Forget
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function AddSpools() {
   const action = useShelfAction();
-  const fil = useQuery({ queryKey: ["filaments"], queryFn: () => api<FilamentOption[]>("/api/filaments") });
+  const fil = useFilaments();
   const [code, setCode] = useState("");
   const [grams, setGrams] = useState(1000);
   const [count, setCount] = useState(1);
@@ -142,7 +335,6 @@ function AddSpools() {
   const add = useMutation(
     action(() => api("/api/shelf/spools", { method: "POST", json: { code, grams, count } }), `${count} × ${chosen?.materialName ?? ""} ${chosen?.name ?? ""} added`),
   );
-  const groups = [...new Set((fil.data ?? []).map((f) => f.materialName))];
   return (
     <form
       className="card flex flex-col gap-2 p-4 sm:flex-row sm:items-end"
@@ -152,30 +344,11 @@ function AddSpools() {
       }}
     >
       <label className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="label">Add spools</span>
-        <select className="input" value={code} onChange={(e) => setCode(e.target.value)}>
-          <option value="">Filament…</option>
-          {groups.map((g) => (
-            <optgroup key={g} label={g}>
-              {(fil.data ?? [])
-                .filter((f) => f.materialName === g)
-                .map((f) => (
-                  <option key={f.code} value={f.code}>
-                    {f.name} ({f.code})
-                  </option>
-                ))}
-            </optgroup>
-          ))}
-        </select>
+        <span className="label">Add spools by hand</span>
+        <FilamentSelect value={code} onChange={setCode} />
       </label>
       <div className="flex gap-2">
-        <select className="input" aria-label="Spool size" value={grams} onChange={(e) => setGrams(Number(e.target.value))}>
-          {SIZES.map((s) => (
-            <option key={s.grams} value={s.grams}>
-              {s.label}
-            </option>
-          ))}
-        </select>
+        <SizeSelect value={grams} onChange={setGrams} />
         <input className="input w-16 text-right tabular" aria-label="How many" inputMode="numeric" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Math.max(1, Math.min(50, Number(e.target.value) || 1)))} />
         <button className="btn-primary" disabled={!code || add.isPending}>
           Add
@@ -196,7 +369,7 @@ function FilamentCard({ f, spools }: { f: ShelfData["filaments"][number]; spools
         <span className="min-w-0 flex-1">
           <FilamentTag name={f.name} hex={f.hex} />
           <span className="mt-0.5 block text-xs text-muted">
-            {f.material === "petg-hf" ? "PETG HF" : "PLA Basic"} · #{f.code} · {f.spools === 1 ? "1 spool" : `${f.spools} spools`}
+            {materialName(f.material)} · #{f.code} · {f.spools === 1 ? "1 spool" : `${f.spools} spools`}
           </span>
         </span>
         <span className="text-right tabular">

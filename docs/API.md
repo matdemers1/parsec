@@ -27,10 +27,13 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `GET /api/printers` | Your printers: `id`, `code`, `model`, `bed` |
 | `GET /api/filaments?material=` | Bambu filament colours: `code`, `name`, `hex`, `material`, `materialName`. `?material=petg-hf` for one material |
 | `GET /api/me/storage` | Your upload quota and what's used |
-| `GET /api/shelf` | Your filament shelf: per filament `onHand`, `spools`, `needNext`/`needAll` over every project you own, `short`, `unassigned`; every spool (`grams` at its last weigh-in, `left`, `status`, `plates`); `starting` counts until it's set up |
+| `GET /api/shelf` | Your filament shelf: per filament `onHand`, `spools`, `needNext`/`needAll` over every project you own, `short`, `unassigned`; every spool (`grams` at its last weigh-in, `left`, `status`, `plates`); the `barcodes` you've named; `starting` counts until it's set up |
 | `POST /api/shelf/start` | `{ counts: [{ code, grams }] }`: set the shelf up, a spool per count (`[]` starts it empty) |
 | `POST /api/shelf/spools` | `{ code, grams? (1000), count? (1), note? }`: add sealed spools |
 | `PATCH /api/shelf/spools/:id` | `{ grams?, status?: "sealed"\|"open"\|"empty", note? }`: `grams` is a weigh-in, net of the spool |
+| `POST /api/shelf/scan` | `{ text }`: a scanned barcode. One you've named adds its spool (`known`, `spoolId`); an unknown one comes back with `known: null` |
+| `POST /api/shelf/barcodes` | `{ text, format?, code, grams }`: name a barcode and add the spool it was scanned for. A 12-digit UPC-A is kept as its 13-digit EAN |
+| `DELETE /api/shelf/barcodes` | `{ text }`: forget one, so the next scan asks again |
 | `DELETE /api/shelf/spools/:id` | A spool added by mistake; one plates printed from is marked empty instead |
 
 ## One project: `/api/p/:slug/…`

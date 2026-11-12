@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState } from "react";
+
+/**
+ * Barcode scanning (PARSEC-T-14.2): the phone's camera, a photo, or a USB/Bluetooth scanner typing into the field.
+ * The browser's own BarcodeDetector is used where there is one (Chrome on Android); iPhone Safari has none, so a ZXing
+ * build in WebAssembly, served by Parsec itself, reads the frames instead.
+ */
+
+export interface Read {
+  text: string;
+  format: string;
+}
+
+type Detect = (img: ImageData | Blob) => Promise<Read[]>;
+
+// The native detector names formats in snake case, ZXing in run-together words. One spelling for both.
+const NATIVE: Record<string, string> = {
+  ean_13: "EAN-13",
+  ean_8: "EAN-8",
+  upc_a: "UPC-A",
+  upc_e: "UPC-E",
+  code_128: "Code 128",
+  code_39: "Code 39",
+  code_93: "Code 93",
+  itf: "ITF",
+  codabar: "Codabar",
+  qr_code: "QR Code",
+  data_matrix: "Data Matrix",
+  aztec: "Aztec",
+  pdf417: "PDF417",
+};
+const ZXING: Record<string, string> = {
+  EAN13: "EAN-13",
+  EAN8: "EAN-8",
+  UPCA: "UPC-A",
+  UPCE: "UPC-E",
+  Code128: "Code 128",
+  Code39: "Code 39",
+  Code93: "Code 93",
+  QRCode: "QR Code",
+  DataMatrix: "Data Matrix",
+};
+
+interface NativeDetector {
+  detect(img: ImageBitmapSource): Promise<{ rawValue: string; format: string }[]>;
+}
+type NativeDetectorClass = { new (o: { formats: string[] }): NativeDetector; getSupportedFormats(): Promise<string[]> };
+
+let detector: Promise<Detect> | null = null;
+
+async function zxing(): Promise<Detect> {
+  const [{ prepareZXingModule, readBarcodes }, { default: wasmUrl }] = await Promise.all([import("zxing-wasm/reader"), import("zxing-wasm/reader/zxing_reader.wasm?url")]);
+  // Fetch the WASM from Parsec, not the package's default CDN.
+  prepareZXingModule({ overrides: { locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? wasmUrl : prefix + path) }, fireImmediately: true });
+  return async (img) => (await readBarcodes(img, { tryHarder: true, maxNumberOfSymbols: 1 })).filter((r) => r.isValid && r.text).map((r) => ({ text: r.text, format: ZXING[r.format] ?? r.format }));
+}
+
+/** The best detector this browser has, made once. */
+export function getDetector(): Promise<Detect> {
+  detector ??= (async () => {
+    const BD = (window as unknown as { BarcodeDetector?: NativeDetectorClass }).BarcodeDetector;
+    if (BD) {
+      try {
+        const formats = await BD.getSupportedFormats();
+        if (formats.length) {
+          const d = new BD({ formats });
+          return async (img) => {
+            const src = img instanceof Blob ? await createImageBitmap(img) : img;
+            return (await d.detect(src)).filter((b) => b.rawValue).map((b) => ({ text: b.rawValue, format: NATIVE[b.format] ?? b.format }));
+          };
+        }
+      } catch {
+        // Fall through to ZXing.
+      }
+    }
+    return zxing();
+  })();
+  return detector;
+}
+
+const CAMERA_ERRORS: Record<string, string> = {
+  NotAllowedError: "Camera access was refused. Allow it for this site (on iPhone: Settings → Apps → Safari → Camera), or take a photo or type the number below.",
+  NotFoundError: "No camera found. Take a photo or type the number below.",
+  NotReadableError: "The camera is busy in another app.",
+};
+
+/**
+ * Reads one barcode, then waits: `onRead` gets it and the parent shows what it was. Remount (change `key`) to scan the
+ * next one.
+ */
+export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [on, setOn] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const done = useRef(false);
+  const read = (r: Read) => {
+    if (done.current) return;
+    done.current = true;
+    onRead(r);
+  };
+
+  // The camera, while it's on: a frame every ~250 ms until something reads.
+  useEffect(() => {
+    if (!on) return;
+    let stream: MediaStream | null = null;
+    let timer = 0;
+    let stopped = false;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error("This browser can't use the camera here."), { name: "NoCamera" });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+        if (stopped) return stream.getTracks().forEach((t) => t.stop());
+        const v = video.current!;
+        v.srcObject = stream;
+        await v.play();
+        const detect = await getDetector();
+        const tick = async () => {
+          if (stopped || done.current) return;
+          if (v.readyState >= 2 && v.videoWidth) {
+            const scale = Math.min(1, 1280 / v.videoWidth);
+            canvas.width = Math.round(v.videoWidth * scale);
+            canvas.height = Math.round(v.videoHeight * scale);
+            ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+            try {
+              const [hit] = await detect(ctx.getImageData(0, 0, canvas.width, canvas.height));
+              if (hit) return read(hit);
+            } catch {
+              // A frame that won't decode; try the next.
+            }
+          }
+          timer = window.setTimeout(tick, 250);
+        };
+        void tick();
+      } catch (e) {
+        const err = e as Error;
+        setError(CAMERA_ERRORS[err.name] ?? err.message);
+        setOn(false);
+      }
+    })();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+  }, [on]);
+
+  const fromPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const [hit] = await (await getDetector())(file);
+      if (hit) read(hit);
+      else setError("No barcode found in that photo. Get closer, keep it flat and in focus, and try again.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      {on ? (
+        <div className="relative overflow-hidden rounded-xl bg-black">
+          <video ref={video} className="aspect-[4/3] w-full object-cover" playsInline muted aria-label="Camera" />
+          <div className="pointer-events-none absolute inset-x-[12%] top-1/2 h-[30%] -translate-y-1/2 rounded-lg border-2 border-ginger/80" />
+          <button className="btn-ghost absolute bottom-2 right-2 bg-bg/80 text-sm" onClick={() => setOn(false)}>
+            Stop camera
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <button
+            className="btn-primary flex-1"
+            onClick={() => {
+              setError(null);
+              setOn(true);
+            }}
+          >
+            Scan with the camera
+          </button>
+          <label className={`btn-ghost flex-1 cursor-pointer ${busy ? "opacity-50" : ""}`}>
+            {busy ? "Reading…" : "Take a photo"}
+            <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={busy} onChange={(e) => void fromPhoto(e.target.files?.[0])} />
+          </label>
+        </div>
+      )}
+      {error && <p className="text-sm text-bad">{error}</p>}
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (typed.trim()) read({ text: typed, format: "typed" });
+        }}
+      >
+        <input
+          className="input min-w-0 flex-1 text-sm"
+          placeholder="Or type the number, or scan with a USB scanner"
+          aria-label="Barcode"
+          inputMode="text"
+          autoComplete="off"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+        <button className="btn-ghost text-sm" disabled={!typed.trim()}>
+          Look up
+        </button>
+      </form>
+    </div>
+  );
+}
