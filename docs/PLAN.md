@@ -281,6 +281,14 @@ chunk plus its 947 kB WASM, served from Parsec's own assets (its default `locate
 Every scan shows its raw text and symbology. Checked in the dev app with a generated EAN-13 through both detectors;
 the camera itself only works on a real device (the Browser pane blocks it).
 
+**First real scan (2026-11-12, the owner's iPad).** The box label is a plain retail **UPC-A, 850076167394**, printed
+above `SKU: A00-D00-1.75-1000-SPLFREE-US2` (1.75 mm, 1000 g, refill with no spool). So the barcode is a per-product
+retail code, which is what learn-once needs; ZXing reads it as EAN-13 0850076167394, the same key after normalising.
+The scan itself failed on the live site: Parsec's own CSP (`secureHeaders` in `src/server.ts`; the Vite dev server
+never sends it) had `script-src 'self'`, which blocks compiling WebAssembly on Safari. It now adds `'wasm-unsafe-eval'`
+(WASM only, JS eval still off; tested), and a reader that throws three frames running says so instead of scanning
+forever. Checked with the built app under that header and the native detector switched off.
+
 **Open for the owner.** What a Bambu box barcode actually scans as (one scan settles it). Which label printer and
 tape width the QR labels are for. Whether filament not bought from Bambu (no barcode mapping, no RFID) needs anything
 beyond "add a spool by hand".
