@@ -111,6 +111,37 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
  * Re-plan, after seeing what it changes (PARSEC-T-8.3): the plates that would be replaced and what replaces them, in
  * plates, kilograms and hours. Printed, printing and pinned plates are never touched.
  */
+/**
+ * Pause a printer for this project, or bring it back (PARSEC-T-13.2): its queued plates move to the other printers, and
+ * back again when it resumes. For the owner, who sets the project's printers.
+ */
+export function PauseButton({ printerId, className = "text-xs text-teal" }: { printerId: number; className?: string }) {
+  const { base, info, isOwner } = useProject();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const printers = info?.printers ?? [];
+  const me = printers.find((p) => p.id === printerId);
+  const set = useMutation({
+    mutationFn: (pause: boolean) =>
+      api<ReplanResult>(`${base}/project/printers`, {
+        method: "PUT",
+        json: { printerIds: printers.map((p) => p.id), paused: printers.filter((p) => (p.id === printerId ? pause : p.paused)).map((p) => p.id) },
+      }),
+    onSuccess: (r, pause) => {
+      const wait = r.waiting?.length ? `; ${r.waiting.length} part types only it takes wait for it` : "";
+      toast({ text: `${me?.name} ${pause ? "paused here" : "back on this project"}. Re-planned: ${r.plates} plates${wait}`, tone: "good" });
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  if (!isOwner || !me) return null;
+  return (
+    <button className={className} disabled={set.isPending} onClick={() => set.mutate(!me.paused)}>
+      {set.isPending ? "Re-planning…" : me.paused ? "Resume here" : "Pause here"}
+    </button>
+  );
+}
+
 export function ReplanButton({ className = "btn-ghost" }: { className?: string }) {
   const { base } = useProject();
   const qc = useQueryClient();

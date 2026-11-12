@@ -41,6 +41,8 @@ export interface PrinterProfile {
   bed: Bed;
   exclude: Rect[];
   nozzle: number;
+  /** Paused for this project (PARSEC-T-13.2). */
+  paused?: boolean;
 }
 
 /** What a project prints in (PARSEC-T-13.1). */
@@ -125,6 +127,7 @@ export interface ReplanResult {
   removed: number;
   kept: number;
   needsSplit: string[];
+  waiting?: string[];
   before: { plates: number; grams: number; hours: number };
   after: { plates: number; grams: number; hours: number };
   dryRun?: boolean;
@@ -136,6 +139,8 @@ export interface Queue {
   name: string;
   bed: Bed;
   exclude: Rect[];
+  /** Sitting this project out: keeps its plates, takes no new ones (PARSEC-T-13.2). */
+  paused: boolean;
   busyElsewhere: { project: string; seq: number } | null;
   printing: Plate[];
   queued: Plate[];
@@ -178,7 +183,7 @@ export interface Overview {
   };
   progress: { pieces: number; of: number; printable: number; percent: number; gramsDone: number; gramsTotal: number };
   eta: { days: number; date: string; utilisation: number; learned: boolean; remainingPrinterHours: number };
-  printers: { id: number; code: string; name: string; model: string; bed: Bed; exclude: Rect[]; queued: Agg; printing: Agg; done: Agg }[];
+  printers: { id: number; code: string; name: string; model: string; bed: Bed; exclude: Rect[]; paused: boolean; queued: Agg; printing: Agg; done: Agg }[];
   /** Filament swaps per printer id. */
   swaps: Record<string, number>;
   byColour: { colour: string; hex: string; pieces: number; done: number; grams: number; gramsDone: number; filament: Filament | null }[];

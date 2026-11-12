@@ -223,6 +223,53 @@ Parsec grows from the Falcon tracker into a tracker for any big multi-part print
   from the index (thumbnails exist already; outlines should be computed there too). Slicing a 4M-triangle part in the
   2 GB slicer container is untested.
 
+### P-14: the filament shelf (planned 2026-11-12)
+
+The owner runs several projects at once off one shelf of spools and wants Parsec to keep it, ideally by scanning.
+Today stock is per project (REQ-019, P-2): a count, plus spools added, minus done plates' grams, per filament code. Three
+projects drawing from one shelf means three counts of the same spools, and none of them right. The open question kept
+since P-5 and T-6.5 ("the user's stock") is answered: stock moves to the user.
+
+**Exit demo.** On a phone, the owner scans the barcode on a new box of PETG HF Black: the first time Parsec asks what it
+is (filament, net grams), every later box of it is one scan. A QR label for the spool comes off the label printer and
+goes on the spool. Scanning that QR opens the spool: load it on the X1C. A plate finishing on the X1C takes its grams
+off that spool. The Falcon and the console project both show need against the same shelf, and the shortfall warning
+counts every project's queue, not just its own.
+
+**Model.**
+- `spools` (owner): filament code, net grams, a weigh-in (grams + when, optional tare), status sealed | open | loaded |
+  empty, where it is (shelf, or a printer and slot), the box barcode it came from, the AMS `tray_uuid` once seen, a
+  short id for its QR (`/s/<id>`). Remaining = last weigh-in (or net) − done plates' grams charged to it since.
+- `barcodes` (owner): raw barcode text → filament code + net grams, learned on first scan. Nothing assumes what
+  Bambu's box barcode holds: no public source says (a forum post expects an EAN; refill labels may not even name the
+  colour), so Parsec stores the raw text and asks once.
+- A done plate is charged to the spool loaded on its printer for that filament; with none loaded, to the open spool of
+  that code with the least left, else unassigned grams against the code. Undo puts them back, as now (derived, never
+  decremented).
+- A project's Stock page reads its owner's shelf. Members see on hand and need; only the shelf's owner changes it.
+- Migration: existing `stock_moves` become one starting count per filament. Projects may have counted the same spools,
+  so summing would double them: the owner confirms a starting count per filament, prefilled with the largest
+  per-project figure.
+
+**Scanning.** iPhone Safari has no `BarcodeDetector`, so the scanner bundles a WASM decoder (ZXing, no CDN) and uses
+the native API where present. The same field takes typed input, so a USB or Bluetooth scanner (keyboard wedge) works
+too. Camera needs HTTPS, which the site has. Phones can't read the spool's RFID tag: Bambu tags are MIFARE Classic,
+which iPhones and Web NFC don't read.
+
+**AMS (after T-9.1).** The LAN report carries each AMS slot's `tray_info_idx` (filament profile), colour, `remain` %
+and, for a tagged Bambu spool, a non-zero `tray_uuid` and `tray_weight`; empty or generic slots report zeros and
+`remain` −1. Parsec can match `tray_uuid` to a spool (or create one), mark it loaded in that slot, and take `remain`
+as a weigh-in. Read-only, like the rest of the watcher.
+
+**Tasks.** T-14.1 shared shelf (spools, weigh-ins, Workshop → Filament page, projects read it, migration); T-14.2 scan
+to add (camera + wedge, learned barcodes); T-14.3 spool QR labels (print, scan to open, load/weigh/empty); T-14.4 usage
+per spool (charge done plates to the loaded spool, low-spool warnings across projects, MCP `filament_shelf` and
+`add_spool`); T-14.5 AMS sync (blocked on T-9.1).
+
+**Open for the owner.** What a Bambu box barcode actually scans as (one scan settles it). Which label printer and
+tape width the QR labels are for. Whether filament not bought from Bambu (no barcode mapping, no RFID) needs anything
+beyond "add a spool by hand".
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).

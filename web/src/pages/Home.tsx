@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Bar, Empty, Spinner, Stat, Swatch } from "../components/bits.tsx";
-import { PlateActions, PlateSummary, PrinterLive } from "../components/plates.tsx";
+import { PauseButton, PlateActions, PlateSummary, PrinterLive } from "../components/plates.tsx";
 import { api, type Overview, type Queue, type StagedOverview } from "../lib/api.ts";
 import { date, hours, int, kg, pct } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
@@ -22,7 +22,12 @@ export function PrinterCard({ queue, overview }: { queue: Queue; overview: Overv
             {p.done.n} done · {p.queued.n} queued · {hours((p.queued.seconds + p.printing.seconds) / 3600)} to go
           </div>
         </div>
-        <span className={`chip ${current ? "border-good/50 text-good" : ""}`}>{current ? "● printing" : queue.busyElsewhere ? `busy: ${queue.busyElsewhere.project}` : "idle"}</span>
+        <div className="flex flex-col items-end gap-1">
+          <span className={`chip ${current ? "border-good/50 text-good" : queue.paused ? "border-warn/50 text-warn" : ""}`}>
+            {current ? "● printing" : queue.paused ? "paused here" : queue.busyElsewhere ? `busy: ${queue.busyElsewhere.project}` : "idle"}
+          </span>
+          <PauseButton printerId={queue.id} />
+        </div>
       </div>
       {queue.live && (
         <div className="border-b border-line px-4 py-2">
@@ -36,7 +41,7 @@ export function PrinterCard({ queue, overview }: { queue: Queue; overview: Overv
           {canEdit && <PlateActions plate={up} big />}
         </div>
       ) : (
-        <div className="p-4 text-sm text-muted">Queue is empty.</div>
+        <div className="p-4 text-sm text-muted">{queue.paused ? "Paused for this project: new plates go to the other printers." : "Queue is empty."}</div>
       )}
       {next.length > 0 && (
         <div className="border-t border-line px-4 py-3">

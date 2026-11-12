@@ -41,6 +41,7 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 | `GET stock` | Per filament: `onHand`, `needNext`, `needAll` grams, `short` |
 | `GET sources` | Models imported from elsewhere: `source { url, title, designer, license }`, `parts`, `committedAt` |
 | `POST plates/:id/start` · `done` · `failed` | Check a plate off (the same undo window as the app) |
+| `PUT project/printers` | (owner) `{ printerIds, paused? }`: the project's printers in order, and which sit it out. A paused printer keeps its printed and printing plates; queued ones re-plan onto the others, and parts only it takes come back as `waiting`. A printer that has printed here can be paused, not removed |
 | `PATCH project` | (owner) `{ name?, public?, material? }`. A new material takes every part to the same colour in it (by name, else the nearest), re-slices and re-plans; printed plates stay as they were. The Falcon stays PLA Basic |
 
 ### Materials
@@ -117,7 +118,8 @@ tools only.
 | `list_projects`, `list_printers`, `list_filaments` | What there is (`list_filaments` takes `material`) |
 | `create_project` | A new project (write); `material`: `pla-basic` or `petg-hf` |
 | `project_summary` | Progress, finish date, hours and kg left per printer, kg by filament, stock against need |
-| `queue` | What each printer is printing and what's next |
+| `queue` | What each printer is printing and what's next, and whether it's paused here |
+| `pause_printer` | Pause a printer for one project, or resume it (owner, write) |
 | `list_files`, `upload_command` | Uploaded files; the exact `curl` line to upload a local file (token from `$PARSEC_TOKEN`) |
 | `start_import`, `review_import`, `edit_import_part`, `drop_import_parts`, `commit_import`, `discard_import` | The import flow above (writes need a write token) |
 | `model_sources` | Where a project's models came from |

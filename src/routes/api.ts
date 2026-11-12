@@ -168,7 +168,7 @@ function projectRoutes() {
     );
     return c.json({
       scale: s.scale,
-      printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name })),
+      printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name, paused: p.paused ?? false })),
       parts: parts.map((p) => ({
         elem: p.elem,
         n: p.n,
@@ -223,6 +223,7 @@ function projectRoutes() {
         name: pr.name,
         bed: pr.bed,
         exclude: pr.exclude,
+        paused: pr.paused ?? false,
         busyElsewhere: elsewhere ?? null,
         live:
           st?.watched
@@ -737,11 +738,11 @@ function projectRoutes() {
     return c.json({ ok: true, ...(replanned ?? {}) });
   });
 
-  /** Which of your printers this project prints on, in order. Changing it re-plans. */
+  /** Which of your printers this project prints on, in order, and which sit it out for now. Changing it re-plans. */
   r.put("/project/printers", owner, async (c) => {
-    const b = z.object({ printerIds: z.array(z.number().int()).max(20) }).safeParse(await body(c));
+    const b = z.object({ printerIds: z.array(z.number().int()).max(20), paused: z.array(z.number().int()).max(20).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    await setProjectPrinters(sql, pid(c), c.get("userId")!, b.data.printerIds);
+    await setProjectPrinters(sql, pid(c), c.get("userId")!, b.data.printerIds, b.data.paused);
     return c.json(await replan(sql, pid(c), uid(c), "printers changed"));
   });
 

@@ -43,6 +43,8 @@ export interface PrinterProfile {
   /** Areas Bambu Studio won't print on (e.g. the X1C's front-left purge corner). */
   exclude: Rect[];
   nozzle: number;
+  /** Paused for this project (PARSEC-T-13.2): it keeps its plates, but new ones are planned onto the others. */
+  paused?: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -81,6 +83,7 @@ interface PrinterRow {
   bed_z: number;
   exclude: Rect[];
   nozzle: number;
+  paused?: boolean;
 }
 
 export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
@@ -91,12 +94,13 @@ export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
   bed: { x: r.bed_x, y: r.bed_y, z: r.bed_z },
   exclude: r.exclude,
   nozzle: r.nozzle,
+  ...(r.paused === undefined ? {} : { paused: r.paused }),
 });
 
-/** The printers a project prints on, in queue order. */
+/** The printers a project prints on, in queue order, paused ones included (`paused` says which). */
 export async function projectPrinters(sql: Sql, projectId: number): Promise<PrinterProfile[]> {
   const rows = await sql<PrinterRow[]>`
-    select p.* from printers p join project_printers pp on pp.printer_id = p.id
+    select p.*, pp.paused from printers p join project_printers pp on pp.printer_id = p.id
     where pp.project_id = ${projectId} order by pp.position, p.id`;
   return rows.map(printerFromRow);
 }

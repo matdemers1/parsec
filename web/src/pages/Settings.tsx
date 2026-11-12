@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
-import { ReplanButton } from "../components/plates.tsx";
+import { PauseButton, ReplanButton } from "../components/plates.tsx";
 import { api, MATERIALS, type Material, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
 import { ago, date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
@@ -113,7 +113,9 @@ function PrintersCard() {
   const mine = useQuery({ queryKey: ["printers"], queryFn: () => api<MyPrinter[]>("/api/printers") });
   const current = info!.printers.map((p) => p.id);
   const set = useMutation({
-    mutationFn: (printerIds: number[]) => api<{ plates: number; needsSplit: string[] }>(`${base}/project/printers`, { method: "PUT", json: { printerIds } }),
+    // Paused printers stay paused while others are turned on or off (PARSEC-T-13.2).
+    mutationFn: (printerIds: number[]) =>
+      api<{ plates: number; needsSplit: string[] }>(`${base}/project/printers`, { method: "PUT", json: { printerIds, paused: info!.printers.filter((p) => p.paused && printerIds.includes(p.id)).map((p) => p.id) } }),
     onSuccess: (r) => {
       toast({ text: `Re-planned: ${r.plates} plates${r.needsSplit.length ? `, ${r.needsSplit.length} part types fit no printer` : ""}`, tone: "good" });
       refresh();
@@ -125,21 +127,26 @@ function PrintersCard() {
   return (
     <section className="card space-y-3 p-4">
       <h2 className="font-display text-lg font-bold">Printers</h2>
-      <p className="text-sm text-muted">Plates are planned onto these, balancing hours; a part only some of them take goes to those.</p>
+      <p className="text-sm text-muted">
+        Plates are planned onto these, balancing hours; a part only some of them take goes to those. Pause a printer to keep it on another project for a while: it keeps
+        what it has printed here, and new plates go to the others until you resume it.
+      </p>
       <ul className="space-y-2">
         {options.map((p) => {
           const on = current.includes(p.id);
+          const paused = info!.printers.find((x) => x.id === p.id)?.paused;
           return (
-            <li key={p.id}>
-              <label className="flex items-center gap-3 rounded-xl bg-bg2 px-3 py-2 text-sm">
+            <li key={p.id} className="flex items-center gap-3 rounded-xl bg-bg2 pr-3 text-sm">
+              <label className="flex flex-1 items-center gap-3 px-3 py-2">
                 <input type="checkbox" className="h-5 w-5" checked={on} disabled={set.isPending} onChange={() => set.mutate(on ? current.filter((id) => id !== p.id) : [...current, p.id])} />
                 <span className="flex-1">
                   <b>{p.name}</b> <span className="font-mono text-xs text-muted">{p.code.toUpperCase()}</span>
                   <span className="block text-xs text-muted tabular">
-                    {p.bed.x}×{p.bed.y}×{p.bed.z} mm
+                    {p.bed.x}×{p.bed.y}×{p.bed.z} mm{paused && " · paused here"}
                   </span>
                 </span>
               </label>
+              {on && <PauseButton printerId={p.id} />}
             </li>
           );
         })}

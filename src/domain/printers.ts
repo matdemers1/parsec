@@ -31,7 +31,7 @@ export function printerLibrary(seedDir: string): LibraryPrinter[] {
 
 export async function userPrinters(sql: Sql, userId: string): Promise<(PrinterProfile & { projects: string[] })[]> {
   const rows = await sql<(Parameters<typeof printerFromRow>[0] & { projects: string[] })[]>`
-    select p.*, coalesce(array_agg(pr.name order by pr.id) filter (where pr.id is not null), '{}') as projects
+    select p.*, coalesce(array_agg(pr.name || case when pp.paused then ' (paused)' else '' end order by pr.id) filter (where pr.id is not null), '{}') as projects
     from printers p left join project_printers pp on pp.printer_id = p.id left join projects pr on pr.id = pp.project_id
     where p.owner_id = ${userId} group by p.id order by p.id`;
   return rows.map((r) => ({ ...printerFromRow(r), projects: r.projects }));

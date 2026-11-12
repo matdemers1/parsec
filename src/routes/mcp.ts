@@ -76,7 +76,7 @@ const TOOLS: Tool[] = [
         finish: { date: String(o.eta.date).slice(0, 10), printerHoursLeft: round(Number(o.eta.remainingPrinterHours)), utilisation: o.eta.utilisation },
         printers: o.printers.map((p) => {
           const q = p.queued as Json, pr = p.printing as Json;
-          return { code: p.code, name: p.name, platesQueued: q.n, platesPrinting: pr.n, hoursLeft: round((Number(q.seconds) + Number(pr.seconds)) / 3600), kgLeft: round((Number(q.grams) + Number(pr.grams)) / 1000, 2) };
+          return { code: p.code, name: p.name, paused: p.paused, platesQueued: q.n, platesPrinting: pr.n, hoursLeft: round((Number(q.seconds) + Number(pr.seconds)) / 3600), kgLeft: round((Number(q.grams) + Number(pr.grams)) / 1000, 2) };
         }),
         byFilament: o.byColour.map((c) => ({ filament: (c.filament as Json | null)?.name ?? c.colour, code: (c.filament as Json | null)?.code ?? null, pieces: c.pieces, printed: c.done, kg: round(Number(c.grams) / 1000, 2) })),
         stock: stock.map((s) => ({ filament: s.name, code: s.code, tracked: s.tracked, onHandG: Math.round(Number(s.onHand)), needAllG: Math.round(Number(s.needAll)), short: s.short })),
@@ -91,7 +91,23 @@ const TOOLS: Tool[] = [
     run: async (a, call) => {
       const qs = ((await call("GET", `/api/p/${enc(String(a.project))}/queues?limit=${Number(a.limit ?? 8)}`)) as { printers: Json[] }).printers;
       const plate = (p: Json) => ({ seq: p.seq, filament: (p.filament as Json).name, pieces: p.pieces, hours: round(Number(p.hours)), grams: Math.round(Number(p.grams)), preset: p.preset, step: p.step });
-      return qs.map((q) => ({ printer: q.code, name: q.name, printing: (q.printing as Json[]).map(plate), next: (q.queued as Json[]).map(plate) }));
+      return qs.map((q) => ({ printer: q.code, name: q.name, paused: q.paused, printing: (q.printing as Json[]).map(plate), next: (q.queued as Json[]).map(plate) }));
+    },
+  },
+  {
+    name: "pause_printer",
+    description:
+      "Pause a printer for one project, or resume it (owner only). A paused printer keeps what it has printed or is printing there; the project's queued plates are re-planned onto its other printers. Use it to put one printer on one project and another on a second.",
+    write: true,
+    schema: { type: "object", properties: { project: P, printer: { type: "string", description: "Printer code, e.g. h2d or x1c" }, paused: { type: "boolean" } }, required: ["project", "printer", "paused"] },
+    run: async (a, call) => {
+      const base = `/api/p/${enc(String(a.project))}`;
+      const ps = ((await call("GET", `${base}/project`)) as { printers: Json[] }).printers;
+      const me = ps.find((p) => String(p.code).toLowerCase() === String(a.printer).toLowerCase());
+      if (!me) throw new ToolFailed(`${a.printer} isn't on ${a.project}; its printers are ${ps.map((p) => p.code).join(", ") || "none"}`);
+      const paused = ps.filter((p) => (p.id === me.id ? a.paused === true : p.paused === true)).map((p) => p.id);
+      const r = (await call("PUT", `${base}/project/printers`, { printerIds: ps.map((p) => p.id), paused })) as Json;
+      return { printer: me.code, paused: a.paused === true, plates: r.plates, needsSplit: r.needsSplit, waitingForPausedPrinter: r.waiting };
     },
   },
   {

@@ -119,8 +119,11 @@ export async function updateProject(sql: Sql, projectId: number, patch: { name?:
   if (patch.public !== undefined) await sql`update projects set public = ${patch.public} where id = ${projectId}`;
 }
 
-/** Set which of the owner's printers this project prints on, in order. Printers with plates on them can't be dropped. */
-export async function setProjectPrinters(sql: Sql, projectId: number, userId: string, printerIds: number[]) {
+/**
+ * Set which of the owner's printers this project prints on, in order, and which of them are paused (PARSEC-T-13.2).
+ * Printers with plates on them can't be dropped; they can be paused.
+ */
+export async function setProjectPrinters(sql: Sql, projectId: number, userId: string, printerIds: number[], paused: number[] = []) {
   return sql.begin(async (tx) => {
     for (const id of printerIds) {
       const [ok] = await tx`
@@ -131,10 +134,10 @@ export async function setProjectPrinters(sql: Sql, projectId: number, userId: st
     const dropped = await tx<{ code: string }[]>`
       select distinct pr.code from plates p join printers pr on pr.id = p.printer_id
       where p.project_id = ${projectId} and p.status in ('printing', 'done') and not (p.printer_id = any(${printerIds}::int[]))`;
-    if (dropped.length) throw new Forbidden(`${dropped.map((d) => d.code.toUpperCase()).join(", ")} has printed or is printing plates for this project; keep it`);
+    if (dropped.length) throw new Forbidden(`${dropped.map((d) => d.code.toUpperCase()).join(", ")} has printed or is printing plates for this project; pause it instead`);
     await tx`delete from project_printers where project_id = ${projectId}`;
     let pos = 0;
-    for (const id of printerIds) await tx`insert into project_printers (project_id, printer_id, position) values (${projectId}, ${id}, ${pos++})`;
+    for (const id of printerIds) await tx`insert into project_printers (project_id, printer_id, position, paused) values (${projectId}, ${id}, ${pos++}, ${paused.includes(id)})`;
   });
 }
 

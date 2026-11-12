@@ -426,6 +426,32 @@ describe("projects, sharing and printers as data (P-5: PARSEC-REQ-019..021)", ()
     expect((await req(`/api/printers/${a1.id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
   });
 
+  it("pausing a printer moves its queued plates to the others and keeps what it printed (PARSEC-T-13.2)", async () => {
+    const kept = async () => (await sql<{ n: number }[]>`select count(*)::int as n from plates where project_id = 1 and printer_id = 2 and status <> 'queued'`)[0].n;
+    const before = await kept();
+    expect(before).toBeGreaterThan(0);
+    const r = await j(req("/api/project/printers", { method: "PUT", cookie: owner, json: { printerIds: [1, 2], paused: [2] } }));
+    expect(r.plates).toBeGreaterThan(0);
+    // The H2S-only parts wait for it rather than being called too big.
+    expect(r.waiting.length).toBeGreaterThan(0);
+    expect(r.needsSplit).toHaveLength(3);
+    let q = await j(req("/api/queues"));
+    expect(q.printers.map((p: { code: string; paused: boolean }) => [p.code, p.paused])).toEqual([["x1c", false], ["h2s", true]]);
+    expect(q.printers[1].queued).toHaveLength(0);
+    expect(q.printers[0].queued.length).toBeGreaterThan(0);
+    expect(await kept()).toBe(before);
+    expect((await j(req("/api/project"))).printers.find((p: { id: number }) => p.id === 2).paused).toBe(true);
+    // Every printer paused: nothing queued, and nothing called too big.
+    const none = await j(req("/api/project/printers", { method: "PUT", cookie: owner, json: { printerIds: [1, 2], paused: [1, 2] } }));
+    expect(none).toMatchObject({ plates: 0, needsSplit: [] });
+    // Resumed, it takes its share again.
+    await j(req("/api/project/printers", { method: "PUT", cookie: owner, json: { printerIds: [1, 2] } }));
+    q = await j(req("/api/queues"));
+    expect(q.printers[1]).toMatchObject({ paused: false });
+    expect(q.printers[1].queued.length).toBeGreaterThan(0);
+    expect(await pieces()).toBe(7505);
+  });
+
   it("removing someone takes their access away", async () => {
     const { members } = await j(req(`/api/p/${slug}/members`, { cookie: owner }));
     const sam = members.find((m: { email: string }) => m.email === FRIEND.email);
@@ -959,6 +985,8 @@ describe("API tokens, one-request uploads and the MCP endpoint (P-12: PARSEC-T-1
     expect(all).toEqual(expect.arrayContaining(["create_project", "start_import", "commit_import", "project_summary", "queue"]));
     expect(ro).toContain("project_summary");
     expect(ro).not.toContain("commit_import");
+    expect(all).toContain("pause_printer");
+    expect(ro).not.toContain("pause_printer");
     expect((await tool(read, "create_project", { name: "x" })).raw.error.message).toContain("write token");
 
     // A MakerWorld model: uploaded by curl (upload_command), imported with its source, reviewed, edited, committed.

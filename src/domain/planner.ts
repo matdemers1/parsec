@@ -57,6 +57,8 @@ export interface PlanInput {
 export interface Plan {
   plates: PlannedPlate[];
   needsSplit: PartView[];
+  /** Parts that fit only printers left out of this plan (paused for the project, PARSEC-T-13.2): not planned, not too big. */
+  waiting: PartView[];
   /** Planned hours per printer id. */
   hours: Map<number, number>;
 }
@@ -74,9 +76,14 @@ export function plan(input: PlanInput): Plan {
   const { parts, colourMap, settings: s, locked, printers } = input;
   const pieces: Piece[] = [];
   const needsSplit: PartView[] = [];
+  const waiting: PartView[] = [];
   for (const p of parts) {
     if (p.fit.needsSplit) {
       needsSplit.push(p);
+      continue;
+    }
+    if (!printers.some((pr) => p.fit.on[pr.id])) {
+      waiting.push(p);
       continue;
     }
     const code = p.filament ?? colourMap.get(p.colour);
@@ -188,7 +195,7 @@ export function plan(input: PlanInput): Plan {
     hours.set(printer.id, hours.get(printer.id)! + plate.seconds / 3600);
     plates.push(plate);
   }
-  return { plates, needsSplit, hours };
+  return { plates, needsSplit, waiting, hours };
 }
 
 /** Outline nesting's grid, mm: fine enough that rounding costs under a millimetre per piece. */

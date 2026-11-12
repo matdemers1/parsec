@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Empty, Spinner } from "../components/bits.tsx";
-import { PlateActions, PlateSummary, PrinterLive, ReplanButton } from "../components/plates.tsx";
+import { PauseButton, PlateActions, PlateSummary, PrinterLive, ReplanButton } from "../components/plates.tsx";
 import { api, type Queue } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 
@@ -27,7 +27,11 @@ export default function Queues() {
       <div className={`grid gap-4 ${printers.length > 1 ? "lg:grid-cols-2" : ""} ${printers.length > 2 ? "xl:grid-cols-3" : ""}`}>
         {printers.map((pr) => (
           <section key={pr.id} id={pr.code} className="card">
-            <h2 className="border-b border-line px-4 py-3 font-display text-lg font-bold">{pr.name}</h2>
+            <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+              <h2 className="font-display text-lg font-bold">{pr.name}</h2>
+              <PauseButton printerId={pr.id} />
+            </div>
+            {pr.paused && <p className="border-b border-line bg-warn/10 px-4 py-2 text-xs">Paused for this project. It keeps what it's printing; new plates go to the other printers.</p>}
             {pr.live && (
               <div className="border-b border-line px-4 py-2">
                 <PrinterLive queue={pr} />

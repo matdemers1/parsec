@@ -130,6 +130,8 @@ export interface ReplanResult {
   removed: number;
   plates: number;
   needsSplit: string[];
+  /** Part types only a paused printer takes (PARSEC-T-13.2); they're planned when it resumes. */
+  waiting: string[];
   swaps: Record<number, number>;
   /** Queued plates kept because they're pinned. */
   kept: number;
@@ -164,14 +166,20 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
       select count(*)::int as n, coalesce(sum(grams), 0)::float as grams, coalesce(sum(seconds), 0)::float as seconds from plates p
       where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
     const kept = ahead.filter((p) => p.status === "queued").length;
-    const result = printers.length ? plan({ parts, colourMap: map, settings: s, printers, locked, startHours }) : { plates: [], needsSplit: parts, hours: new Map() };
+    // Paused printers keep what they have; new plates go to the rest (PARSEC-T-13.2). With every printer paused nothing
+    // is queued, and nothing is called too big either: the parts are waiting, not homeless.
+    const active = printers.filter((p) => !p.paused);
+    const result = active.length
+      ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours })
+      : { plates: [], needsSplit: printers.length ? [] : parts, waiting: printers.length ? parts : [], hours: new Map() };
     const summary = {
       kept,
       before: { plates: old.n, grams: old.grams, hours: old.seconds / 3600 },
       after: { plates: result.plates.length, grams: result.plates.reduce((a, p) => a + p.grams, 0), hours: result.plates.reduce((a, p) => a + p.seconds, 0) / 3600 },
     };
     const needsSplit = result.needsSplit.map((p) => p.elem);
-    if (opts.dryRun) return { removed: 0, plates: result.plates.length, needsSplit, swaps: filamentSwaps(result.plates), ...summary, dryRun: true };
+    const waiting = result.waiting.map((p) => p.elem);
+    if (opts.dryRun) return { removed: 0, plates: result.plates.length, needsSplit, waiting, swaps: filamentSwaps(result.plates), ...summary, dryRun: true };
     const removed = await tx`delete from plates p where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
     const seqRows = await tx<{ printer_id: number; seq: number; pos: number }[]>`
       select printer_id, coalesce(max(seq), 0)::int as seq, coalesce(max(position), 0)::float as pos from plates where project_id = ${projectId} group by printer_id`;
@@ -189,7 +197,7 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
       for (const [elem, count] of p.items) await tx`insert into plate_items (plate_id, project_id, elem, count) values (${row.id}, ${projectId}, ${elem}, ${count})`;
     }
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'replan', ${tx.json({ reason, removed: removed.count, plates: result.plates.length, kept, needsSplit })})`;
-    return { removed: removed.count, plates: result.plates.length, needsSplit, swaps: filamentSwaps(result.plates), ...summary };
+    return { removed: removed.count, plates: result.plates.length, needsSplit, waiting, swaps: filamentSwaps(result.plates), ...summary };
   });
 }
 
@@ -341,7 +349,7 @@ export async function overview(sql: Sql, projectId: number) {
   const zero: Agg = { n: 0, seconds: 0, grams: 0 };
   const printers = profiles.map((pr) => {
     const get = (st: string): Agg => remaining.find((r) => r.printer_id === pr.id && r.status === st) ?? zero;
-    return { id: pr.id, code: pr.code, name: pr.name, model: pr.model, bed: pr.bed, exclude: pr.exclude, queued: get("queued"), printing: get("printing"), done: get("done") };
+    return { id: pr.id, code: pr.code, name: pr.name, model: pr.model, bed: pr.bed, exclude: pr.exclude, paused: pr.paused ?? false, queued: get("queued"), printing: get("printing"), done: get("done") };
   });
   const util = await learnedUtilisation(sql, projectId, s.utilisation);
   const report = await stageReport(sql, projectId);
