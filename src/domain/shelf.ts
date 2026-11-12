@@ -1,0 +1,265 @@
+import type { Sql } from "../db/index.ts";
+import { stockReport, WARN_PLATES } from "./stock.ts";
+
+/**
+ * The filament shelf (PARSEC-P-14, PARSEC-T-14.1): one set of spools per user, shared by every project they own.
+ * A spool's grams left are its last weigh-in minus what finished plates took from it since; undoing a plate deletes its
+ * charges, so nothing is ever decremented in place.
+ */
+
+export type SpoolStatus = "sealed" | "open" | "empty";
+
+export interface Spool {
+  id: number;
+  code: string;
+  name: string;
+  hex: string;
+  material: string;
+  /** At the last weigh-in, or new. */
+  grams: number;
+  weighedAt: Date;
+  left: number;
+  status: SpoolStatus;
+  note: string;
+  addedAt: Date;
+  emptiedAt: Date | null;
+  /** Plates charged to it, ever: a spool with none can be removed outright. */
+  plates: number;
+}
+
+export interface ShelfRow {
+  code: string;
+  name: string;
+  hex: string;
+  material: string;
+  onHand: number;
+  /** Spools not yet empty. */
+  spools: number;
+  /** Every project's next WARN_PLATES plates of it, and all their queued and printing plates. */
+  needNext: number;
+  needAll: number;
+  short: boolean;
+  /** Grams finished plates took when the shelf had none of it left. */
+  unassigned: number;
+  projects: { slug: string; name: string; needAll: number }[];
+}
+
+/** Whose shelf a project prints from: its first owner. */
+export async function shelfOwner(sql: Sql, projectId: number): Promise<string | null> {
+  const [r] = await sql<{ user_id: string }[]>`
+    select user_id from project_members where project_id = ${projectId} and role = 'owner' order by created_at, user_id limit 1`;
+  return r?.user_id ?? null;
+}
+
+export async function listSpools(sql: Sql, ownerId: string): Promise<Spool[]> {
+  return sql<Spool[]>`
+    select s.id, s.code, f.name, f.hex, f.material, s.grams, s.weighed_at as "weighedAt",
+      s.grams - coalesce((select sum(c.grams) from spool_charges c where c.spool_id = s.id and c.at >= s.weighed_at), 0) as left,
+      s.status, s.note, s.added_at as "addedAt", s.emptied_at as "emptiedAt",
+      (select count(distinct c.plate_id)::int from spool_charges c where c.spool_id = s.id) as plates
+    from spools s join filaments f on f.code = s.code
+    where s.owner_id = ${ownerId}
+    order by f.material, f.name, s.status = 'empty', s.status <> 'open', s.added_at, s.id`;
+}
+
+/** Queued and printing plates of every project the user owns, front of each queue first. */
+async function upcoming(sql: Sql, ownerId: string) {
+  return sql<{ code: string; grams: number; project_id: number; slug: string; name: string }[]>`
+    select p.filament_code as code, p.grams, p.project_id, pr.slug, pr.name from plates p join projects pr on pr.id = p.project_id
+    where p.status in ('printing', 'queued')
+      and p.project_id in (select project_id from project_members where user_id = ${ownerId} and role = 'owner')
+    order by case p.status when 'printing' then 0 else 1 end, p.position`;
+}
+
+export async function shelfReport(sql: Sql, ownerId: string): Promise<ShelfRow[]> {
+  const spools = await listSpools(sql, ownerId);
+  const up = await upcoming(sql, ownerId);
+  const unassigned = new Map(
+    (await sql<{ code: string; grams: number }[]>`
+      select code, sum(grams)::float as grams from spool_charges where owner_id = ${ownerId} and spool_id is null group by code`).map((r) => [r.code, r.grams]),
+  );
+  const codes = [...new Set([...spools.map((s) => s.code), ...up.map((u) => u.code), ...unassigned.keys()])];
+  const fil = new Map(
+    (await sql<{ code: string; name: string; hex: string; material: string }[]>`select code, name, hex, material from filaments where code in ${sql(codes.length ? codes : [""])}`).map((f) => [f.code, f]),
+  );
+  return codes
+    .filter((c) => fil.has(c))
+    .map((code) => {
+      const f = fil.get(code)!;
+      const mine = spools.filter((s) => s.code === code && s.status !== "empty");
+      const onHand = mine.reduce((a, s) => a + Math.max(0, s.left), 0);
+      const plates = up.filter((u) => u.code === code);
+      // Each project's next few plates: the printers work through them side by side.
+      const byProject = new Map<number, { slug: string; name: string; needAll: number; next: number; n: number }>();
+      for (const u of plates) {
+        const p = byProject.get(u.project_id) ?? { slug: u.slug, name: u.name, needAll: 0, next: 0, n: 0 };
+        byProject.set(u.project_id, p);
+        p.needAll += u.grams;
+        if (p.n++ < WARN_PLATES) p.next += u.grams;
+      }
+      const needNext = [...byProject.values()].reduce((a, p) => a + p.next, 0);
+      return {
+        ...f,
+        onHand,
+        spools: mine.length,
+        needNext,
+        needAll: plates.reduce((a, u) => a + u.grams, 0),
+        short: needNext > onHand,
+        unassigned: unassigned.get(code) ?? 0,
+        projects: [...byProject.values()].map(({ slug, name, needAll }) => ({ slug, name, needAll })),
+      };
+    })
+    .sort((a, b) => a.material.localeCompare(b.material) || a.name.localeCompare(b.name));
+}
+
+/** A project's Filament page: its own need, against its owner's shelf, which every project of theirs draws on. */
+export interface StockRow {
+  code: string;
+  name: string;
+  hex: string;
+  tracked: boolean;
+  onHand: number;
+  needNext: number;
+  nextPlates: number;
+  needAll: number;
+  /** What all the owner's projects need of it, this one included. */
+  needAllProjects: number;
+  short: boolean;
+}
+
+export async function projectStock(sql: Sql, projectId: number): Promise<StockRow[]> {
+  const owner = await shelfOwner(sql, projectId);
+  const shelf = new Map(owner ? (await shelfReport(sql, owner)).map((r) => [r.code, r]) : []);
+  const tracked = new Set(owner ? (await sql<{ code: string }[]>`select distinct code from spools where owner_id = ${owner}`).map((r) => r.code) : []);
+  const fil = await sql<{ code: string; name: string; hex: string }[]>`
+    select distinct f.code, f.name, f.hex from filaments f
+    where f.code in (select code from colour_map where project_id = ${projectId})
+      or f.code in (select filament_code from plates where project_id = ${projectId})
+    order by f.name`;
+  const up = await sql<{ code: string; grams: number }[]>`
+    select filament_code as code, grams from plates where project_id = ${projectId} and status in ('printing', 'queued')
+    order by case status when 'printing' then 0 else 1 end, position`;
+  return fil.map((f) => {
+    const mine = up.filter((u) => u.code === f.code);
+    const next = mine.slice(0, WARN_PLATES);
+    const s = shelf.get(f.code);
+    return {
+      ...f,
+      tracked: tracked.has(f.code),
+      onHand: s?.onHand ?? 0,
+      needNext: next.reduce((a, u) => a + u.grams, 0),
+      nextPlates: next.length,
+      needAll: mine.reduce((a, u) => a + u.grams, 0),
+      needAllProjects: s?.needAll ?? 0,
+      short: tracked.has(f.code) && (s?.short ?? false),
+    };
+  });
+}
+
+/**
+ * Where to start a shelf from: each filament's on-hand count in the user's projects' old per-project stock. Two
+ * projects may have counted the same spools, so it's the largest, not the sum; the owner confirms it.
+ */
+export async function startingCounts(sql: Sql, ownerId: string) {
+  const projects = await sql<{ id: number; name: string }[]>`
+    select p.id, p.name from projects p join project_members m on m.project_id = p.id and m.user_id = ${ownerId} and m.role = 'owner'
+    where exists (select 1 from stock_moves s where s.project_id = p.id) order by p.id`;
+  const best = new Map<string, { code: string; name: string; hex: string; grams: number; from: string[] }>();
+  for (const p of projects)
+    for (const r of await stockReport(sql, p.id)) {
+      if (!r.tracked) continue;
+      const g = Math.max(0, Math.round(r.onHand));
+      const b = best.get(r.code);
+      if (!b) best.set(r.code, { code: r.code, name: r.name, hex: r.hex, grams: g, from: [`${p.name}: ${g} g`] });
+      else {
+        b.from.push(`${p.name}: ${g} g`);
+        b.grams = Math.max(b.grams, g);
+      }
+    }
+  return [...best.values()];
+}
+
+export async function shelfStarted(sql: Sql, ownerId: string): Promise<boolean> {
+  const [u] = await sql<{ at: Date | null }[]>`select shelf_started_at as at from users where id = ${ownerId}`;
+  return !!u?.at;
+}
+
+/** Set up the shelf: a spool per confirmed starting count (none to start empty). */
+export async function startShelf(sql: Sql, ownerId: string, counts: { code: string; grams: number }[]) {
+  await sql.begin(async (tx) => {
+    const [u] = await tx<{ at: Date | null }[]>`select shelf_started_at as at from users where id = ${ownerId} for update`;
+    if (u?.at) throw new ShelfError("your shelf is already set up");
+    for (const c of counts) {
+      if (c.grams <= 0) continue;
+      await tx`insert into spools (owner_id, code, grams, status, note) values (${ownerId}, ${c.code}, ${c.grams}, 'open', 'Starting count')`;
+    }
+    await tx`update users set shelf_started_at = now() where id = ${ownerId}`;
+  });
+}
+
+export class ShelfError extends Error {}
+
+export async function addSpools(sql: Sql, ownerId: string, input: { code: string; grams: number; count: number; note?: string }) {
+  return sql.begin(async (tx) => {
+    const ids: number[] = [];
+    for (let i = 0; i < input.count; i++) {
+      const [r] = await tx<{ id: number }[]>`insert into spools (owner_id, code, grams, note) values (${ownerId}, ${input.code}, ${input.grams}, ${input.note ?? ""}) returning id`;
+      ids.push(r.id);
+    }
+    // Adding a spool sets the shelf up too: from now on finished plates are charged to it.
+    await tx`update users set shelf_started_at = coalesce(shelf_started_at, now()) where id = ${ownerId}`;
+    return ids;
+  });
+}
+
+/** Weigh a spool (net grams on it now), open it, mark it empty, or note something. */
+export async function updateSpool(sql: Sql, ownerId: string, id: number, patch: { grams?: number; status?: SpoolStatus; note?: string }) {
+  const [s] = await sql<{ status: SpoolStatus }[]>`select status from spools where id = ${id} and owner_id = ${ownerId}`;
+  if (!s) throw new ShelfError("no such spool");
+  if (patch.grams !== undefined) await sql`update spools set grams = ${patch.grams}, weighed_at = now() where id = ${id}`;
+  if (patch.status !== undefined && patch.status !== s.status)
+    await sql`update spools set status = ${patch.status}, emptied_at = ${patch.status === "empty" ? sql`now()` : null} where id = ${id}`;
+  if (patch.note !== undefined) await sql`update spools set note = ${patch.note} where id = ${id}`;
+}
+
+/** Remove a spool added by mistake. One that plates were charged to is marked empty instead. */
+export async function removeSpool(sql: Sql, ownerId: string, id: number) {
+  const [used] = await sql`select 1 from spool_charges where spool_id = ${id}`;
+  if (used) throw new ShelfError("plates have printed from this spool; mark it empty instead");
+  const r = await sql`delete from spools where id = ${id} and owner_id = ${ownerId}`;
+  if (r.count === 0) throw new ShelfError("no such spool");
+}
+
+/**
+ * A plate is done: take its grams from its owner's shelf. Open spools go first, the one with least left first, then
+ * sealed ones oldest first (which opens them). Whatever the shelf can't cover is charged to no spool. Nothing happens
+ * until the owner has set up a shelf.
+ */
+export async function chargePlate(tx: Sql, plateId: number) {
+  const [p] = await tx<{ project_id: number; code: string; grams: number }[]>`select project_id, filament_code as code, grams from plates where id = ${plateId}`;
+  if (!p) return;
+  const owner = await shelfOwner(tx, p.project_id);
+  if (!owner || !(await shelfStarted(tx, owner))) return;
+  await tx`delete from spool_charges where plate_id = ${plateId}`;
+  const spools = await tx<{ id: number; status: SpoolStatus; left: number }[]>`
+    select s.id, s.status, s.grams - coalesce((select sum(c.grams) from spool_charges c where c.spool_id = s.id and c.at >= s.weighed_at), 0) as left
+    from spools s where s.owner_id = ${owner} and s.code = ${p.code} and s.status <> 'empty'
+    for update`;
+  const open = spools.filter((s) => s.status === "open").sort((a, b) => a.left - b.left || a.id - b.id);
+  const sealed = spools.filter((s) => s.status === "sealed").sort((a, b) => a.id - b.id);
+  let need = p.grams;
+  for (const s of [...open, ...sealed]) {
+    if (need <= 0) break;
+    const take = Math.min(need, Math.max(0, s.left));
+    if (take <= 0) continue;
+    await tx`insert into spool_charges (plate_id, owner_id, code, spool_id, grams) values (${plateId}, ${owner}, ${p.code}, ${s.id}, ${take})`;
+    if (s.status === "sealed") await tx`update spools set status = 'open' where id = ${s.id}`;
+    need -= take;
+  }
+  if (need > 1e-6) await tx`insert into spool_charges (plate_id, owner_id, code, spool_id, grams) values (${plateId}, ${owner}, ${p.code}, ${null}, ${need})`;
+}
+
+/** A done plate isn't done any more (undo): its grams go back on the shelf. */
+export async function unchargePlate(tx: Sql, plateId: number) {
+  await tx`delete from spool_charges where plate_id = ${plateId}`;
+}

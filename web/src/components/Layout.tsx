@@ -185,7 +185,13 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
     ...(canEdit && info && !falcon ? [{ to: to("/import"), label: "Import", icon: "import" as const }] : []),
     ...(isOwner ? [{ to: to("/settings"), label: "Settings", icon: "settings" as const }] : []),
   ];
-  const workshop: NavItem[] = signedIn ? [...(hasLibrary ? [{ to: "/library", label: "Library", icon: "library" as const }] : []), { to: "/projects", label: "All projects", icon: "projects" }] : [];
+  const workshop: NavItem[] = signedIn
+    ? [
+        { to: "/filament", label: "Filament shelf", icon: "filament" },
+        ...(hasLibrary ? [{ to: "/library", label: "Library", icon: "library" as const }] : []),
+        { to: "/projects", label: "All projects", icon: "projects" },
+      ]
+    : [];
   const item = (n: NavItem) => (
     <NavLink
       key={n.to + n.label}

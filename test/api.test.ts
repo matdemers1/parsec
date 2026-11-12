@@ -79,6 +79,7 @@ describe("logged out (PARSEC-REQ-016, PARSEC-REQ-005)", () => {
       ["POST", "/api/auth/totp/enrol"],
       ["POST", "/api/auth/password", { current: "x", next: "yyyyyyyyyyyyy" }],
       ["POST", "/api/stock", { code: "10101", kind: "add", grams: 1000 }],
+      ["POST", "/api/shelf/spools", { code: "10101" }],
       ["POST", "/api/posts"],
       ["DELETE", "/api/posts/1"],
       ["POST", "/api/steps/1/dryfit"],
@@ -241,26 +242,58 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
   });
 });
 
-describe("filament stock (PARSEC-REQ-006)", () => {
+describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
   let cookie = "";
   beforeAll(async () => {
     cookie = (await signIn()).cookie;
   });
-  it("counts, adds, drops by finished plates' grams, comes back on undo, and warns on shortfall", async () => {
+  it("starts from the old per-project count, takes finished plates' grams off a spool, and gives them back on undo", async () => {
     const [p] = await sql<{ id: number; filament_code: string; grams: number; printer_id: number }[]>`
-      select id, filament_code, grams, printer_id from plates where status = 'queued' order by position limit 1`;
+      select id, filament_code, grams, printer_id from plates where status = 'queued' and project_id = 1 order by position limit 1`;
     await sql`update plates set status = 'queued' where printer_id = ${p.printer_id} and status = 'printing'`;
-    const row = async () => ((await j(req("/api/stock"))) as { code: string; onHand: number; short: boolean; tracked: boolean }[]).find((r) => r.code === p.filament_code)!;
+    const code = p.filament_code;
+    const row = async () => ((await j(req("/api/stock"))) as { code: string; onHand: number; short: boolean; tracked: boolean; needAllProjects: number }[]).find((r) => r.code === code)!;
+    const shelf = async () => j(req("/api/shelf", { cookie }));
+
+    // The old per-project stock is offered as the starting count; nothing is charged until the shelf is set up.
+    await sql`insert into stock_moves (project_id, code, kind, grams) values (1, ${code}, 'count', 100)`;
+    let sh = await shelf();
+    expect(sh.started).toBe(false);
+    expect(sh.starting.find((x: { code: string }) => x.code === code)).toMatchObject({ grams: 100 });
     expect((await row()).tracked).toBe(false);
-    await req("/api/stock", { method: "POST", cookie, json: { code: p.filament_code, kind: "count", grams: 100 } });
-    expect((await row()).onHand).toBe(100);
-    expect((await row()).short).toBe(true);
-    await req("/api/stock", { method: "POST", cookie, json: { code: p.filament_code, kind: "add", grams: 100_000 } });
-    expect((await row()).short).toBe(false);
+    expect((await req("/api/shelf/start", { method: "POST", cookie, json: { counts: [{ code, grams: 100 }] } })).status).toBe(200);
+    expect((await req("/api/shelf/start", { method: "POST", cookie, json: { counts: [] } })).status).toBe(400);
+    sh = await shelf();
+    expect(sh.started).toBe(true);
+    expect(sh.spools).toEqual([expect.objectContaining({ code, grams: 100, left: 100, status: "open", note: "Starting count" })]);
+    expect((await row())).toMatchObject({ tracked: true, onHand: 100, short: true });
+    expect((await row()).needAllProjects).toBeGreaterThan(0);
+
+    // Ten sealed 10 kg spools: no longer short.
+    const { ids } = await j(req("/api/shelf/spools", { method: "POST", cookie, json: { code, grams: 10_000, count: 10 } }));
+    expect(ids).toHaveLength(10);
+    expect((await row())).toMatchObject({ onHand: 100_100, short: false });
+
+    // Done: the open spool goes first (least left), then the oldest sealed one, which opens.
     const done = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
     expect((await row()).onHand).toBeCloseTo(100_100 - p.grams, 6);
+    sh = await shelf();
+    const left = (id: number) => sh.spools.find((s: { id: number }) => s.id === id);
+    const start = sh.spools.find((s: { note: string }) => s.note === "Starting count");
+    expect(start.left).toBeCloseTo(Math.max(0, 100 - p.grams), 6);
+    if (p.grams > 100) expect(left(ids[0])).toMatchObject({ status: "open", plates: 1 });
+    expect(left(ids[1])).toMatchObject({ status: "sealed", left: 10_000 });
     await req(`/api/events/${done.eventId}/undo`, { method: "POST", cookie });
     expect((await row()).onHand).toBe(100_100);
+
+    // Weighing a spool resets what's left; one nothing printed from can be removed.
+    expect((await req(`/api/shelf/spools/${ids[1]}`, { method: "PATCH", cookie, json: { grams: 800 } })).status).toBe(200);
+    expect((await row()).onHand).toBe(100_100 - 9_200);
+    expect((await req(`/api/shelf/spools/${ids[2]}`, { method: "PATCH", cookie, json: { status: "empty" } })).status).toBe(200);
+    expect((await row()).onHand).toBe(100_100 - 19_200);
+    expect((await req(`/api/shelf/spools/${ids[3]}`, { method: "DELETE", cookie })).status).toBe(200);
+    expect((await row()).onHand).toBe(100_100 - 29_200);
+    expect((await req(`/api/stock`, { method: "POST", cookie, json: { code, kind: "add", grams: 1000 } })).status).toBe(410);
   });
 });
 
@@ -1106,9 +1139,10 @@ describe("materials: PLA Basic or PETG HF per project (P-13: PARSEC-T-13.1)", ()
     expect(cfg.filament_density).toEqual(["1.28"]);
     expect(cfg.curr_bed_type).toBe("Textured PEI Plate");
     expect((await j(req(`${P}/overview`, { cookie: owner }))).material).toEqual({ id: "petg-hf", name: "PETG HF" });
-    // Stock takes the project's own material only.
-    expect((await req(`${P}/stock`, { method: "POST", cookie: owner, json: { code: "10101", kind: "add", grams: 1000 } })).status).toBe(400);
-    expect((await req(`${P}/stock`, { method: "POST", cookie: owner, json: { code: "33102", kind: "add", grams: 1000 } })).status).toBe(200);
+    // Its Filament page lists PETG HF colours, against the owner's shelf.
+    const stock = (await j(req(`${P}/stock`, { cookie: owner }))) as { code: string }[];
+    expect(stock.length).toBeGreaterThan(0);
+    expect(stock.every((r) => r.code.startsWith("33"))).toBe(true);
   });
 
   it("switching to PLA Basic takes each colour across, re-slices with PLA profiles, and the v1 build stays PLA", async () => {

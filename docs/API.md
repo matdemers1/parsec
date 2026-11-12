@@ -27,6 +27,11 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `GET /api/printers` | Your printers: `id`, `code`, `model`, `bed` |
 | `GET /api/filaments?material=` | Bambu filament colours: `code`, `name`, `hex`, `material`, `materialName`. `?material=petg-hf` for one material |
 | `GET /api/me/storage` | Your upload quota and what's used |
+| `GET /api/shelf` | Your filament shelf: per filament `onHand`, `spools`, `needNext`/`needAll` over every project you own, `short`, `unassigned`; every spool (`grams` at its last weigh-in, `left`, `status`, `plates`); `starting` counts until it's set up |
+| `POST /api/shelf/start` | `{ counts: [{ code, grams }] }`: set the shelf up, a spool per count (`[]` starts it empty) |
+| `POST /api/shelf/spools` | `{ code, grams? (1000), count? (1), note? }`: add sealed spools |
+| `PATCH /api/shelf/spools/:id` | `{ grams?, status?: "sealed"\|"open"\|"empty", note? }`: `grams` is a weigh-in, net of the spool |
+| `DELETE /api/shelf/spools/:id` | A spool added by mistake; one plates printed from is marked empty instead |
 
 ## One project: `/api/p/:slug/…`
 
@@ -38,11 +43,14 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 | `GET overview` | `material { id, name }`, progress, ETA, per-printer queued/printing/done (`n`, `seconds`, `grams`), grams by filament, parts too big to print |
 | `GET queues?limit=N` | `{ printers: [{ code, name, printing[], queued[], recent[], live }] }`; a plate has `seq`, `filament`, `pieces`, `hours`, `grams`, `preset`, `step` |
 | `GET parts` | Every part with size, quantity, preset, filament, fit, estimate, printed |
-| `GET stock` | Per filament: `onHand`, `needNext`, `needAll` grams, `short` |
+| `GET stock` | Per filament this project uses: `onHand` on its owner's shelf, this project's `needNext` and `needAll`, `needAllProjects`, `short` (counts every project's next plates) |
 | `GET sources` | Models imported from elsewhere: `source { url, title, designer, license }`, `parts`, `committedAt` |
 | `POST plates/:id/start` · `done` · `failed` | Check a plate off (the same undo window as the app) |
 | `PUT project/printers` | (owner) `{ printerIds, paused? }`: the project's printers in order, and which sit it out. A paused printer keeps its printed and printing plates; queued ones re-plan onto the others, and parts only it takes come back as `waiting`. A printer that has printed here can be paused, not removed |
 | `PATCH project` | (owner) `{ name?, public?, material? }`. A new material takes every part to the same colour in it (by name, else the nearest), re-slices and re-plans; printed plates stay as they were. The Falcon stays PLA Basic |
+
+A finished plate takes its grams off its owner's shelf: open spools of its filament first (least left first), then sealed
+ones, oldest first. Undo gives them back. Nothing is charged until the shelf is set up (P-14).
 
 ### Materials
 

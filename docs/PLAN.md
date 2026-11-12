@@ -266,6 +266,13 @@ to add (camera + wedge, learned barcodes); T-14.3 spool QR labels (print, scan t
 per spool (charge done plates to the loaded spool, low-spool warnings across projects, MCP `filament_shelf` and
 `add_spool`); T-14.5 AMS sync (blocked on T-9.1).
 
+**T-14.1 built (2026-11-12).** Migration 019: `spools`, `spool_charges` (plate, spool or none, grams) and
+`users.shelf_started_at`. A spool's left is its last weigh-in minus charges since. Marking a plate done charges it
+(open spools least-left first, then sealed oldest first, which opens them; any rest to no spool); undo deletes the
+charges. Nothing is charged until the shelf is set up, and the starting count already has every earlier plate taken
+off, so no history is replayed. The shelf owner of a project is its first owner. `POST /stock` answers 410.
+Spools aren't loaded on printers yet (T-14.4), so a plate can't yet say which spool it really came from.
+
 **Open for the owner.** What a Bambu box barcode actually scans as (one scan settles it). Which label printer and
 tape width the QR labels are for. Whether filament not bought from Bambu (no barcode mapping, no RFID) needs anything
 beyond "add a spool by hand".

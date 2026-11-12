@@ -50,7 +50,7 @@ import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, footprints, LayoutProblem, movePieces, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
-import { recordStock, stockReport } from "../domain/stock.ts";
+import { addSpools, listSpools, projectStock, removeSpool, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
@@ -314,7 +314,8 @@ function projectRoutes() {
     return sendFile(c, path, "image/png", undefined, `${c.get("project").public ? "public" : "private"}, max-age=${generic ? 60 : 86400}`);
   });
 
-  r.get("/stock", pub, async (c) => c.json(await stockReport(sql, pid(c))));
+  /** This project's need against its owner's filament shelf (PARSEC-T-14.1). */
+  r.get("/stock", pub, async (c) => c.json(await projectStock(sql, pid(c))));
 
   r.get("/posts", pub, async (c) => c.json(await sql`select id, at, title, body, photos from posts where project_id = ${pid(c)} order by at desc limit 100`));
 
@@ -517,16 +518,8 @@ function projectRoutes() {
     return c.json({ ok: true });
   });
 
-  r.post("/stock", edit, async (c) => {
-    const b = z
-      .object({ code: z.string().min(1), kind: z.enum(["count", "add"]), grams: z.number().min(-100_000).max(1_000_000), note: z.string().max(200).optional() })
-      .safeParse(await body(c));
-    if (!b.success) return c.json({ error: "code, kind (count|add) and grams are required" }, 400);
-    const [f] = await sql`select 1 from filaments where code = ${b.data.code} and material = ${c.get("project").material}`;
-    if (!f) return c.json({ error: `unknown filament: not a ${MATERIALS[c.get("project").material].name} colour code` }, 400);
-    await recordStock(sql, pid(c), b.data, uid(c));
-    return c.json(await stockReport(sql, pid(c)));
-  });
+  // Stock moved to each user's filament shelf (PARSEC-T-14.1).
+  r.post("/stock", edit, (c) => c.json({ error: "filament is kept on your shelf now: /filament in the app, /api/shelf in the API" }, 410));
 
   r.post("/posts", edit, bodyLimit({ maxSize: 6 * MAX_PHOTO_BYTES + 1_000_000, onError: (c) => c.json({ error: "upload too large" }, 413) }), async (c) => {
     const form = await c.req.parseBody({ all: true });
@@ -812,6 +805,49 @@ function accountRoutes() {
     return c.json({ id: p.id, slug: p.slug, name: p.name, material: p.material });
   });
 
+  // ---------- the filament shelf (PARSEC-P-14): your spools, shared by every project you own ----------
+
+  const filamentCode = z.string().regex(/^\d{5}$/);
+  const knownFilament = async (code: string) => (await sql`select 1 from filaments where code = ${code}`).length > 0;
+
+  r.get("/shelf", requireUser, async (c) => {
+    const me = c.get("userId")!;
+    const started = await shelfStarted(sql, me);
+    return c.json({ started, filaments: await shelfReport(sql, me), spools: await listSpools(sql, me), starting: started ? [] : await startingCounts(sql, me) });
+  });
+
+  /** Set the shelf up from confirmed starting counts (an empty list starts it empty). */
+  r.post("/shelf/start", requireUser, async (c) => {
+    const b = z.object({ counts: z.array(z.object({ code: filamentCode, grams: z.number().min(0).max(1_000_000) })).max(200) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    for (const x of b.data.counts) if (!(await knownFilament(x.code))) return c.json({ error: `unknown filament ${x.code}` }, 400);
+    await startShelf(sql, c.get("userId")!, b.data.counts);
+    return c.json({ ok: true });
+  });
+
+  r.post("/shelf/spools", requireUser, async (c) => {
+    const b = z
+      .object({ code: filamentCode, grams: z.number().positive().max(10_000).default(1000), count: z.number().int().min(1).max(50).default(1), note: z.string().trim().max(200).optional() })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    if (!(await knownFilament(b.data.code))) return c.json({ error: `unknown filament ${b.data.code}` }, 400);
+    return c.json({ ids: await addSpools(sql, c.get("userId")!, b.data) });
+  });
+
+  r.patch("/shelf/spools/:id", requireUser, async (c) => {
+    const b = z
+      .object({ grams: z.number().min(0).max(10_000).optional(), status: z.enum(["sealed", "open", "empty"]).optional(), note: z.string().trim().max(200).optional() })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await updateSpool(sql, c.get("userId")!, Number(param(c, "id")), b.data);
+    return c.json({ ok: true });
+  });
+
+  r.delete("/shelf/spools/:id", requireUser, async (c) => {
+    await removeSpool(sql, c.get("userId")!, Number(param(c, "id")));
+    return c.json({ ok: true });
+  });
+
   r.get("/printer-library", (c) => c.json(printerLibrary(SEED_DIR).map((p) => ({ key: p.key, name: p.name, bed: p.bed, exclude: p.exclude, extruders: p.extruders, presets: p.presets }))));
 
   r.get("/printers", requireUser, async (c) => c.json(await userPrinters(sql, c.get("userId")!)));
@@ -915,6 +951,7 @@ export function apiRoutes() {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
     if (e instanceof NotFound) return c.json({ error: e.message }, 404);
     if (e instanceof Forbidden) return c.json({ error: e.message }, 403);
+    if (e instanceof ShelfError) return c.json({ error: e.message }, 400);
     console.error("[api]", e);
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500);
   });

@@ -273,17 +273,59 @@ export interface ColourReport {
   confirmed: boolean;
 }
 
+/** A project's need of a filament, against its owner's shelf (PARSEC-T-14.1). */
 export interface StockRow {
   code: string;
   name: string;
   hex: string;
+  /** The shelf has (or had) spools of it. */
   tracked: boolean;
   onHand: number;
-  usedSinceCount: number;
   needNext: number;
   nextPlates: number;
   needAll: number;
+  /** All the owner's projects, this one included. */
+  needAllProjects: number;
   short: boolean;
+}
+
+export type SpoolStatus = "sealed" | "open" | "empty";
+
+export interface Spool {
+  id: number;
+  code: string;
+  name: string;
+  hex: string;
+  material: string;
+  grams: number;
+  weighedAt: string;
+  left: number;
+  status: SpoolStatus;
+  note: string;
+  addedAt: string;
+  emptiedAt: string | null;
+  plates: number;
+}
+
+/** Your filament shelf (PARSEC-P-14): spools shared by every project you own. */
+export interface Shelf {
+  started: boolean;
+  filaments: {
+    code: string;
+    name: string;
+    hex: string;
+    material: string;
+    onHand: number;
+    spools: number;
+    needNext: number;
+    needAll: number;
+    short: boolean;
+    unassigned: number;
+    projects: { slug: string; name: string; needAll: number }[];
+  }[];
+  spools: Spool[];
+  /** Before it's set up: each filament's count from the old per-project stock, the largest where projects differ. */
+  starting: { code: string; name: string; hex: string; grams: number; from: string[] }[];
 }
 
 export interface Post {

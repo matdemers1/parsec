@@ -4,6 +4,7 @@ import type { Sql } from "../db/index.ts";
 import { proposeMapping, spoolsFor, type Filament } from "./colours.ts";
 import { loadParts, totals, type PartView } from "./model.ts";
 import { filamentSwaps, plan, type LayoutItem } from "./planner.ts";
+import { chargePlate, unchargePlate } from "./shelf.ts";
 import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { ensureSlices } from "./slicing.ts";
 import type { Poly } from "../shared/geom.ts";
@@ -247,6 +248,7 @@ export async function plateAction(sql: Sql, projectId: number, id: number, actio
     } else if (action === "done") {
       if (p.status === "done") throw new ConflictError("plate is already done");
       await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now() where id = ${id}`;
+      await chargePlate(tx as unknown as Sql, id);
     } else {
       if (p.status !== "printing") throw new ConflictError("only a printing plate can fail");
       // Back to the front of the same queue.
@@ -281,6 +283,9 @@ export async function undo(sql: Sql, projectId: number, eventId: number, userId:
     }
     const r = await tx`update plates set status = ${b.status}, position = ${b.position}, started_at = ${b.started_at}, done_at = ${b.done_at}, fail_count = ${b.fail_count} where id = ${ev.plate_id}`;
     if (r.count === 0) throw new ConflictError("that plate was re-planned away");
+    // Back from done: the grams go back on the shelf (PARSEC-T-14.1). Back to done: taken again.
+    if (b.status !== "done") await unchargePlate(tx as unknown as Sql, ev.plate_id);
+    else await chargePlate(tx as unknown as Sql, ev.plate_id);
     await tx`update events set undone_at = now() where id = ${ev.id}`;
     await tx`insert into events (user_id, project_id, action, plate_id, after) values (${userId}, ${projectId}, 'undo', ${ev.plate_id}, ${tx.json({ undid: ev.id, action: ev.action })})`;
   });

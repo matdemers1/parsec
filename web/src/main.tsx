@@ -21,6 +21,7 @@ import PlatePage from "./pages/PlatePage.tsx";
 import Projects from "./pages/Projects.tsx";
 import Queues from "./pages/Queues.tsx";
 import Settings from "./pages/Settings.tsx";
+import Shelf from "./pages/Shelf.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import Stock from "./pages/Stock.tsx";
 import Timeline from "./pages/Timeline.tsx";
@@ -61,6 +62,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/p/:slug">{projectPages}</Route>
               <Route path="/projects" element={<Projects />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/filament" element={<Shelf />} />
               <Route path="/library" element={<LibraryIndex />} />
               <Route path="/library/:slug" element={<Library />} />
               <Route path="/library/:slug/kits/:id" element={<KitPage />} />

@@ -1,8 +1,8 @@
 import type { Sql } from "../db/index.ts";
 
 /**
- * Filament stock (PARSEC-REQ-006), derived rather than decremented: the latest count, plus spools added since,
- * minus the grams of plates finished since. Undoing a "done" therefore puts the grams back on its own.
+ * Per-project filament stock (PARSEC-REQ-006), as it was before the shelf (P-14): the latest count, plus spools added
+ * since, minus the grams of plates finished since. Kept to offer each user's starting counts for their shelf.
  */
 
 /** How many upcoming plates of a filament the shortfall warning looks at. */
@@ -61,9 +61,4 @@ export async function stockReport(sql: Sql, projectId: number): Promise<StockRow
       short: since !== null && needNext > onHand,
     };
   });
-}
-
-export async function recordStock(sql: Sql, projectId: number, move: { code: string; kind: "count" | "add"; grams: number; note?: string }, userId: string | null) {
-  await sql`insert into stock_moves (project_id, code, kind, grams, note, user_id) values (${projectId}, ${move.code}, ${move.kind}, ${move.grams}, ${move.note ?? ""}, ${userId})`;
-  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'stock', ${sql.json(move as never)})`;
 }
