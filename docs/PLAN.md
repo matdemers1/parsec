@@ -302,6 +302,14 @@ beyond "add a spool by hand".
   the plate (it's still what was printed and what the shelf was charged for) and count as not printed, so the re-plan
   queues that many again with the part's current fit. Also `POST plates/:id/reprint`, the `reprint_pieces` MCP tool and
   `parsec reprint <printer> <seq> <elem> <count>`. The five axles were marked this way and sit on X1C #0009.
+- **Hole allowance** (migration 023, `parts.hole_mm`): the pins with an axle hole (4211865 with stop bush, 4140801,
+  4140806) are shrunk 95% across for their pin end, and their axle hole is modelled at exactly the axle's size, so the
+  95% axles would have no clearance in them. The fix grows only the holes: Parsec writes the allowance into each 3MF
+  as Bambu's per-object `xy_hole_compensation`, mm per side at print size. Sliced with Bambu Studio on the Mac, +0.3
+  widens the hole's wall path by 0.6 mm and leaves the outside alone; it acts on closed holes, not the slotted middle
+  of the bush, where the hole is split between the two halves. Those three are at +0.3 until the owner's fit test
+  (`~/Personal Projects/falcon-pin-fit-test/axle-hole-fit-test.3mf`: +0, 0.2, 0.3, 0.4 and two 95% axle 3s) says
+  otherwise. Set per part under Parts → Fit… → Holes, or `PATCH parts/:elem {holeMm}`; it changes only the 3MFs.
 
 ## Out of scope for v1 (roadmap)
 
