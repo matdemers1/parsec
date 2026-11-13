@@ -204,6 +204,26 @@ export async function moveParts(sql: Sql, projectId: number, moves: Move[]) {
 }
 
 /**
+ * Take a part's unassigned pieces out of the project: what's left over after its steps were deleted, say. Pieces
+ * already printing or printed stay, as do any steps use. Returns how many came out.
+ */
+export async function removeUnassigned(sql: Sql, projectId: number, elem: string): Promise<number> {
+  return sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(4242, ${projectId})`;
+    const [part] = await tx<{ qty: number; assigned: number; started: number }[]>`
+      select p.qty,
+        (select coalesce(sum(qty), 0)::int from step_parts where project_id = ${projectId} and elem = ${elem}) as assigned,
+        (select coalesce(sum(i.count), 0)::int from plate_items i join plates pl on pl.id = i.plate_id where i.project_id = ${projectId} and i.elem = ${elem} and pl.status <> 'queued') as started
+      from parts p where p.project_id = ${projectId} and p.elem = ${elem} and p.import_id is null`;
+    if (!part) throw new NotFound(`no part ${elem}`);
+    const keep = Math.max(part.assigned, part.started);
+    if (part.qty <= keep) throw new Forbidden(part.qty > part.assigned ? `the unassigned ${elem} are already printing or printed` : `${elem} has no unassigned pieces`);
+    await tx`update parts set qty = ${keep} where project_id = ${projectId} and elem = ${elem}`;
+    return part.qty - keep;
+  });
+}
+
+/**
  * After an import is committed: each of its sections lands on the board. A section that already exists by name gets
  * the pieces in its last step; a new one is added at the end with one step.
  */

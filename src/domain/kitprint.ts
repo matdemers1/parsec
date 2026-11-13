@@ -142,7 +142,8 @@ export async function kitGroups(sql: Sql, projectId: number): Promise<KitGroup[]
 }
 
 async function groupOf(sql: Sql, projectId: number, id: number) {
-  const [g] = await sql<{ id: number; name: string; status: string; sections: number[] }[]>`select id, name, status, sections from kit_prints where id = ${id} and project_id = ${projectId}`;
+  const [g] = await sql<{ id: number; name: string; status: string; sections: number[]; kit_id: number; count: number }[]>`
+    select id, name, status, sections, kit_id, count from kit_prints where id = ${id} and project_id = ${projectId}`;
   if (!g) throw new NotFound("no such kit group");
   return g;
 }
@@ -156,7 +157,11 @@ export async function setGroupStatus(sql: Sql, project: Project, userId: string,
   return replan(sql, project.id, userId, `${status === "printing" ? "start" : "pause"} ${g.name}`);
 }
 
-/** Take a group out of the project: its sections, and its pieces from the parts. Not once any of it is printing or printed. */
+/**
+ * Take a group out of the project: its sections, and its pieces from the parts. Not once any of it is printing or printed.
+ * The pieces it added come out even when its steps were deleted first (they sat in Unassigned), though never below what
+ * other steps still use.
+ */
 export async function removeGroup(sql: Sql, project: Project, userId: string, id: number) {
   const g = await groupOf(sql, project.id, id);
   await sql.begin(async (tx) => {
@@ -164,18 +169,32 @@ export async function removeGroup(sql: Sql, project: Project, userId: string, id
     const [busy] = await tx`
       select 1 from plates p join build_steps b on b.id = p.step_id where b.section_id = any(${g.sections}::int[]) and p.status <> 'queued' limit 1`;
     if (busy) throw new Forbidden(`some of ${g.name} is printing or printed, so it stays; put it back to waiting instead`);
-    const used = await tx<{ elem: string; qty: number }[]>`
-      select sp.elem, sum(sp.qty)::int as qty from build_steps b join step_parts sp on sp.step_id = b.id where b.section_id = any(${g.sections}::int[]) group by sp.elem`;
+    const take = new Map<string, number>();
+    for (const u of await tx<{ elem: string; qty: number }[]>`
+      select sp.elem, sum(sp.qty)::int as qty from build_steps b join step_parts sp on sp.step_id = b.id where b.section_id = any(${g.sections}::int[]) group by sp.elem`)
+      take.set(u.elem, u.qty);
+    // What the kit put in, by its files, for pieces no longer in its steps.
+    for (const k of await tx<{ elem: string; qty: number }[]>`
+      select pt.elem, i.qty * ${g.count}::int as qty from kit_items i join parts pt on pt.project_id = ${project.id} and pt.library_file_id = i.file_id where i.kit_id = ${g.kit_id}`)
+      take.set(k.elem, Math.max(take.get(k.elem) ?? 0, k.qty));
     // Its queued plates go (the re-plan below redoes the rest), then its sections, steps and counts.
     await tx`delete from plates p using build_steps b where b.id = p.step_id and b.section_id = any(${g.sections}::int[]) and p.status = 'queued'`;
     await tx`delete from sections where id = any(${g.sections}::int[]) and project_id = ${project.id}`;
-    for (const u of used) await tx`update parts set qty = greatest(0, qty - ${u.qty}) where project_id = ${project.id} and elem = ${u.elem}`;
-    await tx`delete from parts pt where pt.project_id = ${project.id} and pt.qty = 0 and pt.library_file_id is not null
-      and not exists (select 1 from plate_items i where i.project_id = pt.project_id and i.elem = pt.elem)`;
+    for (const [elem, n] of take)
+      await tx`update parts set qty = greatest(qty - ${n}, (select coalesce(sum(qty), 0)::int from step_parts where project_id = ${project.id} and elem = ${elem}))
+        where project_id = ${project.id} and elem = ${elem}`;
     await tx`delete from kit_prints where id = ${id}`;
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'kit_remove', ${tx.json({ group: g.name })})`;
   });
-  return replan(sql, project.id, userId, `remove ${g.name}`);
+  const r = await replan(sql, project.id, userId, `remove ${g.name}`);
+  await dropEmptyParts(sql, project.id);
+  return r;
+}
+
+/** Parts down to no pieces and on no plate (the re-plan has just taken them off the queued ones) leave the project. */
+export async function dropEmptyParts(sql: Sql, projectId: number) {
+  await sql`delete from parts pt where pt.project_id = ${projectId} and pt.qty = 0 and pt.import_id is null
+    and not exists (select 1 from plate_items i where i.project_id = pt.project_id and i.elem = pt.elem)`;
 }
 
 /** Everything the project's kits need from the hardware shop, and what was printed. */

@@ -331,6 +331,59 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     expect((await j(req(`${P}/kits`, "owner")))[0]).toMatchObject({ removable: false, plates: { done: 1 } });
   });
 
+  it("a group whose steps were deleted first still takes its pieces out; leftover unassigned pieces can be removed", async () => {
+    const P = "/api/p/storage-wall";
+    const [project] = await sql<{ id: number }[]>`select id from projects where slug = 'storage-wall'`;
+    const [kit] = await sql<{ id: number }[]>`select id from kits where name = 'Test drawer'`;
+    const counts = async () => new Map((await sql<{ elem: string; qty: number }[]>`select elem, qty from parts where project_id = ${project.id}`).map((r) => [r.elem, r.qty]));
+    const before = await counts();
+    const board = async () => j(req(`${P}/board`, "owner"));
+    const stepsOf = async (id: number) =>
+      (await sql<{ id: number }[]>`select b.id from build_steps b join kit_prints k on b.section_id = any(k.sections) where k.id = ${id}`).map((r) => r.id);
+
+    // Added, then its step deleted: the pieces go to Unassigned, and removing the group takes them back out.
+    await j(req(`${P}/kits/print`, "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1 } }));
+    let group = (await j(req(`${P}/kits`, "owner"))).at(-1);
+    for (const id of await stepsOf(group.id)) expect((await req(`${P}/board/steps/${id}`, "owner", { method: "DELETE" })).status).toBe(200);
+    expect((await board()).unassigned.length).toBeGreaterThan(0);
+    await j(req(`${P}/kits/${group.id}`, "owner", { method: "DELETE" }));
+    expect(await counts()).toEqual(before);
+    expect((await board()).unassigned).toEqual([]);
+
+    // A section deleted the same way, then its unassigned pieces removed one part at a time from the board.
+    await j(req(`${P}/kits/print`, "owner", { method: "POST", json: { library: "vault", kitId: kit.id, count: 1 } }));
+    group = (await j(req(`${P}/kits`, "owner"))).at(-1);
+    for (const id of await stepsOf(group.id)) await req(`${P}/board/steps/${id}`, "owner", { method: "DELETE" });
+    const left = (await board()).unassigned as { elem: string; qty: number }[];
+    for (const u of left) {
+      const r = await j(req(`${P}/board/unassigned/${encodeURIComponent(u.elem)}`, "friend", { method: "DELETE" }));
+      expect(r.removed).toBe(u.qty);
+    }
+    expect(await counts()).toEqual(before);
+    expect((await req(`${P}/board/unassigned/${encodeURIComponent(left[0].elem)}`, "owner", { method: "DELETE" })).status).toBe(403);
+    // Nothing of it is left on a queued plate.
+    const [{ n }] = await sql<{ n: number }[]>`
+      select coalesce(sum(i.count), 0)::int as n from plate_items i join plates p on p.id = i.plate_id where p.project_id = ${project.id} and p.status = 'queued' and i.elem = ${left[0].elem}`;
+    const [{ assigned }] = await sql<{ assigned: number }[]>`select coalesce(sum(qty), 0)::int as assigned from step_parts where project_id = ${project.id} and elem = ${left[0].elem}`;
+    expect(n).toBeLessThanOrEqual(assigned);
+  });
+
+  it("a kit only in one group: its parts leave the project with the group's leftovers", async () => {
+    const P = "/api/p/storage-wall";
+    const [project] = await sql<{ id: number }[]>`select id from projects where slug = 'storage-wall'`;
+    const [kit] = await sql<{ id: number }[]>`select id from kits where name = 'Test drawer'`;
+    // A project of its own, so the kit's parts are in no other group.
+    const r = await j(req(`/api/libraries/vault/kits/${kit.id}/new-project`, "owner", { method: "POST", json: { name: "Wrong size bins", count: 2 } }));
+    const Q = `/api/p/${r.project.slug}`;
+    const [g] = await j(req(`${Q}/kits`, "owner"));
+    const [pj] = await sql<{ id: number }[]>`select id from projects where slug = ${r.project.slug}`;
+    for (const { id } of await sql<{ id: number }[]>`select b.id from build_steps b where b.project_id = ${pj.id}`) await req(`${Q}/board/steps/${id}`, "owner", { method: "DELETE" });
+    await j(req(`${Q}/kits/${g.id}`, "owner", { method: "DELETE" }));
+    expect((await sql`select 1 from parts where project_id = ${pj.id}`).length).toBe(0);
+    expect((await sql`select 1 from plates where project_id = ${pj.id}`).length).toBe(0);
+    expect(project.id).not.toBe(pj.id);
+  });
+
   it("a kit straight into a new project: made, library attached, the kit waiting as its first group (T-10.6)", async () => {
     const [kit] = await sql<{ id: number }[]>`select id from kits where name = 'Test drawer'`;
     // Only the library's owner can attach it, so only they can make a project with it.

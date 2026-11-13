@@ -169,7 +169,13 @@ export default function Board() {
       else n.set(chipKey(c), c);
       return n;
     });
-  const tap = (c: Chip) => (selecting ? toggle(c) : c.step !== null ? setSheet(c) : undefined);
+  // An unassigned part tapped offers to take those pieces out of the project (a group's leftovers, say).
+  const dropUnassigned = (c: Chip) => {
+    const n = d!.unassigned.find((u) => u.elem === c.elem)?.qty ?? 0;
+    if (edit && n > 0 && confirm(`Remove the ${n} unassigned ${parts.get(c.elem)?.name ?? c.elem} from this project? Pieces already printing or printed stay.`))
+      call.mutate({ path: `/board/unassigned/${encodeURIComponent(c.elem)}`, method: "DELETE" });
+  };
+  const tap = (c: Chip) => (selecting ? toggle(c) : c.step !== null ? setSheet(c) : dropUnassigned(c));
 
   const chipFor = (c: Chip, p?: BoardPart, qty?: number) => (
     <PartChip key={chipKey(c)} chip={c} part={parts.get(c.elem)!} qty={qty ?? p?.qty ?? 0} reached={p?.reached} stages={d.stages} draggable={edit} selected={selected.has(chipKey(c))} onTap={() => tap(c)} />
@@ -202,7 +208,7 @@ export default function Board() {
 
       <DndContext sensors={sensors} collisionDetection={collide} onDragStart={onStart} onDragOver={onOver} onDragEnd={onEnd} onDragCancel={() => (setDragging(null), setLayout(null))}>
         {(d.unassigned.length > 0 || dragging?.startsWith("chip:")) && (
-          <Tray id="drop:u" title={`Unassigned · ${int(d.unassigned.reduce((a, u) => a + u.qty, 0))} pieces`} hint="Printed after every step">
+          <Tray id="drop:u" title={`Unassigned · ${int(d.unassigned.reduce((a, u) => a + u.qty, 0))} pieces`} hint={edit ? "Printed after every step · tap one to remove it" : "Printed after every step"}>
             {d.unassigned.map((u) => chipFor({ step: null, elem: u.elem }, undefined, u.qty))}
             {d.unassigned.length === 0 && <span className="text-xs text-muted">Drop here to take parts out of a step</span>}
           </Tray>

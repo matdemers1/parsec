@@ -1,6 +1,7 @@
 import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
 import { sql } from "../db/index.ts";
+import { dropEmptyParts } from "../domain/kitprint.ts";
 import { replan } from "../domain/service.ts";
 import {
   advance,
@@ -12,6 +13,7 @@ import {
   markStep,
   moveParts,
   NeedsConfirm,
+  removeUnassigned,
   renameSection,
   renameStep,
   saveStages,
@@ -113,6 +115,16 @@ export function boardRoutes() {
     if (!b.success) return bad(c, b.error);
     await moveParts(sql, pid(c), b.data.moves);
     return c.json(await plan(c, `moved ${b.data.moves.length} part${b.data.moves.length === 1 ? "" : "s"}`));
+  });
+
+  /** Take a part's unassigned pieces out of the project (none printing or printed). Re-plans; a part left with none goes. */
+  r.delete("/board/unassigned/:elem", edit, generic, async (c) => {
+    const elem = param(c, "elem");
+    const n = await removeUnassigned(sql, pid(c), elem);
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'part_remove', ${sql.json({ elem, qty: n })})`;
+    const r = await plan(c, `removed ${n} × ${elem}`);
+    await dropEmptyParts(sql, pid(c));
+    return c.json({ ...r, removed: n });
   });
 
   // ---------- stages ----------

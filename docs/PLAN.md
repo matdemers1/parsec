@@ -322,6 +322,13 @@ beyond "add a spool by hand".
   Mac: the hole's inner corners sit 0.07 mm further out per 0.05 mm of allowance at every layer from the bottom face to
   the bore. The owner found +0.2 good, so the three are at +0.2; the second test
   (`axle-hole-fit-test-2.3mf`: +0.10, 0.15, 0.20 and two axles, 1 h 15 m, 25 g) checks a snugger fit.
+- **Leftover pieces removable** (2026-11-13): the owner deleted a wrong kit group's steps (1-high Gridfinity bins in
+  Office Print), then the group; the steps' pieces had gone to Unassigned, so removing the group subtracted nothing and
+  the bins stayed queued with no way to take them out. Removing a group now takes out what its kit put in, from its
+  steps or Unassigned, never below what other steps use; and tapping an Unassigned part on the Steps board removes
+  those pieces (`DELETE /board/unassigned/:elem`; not ones printing or printed). Either way, a part left with no
+  pieces and on no plate leaves the project after the re-plan. Office Print's leftovers (L1610, L1611) were cleared
+  by hand first.
 
 ## Out of scope for v1 (roadmap)
 
