@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { PartThumb, Spinner } from "../components/bits.tsx";
 import { PlateEditor } from "../components/PlateEditor.tsx";
 import { PlateActions, PlateSummary } from "../components/plates.tsx";
-import { api, type Plate } from "../lib/api.ts";
+import { api, type Plate, type ReplanResult } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 
@@ -14,6 +14,11 @@ export default function PlatePage() {
   const q = useQuery({ queryKey: [base, "plate", id], queryFn: () => api<Plate>(`${base}/plates/${id}`) });
   const pin = useMutation({
     mutationFn: (pinned: boolean) => api(`${base}/plates/${id}/pin`, { method: "POST", json: { pinned } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
+  });
+  // Pieces that came out unusable go back in the queue; the plate keeps them as printed.
+  const reprint = useMutation({
+    mutationFn: (v: { elem: string; count: number }) => api<ReplanResult>(`${base}/plates/${id}/reprint`, { method: "POST", json: v }),
     onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
   });
   if (!q.data) return <Spinner />;
@@ -48,6 +53,22 @@ export default function PlatePage() {
                 {i.elem}
               </Link>
               <div className="text-xs text-muted">×{i.count}</div>
+              {canEdit && p.status !== "queued" && (
+                <select
+                  className={`mt-1 rounded border border-line bg-bg px-1 text-xs ${i.reprint ? "text-ginger" : "text-muted"}`}
+                  aria-label={`Reprint ${i.elem}`}
+                  value={i.reprint ?? 0}
+                  disabled={reprint.isPending}
+                  onChange={(e) => reprint.mutate({ elem: i.elem, count: Number(e.target.value) })}
+                >
+                  <option value={0}>{reprint.isPending && reprint.variables?.elem === i.elem ? "Re-planning…" : "Reprint…"}</option>
+                  {Array.from({ length: i.count }, (_, n) => (
+                    <option key={n} value={n + 1}>
+                      Reprint {n + 1 === i.count ? `all ${i.count}` : n + 1}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </li>
         ))}

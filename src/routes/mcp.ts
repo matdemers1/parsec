@@ -111,6 +111,21 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "reprint_pieces",
+    description:
+      "Print some of a plate's pieces again (editors). For pieces that came out unusable, e.g. printed before a part's clearance fit was set: they stay on the plate as printed and the re-plan queues that many more with the part's current fit. count 0 takes it back.",
+    write: true,
+    schema: {
+      type: "object",
+      properties: { project: P, plate: { type: "number", description: "Plate id" }, elem: { type: "string", description: "Part (element) on that plate" }, count: { type: "number", description: "How many of them to print again" } },
+      required: ["project", "plate", "elem", "count"],
+    },
+    run: async (a, call) => {
+      const r = (await call("POST", `/api/p/${enc(String(a.project))}/plates/${Number(a.plate)}/reprint`, { elem: String(a.elem), count: Number(a.count) })) as Json;
+      return { reprinting: Number(a.count), plates: r.plates, needsSplit: r.needsSplit, waitingForPausedPrinter: r.waiting };
+    },
+  },
+  {
     name: "list_files",
     description: "Files uploaded to a project (the paths start_import takes).",
     schema: { type: "object", properties: { project: P }, required: ["project"] },

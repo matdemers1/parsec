@@ -191,6 +191,28 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(r.needsSplit).toHaveLength(3);
   });
 
+  it("reprinting a done plate's pieces queues them again and leaves the plate as printed", async () => {
+    const [d] = await sql<{ id: number; elem: string; count: number }[]>`
+      select p.id, i.elem, i.count from plates p join plate_items i on i.plate_id = p.id where p.status = 'done' order by i.count desc limit 1`;
+    const queued = async () =>
+      (await sql<{ n: number }[]>`select coalesce(sum(i.count), 0)::int as n from plate_items i join plates p on p.id = i.plate_id where p.status = 'queued' and i.elem = ${d.elem}`)[0].n;
+    const q0 = await queued();
+    const p0 = await printed();
+    const layout = (await sql`select layout from plates where id = ${d.id}`)[0];
+    expect((await req(`/api/plates/${d.id}/reprint`, { method: "POST", cookie, json: { elem: d.elem, count: 2 } })).status).toBe(200);
+    expect(await queued()).toBe(q0 + 2);
+    expect(await printed()).toBe(p0 - 2);
+    expect((await sql`select layout from plates where id = ${d.id}`)[0]).toEqual(layout);
+    expect((await j(req(`/api/plates/${d.id}`))).items.find((i: { elem: string }) => i.elem === d.elem).reprint).toBe(2);
+    expect((await req(`/api/plates/${d.id}/reprint`, { method: "POST", cookie, json: { elem: d.elem, count: d.count + 1 } })).status).toBe(409);
+    const [queuedPlate] = await sql<{ id: number; elem: string }[]>`select p.id, i.elem from plates p join plate_items i on i.plate_id = p.id where p.status = 'queued' limit 1`;
+    expect((await req(`/api/plates/${queuedPlate.id}/reprint`, { method: "POST", cookie, json: { elem: queuedPlate.elem, count: 1 } })).status).toBe(409);
+    // Taken back.
+    expect((await req(`/api/plates/${d.id}/reprint`, { method: "POST", cookie, json: { elem: d.elem, count: 0 } })).status).toBe(200);
+    expect(await queued()).toBe(q0);
+    expect(await printed()).toBe(p0);
+  });
+
   it("a scale change re-plans: 300% holds 14 part types out", async () => {
     const r = await j(req("/api/settings", { method: "PATCH", cookie, json: { scale: 3 } }));
     expect(r.needsSplit).toHaveLength(14);

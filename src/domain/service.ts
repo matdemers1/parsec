@@ -158,7 +158,7 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
     await tx`select pg_advisory_xact_lock(4242, ${projectId})`;
     const t = tx as unknown as Sql;
     const lockedRows = await tx<{ elem: string; n: number }[]>`
-      select i.elem, sum(i.count)::int as n from plate_items i join plates p on p.id = i.plate_id where ${KEPT(projectId, t)} group by i.elem`;
+      select i.elem, sum(i.count - i.scrapped)::int as n from plate_items i join plates p on p.id = i.plate_id where ${KEPT(projectId, t)} group by i.elem`;
     const locked = new Map(lockedRows.map((r) => [r.elem, r.n]));
     const ahead = await tx<{ printer_id: number; seconds: number; status: string }[]>`select p.printer_id, p.seconds, p.status from plates p where ${KEPT(projectId, t)} and p.status <> 'done'`;
     const startHours = new Map<number, number>();
@@ -291,10 +291,31 @@ export async function undo(sql: Sql, projectId: number, eventId: number, userId:
   });
 }
 
-/** Done counts per element. */
+/**
+ * Reprint some of a plate's pieces: `count` of `elem` came out unusable, so they're printed again (0 takes it back).
+ * The plate keeps them, as it's still what was printed; the re-plan queues them with the part's fit as it is now.
+ */
+export async function reprintPieces(sql: Sql, projectId: number, plateId: number, elem: string, count: number, userId: string | null) {
+  const label = await sql.begin(async (tx) => {
+    const [p] = await tx<{ seq: number; status: string; code: string; n: number; scrapped: number }[]>`
+      select p.seq, p.status, pr.code, i.count as n, i.scrapped from plates p join printers pr on pr.id = p.printer_id
+      join plate_items i on i.plate_id = p.id and i.elem = ${elem} where p.id = ${plateId} and p.project_id = ${projectId} for update of i`;
+    if (!p) throw new ConflictError(`plate has no ${elem}`);
+    if (p.status === "queued") throw new ConflictError("this plate hasn't printed yet");
+    if (count > p.n) throw new ConflictError(`the plate only has ${p.n} of ${elem}`);
+    const name = `${p.code.toUpperCase()} #${String(p.seq).padStart(4, "0")}`;
+    await tx`update plate_items set scrapped = ${count} where plate_id = ${plateId} and elem = ${elem}`;
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'reprint',
+      ${tx.json({ plateId, plate: name, elem, from: p.scrapped, to: count })})`;
+    return `reprint ${count} × ${elem} from ${name}`;
+  });
+  return replan(sql, projectId, userId, label);
+}
+
+/** Done counts per element, less the pieces being reprinted. */
 export async function printedByElem(sql: Sql, projectId: number): Promise<Map<string, number>> {
   const rows = await sql<{ elem: string; n: number }[]>`
-    select i.elem, sum(i.count)::int as n from plate_items i join plates p on p.id = i.plate_id
+    select i.elem, sum(i.count - i.scrapped)::int as n from plate_items i join plates p on p.id = i.plate_id
     where p.project_id = ${projectId} and p.status = 'done' group by i.elem`;
   return new Map(rows.map((r) => [r.elem, r.n]));
 }

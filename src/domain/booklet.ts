@@ -74,7 +74,7 @@ export async function renderPages(filesDir: string, dataDir: string, log = conso
 export async function buildableTo(sql: Sql, projectId: number): Promise<{ step: number; blockedAtPage: number | null }> {
   const [row] = await sql<{ page: number | null }[]>`
     select min(p.page) as page from parts p
-    left join (select i.elem, sum(i.count)::int as n from plate_items i join plates pl on pl.id = i.plate_id
+    left join (select i.elem, sum(i.count - i.scrapped)::int as n from plate_items i join plates pl on pl.id = i.plate_id
       where pl.project_id = ${projectId} and pl.status = 'done' group by i.elem) d on d.elem = p.elem
     where p.project_id = ${projectId} and coalesce(d.n, 0) < p.qty`;
   if (row.page === null) {

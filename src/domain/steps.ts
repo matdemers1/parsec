@@ -280,7 +280,7 @@ export async function stageReport(sql: Sql, projectId: number, order?: StepRow[]
   const alloc = await allocations(sql, projectId);
   const [{ total }] = await sql<{ total: number }[]>`select coalesce(sum(qty), 0)::int as total from parts where project_id = ${projectId} and import_id is null`;
   const printedRows = await sql<{ elem: string; n: number; qty: number }[]>`
-    select i.elem, sum(i.count)::int as n, max(p.qty)::int as qty from plate_items i join plates pl on pl.id = i.plate_id
+    select i.elem, sum(i.count - i.scrapped)::int as n, max(p.qty)::int as qty from plate_items i join plates pl on pl.id = i.plate_id
     join parts p on p.project_id = pl.project_id and p.elem = i.elem
     where pl.project_id = ${projectId} and pl.status = 'done' group by i.elem`;
   const printed = new Map(printedRows.map((r) => [r.elem, Math.min(r.n, r.qty)]));

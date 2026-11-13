@@ -15,6 +15,7 @@ import {
   printedByElem,
   projectModel,
   replan,
+  reprintPieces,
   setProjectMaterial,
   undo,
   UNDO_WINDOW_MS,
@@ -153,7 +154,7 @@ function projectRoutes() {
   r.get("/parts", pub, async (c) => {
     const { s, printers, parts } = await projectModel(sql, pid(c));
     const printed = await printedByElem(sql, pid(c));
-    const planned = new Map((await sql<{ elem: string; n: number }[]>`select elem, sum(count)::int as n from plate_items where project_id = ${pid(c)} group by elem`).map((x) => [x.elem, x.n]));
+    const planned = new Map((await sql<{ elem: string; n: number }[]>`select elem, sum(count - scrapped)::int as n from plate_items where project_id = ${pid(c)} group by elem`).map((x) => [x.elem, x.n]));
     const hex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${pid(c)}`).map((x) => [x.lego, x.lego_hex]));
     const filaments = await filamentMap();
     const code = new Map(printers.map((p) => [p.id, p.code]));
@@ -253,8 +254,12 @@ function projectRoutes() {
     const s = c.get("project").settings;
     // Outlines for the editor: each piece's footprint at 1:1, keyed elem|down; draw it at `scale`, turned by `rot`.
     const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
+    const view = plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c)));
+    const scrapped = new Map((await sql<{ elem: string; scrapped: number }[]>`select elem, scrapped from plate_items where plate_id = ${p.id}`).map((r) => [r.elem, r.scrapped]));
     return c.json({
-      ...plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c))),
+      ...view,
+      // Pieces being printed again (reprint): still on this plate, queued again elsewhere.
+      items: view.items.map((i) => ({ ...i, reprint: scrapped.get(i.elem) ?? 0 })),
       layout: p.layout,
       bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z },
       exclude: pr.exclude,
@@ -369,6 +374,13 @@ function projectRoutes() {
     // Answered by hand: the watcher's "did it fail?" for this plate is settled.
     await sql`update printer_status set prompt = null, prompt_plate_id = null where prompt_plate_id = ${result.plate.id}`;
     return c.json({ plate: plateView(result.plate, await filamentMap(), await printerNames(), await stepNames(pid(c))), eventId: result.eventId, undoSeconds: UNDO_WINDOW_MS / 1000 });
+  });
+
+  /** Print some of a plate's pieces again (`count` of `elem`; 0 takes it back). Re-plans, so they're queued. */
+  r.post("/plates/:id/reprint", edit, async (c) => {
+    const b = z.object({ elem: z.string().min(1).max(40), count: z.number().int().min(0) }).safeParse(await c.req.json().catch(() => null));
+    if (!b.success) return c.json({ error: "send elem and count (0 or more)" }, 400);
+    return c.json(await reprintPieces(sql, pid(c), Number(param(c, "id")), b.data.elem, b.data.count, uid(c)));
   });
 
   /** "It printed fine": dismiss the watcher's question about this plate. */

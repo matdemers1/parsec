@@ -108,7 +108,8 @@ export interface Plate {
   failCount: number;
   startedAt: string | null;
   doneAt: string | null;
-  items: { elem: string; count: number }[];
+  /** `reprint`: pieces being printed again (plate page only). */
+  items: { elem: string; count: number; reprint?: number }[];
   layout?: { elem: string; x: number; y: number; w: number; d: number; h: number; rot: number; down: string }[];
   bed?: Bed;
   exclude?: Rect[];
