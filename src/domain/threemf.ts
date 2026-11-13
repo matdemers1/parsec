@@ -40,6 +40,11 @@ export interface ThreeMfInput {
   supports?: Set<string>;
   /** Millimetres added to each element's holes (Bambu's per-object xy_hole_compensation); left out when 0. */
   holes?: Map<string, number>;
+  /**
+   * Negative parts per element, centred as the element's mesh is written (indexMesh): its axle holes grown by its hole
+   * allowance (axlehole.ts). An element with one gets it in place of xy_hole_compensation.
+   */
+  cutters?: Map<string, Triangles>;
   title: string;
 }
 
@@ -101,6 +106,22 @@ interface MeshInfo {
   path: string;
   faces: number;
   size: [number, number, number];
+  /** The element's negative part, in its own file. */
+  cutter?: { id: number; path: string; faces: number };
+}
+
+/** Each element's negative part as a model file of its own, numbered after the meshes and the build objects. */
+function cutterFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, MeshInfo>): Record<string, Uint8Array> {
+  const files: Record<string, Uint8Array> = {};
+  let id = meshIds.size + input.pieces.length;
+  for (const [e, info] of meshIds) {
+    const t = input.cutters?.get(e);
+    if (!t) continue;
+    const mesh = indexMesh(t, [0, 0, 0]);
+    info.cutter = { id: ++id, path: `3D/Objects/${e}-hole.model`, faces: mesh.triangles.length / 3 };
+    files[info.cutter.path] = strToU8([...meshXml(id, mesh)].join(""));
+  }
+  return files;
 }
 
 /** Every file but the meshes: the build (one item per piece), per-object settings, and the printer/preset/filament settings. */
@@ -116,15 +137,22 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
     const mesh = meshIds.get(p.elem)!;
     const oid = elems.length + 1 + i;
     objects.push(
-      `  <object id="${oid}" p:UUID="${randomUUID()}" type="model">\n   <components>\n    <component p:path="/${mesh.path}" objectid="${mesh.id}" p:UUID="${randomUUID()}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n   </components>\n  </object>\n`,
+      `  <object id="${oid}" p:UUID="${randomUUID()}" type="model">\n   <components>\n    <component p:path="/${mesh.path}" objectid="${mesh.id}" p:UUID="${randomUUID()}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n` +
+        (mesh.cutter ? `    <component p:path="/${mesh.cutter.path}" objectid="${mesh.cutter.id}" p:UUID="${randomUUID()}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n` : "") +
+        `   </components>\n  </object>\n`,
     );
     items.push(`  <item objectid="${oid}" p:UUID="${randomUUID()}" transform="${itemTransform(input.scale, p.down, p.rot, p.x, p.y, (orientedSize(mesh.size, p.down)[2] * input.scale) / 2)}" printable="1"/>\n`);
     const name = esc(`${p.elem}.stl`);
     settings.push(
-      `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="1"/>\n${input.noBrim?.has(p.elem) ? '    <metadata key="brim_type" value="no_brim"/>\n' : ""}${input.supports?.has(p.elem) ? '    <metadata key="enable_support" value="1"/>\n' : ""}${input.holes?.get(p.elem) ? `    <metadata key="xy_hole_compensation" value="${input.holes.get(p.elem)}"/>\n` : ""}    <metadata face_count="${mesh.faces}"/>\n` +
-        `    <part id="1" subtype="normal_part">\n      <metadata key="name" value="${name}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n` +
+      `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="1"/>\n${input.noBrim?.has(p.elem) ? '    <metadata key="brim_type" value="no_brim"/>\n' : ""}${input.supports?.has(p.elem) ? '    <metadata key="enable_support" value="1"/>\n' : ""}${input.holes?.get(p.elem) && !mesh.cutter ? `    <metadata key="xy_hole_compensation" value="${input.holes.get(p.elem)}"/>\n` : ""}    <metadata face_count="${mesh.faces}"/>\n` +
+        `    <part id="${mesh.id}" subtype="normal_part">\n      <metadata key="name" value="${name}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n` +
         `      <metadata key="source_file" value="${name}"/>\n      <metadata key="source_object_id" value="0"/>\n      <metadata key="source_volume_id" value="0"/>\n` +
-        `      <mesh_stat face_count="${mesh.faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n    </part>\n  </object>\n`,
+        `      <mesh_stat face_count="${mesh.faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n    </part>\n` +
+        (mesh.cutter
+          ? `    <part id="${mesh.cutter.id}" subtype="negative_part">\n      <metadata key="name" value="${esc(`${p.elem} axle hole +${input.holes?.get(p.elem) ?? 0} mm`)}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n` +
+            `      <mesh_stat face_count="${mesh.cutter.faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n    </part>\n`
+          : "") +
+        `  </object>\n`,
     );
     instances.push(`    <model_instance>\n      <metadata key="object_id" value="${oid}"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="${100 + i}"/>\n    </model_instance>\n`);
   });
@@ -137,7 +165,9 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
   );
   files["3D/_rels/3dmodel.model.rels"] = strToU8(
     `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n` +
-      elems.map((e, i) => ` <Relationship Target="/${meshIds.get(e)!.path}" Id="rel-${i + 1}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n`).join("") +
+      [...elems.map((e) => meshIds.get(e)!.path), ...elems.flatMap((e) => meshIds.get(e)!.cutter?.path ?? [])]
+        .map((path, i) => ` <Relationship Target="/${path}" Id="rel-${i + 1}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n`)
+        .join("") +
       `</Relationships>\n`,
   );
   files["Metadata/model_settings.config"] = strToU8(
@@ -177,7 +207,8 @@ export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
     files[path] = strToU8([...meshXml(i + 1, mesh)].join(""));
     meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: bounds(tris).size });
   });
-  return zipSync({ ...files, ...packageFiles(input, meshIds, seedDir) }, { level: 6 });
+  const cutters = cutterFiles(input, meshIds);
+  return zipSync({ ...files, ...cutters, ...packageFiles(input, meshIds, seedDir) }, { level: 6 });
 }
 
 /**
@@ -204,7 +235,8 @@ export function write3mfFile(input: Omit<ThreeMfInput, "meshes"> & { meshes: Map
       entry.push(new Uint8Array(0), true);
       meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: mesh.size });
     });
-    for (const [path, bytes] of Object.entries(packageFiles(input, meshIds, seedDir))) {
+    const cutters = cutterFiles(input, meshIds);
+    for (const [path, bytes] of Object.entries({ ...cutters, ...packageFiles(input, meshIds, seedDir) })) {
       const entry = new ZipDeflate(path, { level: 6 });
       zip.add(entry);
       entry.push(bytes, true);

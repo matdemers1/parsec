@@ -140,7 +140,7 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
             </span>
           )}
           {p.holeMm !== 0 && (
-            <span className="chip border-ginger/60 text-ginger tabular" title="Holes printed this much bigger per side (Bambu's hole compensation); the outside is unchanged">
+            <span className="chip border-ginger/60 text-ginger tabular" title="Holes printed this much bigger per side: an axle hole is cut wider its whole length, other holes get Bambu's hole compensation; the outside is unchanged">
               Holes {p.holeMm > 0 ? "+" : ""}
               {p.holeMm} mm
             </span>
@@ -234,7 +234,7 @@ function FitEditor({ part: p, busy, onSave }: { part: Part; busy: boolean; onSav
       <label className="flex flex-wrap items-center gap-1">
         Holes
         <input className="input w-16 tabular" inputMode="decimal" aria-label="Hole allowance in mm" value={hole} onChange={(e) => setHole(e.target.value)} />
-        <span className="text-muted">mm bigger per side, at print size; the outside stays (for a shrunk part that takes an axle)</span>
+        <span className="text-muted">mm bigger per side, at print size; the outside stays (for a shrunk part that takes an axle: its axle hole is cut wider its whole length)</span>
       </label>
       <input className="input w-full" placeholder="Why (e.g. fit test result)" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
       <div className="flex gap-2">

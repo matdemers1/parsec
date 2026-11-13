@@ -21,8 +21,8 @@ export const FIT_DEFAULTS: Record<string, { scale: [number, number, number]; not
   "4121715": { scale: [0.95, 0.95, 1], note: "Pin fit test 2026-11-10 at 250%: 95% across fit best; length kept." },
 };
 
-/** Hole allowance in mm, given when first catalogued. Same as migration 023: the shrunk pins with an axle hole. */
-export const HOLE_DEFAULTS: Record<string, number> = { "4211865": 0.3, "4140801": 0.3, "4140806": 0.3 };
+/** Hole allowance in mm, given when first catalogued. Same as migrations 023 and 024: the shrunk pins with an axle hole. */
+export const HOLE_DEFAULTS: Record<string, number> = { "4211865": 0.2, "4140801": 0.2, "4140806": 0.2 };
 
 /** Parts printed with no brim, given when first catalogued. Same as migration 009: a brim leaves a lip on a pin's end. */
 export const NO_BRIM = new Set(PINS);

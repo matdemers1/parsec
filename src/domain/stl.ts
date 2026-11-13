@@ -220,9 +220,14 @@ export interface IndexedMesh {
   triangles: Uint32Array;
 }
 
-export function indexMesh(t: Triangles): IndexedMesh {
+/** The middle of the mesh's bounding box: where indexMesh puts the origin. */
+export function meshCentre(t: Triangles): [number, number, number] {
   const b = bounds(t);
-  const c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+  return [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+}
+
+/** Shared vertices, moved so `c` (the bounding box's middle unless given) is the origin. */
+export function indexMesh(t: Triangles, c: [number, number, number] = meshCentre(t)): IndexedMesh {
   const map = new Map<string, number>();
   const verts: number[] = [];
   const tris = new Uint32Array(t.length / 3);

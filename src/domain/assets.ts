@@ -6,7 +6,8 @@ import { mul, renderPng, rotX, THUMB_VIEW, type Mat3 } from "./render.ts";
 import type { PlateRow } from "./service.ts";
 import { DEFAULT_MATERIAL, type Material } from "./materials.ts";
 import { libraryFilePath } from "./library.ts";
-import { bounds, downRotation, fitMesh, indexMesh, readStl, readStlIndexed, type Down, type FitScale, type IndexedMesh, type Triangles } from "./stl.ts";
+import { axleHoleCutters } from "./axlehole.ts";
+import { bounds, downRotation, fitMesh, indexMesh, meshCentre, readStl, readStlIndexed, type Down, type FitScale, type IndexedMesh, type Triangles } from "./stl.ts";
 import { write3mf, write3mfFile } from "./threemf.ts";
 
 /** Renders and plate 3MFs, cached on disk (tank/parsec on the server). */
@@ -88,13 +89,14 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const stls = new Map(rows.map((r) => [r.elem, r.stl]));
   const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
   // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim. 6: supports, library parts.
-  // A hole allowance joins a part's entry only when it has one, so every other plate keeps its cached file.
+  // A hole allowance joins a part's entry only when it has one, so every other plate keeps its cached file; "cut" marks
+  // the allowance cut as a negative part (migration 024) rather than written as xy_hole_compensation.
   const [project] = await sql<{ slug: string; kind: string; material: Material }[]>`select slug, kind, material from projects where id = ${plate.project_id}`;
   const material = project?.material ?? DEFAULT_MATERIAL;
   // PLA Basic projects keep the keys (and cached files) they had before materials (PARSEC-T-13.1).
   const generic = [...(project?.kind === "falcon" ? [] : [project?.slug]), ...(material === DEFAULT_MATERIAL ? [] : [material])];
   const key = createHash("sha256")
-    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm] : [])]), 6, ...generic]))
+    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : [])]), 6, ...generic]))
     .digest("hex")
     .slice(0, 16);
   const name = plateFilename(plate, printer.code, filament.name, project?.kind === "falcon" ? undefined : project?.slug);
@@ -113,7 +115,17 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
       noBrim: new Set(rows.filter((r) => r.no_brim).map((r) => r.elem)),
       supports: new Set(rows.filter((r) => r.supports).map((r) => r.elem)),
       holes: new Map(rows.filter((r) => r.hole_mm).map((r) => [r.elem, r.hole_mm])),
+      cutters: new Map<string, Triangles>(),
       title: name.replace(/\.3mf$/, ""),
+    };
+    // A part with a hole allowance and a Technic axle hole gets the hole cut wider as a negative part, centred as its
+    // mesh is written; without one (or for a library part) Bambu's hole compensation does what it can.
+    const cut = (r: (typeof rows)[number], t: Triangles) => {
+      if (!r.hole_mm) return;
+      const c = axleHoleCutters(t, r.hole_mm / base.scale);
+      if (!c) return;
+      const m = meshCentre(t);
+      base.cutters.set(r.elem, c.map((v, i) => v - m[i % 3]));
     };
     const meshFor = async (r: (typeof rows)[number]) => {
       if (r.library_file_id) {
@@ -134,12 +146,17 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
         else {
           const t = fitMesh(readStl(src), fits.get(r.elem) ?? null);
           meshes.set(r.elem, { ...indexMesh(t), size: bounds(t).size });
+          cut(r, t);
         }
       }
       write3mfFile({ ...base, meshes }, opts.seedDir, path);
     } else {
       const meshes = new Map<string, Triangles>();
-      for (const r of rows) meshes.set(r.elem, fitMesh(readStl(await meshFor(r)), fits.get(r.elem) ?? null));
+      for (const r of rows) {
+        const t = fitMesh(readStl(await meshFor(r)), fits.get(r.elem) ?? null);
+        meshes.set(r.elem, t);
+        cut(r, t);
+      }
       writeFileSync(path, write3mf({ ...base, meshes }, opts.seedDir));
     }
   }

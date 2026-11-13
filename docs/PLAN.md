@@ -310,6 +310,17 @@ beyond "add a spool by hand".
   of the bush, where the hole is split between the two halves. Those three are at +0.3 until the owner's fit test
   (`~/Personal Projects/falcon-pin-fit-test/axle-hole-fit-test.3mf`: +0, 0.2, 0.3, 0.4 and two 95% axle 3s) says
   otherwise. Set per part under Parts → Fit… → Holes, or `PATCH parts/:elem {holeMm}`; it changes only the 3MFs.
+- **Axle holes cut wider** (migration 024, `axlehole.ts`): the first fit test showed the compensation stopping a third
+  of the way up 4211865's axle end, where a slot opens the hole to the outside, and the hole going back to its modelled
+  size: a ridge the axle can't pass. Now, for a part with a hole allowance, Parsec looks for Technic axle holes in the
+  mesh (a plus-shaped loop with air in the middle, along x, y or z), follows each as far as it stays a hole, slot and
+  all, grows the cross by the allowance and adds it to the object as a Bambu negative part (out through an open face).
+  Bambu cuts it from every layer alike, and the pin end's round bore is left alone. A part with no axle hole (or a
+  library part) still gets `xy_hole_compensation`. Bambu matches a part's settings to its component by object id, so
+  each `<part id>` is now the component's `objectid` (with id 2 the cutter printed as solid plastic). Sliced on the
+  Mac: the hole's inner corners sit 0.07 mm further out per 0.05 mm of allowance at every layer from the bottom face to
+  the bore. The owner found +0.2 good, so the three are at +0.2; the second test
+  (`axle-hole-fit-test-2.3mf`: +0.10, 0.15, 0.20 and two axles, 1 h 15 m, 25 g) checks a snugger fit.
 
 ## Out of scope for v1 (roadmap)
 

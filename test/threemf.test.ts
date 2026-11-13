@@ -5,6 +5,7 @@ import { classifyPreset } from "../src/domain/presets.ts";
 import { bounds, downRotation, DOWNS, fitMesh, fitSize } from "../src/domain/stl.ts";
 import { box } from "./helpers.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
+import { axleHoleCutters, prism } from "../src/domain/axlehole.ts";
 
 // A 1×1×1 cube, two triangles per face.
 function cube(): Float32Array {
@@ -61,6 +62,44 @@ describe("3MF writer (PARSEC-REQ-003)", () => {
     const zip = unzipSync(write3mf({ model: "x1c", preset: "strength", scale: 2.5, filament: { name: "Black", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "pin", x: 50, y: 60, rot: 0, down: "-z" }, { elem: "brick", x: 90, y: 60, rot: 0, down: "-z" }], meshes: new Map([["pin", box(2, 2, 6)], ["brick", box(4, 4, 4)]]), noBrim: new Set(["pin"]), title: "t" }, "seed"));
     const objects = strFromU8(zip["Metadata/model_settings.config"]).split("<object ").slice(1);
     expect(objects.map((o) => [/value="(\w+)\.stl"/.exec(o)![1], o.includes('<metadata key="brim_type" value="no_brim"/>')])).toEqual([["pin", true], ["brick", false]]);
+  });
+  it("finds a Technic axle hole, grows it and runs it out through the open face", () => {
+    // An 8 mm block, 8 tall, with a 4.8 mm cross (1.8 mm arms) right through it.
+    const a = 0.9,
+      L = 2.4;
+    const plus: [number, number][] = [[L, -a], [L, a], [a, a], [a, L], [-a, L], [-a, a], [-L, a], [-L, -a], [-a, -a], [-a, -L], [a, -L], [a, -a]];
+    const square: [number, number][] = [[-4, -4], [4, -4], [4, 4], [-4, 4]];
+    const block = (...ts: Float32Array[]) => Float32Array.from(ts.flatMap((t) => [...t]));
+    const holed = block(prism(square, [0, 0], 0, 8), prism(plus, [0, 0], 0, 8));
+    const cut = axleHoleCutters(holed, 0.1)!;
+    const b = bounds(cut);
+    expect(b.max[0]).toBeCloseTo(L + 0.1, 2);
+    expect(b.max[1]).toBeCloseTo(L + 0.1, 2);
+    expect(b.min[2]).toBeLessThan(0);
+    expect(b.max[2]).toBeGreaterThan(8);
+    // The same along x, and nothing in a solid axle or a plain block.
+    const sideways = holed.map((v, i, t) => (i % 3 === 0 ? t[i + 2] : i % 3 === 1 ? t[i - 1] : t[i - 1]));
+    expect(bounds(axleHoleCutters(sideways, 0.1)!).max[1]).toBeCloseTo(L + 0.1, 2);
+    expect(axleHoleCutters(prism(plus, [0, 0], 0, 8), 0.1)).toBeNull();
+    expect(axleHoleCutters(box(8, 8, 8), 0.1)).toBeNull();
+  });
+  it("cuts an axle hole as a negative part in place of hole compensation", () => {
+    const zip = unzipSync(
+      write3mf(
+        { model: "x1c", preset: "strength", scale: 2.5, filament: { name: "Black", hex: "#000000" }, bedType: "Textured PEI Plate", pieces: [{ elem: "pin", x: 50, y: 60, rot: 0, down: "-z" }, { elem: "bush", x: 90, y: 60, rot: 0, down: "-z" }], meshes: new Map([["pin", box(4, 4, 4)], ["bush", box(4, 4, 4)]]), holes: new Map([["pin", 0.2], ["bush", 0.2]]), cutters: new Map([["pin", box(1, 1, 6)]]), title: "t" },
+        "seed",
+      ),
+    );
+    expect(zip["3D/Objects/pin-hole.model"]).toBeDefined();
+    expect(strFromU8(zip["3D/_rels/3dmodel.model.rels"])).toContain("/3D/Objects/pin-hole.model");
+    const model = strFromU8(zip["3D/3dmodel.model"]);
+    const cutterId = /p:path="\/3D\/Objects\/pin-hole.model" objectid="(\d+)"/.exec(model)![1];
+    const [pin, bush] = strFromU8(zip["Metadata/model_settings.config"]).split("<object ").slice(1);
+    // Bambu matches a part's settings to its component by object id.
+    expect(pin).toContain(`<part id="${cutterId}" subtype="negative_part">`);
+    expect(pin).not.toContain("xy_hole_compensation");
+    expect(bush).not.toContain("negative_part");
+    expect(bush).toContain('<metadata key="xy_hole_compensation" value="0.2"/>');
   });
   it("has a template for every printer in the library (PARSEC-REQ-021)", () => {
     const lib = (JSON.parse(readFileSync("seed/printer-library.json", "utf8")) as { printers: { key: string; model: string; presets: { machine: string } }[] }).printers;
