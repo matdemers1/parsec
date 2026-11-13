@@ -293,6 +293,16 @@ forever. Checked with the built app under that header and the native detector sw
 tape width the QR labels are for. Whether filament not bought from Bambu (no barcode mapping, no RFID) needs anything
 beyond "add a spool by hand".
 
+### Reprints and the axle fit (2026-11-13)
+
+- The Falcon's Technic axles on X1C #0004 (2 × axle 4, 3 × axle 6) printed at full size; the pins' 95%-across fit had
+  left axles out. The owner asked for them scaled like the pins: migration 022 gives all eight plain axles (2, 3, 4, 5,
+  6, 7 and 12 long) the same fit, length kept. Axles with stop and hybrids still have none.
+- **Reprint** (migration 021): on a started plate's page, *Reprint…* per part marks some pieces unusable. They stay on
+  the plate (it's still what was printed and what the shelf was charged for) and count as not printed, so the re-plan
+  queues that many again with the part's current fit. Also `POST plates/:id/reprint`, the `reprint_pieces` MCP tool and
+  `parsec reprint <printer> <seq> <elem> <count>`. The five axles were marked this way and sit on X1C #0009.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).
