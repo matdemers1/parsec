@@ -12,7 +12,7 @@ import { createGeneratedLibrary, generateFile } from "../domain/generate.ts";
 import { GRIDFINITY_SOURCE, standardCatalog } from "../domain/gridfinity.ts";
 import { createLibrary, indexLibrary, libraryArt, libraryRoot, type Library } from "../domain/library.ts";
 import { plan } from "../domain/planner.ts";
-import { attachOutlines, colourMap, projectModel, replan, seedFilaments, type PlateRow } from "../domain/service.ts";
+import { attachOutlines, colourMap, projectModel, replan, reprintPieces, seedFilaments, type PlateRow } from "../domain/service.ts";
 import { SEED_DIR } from "../routes/api.ts";
 
 const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; default: ${config.defaultProject})
@@ -23,6 +23,7 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   renders                     pre-render every part thumbnail
   booklet                     load the step map and render the step pages to WebP (owner-only images)
   plate3mf <printer> <seq> <out>   write one plate's 3MF (as the download would) to <out>; printer is its code
+  reprint <printer> <seq> <elem> <count>   print <count> of a started plate's <elem> again, and re-plan (0 takes it back)
   bootstrap                   what the server does on first boot
   nest-bench                  plan the project both ways, box packer and outline nesting, and compare (writes nothing)
   library add <slug> <dir> <profile> <name…>   register a folder under LIBRARY_DIR as a model library, owned by the admin
@@ -53,6 +54,16 @@ async function main() {
     case "plan":
       console.log(await replan(sql, (await project()).id, null, "cli"));
       break;
+    case "reprint": {
+      const [code, seq, elem, count] = args;
+      if (!code || !seq || !elem || !count) throw new Error("usage: reprint <printer> <seq> <elem> <count>");
+      const p = await project();
+      const [plate] = await sql<{ id: number }[]>`
+        select pl.id from plates pl join printers pr on pr.id = pl.printer_id where pl.project_id = ${p.id} and pr.code = ${code} and pl.seq = ${Number(seq)}`;
+      if (!plate) throw new Error(`${p.slug} has no plate ${code} #${seq}`);
+      console.log(await reprintPieces(sql, p.id, plate.id, elem, Number(count), null));
+      break;
+    }
     case "owner": {
       const [email, file] = args;
       if (!email) throw new Error("owner needs an email");

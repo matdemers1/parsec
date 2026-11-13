@@ -10,9 +10,14 @@ export const PINS = ["4121715", "4211807", "4514553", "4143005", "4211483", "601
 
 const PIN_FIT = { scale: [0.95, 0.95, 1] as [number, number, number], note: "Same as the black pin (fit test 2026-11-10 at 250%): 95% across; length kept." };
 
-/** Clearance fits found by test prints, given to a part when it is first catalogued (a later edit is never overwritten). Same as migrations 007 and 008. */
+/** The Falcon's plain Technic axles (2, 3, 4, 5, 6, 7 and 12 long), length along z like the pins. */
+export const AXLES = ["4142865", "4211815", "6130007", "370526", "4211639", "370626", "4211805", "370826"];
+const AXLE_FIT = { scale: [0.95, 0.95, 1] as [number, number, number], note: "Same as the pins (owner, 2026-11-13): 95% across; length kept." };
+
+/** Clearance fits found by test prints, given to a part when it is first catalogued (a later edit is never overwritten). Same as migrations 007, 008 and 022. */
 export const FIT_DEFAULTS: Record<string, { scale: [number, number, number]; note: string }> = {
   ...Object.fromEntries(PINS.map((e) => [e, PIN_FIT])),
+  ...Object.fromEntries(AXLES.map((e) => [e, AXLE_FIT])),
   "4121715": { scale: [0.95, 0.95, 1], note: "Pin fit test 2026-11-10 at 250%: 95% across fit best; length kept." },
 };
 
