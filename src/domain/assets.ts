@@ -83,17 +83,18 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const [f] = await sql<{ name: string; hex: string }[]>`select name, hex from filaments where code = ${plate.filament_code}`;
   const filament = f ?? { name: plate.filament_code, hex: "#808080" };
   const [printer] = await sql<{ code: string; model: string }[]>`select code, model from printers where id = ${plate.printer_id}`;
-  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean; supports: boolean; library_file_id: number | null }[]>`
-    select elem, stl, fit_scale, no_brim, supports, library_file_id from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
+  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean; supports: boolean; hole_mm: number; library_file_id: number | null }[]>`
+    select elem, stl, fit_scale, no_brim, supports, hole_mm, library_file_id from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
   const stls = new Map(rows.map((r) => [r.elem, r.stl]));
   const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
   // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim. 6: supports, library parts.
+  // A hole allowance joins a part's entry only when it has one, so every other plate keeps its cached file.
   const [project] = await sql<{ slug: string; kind: string; material: Material }[]>`select slug, kind, material from projects where id = ${plate.project_id}`;
   const material = project?.material ?? DEFAULT_MATERIAL;
   // PLA Basic projects keep the keys (and cached files) they had before materials (PARSEC-T-13.1).
   const generic = [...(project?.kind === "falcon" ? [] : [project?.slug]), ...(material === DEFAULT_MATERIAL ? [] : [material])];
   const key = createHash("sha256")
-    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id]), 6, ...generic]))
+    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm] : [])]), 6, ...generic]))
     .digest("hex")
     .slice(0, 16);
   const name = plateFilename(plate, printer.code, filament.name, project?.kind === "falcon" ? undefined : project?.slug);
@@ -111,6 +112,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
       pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),
       noBrim: new Set(rows.filter((r) => r.no_brim).map((r) => r.elem)),
       supports: new Set(rows.filter((r) => r.supports).map((r) => r.elem)),
+      holes: new Map(rows.filter((r) => r.hole_mm).map((r) => [r.elem, r.hole_mm])),
       title: name.replace(/\.3mf$/, ""),
     };
     const meshFor = async (r: (typeof rows)[number]) => {

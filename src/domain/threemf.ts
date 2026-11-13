@@ -38,6 +38,8 @@ export interface ThreeMfInput {
   noBrim?: Set<string>;
   /** Elements printed with supports on (Bambu's per-object enable_support). */
   supports?: Set<string>;
+  /** Millimetres added to each element's holes (Bambu's per-object xy_hole_compensation); left out when 0. */
+  holes?: Map<string, number>;
   title: string;
 }
 
@@ -119,7 +121,7 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
     items.push(`  <item objectid="${oid}" p:UUID="${randomUUID()}" transform="${itemTransform(input.scale, p.down, p.rot, p.x, p.y, (orientedSize(mesh.size, p.down)[2] * input.scale) / 2)}" printable="1"/>\n`);
     const name = esc(`${p.elem}.stl`);
     settings.push(
-      `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="1"/>\n${input.noBrim?.has(p.elem) ? '    <metadata key="brim_type" value="no_brim"/>\n' : ""}${input.supports?.has(p.elem) ? '    <metadata key="enable_support" value="1"/>\n' : ""}    <metadata face_count="${mesh.faces}"/>\n` +
+      `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="1"/>\n${input.noBrim?.has(p.elem) ? '    <metadata key="brim_type" value="no_brim"/>\n' : ""}${input.supports?.has(p.elem) ? '    <metadata key="enable_support" value="1"/>\n' : ""}${input.holes?.get(p.elem) ? `    <metadata key="xy_hole_compensation" value="${input.holes.get(p.elem)}"/>\n` : ""}    <metadata face_count="${mesh.faces}"/>\n` +
         `    <part id="1" subtype="normal_part">\n      <metadata key="name" value="${name}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n` +
         `      <metadata key="source_file" value="${name}"/>\n      <metadata key="source_object_id" value="0"/>\n      <metadata key="source_volume_id" value="0"/>\n` +
         `      <mesh_stat face_count="${mesh.faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n    </part>\n  </object>\n`,

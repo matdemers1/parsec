@@ -217,6 +217,8 @@ export interface Part {
   fitNote: string;
   /** Printed with no brim, rather than Bambu's auto brim. */
   noBrim: boolean;
+  /** Millimetres added to its holes at print size (Bambu's hole compensation); 0 is none. */
+  holeMm: number;
   /** Codes of the project's printers that take it. */
   printers: string[];
   needsSplit: boolean;

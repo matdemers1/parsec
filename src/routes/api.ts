@@ -189,6 +189,7 @@ function projectRoutes() {
         fitScale: p.fitScale,
         fitNote: p.fitNote,
         noBrim: p.noBrim,
+        holeMm: p.holeMm,
         printers: p.fit.printers.map((id) => code.get(id)!),
         needsSplit: p.fit.needsSplit,
         grams: p.est.grams,
@@ -482,20 +483,23 @@ function projectRoutes() {
         fitScale: z.tuple([z.number().min(0.5).max(1.5), z.number().min(0.5).max(1.5), z.number().min(0.5).max(1.5)]).nullable().optional(),
         fitNote: z.string().max(300).optional(),
         noBrim: z.boolean().optional(),
+        // Millimetres added to the part's holes at print size; the outside stays as it is.
+        holeMm: z.number().min(-1).max(1).optional(),
       })
-      .refine((v) => v.preset !== undefined || v.fitScale !== undefined || v.fitNote !== undefined || v.noBrim !== undefined)
+      .refine((v) => v.preset !== undefined || v.fitScale !== undefined || v.fitNote !== undefined || v.noBrim !== undefined || v.holeMm !== undefined)
       .safeParse(await body(c));
-    if (!b.success) return c.json({ error: "send preset (strength, standard or null), fitScale (three multipliers 0.5–1.5, or null), or noBrim (true or false)" }, 400);
-    const { preset, fitScale, fitNote, noBrim } = b.data;
+    if (!b.success) return c.json({ error: "send preset (strength, standard or null), fitScale (three multipliers 0.5–1.5, or null), noBrim (true or false), or holeMm (-1 to 1)" }, 400);
+    const { preset, fitScale, fitNote, noBrim, holeMm } = b.data;
     const elem = param(c, "elem");
     const [part] = await sql<{ fit_scale: number[] | null }[]>`select fit_scale from parts where project_id = ${pid(c)} and elem = ${elem}`;
     if (!part) return c.json({ error: "no such part" }, 404);
     if (preset !== undefined) await sql`update parts set preset_override = ${preset} where project_id = ${pid(c)} and elem = ${elem}`;
-    if (noBrim !== undefined) {
-      await sql`update parts set no_brim = ${noBrim} where project_id = ${pid(c)} and elem = ${elem}`;
-      // A Falcon part's brim changes only its 3MFs, never the plan. A generic part re-slices (replan queues it).
+    if (noBrim !== undefined || holeMm !== undefined) {
+      if (noBrim !== undefined) await sql`update parts set no_brim = ${noBrim} where project_id = ${pid(c)} and elem = ${elem}`;
+      if (holeMm !== undefined) await sql`update parts set hole_mm = ${holeMm} where project_id = ${pid(c)} and elem = ${elem}`;
+      // A Falcon part's brim or holes change only its 3MFs, never the plan. A generic part re-slices (replan queues it).
       if (c.get("project").kind !== "falcon") await sql`delete from part_slices where project_id = ${pid(c)} and elem = ${elem}`;
-      else if (preset === undefined && fitScale === undefined && fitNote === undefined) return c.json({ ok: true, noBrim });
+      else if (preset === undefined && fitScale === undefined && fitNote === undefined) return c.json({ ok: true, noBrim, holeMm });
     }
     if (fitScale !== undefined || fitNote !== undefined) {
       const note = fitScale === null ? "" : (fitNote ?? null);
@@ -508,6 +512,7 @@ function projectRoutes() {
       preset !== undefined && `preset ${elem} -> ${preset ?? "auto"}`,
       fitScale !== undefined && `fit ${elem} -> ${fitScale ? fitScale.join("/") : "1/1/1"}`,
       noBrim !== undefined && `brim ${elem} -> ${noBrim ? "none" : "auto"}`,
+      holeMm !== undefined && `holes ${elem} -> ${holeMm >= 0 ? "+" : ""}${holeMm} mm`,
     ]
       .filter(Boolean)
       .join(", ");

@@ -40,6 +40,8 @@ export interface PartView {
   fitNote: string;
   /** Printed with no brim, rather than Bambu's auto brim. */
   noBrim: boolean;
+  /** Millimetres added to its holes at print size (Bambu's hole compensation); 0 is none. */
+  holeMm: number;
   preset: Preset;
   presetAuto: Preset;
   presetRule: string;
@@ -73,6 +75,7 @@ interface PartRow {
   fit_scale?: number[] | null;
   fit_note?: string;
   no_brim?: boolean;
+  hole_mm?: number;
   fixed_down?: boolean;
   supports?: boolean;
   library_file_id?: number | null;
@@ -125,6 +128,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
       libraryFileId: r.library_file_id ?? null,
       fitNote: r.fit_note ?? "",
       noBrim: r.no_brim ?? false,
+      holeMm: r.hole_mm ?? 0,
       preset,
       presetAuto: r.preset_auto,
       presetRule: r.preset_rule,

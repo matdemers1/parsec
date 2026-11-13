@@ -257,6 +257,24 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(await brim()).toBe(false);
   });
 
+  it("a part's holes can be made bigger without re-planning, and the 3MF carries it for that part only", async () => {
+    const hole = async () => ((await j(req("/api/parts"))).parts as { elem: string; holeMm: number }[]).find((p) => p.elem === "4211865")!.holeMm;
+    const plates = async () => (await sql<{ id: number; layout: unknown }[]>`select id, layout from plates order by id`).map((p) => JSON.stringify(p));
+    const before = await plates();
+    expect(await j(req("/api/parts/4211865", { method: "PATCH", cookie, json: { holeMm: 0.3 } }))).toMatchObject({ ok: true, holeMm: 0.3 });
+    expect(await hole()).toBe(0.3);
+    expect(await plates()).toEqual(before);
+    expect((await req("/api/parts/4211865", { method: "PATCH", cookie, json: { holeMm: 2 } })).status).toBe(400);
+    expect((await req("/api/parts/4211865", { method: "PATCH", cookie, json: { holeMm: 0 } })).status).toBe(200);
+    expect(await hole()).toBe(0);
+    // Bambu's per-object hole compensation, on the pieces of that part and no others.
+    const pieces = [{ elem: "a", x: 50, y: 50, rot: 0, down: "-z" as Down }, { elem: "b", x: 120, y: 50, rot: 0, down: "-z" as Down }, { elem: "a", x: 50, y: 120, rot: 0, down: "-z" as Down }];
+    const meshes = new Map([["a", box(8, 8, 24)], ["b", box(8, 8, 24)]]);
+    const tmf = write3mf({ model: "x1c", preset: "strength", scale: 2.5, filament: { name: "x", hex: "#000000" }, bedType: "Textured PEI Plate", pieces, meshes, holes: new Map([["a", 0.3]]), title: "t" }, "seed");
+    const objects = strFromU8(unzipSync(tmf)["Metadata/model_settings.config"]).split("<object ").slice(1);
+    expect(objects.map((o) => /value="(\w)\.stl"/.exec(o)![1] + (/key="xy_hole_compensation" value="([\d.]+)"/.exec(o)?.[1] ?? ""))).toEqual(["a0.3", "b", "a0.3"]);
+  });
+
   it("the colour mapping is editable and plates follow it", async () => {
     expect((await req("/api/colours/Tan", { method: "PUT", cookie, json: { code: "10201" } })).status).toBe(200);
     const [pl] = await sql<{ filament_code: string }[]>`select filament_code from plates where 'Tan' = any(lego_colours) and status = 'queued' limit 1`;

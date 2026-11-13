@@ -105,9 +105,9 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   const fit = useMutation({
-    mutationFn: (json: { fitScale: [number, number, number] | null; fitNote?: string }) => api<{ plates: number }>(`${base}/parts/${p.elem}`, { method: "PATCH", json }),
+    mutationFn: (json: { fitScale?: [number, number, number] | null; fitNote?: string; holeMm?: number }) => api<{ plates?: number }>(`${base}/parts/${p.elem}`, { method: "PATCH", json }),
     onSuccess: (r) => {
-      toast({ text: `${p.elem} fit changed; re-planned into ${r.plates} plates`, tone: "good" });
+      toast({ text: r.plates === undefined ? `${p.elem} fit changed; its plates' files follow` : `${p.elem} fit changed; re-planned into ${r.plates} plates`, tone: "good" });
       setEditFit(false);
       void qc.invalidateQueries();
     },
@@ -137,6 +137,12 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
           {p.fitScale && (
             <span className="chip border-ginger/60 text-ginger tabular" title={p.fitNote || "Printed smaller than the project scale so it fits"}>
               Fit {p.fitScale.map((v) => Math.round(v * 1000) / 10).join(" · ")}%
+            </span>
+          )}
+          {p.holeMm !== 0 && (
+            <span className="chip border-ginger/60 text-ginger tabular" title="Holes printed this much bigger per side (Bambu's hole compensation); the outside is unchanged">
+              Holes {p.holeMm > 0 ? "+" : ""}
+              {p.holeMm} mm
             </span>
           )}
           {p.noBrim && (
@@ -177,25 +183,38 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
             )}
           </div>
         )}
-        {canEdit && editFit && <FitEditor part={p} busy={fit.isPending} onSave={(fitScale, fitNote) => fit.mutate({ fitScale, fitNote })} />}
+        {canEdit && editFit && <FitEditor part={p} busy={fit.isPending} onSave={(json) => fit.mutate(json)} />}
         <div className="text-[11px] leading-snug text-muted">{p.presetRule}</div>
       </div>
     </li>
   );
 }
 
-/** Clearance fit: print this part a little smaller than the project scale, per axis of its own STL. */
-function FitEditor({ part: p, busy, onSave }: { part: Part; busy: boolean; onSave: (fit: [number, number, number] | null, note?: string) => void }) {
+type FitChange = { fitScale?: [number, number, number] | null; fitNote?: string; holeMm?: number };
+
+/**
+ * Clearance fit: print this part a little smaller than the project scale, per axis of its own STL, and/or its holes a
+ * little bigger. Only what changed is sent: a hole change alone rewrites the part's 3MFs without re-planning.
+ */
+function FitEditor({ part: p, busy, onSave }: { part: Part; busy: boolean; onSave: (change: FitChange) => void }) {
   const [pct, setPct] = useState(() => (p.fitScale ?? [1, 1, 1]).map((v) => String(Math.round(v * 1000) / 10)));
   const [note, setNote] = useState(p.fitNote);
+  const [hole, setHole] = useState(String(p.holeMm));
   const vals = pct.map(Number);
-  const ok = vals.every((v) => v >= 50 && v <= 150);
+  const holeMm = Number(hole);
+  const ok = vals.every((v) => v >= 50 && v <= 150) && hole.trim() !== "" && holeMm >= -1 && holeMm <= 1;
   return (
     <form
       className="space-y-2 rounded-lg border border-line p-2 text-xs"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onSave(vals.every((v) => v === 100) ? null : (vals.map((v) => v / 100) as [number, number, number]), note);
+        if (!ok) return;
+        const fitScale = vals.every((v) => v === 100) ? null : (vals.map((v) => v / 100) as [number, number, number]);
+        const change: FitChange = {};
+        if (JSON.stringify(fitScale) !== JSON.stringify(p.fitScale)) change.fitScale = fitScale;
+        if (note !== p.fitNote) change.fitNote = note;
+        if (holeMm !== p.holeMm) change.holeMm = holeMm;
+        if (Object.keys(change).length) onSave(change);
       }}
     >
       <div className="text-muted">% of the project scale along the STL&apos;s own axes. A pin standing on Z: shrink X and Y, keep Z.</div>
@@ -212,13 +231,18 @@ function FitEditor({ part: p, busy, onSave }: { part: Part; busy: boolean; onSav
           </label>
         ))}
       </div>
+      <label className="flex flex-wrap items-center gap-1">
+        Holes
+        <input className="input w-16 tabular" inputMode="decimal" aria-label="Hole allowance in mm" value={hole} onChange={(e) => setHole(e.target.value)} />
+        <span className="text-muted">mm bigger per side, at print size; the outside stays (for a shrunk part that takes an axle)</span>
+      </label>
       <input className="input w-full" placeholder="Why (e.g. fit test result)" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
       <div className="flex gap-2">
         <button className="btn-primary" disabled={!ok || busy}>
           Save
         </button>
         {p.fitScale && (
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onSave(null)}>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onSave({ fitScale: null })}>
             Reset to 100%
           </button>
         )}
