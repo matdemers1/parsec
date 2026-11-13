@@ -18,11 +18,7 @@ const AXES: [number, number, number][] = [
 ];
 
 /** The section of the mesh at w = h: segments in (u, v). */
-function section(
-  t: Triangles,
-  ax: [number, number, number],
-  h: number,
-): [P2, P2][] {
+function section(t: Triangles, ax: [number, number, number], h: number): [P2, P2][] {
   const [iu, iv, iw] = ax;
   const segs: [P2, P2][] = [];
   for (let i = 0; i < t.length; i += 9) {
@@ -35,21 +31,12 @@ function section(
       // Each edge is cut from its lower-ordered end, so the two triangles sharing it get the same point exactly.
       let A = i + a * 3,
         B = i + b * 3;
-      if (
-        t[A + iw] > t[B + iw] ||
-        (t[A + iw] === t[B + iw] &&
-          (t[A + iu] > t[B + iu] ||
-            (t[A + iu] === t[B + iu] && t[A + iv] > t[B + iv])))
-      )
-        [A, B] = [B, A];
+      if (t[A + iw] > t[B + iw] || (t[A + iw] === t[B + iw] && (t[A + iu] > t[B + iu] || (t[A + iu] === t[B + iu] && t[A + iv] > t[B + iv])))) [A, B] = [B, A];
       const wa = t[A + iw],
         wb = t[B + iw];
       if (wa < h && wb > h) {
         const s = (h - wa) / (wb - wa);
-        pts.push([
-          t[A + iu] + s * (t[B + iu] - t[A + iu]),
-          t[A + iv] + s * (t[B + iv] - t[A + iv]),
-        ]);
+        pts.push([t[A + iu] + s * (t[B + iu] - t[A + iu]), t[A + iv] + s * (t[B + iv] - t[A + iv])]);
       }
     }
     if (pts.length === 2) segs.push([pts[0], pts[1]]);
@@ -60,12 +47,7 @@ function section(
 /** Inside the material, by crossings of a ray in +u (a closed mesh's section always closes up). */
 function solid(segs: [P2, P2][], p: P2): boolean {
   let n = 0;
-  for (const [a, b] of segs)
-    if (
-      a[1] > p[1] !== b[1] > p[1] &&
-      p[0] < a[0] + ((p[1] - a[1]) / (b[1] - a[1])) * (b[0] - a[0])
-    )
-      n++;
+  for (const [a, b] of segs) if (a[1] > p[1] !== b[1] > p[1] && p[0] < a[0] + ((p[1] - a[1]) / (b[1] - a[1])) * (b[0] - a[0])) n++;
   return n % 2 === 1;
 }
 
@@ -100,23 +82,14 @@ function loops(segs: [P2, P2][]): P2[][] {
   return out;
 }
 
-const area = (p: P2[]) =>
-  p.reduce(
-    (a, q, i) =>
-      a + (q[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * q[1]),
-    0,
-  ) / 2;
+const area = (p: P2[]) => p.reduce((a, q, i) => a + (q[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * q[1]), 0) / 2;
 
 function inside(poly: P2[], p: P2): boolean {
   let n = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const a = poly[i],
       b = poly[j];
-    if (
-      a[1] > p[1] !== b[1] > p[1] &&
-      p[0] < a[0] + ((p[1] - a[1]) / (b[1] - a[1])) * (b[0] - a[0])
-    )
-      n = !n;
+    if (a[1] > p[1] !== b[1] > p[1] && p[0] < a[0] + ((p[1] - a[1]) / (b[1] - a[1])) * (b[0] - a[0])) n = !n;
   }
   return n;
 }
@@ -137,10 +110,7 @@ function asCross(poly: P2[], segs: [P2, P2][]): Cross | null {
   if (w <= 0 || w / hh < 0.9 || w / hh > 1.11) return null;
   const fill = Math.abs(area(poly)) / (w * hh);
   if (fill < 0.45 || fill > 0.75) return null;
-  const c: P2 = [
-    (Math.max(...us) + Math.min(...us)) / 2,
-    (Math.max(...vs) + Math.min(...vs)) / 2,
-  ];
+  const c: P2 = [(Math.max(...us) + Math.min(...us)) / 2, (Math.max(...vs) + Math.min(...vs)) / 2];
   const arms: P2[] = [
     [c[0] + 0.42 * w, c[1]],
     [c[0] - 0.42 * w, c[1]],
@@ -153,39 +123,21 @@ function asCross(poly: P2[], segs: [P2, P2][]): Cross | null {
     [c[0] + 0.4 * w, c[1] - 0.4 * w],
     [c[0] - 0.4 * w, c[1] - 0.4 * w],
   ];
-  if (
-    !inside(poly, c) ||
-    !arms.every((p) => inside(poly, p)) ||
-    corners.some((p) => inside(poly, p))
-  )
-    return null;
+  if (!inside(poly, c) || !arms.every((p) => inside(poly, p)) || corners.some((p) => inside(poly, p))) return null;
   if (solid(segs, c)) return null;
   // Points a whisker apart (the mesh has some) would throw the mitres in grow() far out.
-  const clean = (area(poly) < 0 ? poly.slice().reverse() : poly).filter(
-    (q, i, a) => {
-      const r = a[(i + 1) % a.length];
-      return Math.hypot(q[0] - r[0], q[1] - r[1]) > w / 200;
-    },
-  );
+  const clean = (area(poly) < 0 ? poly.slice().reverse() : poly).filter((q, i, a) => {
+    const r = a[(i + 1) % a.length];
+    return Math.hypot(q[0] - r[0], q[1] - r[1]) > w / 200;
+  });
   return { poly: clean, c, w };
 }
 
 /** Is the cross still a hole at this height: air down the middle and out along its arms, plastic somewhere round it. */
-function holeAt(
-  t: Triangles,
-  ax: [number, number, number],
-  h: number,
-  x: Cross,
-): boolean {
+function holeAt(t: Triangles, ax: [number, number, number], h: number, x: Cross): boolean {
   const segs = section(t, ax, h);
   const { c, w } = x;
-  const air: P2[] = [
-    c,
-    [c[0] + 0.42 * w, c[1]],
-    [c[0] - 0.42 * w, c[1]],
-    [c[0], c[1] + 0.42 * w],
-    [c[0], c[1] - 0.42 * w],
-  ];
+  const air: P2[] = [c, [c[0] + 0.42 * w, c[1]], [c[0] - 0.42 * w, c[1]], [c[0], c[1] + 0.42 * w], [c[0], c[1] - 0.42 * w]];
   if (air.some((p) => solid(segs, p))) return false;
   const round: P2[] = [
     [c[0] + 0.56 * w, c[1]],
@@ -224,13 +176,7 @@ export function grow(poly: P2[], d: number): P2[] {
 }
 
 /** A closed prism of a polygon that is star-shaped from c, from w = lo to w = hi, in (x, y, z). */
-export function prism(
-  poly: P2[],
-  c: P2,
-  lo: number,
-  hi: number,
-  ax: [number, number, number] = [0, 1, 2],
-): Triangles {
+export function prism(poly: P2[], c: P2, lo: number, hi: number, ax: [number, number, number] = [0, 1, 2]): Triangles {
   const out: number[] = [];
   const put = (u: number, v: number, w: number) => {
     const p = [0, 0, 0];
@@ -239,11 +185,7 @@ export function prism(
     p[ax[2]] = w;
     out.push(...p);
   };
-  const tri = (
-    a: [number, number, number],
-    b: [number, number, number],
-    d: [number, number, number],
-  ) => {
+  const tri = (a: [number, number, number], b: [number, number, number], d: [number, number, number]) => {
     put(...a);
     put(...b);
     put(...d);
@@ -281,24 +223,11 @@ export function axleHoleCutters(t: Triangles, d: number): Triangles | null {
     }
     const done: { c: P2; w: number; lo: number; hi: number }[] = [];
     for (const { h, x } of found) {
-      if (
-        done.some(
-          (r) =>
-            Math.hypot(r.c[0] - x.c[0], r.c[1] - x.c[1]) < 0.1 * x.w &&
-            h >= r.lo &&
-            h <= r.hi,
-        )
-      )
-        continue;
+      if (done.some((r) => Math.hypot(r.c[0] - x.c[0], r.c[1] - x.c[1]) < 0.1 * x.w && h >= r.lo - step && h <= r.hi + step)) continue;
       // Walk out from this height while it's still a hole, then pin the end down to a thousandth of the hole's width.
       const end = (dir: 1 | -1) => {
         let ok = h;
-        while (
-          ok + dir * step >= lo - step &&
-          ok + dir * step <= hi + step &&
-          holeAt(t, ax, ok + dir * step, x)
-        )
-          ok += dir * step;
+        while (ok + dir * step >= lo - step && ok + dir * step <= hi + step && holeAt(t, ax, ok + dir * step, x)) ok += dir * step;
         let bad = ok + dir * step;
         while (Math.abs(bad - ok) > x.w / 1000) {
           const mid = (ok + bad) / 2;
@@ -306,21 +235,17 @@ export function axleHoleCutters(t: Triangles, d: number): Triangles | null {
           else bad = mid;
         }
         // An end at the mesh's own face is open: carry the cut on through it.
-        return (dir > 0 ? hi - ok : ok - lo) < x.w / 100
-          ? ok + dir * x.w * 0.25
-          : ok;
+        return (dir > 0 ? hi - ok : ok - lo) < x.w / 100 ? ok + dir * x.w * 0.25 : ok;
       };
       const r = { c: x.c, w: x.w, lo: end(-1), hi: end(1) };
       done.push(r);
+      // A cross that's only a hole for a sliver (a plus-shaped pocket, say) isn't one an axle goes in.
+      if (r.hi - r.lo < x.w / 4) continue;
       const g = grow(x.poly, d);
       // The fan needs every edge to face away from the middle; a cross does.
       const star = g.every((q, i) => {
         const n = g[(i + 1) % g.length];
-        return (
-          (q[0] - x.c[0]) * (n[1] - x.c[1]) -
-            (n[0] - x.c[0]) * (q[1] - x.c[1]) >=
-          -1e-9
-        );
+        return (q[0] - x.c[0]) * (n[1] - x.c[1]) - (n[0] - x.c[0]) * (q[1] - x.c[1]) >= -1e-9;
       });
       if (star) parts.push(prism(g, x.c, r.lo, r.hi, ax));
     }

@@ -314,7 +314,8 @@ beyond "add a spool by hand".
   of the way up 4211865's axle end, where a slot opens the hole to the outside, and the hole going back to its modelled
   size: a ridge the axle can't pass. Now, for a part with a hole allowance, Parsec looks for Technic axle holes in the
   mesh (a plus-shaped loop with air in the middle, along x, y or z), follows each as far as it stays a hole, slot and
-  all, grows the cross by the allowance and adds it to the object as a Bambu negative part (out through an open face).
+  all (a cross that is a hole for under a quarter of its width is a pocket, not an axle hole, and is skipped), grows
+  the cross by the allowance and adds it to the object as a Bambu negative part (out through an open face).
   Bambu cuts it from every layer alike, and the pin end's round bore is left alone. A part with no axle hole (or a
   library part) still gets `xy_hole_compensation`. Bambu matches a part's settings to its component by object id, so
   each `<part id>` is now the component's `objectid` (with id 2 the cutter printed as solid plastic). Sliced on the
