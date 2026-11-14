@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
 import { config } from "../config.ts";
 import { migrate, sql } from "../db/index.ts";
 import { upsertOwner } from "../auth/login.ts";
 import { bootstrap } from "../boot.ts";
+import { addAddons } from "../domain/addons.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
 import { loadSteps, renderPages } from "../domain/booklet.ts";
 import { importCatalogue } from "../domain/catalogue.ts";
@@ -31,7 +33,8 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   library index <slug>        read and measure every file (again only what changed), then make thumbnails and 3D previews
   library thumbs <slug>       make any missing thumbnails and 3D previews
   library gridfinity <slug> <name…>   make a generated Gridfinity library (bins and baseplates), owned by the admin
-  library generate <slug>     make the generated library's standard catalog (needs the scad service)`;
+  library generate <slug>     make the generated library's standard catalog (needs the scad service)
+  library addon <slug> <file> [source…]   add a Gridfinity add-on (.stl, .3mf or .zip) as the library's owner`;
 
 async function project(): Promise<Project> {
   const p = await projectBySlug(sql, process.env.PARSEC_PROJECT ?? config.defaultProject);
@@ -139,6 +142,14 @@ async function main() {
       }
       const [lib] = await sql<Library[]>`select * from libraries where slug = ${slug}`;
       if (!lib) throw new Error(`no library ${slug}`);
+      if (sub === "addon") {
+        const [file, ...source] = rest;
+        if (!file) throw new Error("usage: library addon <slug> <file> [source…]");
+        const r = await addAddons(sql, lib, lib.owner_id, basename(file), readFileSync(file), source.join(" "));
+        for (const a of r.added) console.log(`${a.path}: ${a.shape.how}; ${a.shape.height.toFixed(1)} mm tall`);
+        for (const n of r.notes) console.log(n);
+        break;
+      }
       if (sub === "generate") {
         const t = Date.now();
         const paths = standardCatalog();
