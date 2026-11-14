@@ -14,7 +14,7 @@ import { config } from "../src/config.ts";
 import { replan, seedFilaments } from "../src/domain/service.ts";
 import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
-import { runJob, type SliceBackend } from "../src/domain/slicing.ts";
+import { runJob, SliceError, type SliceBackend } from "../src/domain/slicing.ts";
 import { startWatcher } from "../src/domain/watcher.ts";
 import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
@@ -575,13 +575,13 @@ describe("STL folder import (P-6: PARSEC-REQ-022..024)", () => {
     return (await j(req(`${P}/uploads/${s.id}/complete`, { method: "POST", cookie: owner }))).path;
   }
   const fake: SliceBackend = { name: "fake", slice: async () => ({ grams: 12.5, seconds: 1800 }) };
-  async function sliceAll() {
+  async function sliceAll(backend = fake) {
     for (;;) {
       const [job] = await sql<{ id: number; project_id: number; elem: string; model: string; scale: number; preset: "strength" | "standard"; attempts: number }[]>`
         update slice_jobs set status = 'running', attempts = attempts + 1 where id = (select id from slice_jobs where status = 'queued' order by id limit 1)
         returning id, project_id, elem, model, scale, preset, attempts`;
       if (!job) return;
-      await runJob(sql, job, fake, "seed");
+      await runJob(sql, job, backend, "seed");
     }
   }
 
@@ -663,6 +663,35 @@ describe("STL folder import (P-6: PARSEC-REQ-022..024)", () => {
       where pt.name = 'Trench wall' and p.status = 'queued' limit 1`;
     expect(pl.filament_code).toBe("10201");
     expect((await req("/api/materials", { method: "PUT", cookie: owner, json: { section: "x", code: "10101" } })).status).toBe(400);
+  });
+
+  it("a slice that fails stays failed through re-plans, and goes again once the part changes", async () => {
+    const [pt] = await sql<{ project_id: number; elem: string }[]>`select project_id, elem from parts where name = 'Trench wall'`;
+    const broken: SliceBackend = {
+      name: "broken",
+      slice: async () => {
+        throw new SliceError("floating cantilever");
+      },
+    };
+    const jobs = async (status: string) =>
+      (await sql<{ n: number }[]>`select count(*)::int as n from slice_jobs where project_id = ${pt.project_id} and elem = ${pt.elem} and status = ${status}`)[0].n;
+    // A new brim re-slices it, and the slicer fails it.
+    await j(req(`${P}/parts/${pt.elem}`, { method: "PATCH", cookie: owner, json: { noBrim: true } }));
+    expect(await jobs("queued")).toBeGreaterThan(0);
+    await sliceAll(broken);
+    const failed = await jobs("failed");
+    expect(failed).toBeGreaterThan(0);
+    // Re-plans (each drained queue makes one) leave it failed rather than queue it again.
+    await j(req(`${P}/plan`, { method: "POST", cookie: owner }));
+    await j(req(`${P}/plan`, { method: "POST", cookie: owner }));
+    expect(await jobs("queued")).toBe(0);
+    expect(await jobs("failed")).toBe(failed);
+    // Changed again, it's sliced afresh.
+    await j(req(`${P}/parts/${pt.elem}`, { method: "PATCH", cookie: owner, json: { noBrim: false } }));
+    expect(await jobs("failed")).toBe(0);
+    expect(await jobs("queued")).toBeGreaterThan(0);
+    await sliceAll();
+    expect(await jobs("queued")).toBe(0);
   });
 });
 

@@ -329,6 +329,14 @@ beyond "add a spool by hand".
   those pieces (`DELETE /board/unassigned/:elem`; not ones printing or printed). Either way, a part left with no
   pieces and on no plate leaves the project after the re-plan. Office Print's leftovers (L1610, L1611) were cleared
   by hand first.
+- **Failed slices stay failed** (migration 025, 2026-11-13): a failed slice was queued again by the next re-plan, and
+  every drained slice queue re-plans, so the Printer Console's two step skins failed, re-planned the whole project and
+  re-queued every few seconds from 2026-11-11 (about 150,000 failed jobs; its queued plates were rebuilt each time).
+  `ensureSlices` now counts a failed job as there; `forgetSlices` (a new orientation, fit, brim or holes) clears it so
+  the part slices afresh, and Settings' retry still works. The cause of the failure: `largestFaceDown` counted every
+  face pointing a way, inside or out, so a skin with a lip tied its two sides and was laid on the lip, where Bambu
+  found a floating cantilever. It counts the part's outside faces only now. Migration 025 lays the two skins on their
+  flat faces (sliced on the Mac: about 145 g and 3 h 40 m each on the H2S) and clears the answered failed jobs.
 
 ## Out of scope for v1 (roadmap)
 

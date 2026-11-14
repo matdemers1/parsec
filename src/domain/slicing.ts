@@ -88,7 +88,9 @@ export function backendFromEnv(): SliceBackend | null {
 
 /**
  * Queue every slice a generic project is missing: each part × each model of the project's printers that take it ×
- * both presets, at the project's scale. Returns how many jobs were added.
+ * both presets, at the project's scale. Returns how many jobs were added. One that failed isn't queued again until
+ * the part changes (forgetSlices) or someone retries it: it would fail the same way, and every drained queue re-plans,
+ * which queued it again (the Printer Console's step skins did that every few seconds for two days).
  */
 export async function ensureSlices(sql: Sql, projectId: number): Promise<number> {
   const project = await projectById(sql, projectId);
@@ -100,7 +102,7 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
   const have = new Set(
     (await sql<{ elem: string; model: string; preset: string }[]>`
       select elem, model, preset from part_slices where project_id = ${projectId} and scale = ${s.scale}
-      union select elem, model, preset from slice_jobs where project_id = ${projectId} and scale = ${s.scale} and status in ('queued', 'running')`).map(
+      union select elem, model, preset from slice_jobs where project_id = ${projectId} and scale = ${s.scale} and status in ('queued', 'running', 'failed')`).map(
       (r) => `${r.elem}|${r.model}|${r.preset}`,
     ),
   );
@@ -124,6 +126,12 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
       }
   }
   return added;
+}
+
+/** A part changed (orientation, fit, brim, holes): its numbers and any waiting or failed slices go, so it's sliced afresh. */
+export async function forgetSlices(sql: Sql, projectId: number, elem: string) {
+  await sql`delete from part_slices where project_id = ${projectId} and elem = ${elem}`;
+  await sql`delete from slice_jobs where project_id = ${projectId} and elem = ${elem} and status in ('queued', 'failed')`;
 }
 
 interface Job {

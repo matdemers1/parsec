@@ -35,6 +35,14 @@ describe("geometry for generic parts (PARSEC-T-6.3)", () => {
     expect(largestFaceDown(box(40, 30, 5), [40, 30, 5])).toBe("-z"); // a tile lies flat
     expect(largestFaceDown(box(5, 30, 40), [5, 30, 40])).toMatch(/[-+]x/); // a wall modelled standing up is laid on its side
   });
+  it("lays a skin on its flat outside, not on the side its lip stands up from", () => {
+    // A 2 mm panel with a 4 mm rim round its edge: as much area faces +x as -x, but only -x is all on the outside.
+    const at = (t: Float32Array, dx: number, dy: number, dz: number) => t.map((v, i) => v + [dx, dy, dz][i % 3]);
+    const rim = (x: number) => [at(box(4, 100, 5), x, 0, 0), at(box(4, 100, 5), x, 0, 95), at(box(4, 5, 90), x, 0, 5), at(box(4, 5, 90), x, 95, 5)];
+    const skin = (x: number) => Float32Array.from([...box(2, 100, 100), ...rim(x).flatMap((t) => [...t])]);
+    expect(largestFaceDown(skin(2), [6, 100, 100])).toBe("-x");
+    expect(largestFaceDown(skin(-4), [6, 100, 100])).toBe("+x");
+  });
   it("writes STLs that read back the same", () => {
     const t = box(10, 20, 30);
     expect(parseStl(writeStl(t))).toEqual(t);

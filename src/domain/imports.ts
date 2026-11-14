@@ -8,7 +8,7 @@ import { MATERIALS, type Material } from "./materials.ts";
 import { zipImporter } from "./importers/zip.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { replan } from "./service.ts";
-import { ensureSlices } from "./slicing.ts";
+import { ensureSlices, forgetSlices } from "./slicing.ts";
 import { placeImported } from "./steps.ts";
 import { bounds, DOWNS, largestFaceDown, readStl, volume, type Down } from "./stl.ts";
 import type { Preset } from "./settings.ts";
@@ -149,8 +149,7 @@ export async function editDraftPart(sql: Sql, project: Project, importId: number
   if (e.section !== undefined) await renumberSections(sql, project.id, importId);
   if (e.filament) await syncColours(sql, project.id);
   if (e.down && e.down !== p.down) {
-    await sql`delete from part_slices where project_id = ${project.id} and elem = ${elem}`;
-    await sql`update slice_jobs set status = 'failed', error = 'orientation changed' where project_id = ${project.id} and elem = ${elem} and status = 'queued'`;
+    await forgetSlices(sql, project.id, elem);
     await ensureSlices(sql, project.id);
   }
 }

@@ -246,12 +246,16 @@ export function indexMesh(t: Triangles, c: [number, number, number] = meshCentre
 }
 
 /**
- * The side to print a generic part on (PARSEC-T-6.3): the direction with the most flat, outward-facing area, i.e. its
- * largest flat face goes on the bed. Ties go to -z (most STLs are modelled Z-up, sitting on z = 0), then the lowest print.
- * The v1 build's LEGO parts use chooseDown instead (studs up).
+ * The side to print a generic part on (PARSEC-T-6.3): the direction with the most flat, outward-facing area on the
+ * part's outside (the bounding box's face), i.e. its largest flat face goes on the bed. Faces set in from the outside
+ * don't count: they can't touch the bed (a skin with a lip has more area facing in than out, and laid on it floated).
+ * Ties go to -z (most STLs are modelled Z-up, sitting on z = 0), then the lowest print. The v1 build's LEGO parts use
+ * chooseDown instead (studs up).
  */
 export function largestFaceDown(t: Triangles, size: [number, number, number]): Down {
   const area: Record<Down, number> = { "-x": 0, "+x": 0, "-y": 0, "+y": 0, "-z": 0, "+z": 0 };
+  const b = bounds(t);
+  const on = (i: number, k: number, lim: number) => Math.abs(t[i + k] - lim) < 0.05 && Math.abs(t[i + 3 + k] - lim) < 0.05 && Math.abs(t[i + 6 + k] - lim) < 0.05;
   for (let i = 0; i < t.length; i += 9) {
     const ax = t[i + 3] - t[i], ay = t[i + 4] - t[i + 1], az = t[i + 5] - t[i + 2];
     const bx = t[i + 6] - t[i], by = t[i + 7] - t[i + 1], bz = t[i + 8] - t[i + 2];
@@ -259,12 +263,12 @@ export function largestFaceDown(t: Triangles, size: [number, number, number]): D
     const len = Math.hypot(nx, ny, nz);
     if (len === 0) continue;
     const a = len / 2;
-    if (nx / len < -0.995) area["-x"] += a;
-    else if (nx / len > 0.995) area["+x"] += a;
-    else if (ny / len < -0.995) area["-y"] += a;
-    else if (ny / len > 0.995) area["+y"] += a;
-    else if (nz / len < -0.995) area["-z"] += a;
-    else if (nz / len > 0.995) area["+z"] += a;
+    if (nx / len < -0.995 && on(i, 0, b.min[0])) area["-x"] += a;
+    else if (nx / len > 0.995 && on(i, 0, b.max[0])) area["+x"] += a;
+    else if (ny / len < -0.995 && on(i, 1, b.min[1])) area["-y"] += a;
+    else if (ny / len > 0.995 && on(i, 1, b.max[1])) area["+y"] += a;
+    else if (nz / len < -0.995 && on(i, 2, b.min[2])) area["-z"] += a;
+    else if (nz / len > 0.995 && on(i, 2, b.max[2])) area["+z"] += a;
   }
   const order: Down[] = ["-z", ...DOWNS.filter((d) => d !== "-z")];
   const best = Math.max(...Object.values(area));

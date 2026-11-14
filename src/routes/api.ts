@@ -44,7 +44,7 @@ import {
   storageUsage,
   updateProject,
 } from "../domain/projects.ts";
-import { retryFailed, sliceStatus } from "../domain/slicing.ts";
+import { forgetSlices, retryFailed, sliceStatus } from "../domain/slicing.ts";
 import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart, sources } from "../domain/imports.ts";
 import { appendChunk, CHUNK_MAX, completeUpload, listFiles, putFile, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
 import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
@@ -498,7 +498,7 @@ function projectRoutes() {
       if (noBrim !== undefined) await sql`update parts set no_brim = ${noBrim} where project_id = ${pid(c)} and elem = ${elem}`;
       if (holeMm !== undefined) await sql`update parts set hole_mm = ${holeMm} where project_id = ${pid(c)} and elem = ${elem}`;
       // A Falcon part's brim or holes change only its 3MFs, never the plan. A generic part re-slices (replan queues it).
-      if (c.get("project").kind !== "falcon") await sql`delete from part_slices where project_id = ${pid(c)} and elem = ${elem}`;
+      if (c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
       else if (preset === undefined && fitScale === undefined && fitNote === undefined) return c.json({ ok: true, noBrim, holeMm });
     }
     if (fitScale !== undefined || fitNote !== undefined) {
@@ -506,7 +506,7 @@ function projectRoutes() {
       await sql`update parts set fit_scale = ${fitScale === undefined ? part.fit_scale : fitScale}, fit_note = coalesce(${note}, fit_note)
         where project_id = ${pid(c)} and elem = ${elem}`;
       // Generic projects slice each part: a new fit needs new numbers (replan queues them). The Falcon's come from the seed and stay.
-      if (fitScale !== undefined && c.get("project").kind !== "falcon") await sql`delete from part_slices where project_id = ${pid(c)} and elem = ${elem}`;
+      if (fitScale !== undefined && c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
     }
     const what = [
       preset !== undefined && `preset ${elem} -> ${preset ?? "auto"}`,
