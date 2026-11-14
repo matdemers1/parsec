@@ -141,6 +141,9 @@ export function parseGridfinity(path: string): Parsed {
   const title = path.replace(/^.*\//, "").replace(/\.stl$/i, "");
   const r = readName(path);
   const base: Parsed = { title, kind: null, family: null, depth: null, height: null, part: null, variant: null, supports: false, tpu: false };
+  // Uploaded add-ons (PARSEC-T-11.6): the folder is the footprint, Custom/Other when it isn't on the grid.
+  const addon = /^Custom\/(?:(\d+)x(\d+)|Other)\//.exec(path);
+  if (addon) return { ...base, kind: "addon", family: addon[1] ? `${addon[1]}x${addon[2]}` : null, part: "Add-on" };
   if (!r) return base;
   const variant = title.split(" - ")[1] ?? null;
   if (r.model === "bin") return { ...base, kind: "bin", family: `${r.o.w}x${r.o.d}`, height: `${fmt(r.o.h)}u`, part: r.o.divx === 0 ? "Solid bin" : "Bin", variant };
@@ -218,6 +221,8 @@ export interface PlanBin {
   d: number;
   divx?: number;
   divy?: number;
+  /** An uploaded add-on's file (PARSEC-T-11.6) instead of a generated bin; w × d is its footprint, maybe turned. */
+  file?: number;
 }
 
 /** A freeform layout: a baseplate W × D cells, every bin the same height, placed by hand. Saved as a kit's options. */
@@ -249,10 +254,11 @@ export function planProblem(p: GridPlan): string | null {
   return null;
 }
 
-/** A plan's bins as files with counts, in the order first placed. */
+/** A plan's generated bins as files with counts, in the order first placed (add-ons are their own files). */
 export function planBins(p: GridPlan): { path: string; qty: number }[] {
   const out = new Map<string, number>();
   for (const b of p.bins) {
+    if (b.file) continue;
     const path = binPath({ w: b.w, d: b.d, h: p.h, divx: b.divx ?? 1, divy: b.divy ?? 1, scoop: p.scoop ?? true, tabs: p.tabs ?? true, lip: p.lip ?? true, holes: p.holes ?? "refined" });
     out.set(path, (out.get(path) ?? 0) + 1);
   }

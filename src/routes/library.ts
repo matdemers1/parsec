@@ -3,15 +3,17 @@ import { basename } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { Zip, ZipPassThrough } from "fflate";
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { sql } from "../db/index.ts";
 import { MATERIAL_IDS, MATERIALS, parseMaterial, type Material } from "../domain/materials.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
+import { ADDONS, addAddons, addonCells, deleteAddon, updateAddon } from "../domain/addons.ts";
 import { baseplatePieces, generateFile, isGenerated } from "../domain/generate.ts";
 import { binHeight, binPath, cellsIn, CELL, FILL_LAYOUTS, fillLayout, planBins, planEmpty, planProblem, readName, unitsUnder, type FillLayout } from "../domain/gridfinity.ts";
 import { printKitNewProject } from "../domain/kitprint.ts";
 import { libraryFor, libraryPath, libraryPreview, libraryThumb, previewPath, thumbPath, visibleLibraries, type Library } from "../domain/library.ts";
-import { NotFound } from "../domain/projects.ts";
+import { Forbidden, NotFound } from "../domain/projects.ts";
 import { bad, body, param } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
 
@@ -45,6 +47,7 @@ interface FileRow {
   vol_mm3: number | null;
   bodies: number | null;
   mtime: Date | null;
+  source: string | null;
 }
 
 async function fileOf(lib: Library, id: number): Promise<FileRow> {
@@ -72,7 +75,14 @@ const planInput = z.object({
   baseplate: z.boolean().optional(),
   magnets: z.boolean().optional(),
   bins: z
-    .array(z.object({ x: z.number().int().min(0), y: z.number().int().min(0), w: z.number().int().min(1).max(12), d: z.number().int().min(1).max(12), divx: z.number().int().min(0).max(12).optional(), divy: z.number().int().min(0).max(12).optional() }))
+    .array(
+      z.object({
+        x: z.number().int().min(0), y: z.number().int().min(0), w: z.number().int().min(1).max(12), d: z.number().int().min(1).max(12),
+        divx: z.number().int().min(0).max(12).optional(), divy: z.number().int().min(0).max(12).optional(),
+        // An uploaded add-on (PARSEC-T-11.6) in place of a generated bin.
+        file: z.number().int().positive().optional(),
+      }),
+    )
     .min(1)
     .max(900),
 });
@@ -94,6 +104,7 @@ const fileView = (f: FileRow) => ({
   tris: f.tris,
   size: f.size_x === null ? null : [f.size_x, f.size_y, f.size_z],
   bodies: f.bodies,
+  source: f.source,
 });
 
 export function libraryRoutes() {
@@ -272,10 +283,24 @@ export function libraryRoutes() {
     const p = b.data;
     const problem = planProblem(p);
     if (problem) return c.json({ error: problem }, 400);
+    // Add-ons are placed as their own files; the rest are made.
+    const addonIds = [...new Set(p.bins.flatMap((x) => (x.file ? [x.file] : [])))];
+    const addons = addonIds.length
+      ? await sql<FileRow[]>`select * from library_files where library_id = ${l.id} and id in ${sql(addonIds)} and path like ${`${ADDONS}%`}`
+      : [];
+    if (addons.length !== addonIds.length) return c.json({ error: "no such add-on" }, 400);
+    for (const x of p.bins.filter((x) => x.file)) {
+      const f = addons.find((a) => a.id === x.file)!;
+      const cells = addonCells(f.path);
+      if (!cells) return c.json({ error: `${f.title} has no footprint yet; give it one on the Files tab` }, 400);
+      if (!((x.w === cells[0] && x.d === cells[1]) || (x.w === cells[1] && x.d === cells[0]))) return c.json({ error: `${f.title} is ${cells[0]}×${cells[1]} cells, not ${x.w}×${x.d}` }, 400);
+    }
     const bins = planBins(p);
     if (bins.length > 40) return c.json({ error: `${bins.length} different bins; 40 at most in one plan` }, 400);
     const lip = p.lip ?? true;
-    const checks = [`Every bin ${fmtUnits(p.h)} units tall: ${binHeight(p.h, lip).toFixed(1)} mm${lip ? " with the stacking lip" : ""}, standing on the baseplate.`];
+    const checks = bins.length ? [`Every bin ${fmtUnits(p.h)} units tall: ${binHeight(p.h, lip).toFixed(1)} mm${lip ? " with the stacking lip" : ""}, standing on the baseplate.`] : [];
+    for (const f of addons)
+      checks.push(`${f.title} is ${f.size_z!.toFixed(1)} mm tall (${fmtUnits(f.size_z! / 7)} units) as its designer made it${bins.length && Math.abs(f.size_z! - binHeight(p.h, lip)) > 3 ? `; the bins are ${binHeight(p.h, lip).toFixed(1)} mm` : ""}.`);
     const empty = planEmpty(p);
     if (empty > 0) checks.push(`${empty} of the ${p.w * p.d} cells ${empty === 1 ? "is" : "are"} left empty.`);
     const want = bins.map((x) => ({ ...x, why: "" }));
@@ -286,13 +311,61 @@ export function libraryRoutes() {
       if (pieces > 1) checks.push(`The baseplate is cut into ${pieces} pieces to fit your bed; they butt together.`);
     }
     const items = [];
+    for (const f of addons) {
+      const n = p.bins.filter((x) => x.file === f.id).length;
+      const [cw, cd] = addonCells(f.path)!;
+      items.push({ fileId: f.id, title: f.title, qty: n, role: "body" as const, why: `add-on, ${cw}×${cd} cells${n > 1 ? `, ${n} of them` : ""}` });
+    }
     for (const w of want) {
       const row = await fileOf(l, await generateFile(sql, l, w.path));
       const o = readName(w.path);
       const why = w.why || (o?.model === "bin" ? `${o.o.w}×${o.o.d} cells${w.qty > 1 ? `, ${w.qty} of them` : ""}` : "");
       items.push({ fileId: row.id, title: row.title, qty: w.qty, role: "body" as const, why });
     }
-    return c.json({ name: `${p.w}×${p.d} grid, ${p.bins.length} bin${p.bins.length === 1 ? "" : "s"} ${fmtUnits(p.h)} units tall`, grid: [p.w, p.d], units: p.h, items, hardware: [], checks, missing: [] });
+    const made = p.bins.filter((x) => !x.file).length;
+    const parts = [...(made ? [`${made} bin${made === 1 ? "" : "s"} ${fmtUnits(p.h)} units tall`] : []), ...addons.map((f) => f.title)];
+    const name = `${p.w}×${p.d} grid, ${parts.join(", ")}`;
+    return c.json({ name, grid: [p.w, p.d], units: p.h, items, hardware: [], checks, missing: [] });
+  });
+
+  // ---------- add-ons (PARSEC-T-11.6) ----------
+
+  /** Only the library's owner adds, renames or removes add-ons; everyone who sees the library can use them. */
+  const ownLibrary = async (c: Context<Env>) => {
+    const l = await lib(c);
+    if (l.owner_id !== c.get("userId")) throw new Forbidden("only the library's owner adds add-ons");
+    if (!isGenerated(l)) throw new Forbidden("add-ons go in a Gridfinity library");
+    return l;
+  };
+
+  /**
+   * An .stl, .3mf or .zip as the raw body, named by ?name= (and ?source= for where it came from): every object read for
+   * its Gridfinity footprint and added under Custom/. Cloudflare takes 100 MB at most in one request.
+   */
+  r.post("/libraries/:lib/addons", requireUser, bodyLimit({ maxSize: 95 * 2 ** 20, onError: (c) => c.json({ error: "over 95 MB; upload the files one at a time" }, 413) }), async (c) => {
+    const l = await ownLibrary(c);
+    const name = c.req.query("name");
+    if (!name) return c.json({ error: "name is required (?name=tray.3mf)" }, 400);
+    const raw = new Uint8Array(await c.req.arrayBuffer());
+    if (!raw.length) return c.json({ error: "send the file as the request body" }, 400);
+    const r = await addAddons(sql, l, c.get("userId")!, name, raw, c.req.query("source") ?? "");
+    const rows = await sql<FileRow[]>`select * from library_files where id in ${sql(r.added.length ? r.added.map((a) => a.id) : [0])} order by id`;
+    return c.json({ files: rows.map((f) => ({ ...fileView(f), shape: r.added.find((a) => a.id === f.id)!.shape })), notes: r.notes });
+  });
+
+  r.patch("/libraries/:lib/addons/:id", requireUser, async (c) => {
+    const l = await ownLibrary(c);
+    const b = z
+      .object({ title: z.string().trim().min(1).max(80).optional(), w: z.number().int().min(1).max(12).nullable().optional(), d: z.number().int().min(1).max(12).nullable().optional(), source: z.string().max(500).optional() })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await updateAddon(sql, l, Number(param(c, "id")), b.data);
+    return c.json(fileView(await fileOf(l, Number(param(c, "id")))));
+  });
+
+  r.delete("/libraries/:lib/addons/:id", requireUser, async (c) => {
+    await deleteAddon(sql, await ownLibrary(c), Number(param(c, "id")));
+    return c.json({ ok: true });
   });
 
   /** The light copy for the 3D view (PARSEC-T-10.4), in the indexer's binary format (src/domain/preview.ts). */

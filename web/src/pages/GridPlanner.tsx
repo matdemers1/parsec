@@ -3,13 +3,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Pointer
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
+import { addonCells, isAddon } from "./Addons.tsx";
 import { HOLES, Num, Tick, type Holes } from "./Gridfinity.tsx";
 import { Checks, ItemList, type Kit, type Recipe } from "./Kits.tsx";
 import type { LibraryData } from "./Library.tsx";
 
 /**
  * The grid planner (PARSEC-T-11.5): a Gridfinity baseplate of any size, bins drawn, dropped and moved on it by hand,
- * every bin the same height. Saved as a kit (the files, plus the plan itself so it can be laid out again).
+ * every bin the same height. Uploaded add-ons (PARSEC-T-11.6) go on it too, at their own size and height. Saved as a
+ * kit (the files, plus the plan itself so it can be laid out again).
  */
 
 export interface PlanBin {
@@ -19,6 +21,8 @@ export interface PlanBin {
   d: number;
   divx?: number;
   divy?: number;
+  /** An add-on's library file instead of a generated bin; w × d is its footprint, maybe turned. */
+  file?: number;
 }
 
 export interface GridPlan {
@@ -39,6 +43,8 @@ const PALETTE: [number, number][] = [[1, 1], [1, 2], [2, 1], [2, 2], [1, 3], [3,
 const MAX_BIN = 12;
 
 type Rect = { x: number; y: number; w: number; d: number };
+/** What a click or a drop puts down: a bin size, or an add-on. */
+type Stamp = { w: number; d: number; file?: number };
 type Drag =
   | { kind: "draw"; from: [number, number]; to: [number, number] }
   | { kind: "move"; index: number; grab: [number, number]; at: [number, number]; moved: boolean }
@@ -60,6 +66,8 @@ function fits(plan: GridPlan, r: Rect, skip = -1) {
   return plan.bins.every((b, i) => i === skip || b.x >= r.x + r.w || r.x >= b.x + b.w || b.y >= r.y + r.d || r.y >= b.y + b.d);
 }
 
+const sameStamp = (a: Stamp, b: Stamp) => a.w === b.w && a.d === b.d && a.file === b.file;
+
 const span = (a: [number, number], b: [number, number]): Rect => ({ x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]) + 1, d: Math.abs(a[1] - b[1]) + 1 });
 
 export function GridPlanner({ lib }: { lib: LibraryData }) {
@@ -75,7 +83,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
     setPlanState(planRef.current);
   }, []);
   const [selected, setSelected] = useState<number | null>(null);
-  const [stamp, setStamp] = useState<[number, number] | null>(null);
+  const [stamp, setStamp] = useState<Stamp | null>(null);
   const [hover, setHover] = useState<[number, number] | null>(null);
   // Pointer events can outrun renders, so the drag and the plan are read from refs; state is for drawing.
   const [drag, setDragState] = useState<Drag>(null);
@@ -86,6 +94,12 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
   };
   const [name, setName] = useState("");
   const [result, setResult] = useState<(Recipe & { grid: [number, number] }) | null>(null);
+  // Add-ons that sit on the grid, as modelled; ones without a footprint can't be placed.
+  const addons = lib.files.filter(isAddon).flatMap((f) => {
+    const c = addonCells(f);
+    return c ? [{ f, w: c[0], d: c[1] }] : [];
+  });
+  const titles = new Map(lib.files.filter(isAddon).map((f) => [f.id, f.title]));
 
   // Laying out a saved kit again: its plan replaces the draft.
   const kit = useQuery({ queryKey: ["kit", lib.slug, kitId], enabled: !!kitId, queryFn: () => api<Kit>(`/api/libraries/${lib.slug}/kits/${kitId}`) });
@@ -118,10 +132,10 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
     setSelected(null);
     setPlan((x) => ({ ...x, w, d, bins: keep }));
   };
-  const add = (r: Rect) => {
+  const add = (r: Rect, file?: number) => {
     const p = planRef.current;
     if (!fits(p, r)) return false;
-    setPlan({ ...p, bins: [...p.bins, { ...r, divx: 1, divy: 1 }] });
+    setPlan({ ...p, bins: [...p.bins, file ? { ...r, file } : { ...r, divx: 1, divy: 1 }] });
     setSelected(p.bins.length);
     return true;
   };
@@ -152,9 +166,9 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
   );
 
   // Dragging a size from the palette onto the grid; a click on a size arms it for clicking into place instead.
-  const startPalette = (e: ReactPointerEvent, size: [number, number]) => {
+  const startPalette = (e: ReactPointerEvent, size: Stamp) => {
     e.preventDefault();
-    const was = stamp && stamp[0] === size[0] && stamp[1] === size[1];
+    const was = stamp && sameStamp(stamp, size);
     setStamp(was ? null : size);
     setSelected(null);
     const x0 = e.clientX, y0 = e.clientY;
@@ -171,7 +185,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
       window.removeEventListener("pointerup", up);
       if (!dragged) return;
       const at = cellAt(ev.clientX, ev.clientY, false);
-      if (at) add({ x: at[0], y: at[1], w: size[0], d: size[1] });
+      if (at) add({ x: at[0], y: at[1], w: size.w, d: size.d }, size.file);
       setStamp(null);
       setHover(null);
     };
@@ -184,7 +198,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
     if (!at) return;
     e.preventDefault();
     if (stamp) {
-      add({ x: at[0], y: at[1], w: stamp[0], d: stamp[1] });
+      add({ x: at[0], y: at[1], w: stamp.w, d: stamp.d }, stamp.file);
       return;
     }
     grid.current?.setPointerCapture(e.pointerId);
@@ -269,7 +283,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
           })()
         : stamp && hover
           ? (() => {
-              const r = { x: hover[0], y: hover[1], w: stamp[0], d: stamp[1] };
+              const r = { x: hover[0], y: hover[1], w: stamp.w, d: stamp.d };
               return { ...r, ok: fits(plan, r) };
             })()
           : null;
@@ -277,13 +291,13 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
   const covered = plan.bins.reduce((a, b) => a + b.w * b.d, 0);
   const counts = new Map<string, number>();
   for (const b of plan.bins) {
-    const k = `${Math.min(b.w, b.d)}×${Math.max(b.w, b.d)}`;
+    const k = b.file ? (titles.get(b.file) ?? "add-on") : `${Math.min(b.w, b.d)}×${Math.max(b.w, b.d)}`;
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   const sel = selected !== null ? plan.bins[selected] : null;
   const setSel = (p: Partial<PlanBin>) => selected !== null && setBins((bins) => bins.map((b, i) => (i === selected ? { ...b, ...p } : b)));
   const turned = sel && selected !== null ? { ...sel, w: sel.d, d: sel.w, divx: sel.divy, divy: sel.divx } : null;
-  const bare = (p: GridPlan) => ({ ...p, bins: p.bins.map(({ x, y, w, d, divx, divy }) => ({ x, y, w, d, divx: divx ?? 1, divy: divy ?? 1 })) });
+  const bare = (p: GridPlan) => ({ ...p, bins: p.bins.map(({ x, y, w, d, divx, divy, file }) => (file ? { x, y, w, d, file } : { x, y, w, d, divx: divx ?? 1, divy: divy ?? 1 })) });
 
   const make = useMutation({
     mutationFn: () => api<Recipe & { grid: [number, number] }>(`/api/libraries/${lib.slug}/plan`, { method: "POST", json: bare(plan) }),
@@ -357,21 +371,40 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="label w-16">Sizes</span>
         {PALETTE.map((s) => {
-          const on = stamp && stamp[0] === s[0] && stamp[1] === s[1];
+          const on = stamp && sameStamp(stamp, { w: s[0], d: s[1] });
           return (
             <button
               key={s.join("x")}
               className={`chip min-h-[30px] touch-none select-none ${on ? "border-ginger bg-ginger/15 text-ink" : ""}`}
               aria-pressed={!!on}
               title={`${s[0]} across × ${s[1]} front to back: drag onto the grid, or click then click cells`}
-              onPointerDown={(e) => startPalette(e, s)}
+              onPointerDown={(e) => startPalette(e, { w: s[0], d: s[1] })}
             >
               {s[0]}×{s[1]}
             </button>
           );
         })}
-        {stamp && <span className="text-xs text-muted">Click cells to place {stamp[0]}×{stamp[1]} bins; Esc to stop.</span>}
+        {stamp && <span className="text-xs text-muted">Click cells to place {stamp.file ? titles.get(stamp.file) : `${stamp.w}×${stamp.d} bins`}; Esc to stop.</span>}
       </div>
+      {addons.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="label w-16">Add-ons</span>
+          {addons.map(({ f, w, d }) => {
+            const on = stamp?.file === f.id;
+            return (
+              <button
+                key={f.id}
+                className={`chip min-h-[30px] touch-none select-none ${on ? "border-teal bg-teal/15 text-ink" : ""}`}
+                aria-pressed={on}
+                title={`${f.title}, ${w} across × ${d} front to back, ${(f.size?.[2] ?? 0).toFixed(1)} mm tall: drag onto the grid, or click then click cells`}
+                onPointerDown={(e) => startPalette(e, { w, d, file: f.id })}
+              >
+                {f.title} <span className="text-muted tabular">{w}×{d}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div ref={wrap} className="w-full">
         <div className="mb-1 text-center text-[11px] uppercase tracking-wide text-muted" style={{ width: plan.w * cs }}>
@@ -397,7 +430,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
         >
           {plan.bins.map((b, i) => {
             const moving = drag?.kind === "move" && drag.index === i && drag.moved;
-            return <BinBox key={i} b={b} cs={cs} tabs={plan.tabs} selected={selected === i} faded={moving} />;
+            return <BinBox key={i} b={b} cs={cs} tabs={plan.tabs} selected={selected === i} faded={moving} title={b.file ? titles.get(b.file) : undefined} />;
           })}
           {ghost && (
             <div
@@ -414,10 +447,14 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
       {sel && selected !== null ? (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-ginger/50 bg-ginger/5 p-2 text-sm">
           <b className="tabular">
-            {sel.w}×{sel.d} bin
+            {sel.file ? `${titles.get(sel.file) ?? "Add-on"}, ${sel.w}×${sel.d}` : `${sel.w}×${sel.d} bin`}
           </b>
-          <Num label="Compartments across" value={sel.divx ?? 1} onChange={(divx) => setSel({ divx })} min={0} max={12} />
-          <Num label="front to back" value={sel.divy ?? 1} onChange={(divy) => setSel({ divy })} min={0} max={12} />
+          {!sel.file && (
+            <>
+              <Num label="Compartments across" value={sel.divx ?? 1} onChange={(divx) => setSel({ divx })} min={0} max={12} />
+              <Num label="front to back" value={sel.divy ?? 1} onChange={(divy) => setSel({ divy })} min={0} max={12} />
+            </>
+          )}
           <button className="btn-ghost py-1" disabled={!turned || !fits(plan, turned, selected)} onClick={() => turned && setSel(turned)} title="Turn it a quarter turn where it stands">
             Turn
           </button>
@@ -426,7 +463,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
           </button>
         </div>
       ) : (
-        <p className="text-xs text-muted">Click a bin to give it compartments, turn it or take it off (Delete works too).</p>
+        <p className="text-xs text-muted">Click a bin to give it compartments, turn it or take it off (Delete works too). Add-ons from the Files tab go on like bins.</p>
       )}
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -464,9 +501,20 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
   );
 }
 
-function BinBox({ b, cs, tabs, selected, faded }: { b: PlanBin; cs: number; tabs: boolean; selected: boolean; faded?: boolean }) {
+function BinBox({ b, cs, tabs, selected, faded, title }: { b: PlanBin; cs: number; tabs: boolean; selected: boolean; faded?: boolean; title?: string }) {
   const dx = b.divx ?? 1, dy = b.divy ?? 1;
   const w = b.w * cs - 3, h = b.d * cs - 3;
+  if (b.file)
+    return (
+      <div
+        data-bin
+        className={`absolute overflow-hidden rounded-md border-2 ${selected ? "border-teal bg-teal/30" : "border-teal/60 bg-teal/15"} ${faded ? "opacity-40" : ""}`}
+        style={{ left: b.x * cs + 2, top: b.y * cs + 2, width: w, height: h }}
+        title={title}
+      >
+        {cs * Math.min(b.w, b.d) >= 28 && <div className="pointer-events-none absolute inset-0 grid place-items-center p-1 text-center text-xs font-semibold leading-tight text-ink/80">{title ?? "Add-on"}</div>}
+      </div>
+    );
   return (
     <div
       data-bin
@@ -489,7 +537,7 @@ function BinBox({ b, cs, tabs, selected, faded }: { b: PlanBin; cs: number; tabs
 }
 
 /** A saved plan, drawn small and still (on the kit's page). */
-export function PlanMap({ plan, max = 360 }: { plan: GridPlan; max?: number }) {
+export function PlanMap({ plan, max = 360, titles }: { plan: GridPlan; max?: number; titles?: Map<number, string> }) {
   const cs = Math.max(10, Math.min(40, Math.floor(max / Math.max(plan.w, plan.d))));
   return (
     <div className="inline-block">
@@ -506,7 +554,7 @@ export function PlanMap({ plan, max = 360 }: { plan: GridPlan; max?: number }) {
         aria-label={`Baseplate ${plan.w} by ${plan.d} cells with ${plan.bins.length} bins`}
       >
         {plan.bins.map((b, i) => (
-          <BinBox key={i} b={b} cs={cs} tabs={plan.tabs ?? true} selected={false} />
+          <BinBox key={i} b={b} cs={cs} tabs={plan.tabs ?? true} selected={false} title={b.file ? titles?.get(b.file) : undefined} />
         ))}
       </div>
       <div className="mt-1 text-center text-[11px] uppercase tracking-wide text-muted">Front</div>

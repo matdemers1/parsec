@@ -114,6 +114,23 @@ From Bambu Studio 2.09's `filaments_color_codes.json`. There is no PETG HF Light
 4. **Commit** with `POST imports/:id/commit`: the parts join the project and the plates are re-planned. Or
    `POST imports/:id/discard`.
 
+### Gridfinity add-ons (`/api/libraries/:lib/…`)
+
+Trays and inserts other people designed, uploaded into a Gridfinity library (its owner only). Each object's
+footprint comes from the feet under it, and the grid planner places it like a bin (`bins[].file` in `POST plan`).
+
+- `POST addons?name=tray.3mf[&source=…]`, the raw .stl, .3mf or .zip as the body (95 MB at most): every object is
+  read, turned base-down if it was modelled upside down, and filed as `Custom/<W>x<D>/<name>.stl` (`Custom/Other/` when
+  it isn't on the grid). A 3MF's title, designer and licence go in `source`. Returns `{ files, notes }`, each file with
+  `shape: { w, d, feet, flipped, height, units, how }`.
+
+  ```sh
+  curl -H "Authorization: Bearer $PARSEC_TOKEN" --data-binary @tray.3mf "https://parsec.dormice.ai/api/libraries/gridfinity/addons?name=tray.3mf"
+  ```
+
+- `PATCH addons/:id` `{ title?, w?, d?, source? }`: rename, or set the footprint by hand (`null` for none).
+- `DELETE addons/:id`: not while a kit or a project uses it.
+
 ## MCP
 
 `POST /mcp` speaks MCP (Streamable HTTP, stateless, JSON replies) with the same token:

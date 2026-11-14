@@ -2,19 +2,20 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
-import { createLibrary, indexLibrary, libraryThumb, parseVault, type Library } from "../src/domain/library.ts";
+import { createLibrary, indexLibrary, libraryRoot, libraryThumb, parseVault, type Library } from "../src/domain/library.ts";
 import { seedFilaments } from "../src/domain/service.ts";
+import { addonPath, readShape } from "../src/domain/addons.ts";
 import { createGeneratedLibrary } from "../src/domain/generate.ts";
 import { binPath, cellsIn, FILL_LAYOUTS, fillLayout, GRIDFINITY_SOURCE, platePath, readName, standardCatalog, unitsUnder, type BinOptions, type FillLayout } from "../src/domain/gridfinity.ts";
 import { decimate, encodePreview } from "../src/domain/preview.ts";
 import { resolveVault, type VaultFile } from "../src/domain/vault.ts";
 import { decodePreview } from "../src/shared/preview.ts";
-import { writeStl } from "../src/domain/stl.ts";
+import { bounds, writeStl } from "../src/domain/stl.ts";
 import { createApp } from "../src/server.ts";
 import { box } from "./helpers.ts";
 
@@ -369,7 +370,6 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
   });
 
   it("a kit only in one group: its parts leave the project with the group's leftovers", async () => {
-    const P = "/api/p/storage-wall";
     const [project] = await sql<{ id: number }[]>`select id from projects where slug = 'storage-wall'`;
     const [kit] = await sql<{ id: number }[]>`select id from kits where name = 'Test drawer'`;
     // A project of its own, so the kit's parts are in no other group.
@@ -472,6 +472,72 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
       config.scadUrl = was;
       server.close();
     }
+  });
+
+  it("takes uploaded add-ons, reads their footprint and places them in the planner (PARSEC-T-11.6)", async () => {
+    // A 3 × 2 tray standing on one foot per cell (the corner one missing), as the 3MF's object: turned a quarter turn on the plate.
+    const tray = trayMesh(3, 2, 21.75, [[2, 1]]);
+    const xml = (t: Float32Array) => {
+      const v: string[] = [], tr: string[] = [];
+      for (let i = 0; i < t.length / 3; i++) v.push(`<vertex x="${t[i * 3]}" y="${t[i * 3 + 1]}" z="${t[i * 3 + 2]}"/>`);
+      for (let i = 0; i < t.length / 9; i++) tr.push(`<triangle v1="${i * 3}" v2="${i * 3 + 1}" v3="${i * 3 + 2}"/>`);
+      return `<?xml version="1.0"?><model unit="millimeter"><metadata name="Title">Tool kit tray</metadata><metadata name="Designer">Someone &amp; Co</metadata><metadata name="License">CC BY</metadata>
+        <resources><object id="1" type="model"><mesh><vertices>${v.join("")}</vertices><triangles>${tr.join("")}</triangles></mesh></object></resources>
+        <build><item objectid="1" transform="0 1 0 -1 0 0 0 0 1 100 100 10"/></build></model>`;
+    };
+    const threemf = zipSync({ "3D/3dmodel.model": strToU8(xml(tray)) });
+    // Uploads from an earlier run are still on disk (the database starts empty each time).
+    const [g] = await sql<Library[]>`select * from libraries where slug = 'gridfinity'`;
+    rmSync(join(libraryRoot(g), "Custom"), { recursive: true, force: true });
+    const up = (name: string, bytes: Uint8Array, who = "owner", source = "") => req(`/api/libraries/gridfinity/addons?name=${encodeURIComponent(name)}${source ? `&source=${encodeURIComponent(source)}` : ""}`, who, { method: "POST", body: bytes });
+
+    expect((await up("tray.3mf", threemf, "stranger")).status).toBe(404);
+    expect((await up("tray.obj", threemf)).status).toBe(403);
+    const a = await j(up("Kit tray.3mf", threemf));
+    expect(a.notes).toEqual([]);
+    expect(a.files).toHaveLength(1);
+    // Turned on the plate, it's 2 across and 3 front to back; 5 of the 6 cells have feet.
+    expect(a.files[0]).toMatchObject({ path: "Custom/2x3/Tool kit tray.stl", title: "Tool kit tray", kind: "addon", family: "2x3", source: "Tool kit tray by Someone & Co · CC BY · uploaded as Kit tray.3mf" });
+    expect(a.files[0].shape).toMatchObject({ w: 2, d: 3, feet: 5, flipped: false });
+    expect(a.files[0].size.map((n: number) => Math.round(n * 10) / 10)).toEqual([83.5, 125.5, 21.8]);
+    const id = a.files[0].id;
+    expect((await req(`/api/libraries/gridfinity/files/${id}/thumb.png`, "owner")).status).toBe(200);
+    // The same tray again, as an STL modelled upside down: turned over, and named apart.
+    const flipped = tray.map((v, i) => (i % 3 ? -v : v));
+    const b = await j(up("Kit tray.stl", new Uint8Array(writeStl(flipped)), "owner", "a friend's design"));
+    expect(b.files[0]).toMatchObject({ path: "Custom/3x2/Kit tray.stl", source: "a friend's design" });
+    expect(b.files[0].shape).toMatchObject({ w: 3, d: 2, flipped: true });
+    // Something that isn't on the grid at all.
+    const odd = await j(up("odd.stl", new Uint8Array(writeStl(box(50, 30, 10)))));
+    expect(odd.files[0]).toMatchObject({ path: "Custom/Other/odd.stl", kind: "addon", family: null });
+    expect(odd.files[0].shape.w).toBeNull();
+
+    // In the planner: placed as modelled or turned, never at another size; no bins needed.
+    const plan = { w: 4, d: 3, h: 3, baseplate: false, bins: [{ x: 0, y: 0, w: 2, d: 3, file: id }, { x: 2, y: 0, w: 2, d: 3, file: b.files[0].id }] };
+    expect((await req("/api/libraries/gridfinity/plan", "owner", { method: "POST", json: { ...plan, bins: [{ ...plan.bins[0], w: 1 }] } })).status).toBe(400);
+    expect((await req("/api/libraries/gridfinity/plan", "owner", { method: "POST", json: { ...plan, bins: [{ x: 0, y: 0, w: 1, d: 1, file: odd.files[0].id }] } })).status).toBe(400);
+    const laid = await j(req("/api/libraries/gridfinity/plan", "owner", { method: "POST", json: plan }));
+    expect(laid.items.map((i: { fileId: number; qty: number }) => [i.fileId, i.qty])).toEqual([[id, 1], [b.files[0].id, 1]]);
+    expect(laid.name).toBe("4×3 grid, Tool kit tray, Kit tray");
+    expect(laid.checks[0]).toBe("Tool kit tray is 21.8 mm tall (3.1 units) as its designer made it.");
+    const kit = await j(req("/api/libraries/gridfinity/kits", "owner", { method: "POST", json: { name: "Tool drawer", recipe: "gridfinity-plan", options: plan, items: laid.items.map(({ fileId, qty, role }: { fileId: number; qty: number; role: string }) => ({ fileId, qty, role })) } }));
+    expect((await j(req(`/api/libraries/gridfinity/kits/${kit.id}`, "owner"))).options.bins[0].file).toBe(id);
+
+    // Renamed, and the odd one given a footprint by hand (turned is fine; too small isn't).
+    const renamed = await j(req(`/api/libraries/gridfinity/addons/${b.files[0].id}`, "owner", { method: "PATCH", json: { title: "Kit tray (upside down)" } }));
+    expect(renamed).toMatchObject({ path: "Custom/3x2/Kit tray (upside down).stl", title: "Kit tray (upside down)", family: "3x2" });
+    expect((await req(`/api/libraries/gridfinity/files/${b.files[0].id}/raw`, "owner")).status).toBe(200);
+    expect((await req(`/api/libraries/gridfinity/addons/${odd.files[0].id}`, "owner", { method: "PATCH", json: { w: 3, d: 3 } })).status).toBe(403);
+    expect(await j(req(`/api/libraries/gridfinity/addons/${odd.files[0].id}`, "owner", { method: "PATCH", json: { w: 1, d: 2 } }))).toMatchObject({ path: "Custom/2x1/odd.stl", family: "2x1" });
+    // A fresh index reads the footprints back from the folders.
+    await indexLibrary(sql, g, () => {});
+    expect((await sql`select family from library_files where id = ${odd.files[0].id}`)[0].family).toBe("2x1");
+
+    // A kit's add-on stays; a loose one goes, file and all.
+    expect((await req(`/api/libraries/gridfinity/addons/${id}`, "owner", { method: "DELETE" })).status).toBe(403);
+    await j(req(`/api/libraries/gridfinity/addons/${odd.files[0].id}`, "owner", { method: "DELETE" }));
+    expect((await j(req("/api/libraries/gridfinity", "owner"))).files.some((f: { id: number }) => f.id === odd.files[0].id)).toBe(false);
+    expect((await req(`/api/libraries/gridfinity/addons/${odd.files[0].id}`, "owner", { method: "DELETE" })).status).toBe(404);
   });
 
 });
@@ -577,5 +643,37 @@ describe("Gridfinity names and layouts (PARSEC-P-11)", () => {
     expect(cellsIn(125.8)).toBe(3);
     expect(cellsIn(290.4)).toBe(6);
     expect([37.5, 85.5, 181.5].map((h) => unitsUnder(h))).toEqual([4, 11, 24]);
+  });
+});
+
+/** A Gridfinity-style tray: a 35.6 mm foot under every cell but `skip`, a slab on top, its corner at the origin. */
+function trayMesh(w: number, d: number, h: number, skip: [number, number][] = []): Float32Array {
+  const out: number[] = [];
+  const at = (t: Float32Array, x: number, y: number, z: number) => t.map((v, i) => v + [x, y, z][i % 3]);
+  for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) if (!skip.some(([a, b]) => a === i && b === j)) out.push(...at(box(35.6, 35.6, 5), i * 42 + 3.2, j * 42 + 3.2, 0));
+  out.push(...at(box(w * 42 - 0.5, d * 42 - 0.5, h - 5), 0, 0, 5));
+  return Float32Array.from(out);
+}
+
+describe("Gridfinity add-ons' footprints (PARSEC-T-11.6)", () => {
+  it("counts the feet under a piece, turns it over if it was modelled upside down, and stands it on the bed", () => {
+    const t = trayMesh(5, 4, 21.75);
+    const r = readShape(t.map((v, i) => v + [100, -40, 7][i % 3]));
+    expect(r.shape).toMatchObject({ w: 5, d: 4, feet: 20, flipped: false, units: 3.1 });
+    expect(r.shape.height).toBeCloseTo(21.75, 3);
+    const b = bounds(r.mesh);
+    expect(b.min[2]).toBeCloseTo(0, 4);
+    expect(b.min[0]).toBeCloseTo(-b.max[0], 3);
+    const up = readShape(t.map((v, i) => (i % 3 ? -v : v)));
+    expect(up.shape).toMatchObject({ w: 5, d: 4, feet: 20, flipped: true });
+    // No feet, but a whole number of cells: taken from its size.
+    expect(readShape(box(83.5, 41.5, 20)).shape).toMatchObject({ w: 2, d: 1, feet: 0 });
+    expect(readShape(box(60, 41.5, 20)).shape).toMatchObject({ w: null, d: null });
+  });
+
+  it("files an add-on under its footprint", () => {
+    expect(addonPath("Tray: v2/final.3mf", 5, 4)).toBe("Custom/5x4/Tray v2 final.stl");
+    expect(addonPath("Odd thing.stl", null, null)).toBe("Custom/Other/Odd thing.stl");
+    expect(addonPath("  ", 1, 1)).toBe("Custom/1x1/Add-on.stl");
   });
 });

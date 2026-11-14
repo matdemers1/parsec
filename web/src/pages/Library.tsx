@@ -5,6 +5,7 @@ import { Empty, Spinner } from "../components/bits.tsx";
 import { ModelDialog } from "../components/ModelView.tsx";
 import { api } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
+import { Addons } from "./Addons.tsx";
 import { MakeGridfinity } from "./Gridfinity.tsx";
 import { KitsTab } from "./Kits.tsx";
 
@@ -31,6 +32,8 @@ export interface LibFile {
   tris: number | null;
   size: [number, number, number] | null;
   bodies: number | null;
+  /** Where an uploaded add-on came from (PARSEC-T-11.6). */
+  source: string | null;
 }
 
 interface LibPrinter {
@@ -80,6 +83,7 @@ const FAMILIES = ["S", "M", "L", "L²", "XL", "XL²"];
 const GRIDFINITY_KINDS: [string, string][] = [
   ["bin", "Bins"],
   ["baseplate", "Baseplates"],
+  ["addon", "Add-ons"],
 ];
 /** "2x3" by area, then width. */
 const byArea = (a: string, b: string) => {
@@ -205,6 +209,7 @@ export default function Library() {
       )}
 
       {tab === "files" && d.generated && <MakeGridfinity lib={d} />}
+      {tab === "files" && d.generated && <Addons lib={d} />}
       {tab === "files" && (
         <>
       <div className="card space-y-3 p-3">

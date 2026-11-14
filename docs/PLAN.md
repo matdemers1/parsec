@@ -338,6 +338,16 @@ beyond "add a spool by hand".
   found a floating cantilever. It counts the part's outside faces only now. Migration 025 lays the two skins on their
   flat faces (sliced on the Mac: about 145 g and 3 h 40 m each on the H2S) and clears the answered failed jobs.
 
+- **Gridfinity add-ons (T-11.6, migration 026), 2026-11-13:** the owner wants other people's Gridfinity trays (a
+  MakerWorld tray for Bambu's finishing kit, 5×4) in the library and the planner. No AI: a slice 0.3 mm above the base
+  cuts one rounded square per cell (35.6 mm on the standard foot), so the feet give the cells it covers; with no feet,
+  a size within 1.5 mm of whole cells (less 0.5 mm) still counts. Feet only on top means it was modelled upside down,
+  and it's turned over. A 3MF's object is taken as it sits on the plate (the build item's rotation), named by the
+  3MF's Title, with its Designer and License kept as `library_files.source`. The footprint is the folder
+  (`Custom/5x4/`), like a generated file's name, so an index from scratch keeps it. Only the library's owner uploads;
+  in the planner add-ons keep their own height (a check says how it compares with the bins). The finishing-kit tray's
+  48 MB of model XML reads in 0.6 s within a 200 MB heap; uploads with over 200 MB of model are refused.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).

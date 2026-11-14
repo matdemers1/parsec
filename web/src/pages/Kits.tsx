@@ -436,7 +436,7 @@ export function KitPage() {
       </p>
       {draft.recipe === "gridfinity-plan" && draft.options && (
         <div className="card flex flex-wrap items-end gap-4 p-3">
-          <PlanMap plan={draft.options as unknown as GridPlan} />
+          <PlanMap plan={draft.options as unknown as GridPlan} titles={new Map(draft.items.map((i) => [i.fileId, i.title]))} />
           {canEdit && (
             <Link className="btn-ghost" to={`/library/${slug}?tab=plan&kit=${draft.id}`}>
               Lay it out again

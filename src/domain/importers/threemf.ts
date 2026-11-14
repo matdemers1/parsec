@@ -46,15 +46,17 @@ function readModel(xml: string): Map<string, ObjectDef> {
     const name = attr(m[1], "name") ?? "";
     const body = m[2];
     const def: ObjectDef = { name, components: [] };
-    const verts = [...body.matchAll(/<vertex\b([^>]*)\/>/g)].map((v) => [Number(attr(v[1], "x")), Number(attr(v[1], "y")), Number(attr(v[1], "z"))]);
+    // One tag at a time into flat arrays: a Bambu tray's mesh is half a million triangles in a 50 MB file.
+    const verts: number[] = [];
+    for (const v of body.matchAll(/<vertex\b([^>]*)\/>/g)) verts.push(Number(attr(v[1], "x")), Number(attr(v[1], "y")), Number(attr(v[1], "z")));
     if (verts.length) {
-      const tris = [...body.matchAll(/<triangle\b([^>]*)\/>/g)];
-      const t = new Float32Array(tris.length * 9);
-      tris.forEach((tr, i) => {
-        ["v1", "v2", "v3"].forEach((k, j) => {
-          const v = verts[Number(attr(tr[1], k))];
-          t.set(v, i * 9 + j * 3);
-        });
+      const idx: number[] = [];
+      for (const tr of body.matchAll(/<triangle\b([^>]*)\/>/g)) idx.push(Number(attr(tr[1], "v1")), Number(attr(tr[1], "v2")), Number(attr(tr[1], "v3")));
+      const t = new Float32Array(idx.length * 3);
+      idx.forEach((v, i) => {
+        t[i * 3] = verts[v * 3];
+        t[i * 3 + 1] = verts[v * 3 + 1];
+        t[i * 3 + 2] = verts[v * 3 + 2];
       });
       def.mesh = t;
     }
@@ -80,6 +82,77 @@ function flatten(files: Record<string, Uint8Array>, models: Map<string, Map<stri
   for (const c of def.components) flatten(files, models, c.path || path, c.id, compose(c.m, m), out, depth + 1);
 }
 
+export interface ThreemfObject {
+  id: string;
+  name: string;
+  /** Times the build places it (unprintable items left out). */
+  qty: number;
+  /** Its Bambu/Orca plate, if the file says. */
+  plate: number | null;
+  /** Every triangle in the object's own frame, components flattened. */
+  mesh: Float32Array;
+  /** The first build item's transform: how the object sits on the plate. */
+  placed: number[] | null;
+}
+
+/** Every placed object of a 3MF, and its metadata (Title, Designer, License…). Objects without a mesh are skipped. */
+export function read3mf(raw: Uint8Array): { meta: Record<string, string>; objects: ThreemfObject[]; missing: string[] } | null {
+  const files = unzipSync(raw, { filter: (f) => /\.(model|config)$/i.test(f.name) && f.originalSize < 512 * 2 ** 20 });
+  const main = files["3D/3dmodel.model"];
+  if (!main) return null;
+  const mainXml = strFromU8(main);
+  const models = new Map<string, Map<string, ObjectDef>>([["/3D/3dmodel.model", readModel(mainXml)]]);
+  const meta: Record<string, string> = {};
+  for (const m of mainXml.matchAll(/<metadata name="([^"]+)">([^<]*)<\/metadata>/g)) meta[m[1]] = unescape(m[2]);
+  // Build items: how many times each object is placed.
+  const count = new Map<string, number>();
+  const placed = new Map<string, number[] | null>();
+  for (const it of mainXml.matchAll(/<item\b([^>]*)\/>/g)) {
+    const id = attr(it[1], "objectid")!;
+    if (attr(it[1], "printable") === "0") continue;
+    count.set(id, (count.get(id) ?? 0) + 1);
+    if (!placed.has(id)) placed.set(id, parseMatrix(attr(it[1], "transform")));
+  }
+  // Bambu/Orca projects: which plate each object sits on, and its name.
+  const plateOf = new Map<string, number>();
+  const nameOf = new Map<string, string>();
+  const settings = files["Metadata/model_settings.config"];
+  if (settings) {
+    const xml = strFromU8(settings);
+    for (const o of xml.matchAll(/<object id="(\d+)">([\s\S]*?)<\/object>/g)) {
+      const n = /<metadata key="name" value="([^"]*)"/.exec(o[2])?.[1];
+      if (n) nameOf.set(o[1], unescape(n));
+    }
+    for (const p of xml.matchAll(/<plate>([\s\S]*?)<\/plate>/g)) {
+      const plate = Number(/<metadata key="plater_id" value="(\d+)"/.exec(p[1])?.[1] ?? 0);
+      for (const oi of p[1].matchAll(/<metadata key="object_id" value="(\d+)"/g)) plateOf.set(oi[1], plate);
+    }
+  }
+  const objects: ThreemfObject[] = [];
+  const missing: string[] = [];
+  for (const [id, qty] of count) {
+    const tris: number[] = [];
+    flatten(files, models, "/3D/3dmodel.model", id, null, tris);
+    if (!tris.length) {
+      missing.push(id);
+      continue;
+    }
+    const name = nameOf.get(id) || models.get("/3D/3dmodel.model")!.get(id)?.name || `object ${id}`;
+    objects.push({ id, name, qty, plate: plateOf.get(id) ?? null, mesh: Float32Array.from(tris), placed: placed.get(id) ?? null });
+  }
+  return { meta, objects, missing };
+}
+
+const unescape = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&");
+
+/** A mesh as its transform's rotation leaves it (the translation is dropped: callers put it on the bed themselves). */
+export function rotated(t: Float32Array, m: number[] | null): Float32Array {
+  if (!m) return t;
+  const out = new Float32Array(t.length);
+  for (let i = 0; i < t.length; i += 3) out.set(transform([...m.slice(0, 9), 0, 0, 0], t[i], t[i + 1], t[i + 2]), i);
+  return out;
+}
+
 export const threemfImporter: Importer = {
   id: "3mf",
   label: "3MF project",
@@ -88,57 +161,25 @@ export const threemfImporter: Importer = {
     const warnings: string[] = [];
     const parts: ImportedPart[] = [];
     for (const file of paths) {
-      const files = unzipSync(readFileSync(join(projectDirs(ctx.project).files, file)), { filter: (f) => /\.(model|config)$/i.test(f.name) && f.originalSize < 512 * 2 ** 20 });
-      const main = files["3D/3dmodel.model"];
-      if (!main) {
+      const r = read3mf(readFileSync(join(projectDirs(ctx.project).files, file)));
+      if (!r) {
         warnings.push(`${file}: no 3D/3dmodel.model inside; not a 3MF?`);
         continue;
       }
-      const mainXml = strFromU8(main);
-      const models = new Map<string, Map<string, ObjectDef>>([["/3D/3dmodel.model", readModel(mainXml)]]);
-      // Build items: how many times each object is placed.
-      const count = new Map<string, number>();
-      for (const it of mainXml.matchAll(/<item\b([^>]*)\/>/g)) {
-        const id = attr(it[1], "objectid")!;
-        if (attr(it[1], "printable") === "0") continue;
-        count.set(id, (count.get(id) ?? 0) + 1);
-      }
-      // Bambu/Orca projects: which plate each object sits on, and its name.
-      const plateOf = new Map<string, number>();
-      const nameOf = new Map<string, string>();
-      const settings = files["Metadata/model_settings.config"];
-      if (settings) {
-        const xml = strFromU8(settings);
-        for (const o of xml.matchAll(/<object id="(\d+)">([\s\S]*?)<\/object>/g)) {
-          const n = /<metadata key="name" value="([^"]*)"/.exec(o[2])?.[1];
-          if (n) nameOf.set(o[1], n);
-        }
-        for (const p of xml.matchAll(/<plate>([\s\S]*?)<\/plate>/g)) {
-          const plate = Number(/<metadata key="plater_id" value="(\d+)"/.exec(p[1])?.[1] ?? 0);
-          for (const oi of p[1].matchAll(/<metadata key="object_id" value="(\d+)"/g)) plateOf.set(oi[1], plate);
-        }
-      }
+      for (const id of r.missing) warnings.push(`${file}: object ${id} has no mesh; skipped`);
       const stem = file.replace(/\.3mf$/i, "");
       const byMesh = new Map<string, ImportedPart>();
-      for (const [id, qty] of count) {
-        const tris: number[] = [];
-        flatten(files, models, "/3D/3dmodel.model", id, null, tris);
-        if (!tris.length) {
-          warnings.push(`${file}: object ${id} has no mesh; skipped`);
-          continue;
-        }
-        const mesh = Float32Array.from(tris);
-        const section = plateOf.has(id) ? `${basename(stem)} plate ${plateOf.get(id)}` : basename(stem);
-        const hash = createHash("sha256").update(new Uint8Array(mesh.buffer)).digest("hex") + section;
+      for (const o of r.objects) {
+        const section = o.plate !== null ? `${basename(stem)} plate ${o.plate}` : basename(stem);
+        const hash = createHash("sha256").update(new Uint8Array(o.mesh.buffer)).digest("hex") + section;
         const same = byMesh.get(hash);
         if (same) {
-          same.qty += qty;
+          same.qty += o.qty;
           continue;
         }
-        const raw = nameOf.get(id) || models.get("/3D/3dmodel.model")!.get(id)?.name || `object ${id}`;
-        const name = raw.replace(/\.(stl|obj|step|3mf)$/i, "").slice(0, 120);
-        const stl = await addGeneratedFile(ctx.sql, ctx.project, ctx.userId, `${stem}/${name.replace(/[^\w .-]+/g, "_")}.stl`, writeStl(mesh, name));
-        const part = { key: keyFor(`${stem}/${name}-${id}`), name, stl, qty, section };
+        const name = o.name.replace(/\.(stl|obj|step|3mf)$/i, "").slice(0, 120);
+        const stl = await addGeneratedFile(ctx.sql, ctx.project, ctx.userId, `${stem}/${name.replace(/[^\w .-]+/g, "_")}.stl`, writeStl(o.mesh, name));
+        const part = { key: keyFor(`${stem}/${name}-${o.id}`), name, stl, qty: o.qty, section };
         byMesh.set(hash, part);
         parts.push(part);
       }

@@ -18,7 +18,7 @@ const AXES: [number, number, number][] = [
 ];
 
 /** The section of the mesh at w = h: segments in (u, v). */
-function section(t: Triangles, ax: [number, number, number], h: number): [P2, P2][] {
+export function section(t: Triangles, ax: [number, number, number], h: number): [P2, P2][] {
   const [iu, iv, iw] = ax;
   const segs: [P2, P2][] = [];
   for (let i = 0; i < t.length; i += 9) {
@@ -51,7 +51,7 @@ function solid(segs: [P2, P2][], p: P2): boolean {
   return n % 2 === 1;
 }
 
-function loops(segs: [P2, P2][]): P2[][] {
+export function loops(segs: [P2, P2][]): P2[][] {
   const key = (p: P2) => `${p[0]},${p[1]}`;
   const at = new Map<string, number[]>();
   segs.forEach(([a, b], i) => {
@@ -82,7 +82,7 @@ function loops(segs: [P2, P2][]): P2[][] {
   return out;
 }
 
-const area = (p: P2[]) => p.reduce((a, q, i) => a + (q[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * q[1]), 0) / 2;
+export const area = (p: P2[]) => p.reduce((a, q, i) => a + (q[0] * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * q[1]), 0) / 2;
 
 function inside(poly: P2[], p: P2): boolean {
   let n = false;
