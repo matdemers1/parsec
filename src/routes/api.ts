@@ -61,6 +61,7 @@ import { libraryFilePath, thumbPath } from "../domain/library.ts";
 import { kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
 import { markStep, NeedsConfirm } from "../domain/steps.ts";
 import { MATERIAL_IDS, MATERIALS, parseMaterial } from "../domain/materials.ts";
+import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
 
 /** Where imported models came from (PARSEC-T-12.2). */
 export const importSource = z.object({
@@ -793,6 +794,20 @@ function projectRoutes() {
 
   r.delete("/invites/:id", owner, async (c) => {
     await revokeInvite(sql, pid(c), param(c, "id"));
+    return c.json({ ok: true });
+  });
+
+  /** Drop-off links (PARSEC-REQ-032): someone without an account sends files into the queue and follows them. */
+  r.get("/share-links", owner, async (c) => c.json(await listShareLinks(sql, pid(c), config.secretKey)));
+
+  r.post("/share-links", owner, async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(40) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await createShareLink(sql, pid(c), c.get("userId")!, b.data.name, config.secretKey));
+  });
+
+  r.delete("/share-links/:id", owner, async (c) => {
+    await revokeShareLink(sql, pid(c), Number(param(c, "id")), uid(c));
     return c.json({ ok: true });
   });
 

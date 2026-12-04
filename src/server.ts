@@ -9,6 +9,7 @@ import type { OidcClient } from "./auth/oidc.ts";
 import { apiRoutes, fileRoutes } from "./routes/api.ts";
 import { attachAuth, authRoutes, oidcRoutes, sameOrigin, tokenGuard, type Env } from "./routes/auth.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
+import { shareRoutes } from "./routes/share.ts";
 
 export function createApp(oidc: () => OidcClient | null) {
   const app = new Hono<Env>();
@@ -38,6 +39,7 @@ export function createApp(oidc: () => OidcClient | null) {
   app.use("*", tokenGuard);
   app.route("/api/auth", authRoutes(oidc));
   app.route("/auth/oidc", oidcRoutes(oidc));
+  app.route("/api/share", shareRoutes());
   app.route("/api", apiRoutes());
   app.route("/files", fileRoutes());
   app.route("/mcp", mcpRoutes((req) => app.fetch(req)));

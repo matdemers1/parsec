@@ -34,7 +34,13 @@ export interface ImportSource {
   license?: string;
 }
 
-export async function createDraft(sql: Sql, project: Project, userId: string | null, paths: string[], source?: ImportSource | null) {
+/** An import sent through a drop-off link (PARSEC-REQ-032), with the sender's note. */
+export interface SentVia {
+  shareLinkId: number;
+  note: string;
+}
+
+export async function createDraft(sql: Sql, project: Project, userId: string | null, paths: string[], source?: ImportSource | null, via?: SentVia) {
   if (project.kind === "falcon") throw new Forbidden("the v1 build imports from Print Order.md (parsec import)");
   const known = new Set((await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id}`).map((r) => r.path));
   const missing = paths.filter((p) => !known.has(p));
@@ -63,8 +69,9 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
   const [{ n0, page0 }] = await sql<{ n0: number; page0: number }[]>`
     select coalesce(max(n), 0)::int as n0, coalesce(max(page), 0)::int as page0 from parts where project_id = ${project.id}`;
   const [imp] = await sql<{ id: number }[]>`
-    insert into imports (project_id, user_id, importer, warnings, source)
-    values (${project.id}, ${userId}, ${[...new Set(IMPORTERS.filter((i) => i.pick(paths).length).map((i) => i.id))].join("+")}, ${sql.json(warnings)}, ${source ? sql.json(source as never) : null}) returning id`;
+    insert into imports (project_id, user_id, importer, warnings, source, paths, share_link_id, note)
+    values (${project.id}, ${userId}, ${[...new Set(IMPORTERS.filter((i) => i.pick(paths).length).map((i) => i.id))].join("+")}, ${sql.json(warnings)}, ${source ? sql.json(source as never) : null},
+      ${paths}, ${via?.shareLinkId ?? null}, ${via?.note ?? ""}) returning id`;
   let n = n0;
   for (const p of parts) {
     if (existing.has(p.stl)) {
@@ -171,7 +178,7 @@ export async function commitDraft(sql: Sql, project: Project, importId: number, 
   if (n === 0) throw new Forbidden("nothing left in this import to commit");
   // Onto the board first (it reads the draft's sections), then out of draft.
   await placeImported(sql, project.id, importId);
-  await sql`update parts set import_id = null where project_id = ${project.id} and import_id = ${importId}`;
+  await sql`update parts set from_import = import_id, import_id = null where project_id = ${project.id} and import_id = ${importId}`;
   await sql`update imports set status = 'committed', committed_at = now() where id = ${importId}`;
   await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'import', ${sql.json({ import: importId, parts: n })})`;
   return replan(sql, project.id, userId, `import ${importId}`);

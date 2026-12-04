@@ -1,0 +1,292 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState, type DragEvent } from "react";
+import { useParams } from "react-router-dom";
+import { Bar, FilamentTag, Swatch } from "../components/bits.tsx";
+import { Logo } from "../components/Layout.tsx";
+import { api } from "../lib/api.ts";
+import { ago } from "../lib/format.ts";
+import { filesFromDrop, filesFromInput, uploadFile, type PickedFile } from "../lib/upload.ts";
+
+/**
+ * A drop-off link (PARSEC-REQ-032): someone without an account (whose own printer is too small) sends STL/3MF files
+ * into one of the owner's projects, picks a colour and how many, and follows them through the queue.
+ */
+
+type PieceState = "printed" | "printing" | "queued" | "waiting";
+interface SharePart {
+  name: string;
+  qty: number;
+  printed: number;
+  printing: number;
+  queued: number;
+  waiting: number;
+  state: PieceState;
+  filament: { name: string; hex: string } | null;
+}
+interface ShareSend {
+  id: number;
+  sentAt: string;
+  note: string;
+  files: string[];
+  warnings: string[];
+  pieces: number;
+  printed: number;
+  removed: boolean;
+  parts: SharePart[];
+}
+interface ShareView {
+  project: string;
+  sender: string;
+  owner: string | null;
+  material: string;
+  printers: { name: string; bed: { x: number; y: number; z: number } }[];
+  filaments: { code: string; name: string; hex: string }[];
+  defaultFilament: string;
+  room: number;
+  maxCopies: number;
+  chunk: number;
+  sends: ShareSend[];
+}
+
+const MODEL = /\.(stl|3mf|zip)$/i;
+const size = (b: number) => (b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+type Row = PickedFile & { sent: number; state: "waiting" | "sending" | "done" | "failed"; error?: string; stored?: string };
+
+const STATE: Record<PieceState, { label: string; tone: string }> = {
+  printed: { label: "Printed", tone: "bg-good/15 text-good" },
+  printing: { label: "Printing", tone: "bg-ginger/15 text-ginger" },
+  queued: { label: "In the queue", tone: "bg-teal/15 text-teal" },
+  waiting: { label: "Waiting", tone: "bg-bg2 text-muted" },
+};
+
+export default function Share() {
+  const { token = "" } = useParams();
+  const base = `/api/share/${token}`;
+  const q = useQuery({ queryKey: ["share", token], queryFn: () => api<ShareView>(base), retry: false, refetchInterval: 60_000 });
+  const v = q.data;
+  return (
+    <div className="min-h-screen px-4 py-8 sm:py-12">
+      <div className="mx-auto max-w-2xl space-y-6">
+        <header className="flex items-center gap-3">
+          <Logo className="h-9 w-9" />
+          <span className="font-display text-2xl font-bold">Parsec</span>
+        </header>
+        {q.isLoading ? (
+          <p className="text-sm text-muted">Opening the link…</p>
+        ) : !v ? (
+          <div className="space-y-2">
+            <h1 className="font-display text-3xl font-bold">This link doesn't work</h1>
+            <p className="text-sm text-muted">It may have been turned off. Ask whoever sent it for a new one.</p>
+          </div>
+        ) : (
+          <>
+            <div>
+              <h1 className="font-display text-3xl font-bold">Hi {v.sender}</h1>
+              <p className="mt-1 text-ink2">
+                Send {v.owner ? `${v.owner} ` : ""}files to print for <b>{v.project}</b>, and see here how they're getting on.
+              </p>
+            </div>
+            <SendCard base={base} v={v} onSent={() => void q.refetch()} />
+            <Sends sends={v.sends} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () => void }) {
+  const qc = useQueryClient();
+  const [rows, setRows] = useState<Row[]>([]);
+  const [filament, setFilament] = useState(v.defaultFilament);
+  const [copies, setCopies] = useState(1);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
+  const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
+  const files = useRef<HTMLInputElement>(null);
+
+  const add = (picked: PickedFile[]) => {
+    const models = picked.filter((p) => MODEL.test(p.path)).map((p) => ({ ...p, path: p.path.split("/").pop()! }));
+    if (!models.length) return setMessage({ text: "Parsec takes .stl, .3mf and .zip files.", bad: true });
+    setMessage(null);
+    setRows((r) => [...r, ...models.filter((p) => !r.some((x) => x.path === p.path && x.file.size === p.file.size)).map((p) => ({ ...p, sent: 0, state: "waiting" as const }))]);
+  };
+  const patch = (path: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.path === path ? { ...r, ...p } : r)));
+
+  async function send() {
+    setBusy(true);
+    setMessage(null);
+    const stored = new Map(rows.filter((r) => r.stored).map((r) => [r.path, r.stored!]));
+    const queue = rows.filter((r) => !r.stored);
+    await Promise.all(
+      Array.from({ length: 2 }, async () => {
+        for (let r = queue.shift(); r; r = queue.shift()) {
+          patch(r.path, { state: "sending", error: undefined });
+          try {
+            const res = await uploadFile(base, r, (sent) => patch(r!.path, { sent }));
+            patch(r.path, { state: "done", stored: res.path, sent: r.file.size });
+            stored.set(r.path, res.path);
+          } catch (e) {
+            patch(r.path, { state: "failed", error: (e as Error).message });
+          }
+        }
+      }),
+    );
+    if (stored.size < rows.length) {
+      setBusy(false);
+      return setMessage({ text: "Some files didn't upload. Press Send again to retry them.", bad: true });
+    }
+    try {
+      const r = await api<{ parts: number; warnings: string[] }>(`${base}/sends`, {
+        method: "POST",
+        json: { paths: [...new Set(stored.values())], filament, copies, ...(note.trim() ? { note: note.trim() } : {}) },
+      });
+      setRows([]);
+      setNote("");
+      setCopies(1);
+      setMessage({ text: `Sent: ${r.parts} ${r.parts === 1 ? "part" : "parts"} added to the queue.` });
+      void qc.invalidateQueries({ queryKey: ["share"] });
+      onSent();
+    } catch (e) {
+      setMessage({ text: (e as Error).message, bad: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const total = rows.reduce((a, r) => a + r.file.size, 0);
+  const sent = rows.reduce((a, r) => a + r.sent, 0);
+  const chosen = v.filaments.find((f) => f.code === filament);
+  const biggest = v.printers.reduce<ShareView["printers"][number] | null>((a, p) => (!a || p.bed.x * p.bed.y > a.bed.x * a.bed.y ? p : a), null);
+  const onDrop = async (e: DragEvent) => {
+    e.preventDefault();
+    setOver(false);
+    add(await filesFromDrop(e.dataTransfer));
+  };
+  return (
+    <section className="card space-y-4 p-4 sm:p-5">
+      <h2 className="font-display text-lg font-bold">Send files</h2>
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={onDrop}
+        className={`flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-line p-6 text-center ${over ? "border-ginger bg-ginger/5" : ""}`}
+      >
+        <div className="font-display font-bold">Drop .stl or .3mf files here</div>
+        <button className="btn-ghost" onClick={() => files.current?.click()}>
+          Choose files
+        </button>
+        <input ref={files} type="file" className="hidden" multiple accept=".stl,.3mf,.zip" onChange={(e) => e.target.files && add(filesFromInput(e.target.files))} />
+        {biggest && (
+          <p className="text-xs text-muted">
+            The biggest bed here is the {biggest.name}: {biggest.bed.x} × {biggest.bed.y} × {biggest.bed.z} mm. Parts are printed at the size they're modelled.
+          </p>
+        )}
+      </div>
+      {rows.length > 0 && (
+        <>
+          <ul className="divide-y divide-line text-sm">
+            {rows.map((r) => (
+              <li key={r.path} className="flex items-center justify-between gap-2 py-1.5">
+                <span className="min-w-0 truncate">{r.path}</span>
+                <span className="flex shrink-0 items-center gap-2 text-xs">
+                  <span className={r.state === "failed" ? "text-bad" : "text-muted"} title={r.error}>
+                    {r.state === "sending" ? `${Math.round((100 * r.sent) / Math.max(1, r.file.size))}%` : r.state === "failed" ? `failed: ${r.error}` : r.state === "done" ? "uploaded" : size(r.file.size)}
+                  </span>
+                  {!busy && (
+                    <button className="text-muted hover:text-bad" aria-label={`Remove ${r.path}`} onClick={() => setRows((rs) => rs.filter((x) => x.path !== r.path))}>
+                      ×
+                    </button>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {busy && <Bar value={sent} of={total} />}
+          <div className="grid gap-3 sm:grid-cols-[1fr_7rem]">
+            <label className="block space-y-1">
+              <span className="label">Colour ({v.material})</span>
+              <span className="flex items-center gap-2">
+                {chosen && <Swatch hex={chosen.hex} size="h-6 w-6" />}
+                <select className="input" value={filament} onChange={(e) => setFilament(e.target.value)}>
+                  {v.filaments.map((f) => (
+                    <option key={f.code} value={f.code}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </label>
+            <label className="block space-y-1">
+              <span className="label">How many</span>
+              <input className="input" type="number" min={1} max={v.maxCopies} value={copies} onChange={(e) => setCopies(Math.max(1, Math.min(v.maxCopies, Number(e.target.value) || 1)))} />
+            </label>
+          </div>
+          <label className="block space-y-1">
+            <span className="label">Note (optional)</span>
+            <input className="input" placeholder="Anything to know: what it's for, when you need it…" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+          </label>
+          <p className="text-xs text-muted">
+            {copies > 1 ? `${copies} of everything in ${rows.length === 1 ? "this file" : "these files"}` : "One of everything in these files"}, all in {chosen?.name ?? "the colour above"}. A 3MF with several copies of a part already in it keeps them.
+          </p>
+          <button className="btn-primary w-full" disabled={busy} onClick={() => void send()}>
+            {busy ? "Sending…" : rows.some((r) => r.state === "failed") ? "Send again" : `Send ${rows.length} ${rows.length === 1 ? "file" : "files"}`}
+          </button>
+        </>
+      )}
+      {message && (
+        <p role={message.bad ? "alert" : "status"} className={`rounded-xl border px-3 py-2 text-sm ${message.bad ? "border-bad/40 bg-bad/10 text-bad" : "border-good/40 bg-good/10 text-good"}`}>
+          {message.text}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Sends({ sends }: { sends: ShareSend[] }) {
+  if (!sends.length) return <p className="text-center text-sm text-muted">Nothing sent yet. Files you send show up here with how far they've got.</p>;
+  return (
+    <section className="space-y-3">
+      <h2 className="font-display text-lg font-bold">What you've sent</h2>
+      {sends.map((s) => (
+        <article key={s.id} className="card space-y-3 p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="min-w-0">
+              <div className="truncate font-semibold">{s.files.join(", ")}</div>
+              <div className="text-xs text-muted">
+                Sent {ago(s.sentAt)}
+                {s.note && <> · “{s.note}”</>}
+              </div>
+            </div>
+            <div className="shrink-0 text-sm tabular">
+              {s.removed ? <span className="text-muted">taken out of the queue</span> : s.printed === s.pieces ? <span className="font-semibold text-good">All printed</span> : `${s.printed} of ${s.pieces} printed`}
+            </div>
+          </div>
+          {!s.removed && <Bar value={s.printed} of={s.pieces} colour="rgb(var(--good))" />}
+          {s.parts.length > 0 && (
+            <ul className="divide-y divide-line text-sm">
+              {s.parts.map((p, i) => (
+                <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate">{p.name}</span>
+                    {p.qty > 1 && <span className="text-xs text-muted">× {p.qty}</span>}
+                    {p.filament && <FilamentTag name={p.filament.name} hex={p.filament.hex} />}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2 text-xs">
+                    {p.qty > 1 && p.printed > 0 && p.printed < p.qty && <span className="text-muted tabular">{p.printed}/{p.qty}</span>}
+                    <span className={`rounded-full px-2 py-0.5 font-semibold ${STATE[p.state].tone}`}>{STATE[p.state].label}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {s.warnings.length > 0 && <p className="text-xs text-warn">{s.warnings.join("; ")}</p>}
+        </article>
+      ))}
+    </section>
+  );
+}

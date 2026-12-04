@@ -21,6 +21,7 @@ import PlatePage from "./pages/PlatePage.tsx";
 import Projects from "./pages/Projects.tsx";
 import Queues from "./pages/Queues.tsx";
 import Settings from "./pages/Settings.tsx";
+import Share from "./pages/Share.tsx";
 import Shelf from "./pages/Shelf.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import Stock from "./pages/Stock.tsx";
@@ -57,6 +58,7 @@ createRoot(document.getElementById("root")!).render(
           <Routes>
             <Route path="/signin" element={<SignIn />} />
             <Route path="/invite/:token" element={<Invite />} />
+            <Route path="/s/:token" element={<Share />} />
             <Route element={<Layout />}>
               <Route path="/">{projectPages}</Route>
               <Route path="/p/:slug">{projectPages}</Route>

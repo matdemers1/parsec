@@ -1,0 +1,183 @@
+import { randomBytes } from "node:crypto";
+import { decryptSecret, encryptSecret } from "../auth/totp.ts";
+import { config } from "../config.ts";
+import type { Sql } from "../db/index.ts";
+import { commitDraft, createDraft, discardDraft } from "./imports.ts";
+import { MATERIALS } from "./materials.ts";
+import { Forbidden, hashToken, NotFound, projectById, type Project } from "./projects.ts";
+import { printedByElem } from "./service.ts";
+import { projectPrinters } from "./settings.ts";
+import type { Via } from "./uploads.ts";
+
+/**
+ * Drop-off links (PARSEC-REQ-032). The owner makes a standing link for someone without an account (the first one: the
+ * owner's dad, whose printer is smaller). Whoever holds it can send .stl/.3mf/.zip files into that one project and
+ * follow how they print; nothing else. Each send is imported and committed straight into the queue, in one filament
+ * and a number of copies the sender picks, under a step named after the link. The owner can still edit or remove the
+ * parts like any others, and revoking the link stops it at once.
+ */
+
+/** What a link may send: model files only (no manifest CSVs, which edit what's already there). */
+export const SHARE_ACCEPTED = /\.(stl|3mf|zip)$/i;
+export const MAX_COPIES = 50;
+
+export interface ShareLink {
+  id: number;
+  projectId: number;
+  createdBy: string;
+  name: string;
+  maxBytes: number;
+}
+
+const linkUrl = (token: string) => new URL(`/s/${token}`, config.baseUrl).toString();
+
+export async function createShareLink(sql: Sql, projectId: number, userId: string, name: string, secretKey: string) {
+  const [p] = await sql<{ kind: string }[]>`select kind from projects where id = ${projectId}`;
+  if (p?.kind === "falcon") throw new Forbidden("the v1 build's files come from its own folder");
+  const token = randomBytes(24).toString("base64url");
+  const [row] = await sql<{ id: number }[]>`
+    insert into share_links (project_id, created_by, name, token_hash, token_sealed)
+    values (${projectId}, ${userId}, ${name.trim()}, ${hashToken(token)}, ${encryptSecret(token, secretKey)}) returning id`;
+  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'share_link_created', ${sql.json({ link: row.id, name: name.trim() })})`;
+  return { id: row.id, url: linkUrl(token) };
+}
+
+/** A project's live links, each with its URL (so it can be copied again) and what came through it. */
+export async function listShareLinks(sql: Sql, projectId: number, secretKey: string) {
+  const rows = await sql<{ id: number; name: string; sealed: string; createdAt: Date; lastUsedAt: Date | null; sends: number; bytes: number; maxBytes: number }[]>`
+    select l.id, l.name, l.token_sealed as sealed, l.created_at as "createdAt", l.last_used_at as "lastUsedAt", l.max_bytes::float as "maxBytes",
+      (select count(*)::int from imports i where i.share_link_id = l.id and i.status = 'committed') as sends,
+      (select coalesce(sum(size), 0)::float from uploads u where u.share_link_id = l.id and u.status = 'complete') as bytes
+    from share_links l where l.project_id = ${projectId} and l.revoked_at is null order by l.id`;
+  return rows.map(({ sealed, ...r }) => ({ ...r, url: linkUrl(decryptSecret(sealed, secretKey)) }));
+}
+
+export async function revokeShareLink(sql: Sql, projectId: number, id: number, userId: string | null) {
+  const r = await sql`update share_links set revoked_at = now() where id = ${id} and project_id = ${projectId} and revoked_at is null`;
+  if (r.count === 0) throw new NotFound("no such link");
+  await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'share_link_revoked', ${sql.json({ link: id })})`;
+}
+
+/** A live link by its token, and its project; null when it's unknown or revoked. */
+export async function findShareLink(sql: Sql, token: string): Promise<{ link: ShareLink; project: Project } | null> {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+  const [r] = await sql<{ id: number; project_id: number; created_by: string; name: string; max_bytes: number }[]>`
+    select id, project_id, created_by, name, max_bytes::float as max_bytes from share_links where token_hash = ${hashToken(token)} and revoked_at is null`;
+  if (!r) return null;
+  const project = await projectById(sql, r.project_id);
+  if (!project) return null;
+  return { link: { id: r.id, projectId: r.project_id, createdBy: r.created_by, name: r.name, maxBytes: Number(r.max_bytes) }, project };
+}
+
+/** The upload context for a link: charged to its maker, within what the link may still send. */
+export async function via(sql: Sql, link: ShareLink): Promise<Via> {
+  const [{ used }] = await sql<{ used: number }[]>`
+    select coalesce(sum(size), 0)::float as used from uploads where share_link_id = ${link.id} and status <> 'abandoned'`;
+  await sql`update share_links set last_used_at = now() where id = ${link.id}`;
+  return { linkId: link.id, room: Math.max(0, link.maxBytes - Number(used)) };
+}
+
+export interface Send {
+  paths: string[];
+  /** A filament code in the project's material; the material's black when not given. */
+  filament?: string;
+  copies?: number;
+  note?: string;
+}
+
+/** Import files the link uploaded and put them in the queue (PARSEC-REQ-032). */
+export async function sendFiles(sql: Sql, link: ShareLink, project: Project, send: Send) {
+  const mine = new Set(
+    (await sql<{ path: string }[]>`select path from uploads where share_link_id = ${link.id} and status = 'complete' and path is not null`).map((r) => r.path),
+  );
+  const paths = [...new Set(send.paths)];
+  const strangers = paths.filter((p) => !mine.has(p));
+  if (strangers.length) throw new NotFound(`not sent through this link: ${strangers.slice(0, 3).join(", ")}`);
+  if (paths.some((p) => !SHARE_ACCEPTED.test(p))) throw new Forbidden("send .stl, .3mf or .zip files");
+  if (send.filament) {
+    const [f] = await sql`select 1 from filaments where code = ${send.filament} and material = ${project.material}`;
+    if (!f) throw new Forbidden(`unknown filament: not a ${MATERIALS[project.material].name} colour code`);
+  }
+  const copies = Math.max(1, Math.min(MAX_COPIES, Math.trunc(send.copies ?? 1)));
+  const d = await createDraft(sql, project, null, paths, null, { shareLinkId: link.id, note: (send.note ?? "").trim().slice(0, 500) });
+  if (d.elems.length === 0) {
+    await discardDraft(sql, project, d.id);
+    throw new Forbidden(["Parsec already has everything in these files", ...d.warnings].join("; "));
+  }
+  // One step per send, named for the link and its first file, so the owner's board shows whose pieces they are.
+  const stem = (paths[0].split("/").pop() ?? paths[0]).replace(/\.[^.]+$/, "");
+  const section = `${link.name} · ${stem}${paths.length > 1 ? ` +${paths.length - 1}` : ""}`.slice(0, 80);
+  await sql`
+    update parts set steps = ${section}, page = (select min(page) from parts where project_id = ${project.id} and import_id = ${d.id}), qty = qty * ${copies}, filament_code = coalesce(${send.filament ?? null}, filament_code)
+    where project_id = ${project.id} and import_id = ${d.id}`;
+  if (send.filament) await sql`update parts p set colour = f.name from filaments f where p.project_id = ${project.id} and p.import_id = ${d.id} and f.code = p.filament_code`;
+  await commitDraft(sql, project, d.id, null);
+  await sql`insert into events (user_id, project_id, action, after) values (null, ${project.id}, 'drop_off', ${sql.json({ link: link.id, name: link.name, import: d.id, files: paths, copies })})`;
+  return { id: d.id, parts: d.elems.length, warnings: d.warnings };
+}
+
+type PieceState = "printed" | "printing" | "queued" | "waiting";
+
+/** What the link's sender sees: the project in brief, and each send with how far its pieces have got. */
+export async function shareStatus(sql: Sql, link: ShareLink, project: Project) {
+  const [owner] = await sql<{ name: string }[]>`select display_name as name from users where id = ${link.createdBy}`;
+  const printers = (await projectPrinters(sql, project.id)).filter((p) => !p.paused);
+  const filaments = await sql<{ code: string; name: string; hex: string }[]>`select code, name, hex from filaments where material = ${project.material} order by name`;
+  const imports = await sql<{ id: number; createdAt: Date; note: string; paths: string[]; warnings: string[] }[]>`
+    select id, committed_at as "createdAt", note, paths, warnings from imports
+    where share_link_id = ${link.id} and status = 'committed' order by committed_at desc, id desc`;
+  const parts = imports.length
+    ? await sql<{ elem: string; name: string; qty: number; from_import: number; filament: string | null; hex: string | null }[]>`
+        select p.elem, p.name, p.qty, p.from_import, f.name as filament, f.hex from parts p left join filaments f on f.code = p.filament_code
+        where p.project_id = ${project.id} and p.from_import in ${sql(imports.map((i) => i.id))} order by p.n`
+    : [];
+  const printed = await printedByElem(sql, project.id);
+  const onPlates = new Map<string, { printing: number; queued: number }>();
+  for (const r of await sql<{ elem: string; status: string; n: number }[]>`
+    select i.elem, p.status, sum(i.count)::int as n from plate_items i join plates p on p.id = i.plate_id
+    where p.project_id = ${project.id} and p.status in ('printing', 'queued') and i.elem in ${sql(parts.length ? parts.map((p) => p.elem) : [""])}
+    group by i.elem, p.status`) {
+    const e = onPlates.get(r.elem) ?? { printing: 0, queued: 0 };
+    e[r.status as "printing" | "queued"] += r.n;
+    onPlates.set(r.elem, e);
+  }
+  const sends = imports.map((i) => {
+    const mine = parts.filter((p) => p.from_import === i.id).map((p) => {
+      const done = Math.min(printed.get(p.elem) ?? 0, p.qty);
+      const plates = onPlates.get(p.elem) ?? { printing: 0, queued: 0 };
+      const printing = Math.min(plates.printing, p.qty - done);
+      const queued = Math.min(plates.queued, p.qty - done - printing);
+      const waiting = p.qty - done - printing - queued;
+      const state: PieceState = done === p.qty ? "printed" : printing > 0 ? "printing" : queued > 0 ? "queued" : done > 0 ? "printing" : "waiting";
+      return { name: p.name, qty: p.qty, printed: done, printing, queued, waiting, state, filament: p.filament ? { name: p.filament, hex: p.hex } : null };
+    });
+    const total = mine.reduce((a, p) => a + p.qty, 0);
+    const done = mine.reduce((a, p) => a + p.printed, 0);
+    return {
+      id: i.id,
+      sentAt: i.createdAt,
+      note: i.note,
+      files: i.paths.map((p) => p.split("/").pop() ?? p),
+      warnings: i.warnings.filter((w) => !/already a part/.test(w)),
+      pieces: total,
+      printed: done,
+      /** Every piece was taken out of the project by the owner. */
+      removed: mine.length === 0,
+      parts: mine,
+    };
+  });
+  const v = await via(sql, link);
+  return {
+    project: project.name,
+    sender: link.name,
+    /** The link maker's display name, if they set one (never their email). */
+    owner: owner?.name?.trim() || null,
+    material: MATERIALS[project.material].name,
+    printers: printers.map((p) => ({ name: p.name, bed: p.bed })),
+    filaments,
+    defaultFilament: MATERIALS[project.material].black,
+    room: v.room,
+    maxCopies: MAX_COPIES,
+    sends,
+  };
+}

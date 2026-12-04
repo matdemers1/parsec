@@ -36,38 +36,55 @@ export interface UploadStart {
 }
 
 /** Start an upload, resume one this user left unfinished, or report that the project already has these bytes. */
-export async function startUpload(sql: Sql, project: Project, userId: string, input: { name: string; size: number; sha256?: string }): Promise<UploadStart> {
+/**
+ * An upload through a drop-off link (PARSEC-REQ-032) is charged to the link's maker and tagged with the link, so the
+ * link can only resume, finish and import its own uploads. `room` is what the link may still send.
+ */
+export interface Via {
+  linkId: number;
+  room: number;
+}
+
+export async function startUpload(sql: Sql, project: Project, userId: string, input: { name: string; size: number; sha256?: string }, via?: Via): Promise<UploadStart> {
   if (project.kind === "falcon") throw new Forbidden("the v1 build's files come from its own folder");
   const name = safePath(input.name);
   if (!ACCEPTED.test(name)) throw new Forbidden(`${name}: Parsec takes .stl, .3mf, .zip and .csv files`);
   if (input.sha256) {
     const [dup] = await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id} and sha256 = ${input.sha256.toLowerCase()}`;
-    if (dup) return { duplicate: dup };
+    if (dup) {
+      // Through a link, remember it as sent, so the link may import it.
+      if (via) await sql`insert into uploads (project_id, user_id, name, size, sha256, received, status, share_link_id, path)
+        values (${project.id}, ${userId}, ${name}, ${input.size}, ${input.sha256.toLowerCase()}, ${input.size}, 'complete', ${via.linkId}, ${dup.path})`;
+      return { duplicate: dup };
+    }
   }
   const [open] = await sql<{ id: string; received: number }[]>`
     select id, received from uploads where project_id = ${project.id} and user_id = ${userId} and name = ${name} and size = ${input.size}
-      and status = 'uploading' and coalesce(sha256, '') = ${input.sha256?.toLowerCase() ?? ""}
+      and status = 'uploading' and coalesce(sha256, '') = ${input.sha256?.toLowerCase() ?? ""} and share_link_id is not distinct from ${via?.linkId ?? null}
     order by updated_at desc limit 1`;
   if (open && existsSync(incoming(project, open.id)) && statSync(incoming(project, open.id)).size === Number(open.received)) return { id: open.id, received: Number(open.received) };
   const usage = await storageUsage(sql, userId);
-  if (usage.used + input.size > usage.quota) throw new Forbidden(`that's over your storage quota (${Math.round(usage.quota / 2 ** 30)} GB)`);
+  if (usage.used + input.size > usage.quota) throw new Forbidden(via ? "there's no room left for files on this project; ask whoever sent the link" : `that's over your storage quota (${Math.round(usage.quota / 2 ** 30)} GB)`);
+  if (via && input.size > via.room) throw new Forbidden("that's more than this link can still take; ask whoever sent it");
   const [row] = await sql<{ id: string }[]>`
-    insert into uploads (project_id, user_id, name, size, sha256) values (${project.id}, ${userId}, ${name}, ${input.size}, ${input.sha256?.toLowerCase() ?? null}) returning id`;
+    insert into uploads (project_id, user_id, name, size, sha256, share_link_id)
+    values (${project.id}, ${userId}, ${name}, ${input.size}, ${input.sha256?.toLowerCase() ?? null}, ${via?.linkId ?? null}) returning id`;
   mkdirSync(dirname(incoming(project, row.id)), { recursive: true });
   closeSync(openSync(incoming(project, row.id), "w"));
   return { id: row.id, received: 0 };
 }
 
-async function own(sql: Sql, project: Project, userId: string, id: string) {
+async function own(sql: Sql, project: Project, userId: string, id: string, via?: Via) {
   const [u] = await sql<{ id: string; name: string; size: number; sha256: string | null; received: number; status: string }[]>`
-    select id, name, size, sha256, received, status from uploads where id = ${id} and project_id = ${project.id} and user_id = ${userId}`;
+    select id, name, size, sha256, received, status from uploads
+    where id = ${id} and project_id = ${project.id} and user_id = ${userId} and share_link_id is not distinct from ${via?.linkId ?? null}`;
   if (!u) throw new NotFound("no such upload");
   return { ...u, size: Number(u.size), received: Number(u.received) };
 }
 
 /** Append a chunk at `offset`, which must be where the upload stands. */
-export async function appendChunk(sql: Sql, project: Project, userId: string, id: string, offset: number, chunk: Uint8Array): Promise<number> {
-  const u = await own(sql, project, userId, id);
+export async function appendChunk(sql: Sql, project: Project, userId: string, id: string, offset: number, chunk: Uint8Array, via?: Via): Promise<number> {
+  const u = await own(sql, project, userId, id, via);
   if (u.status !== "uploading") throw new UploadConflict(u.received);
   if (offset !== u.received) throw new UploadConflict(u.received);
   if (chunk.length > CHUNK_MAX || u.received + chunk.length > u.size) throw new Forbidden("chunk too big");
@@ -82,8 +99,8 @@ export async function appendChunk(sql: Sql, project: Project, userId: string, id
   return received;
 }
 
-export async function uploadState(sql: Sql, project: Project, userId: string, id: string) {
-  const u = await own(sql, project, userId, id);
+export async function uploadState(sql: Sql, project: Project, userId: string, id: string, via?: Via) {
+  const u = await own(sql, project, userId, id, via);
   return { id: u.id, name: u.name, size: u.size, received: u.received, status: u.status };
 }
 
@@ -152,7 +169,7 @@ async function place(sql: Sql, project: Project, userId: string, id: string, nam
   const [dup] = await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id} and sha256 = ${sha}`;
   if (dup) {
     rmSync(part, { force: true });
-    await sql`update uploads set status = 'complete', sha256 = ${sha} where id = ${id}`;
+    await sql`update uploads set status = 'complete', sha256 = ${sha}, path = ${dup.path} where id = ${id}`;
     return { path: dup.path, duplicate: true };
   }
   // Same name, different bytes: keep both.
@@ -163,14 +180,14 @@ async function place(sql: Sql, project: Project, userId: string, id: string, nam
   renameSync(part, dest);
   await sql.begin(async (tx) => {
     await tx`insert into project_files (project_id, path, sha256, size, uploaded_by) values (${project.id}, ${path}, ${sha}, ${size}, ${userId})`;
-    await tx`update uploads set status = 'complete', sha256 = ${sha} where id = ${id}`;
+    await tx`update uploads set status = 'complete', sha256 = ${sha}, path = ${path} where id = ${id}`;
   });
   return { path, duplicate: false };
 }
 
 /** Finish: check the bytes, then move the file into the source folder (or drop it, if the project already has it). */
-export async function completeUpload(sql: Sql, project: Project, userId: string, id: string): Promise<{ path: string; duplicate: boolean }> {
-  const u = await own(sql, project, userId, id);
+export async function completeUpload(sql: Sql, project: Project, userId: string, id: string, via?: Via): Promise<{ path: string; duplicate: boolean }> {
+  const u = await own(sql, project, userId, id, via);
   if (u.received !== u.size) throw new UploadConflict(u.received);
   const part = incoming(project, id);
   const sha = await sha256File(part);

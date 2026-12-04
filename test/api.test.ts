@@ -1263,3 +1263,88 @@ describe("materials: PLA Basic or PETG HF per project (P-13: PARSEC-T-13.1)", ()
     expect((await j(req("/api/project"))).material).toBe("pla-basic");
   });
 });
+
+describe("drop-off links (PARSEC-REQ-032)", () => {
+  let owner = "";
+  let P = "";
+  let S = "";
+  const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+  /** An upload the way the share page sends it: no cookie, just the link. */
+  async function send(name: string, bytes: Uint8Array) {
+    const s = await j(req(`${S}/uploads`, { method: "POST", json: { name, size: bytes.length, sha256: sha(bytes) } }));
+    if (s.error) return s;
+    if (s.duplicate) return { path: s.duplicate.path };
+    const put = await app.request(`${S}/uploads/${s.id}?offset=0`, { method: "PUT", body: bytes, headers: { ...ORIGIN, "Content-Type": "application/octet-stream" } });
+    expect(put.status).toBe(200);
+    return j(req(`${S}/uploads/${s.id}/complete`, { method: "POST" }));
+  }
+  const bracket = writeStl(box(30, 20, 10));
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Dad's prints" } }));
+    P = `/api/p/${p.slug}`;
+  });
+
+  it("only the owner makes links; the link works without an account and shows the project", async () => {
+    expect((await req(`${P}/share-links`, { method: "POST", json: { name: "Dad" } })).status).toBe(401);
+    const made = await j(req(`${P}/share-links`, { method: "POST", cookie: owner, json: { name: "Dad" } }));
+    expect(made.url).toMatch(/^http:\/\/localhost:5183\/s\/[A-Za-z0-9_-]{32}$/);
+    S = `/api/share/${made.url.split("/s/")[1]}`;
+    const links = await j(req(`${P}/share-links`, { cookie: owner }));
+    expect(links).toMatchObject([{ name: "Dad", url: made.url, sends: 0 }]);
+    const v = await j(req(S));
+    expect(v).toMatchObject({ project: "Dad's prints", sender: "Dad", material: "PLA Basic", sends: [] });
+    expect(v.printers.map((x: { name: string }) => x.name)).toEqual(["X1 Carbon", "H2S"]);
+    expect(v.filaments.find((f: { name: string }) => f.name === "Red")).toMatchObject({ code: "10200" });
+    expect((await req("/api/share/not-a-real-token-at-all-xxxxxxx")).status).toBe(404);
+    // Freighter's files come from its own folder.
+    expect((await req("/api/share-links", { method: "POST", cookie: owner, json: { name: "x" } })).status).toBe(403);
+  });
+
+  it("sends a file into the queue in the chosen colour and copies, and shows how it's printing", async () => {
+    expect((await send("run.sh", new Uint8Array(10))).error).toMatch(/\.stl, \.3mf or \.zip/);
+    expect((await send("parts.csv", new Uint8Array(10))).error).toMatch(/\.stl, \.3mf or \.zip/);
+    const up = await send("../../bracket.stl", bracket);
+    expect(up.path).toBe("From Dad/bracket.stl");
+    expect((await req(`${S}/sends`, { method: "POST", json: { paths: [up.path], filament: "33102" } })).status).toBe(403);
+    const r = await j(req(`${S}/sends`, { method: "POST", json: { paths: [up.path], filament: "10200", copies: 3, note: "for the shed" } }));
+    expect(r.parts).toBe(1);
+    const [part] = await sql<{ qty: number; steps: string; filament_code: string; import_id: number | null; from_import: number }[]>`
+      select qty, steps, filament_code, import_id, from_import from parts where project_id = (select id from projects where slug = ${P.split("/").pop()!})`;
+    expect(part).toMatchObject({ qty: 3, steps: "Dad · bracket", filament_code: "10200", import_id: null, from_import: r.id });
+    let v = await j(req(S));
+    expect(v.sends).toHaveLength(1);
+    expect(v.sends[0]).toMatchObject({ note: "for the shed", files: ["bracket.stl"], pieces: 3, printed: 0 });
+    expect(v.sends[0].parts[0]).toMatchObject({ name: "bracket", qty: 3, printed: 0, queued: 3, state: "queued", filament: { name: "Red" } });
+    // The owner prints it.
+    await sql`update plates set status = 'done', started_at = now(), done_at = now() where project_id = (select id from projects where slug = ${P.split("/").pop()!})`;
+    v = await j(req(S));
+    expect(v.sends[0]).toMatchObject({ printed: 3 });
+    expect(v.sends[0].parts[0]).toMatchObject({ printed: 3, state: "printed" });
+  });
+
+  it("can't import files it didn't send, or the same file twice, and revoking stops it", async () => {
+    // The owner's own upload in the same project.
+    const own = writeStl(box(12, 12, 12));
+    const s = await j(req(`${P}/uploads`, { method: "POST", cookie: owner, json: { name: "mine.stl", size: own.length } }));
+    await app.request(`${P}/uploads/${s.id}?offset=0`, { method: "PUT", body: own, headers: { ...ORIGIN, Cookie: owner, "Content-Type": "application/octet-stream" } });
+    const mine = await j(req(`${P}/uploads/${s.id}/complete`, { method: "POST", cookie: owner }));
+    expect((await req(`${S}/sends`, { method: "POST", json: { paths: [mine.path] } })).status).toBe(404);
+    // Nor resume the owner's upload.
+    expect((await req(`${S}/uploads/${s.id}`)).status).toBe(404);
+    // The same bytes again (under another name) are already a part.
+    const again = await send("bracket copy.stl", bracket);
+    expect(again.path).toBe("From Dad/bracket.stl");
+    const dup = await req(`${S}/sends`, { method: "POST", json: { paths: [again.path] } });
+    expect(dup.status).toBe(403);
+    expect(((await dup.json()) as { error: string }).error).toMatch(/already has/);
+    expect((await j(req(S))).sends).toHaveLength(1);
+    // Revoked: the link is dead, the owner's list is empty, what was sent stays in the project.
+    const [{ id }] = await j(req(`${P}/share-links`, { cookie: owner }));
+    expect((await req(`${P}/share-links/${id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
+    expect((await req(S)).status).toBe(404);
+    expect((await req(`${S}/uploads`, { method: "POST", json: { name: "x.stl", size: 10 } })).status).toBe(404);
+    expect(await j(req(`${P}/share-links`, { cookie: owner }))).toEqual([]);
+  });
+});
