@@ -84,8 +84,8 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const [f] = await sql<{ name: string; hex: string }[]>`select name, hex from filaments where code = ${plate.filament_code}`;
   const filament = f ?? { name: plate.filament_code, hex: "#808080" };
   const [printer] = await sql<{ code: string; model: string }[]>`select code, model from printers where id = ${plate.printer_id}`;
-  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean; supports: boolean; hole_mm: number; library_file_id: number | null }[]>`
-    select elem, stl, fit_scale, no_brim, supports, hole_mm, library_file_id from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
+  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean; supports: boolean; hole_mm: number; library_file_id: number | null; cutter_stl: string | null }[]>`
+    select elem, stl, fit_scale, no_brim, supports, hole_mm, library_file_id, cutter_stl from parts where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
   const stls = new Map(rows.map((r) => [r.elem, r.stl]));
   const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
   // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim. 6: supports, library parts.
@@ -96,7 +96,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   // PLA Basic projects keep the keys (and cached files) they had before materials (PARSEC-T-13.1).
   const generic = [...(project?.kind === "falcon" ? [] : [project?.slug]), ...(material === DEFAULT_MATERIAL ? [] : [material])];
   const key = createHash("sha256")
-    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : [])]), 6, ...generic]))
+    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : []), ...(r.cutter_stl ? [r.cutter_stl] : [])]), 6, ...generic]))
     .digest("hex")
     .slice(0, 16);
   const name = plateFilename(plate, printer.code, filament.name, project?.kind === "falcon" ? undefined : project?.slug);
@@ -121,11 +121,8 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
     // A part with a hole allowance and a Technic axle hole gets the hole cut wider as a negative part, centred as its
     // mesh is written; without one (or for a library part) Bambu's hole compensation does what it can.
     const cut = (r: (typeof rows)[number], t: Triangles) => {
-      if (!r.hole_mm) return;
-      const c = axleHoleCutters(t, r.hole_mm / base.scale);
-      if (!c) return;
-      const m = meshCentre(t);
-      base.cutters.set(r.elem, c.map((v, i) => v - m[i % 3]));
+      const c = partCutters(opts.filesDir, r, t, base.scale);
+      if (c) base.cutters.set(r.elem, c);
     };
     const meshFor = async (r: (typeof rows)[number]) => {
       if (r.library_file_id) {
@@ -161,4 +158,26 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
     }
   }
   return { path, name, bytes: () => readFileSync(path) };
+}
+
+/**
+ * A part's negative parts, centred as its mesh is written: a Technic axle hole grown by its allowance, and a negative
+ * part its 3MF import kept (a cut connector's hole, PARSEC-T-6.4). Null when it has neither.
+ */
+export function partCutters(filesDir: string, r: { hole_mm: number; cutter_stl: string | null; fit_scale: number[] | null }, t: Triangles, scale: number): Triangles | null {
+  const parts: Triangles[] = [];
+  if (r.hole_mm) {
+    const c = axleHoleCutters(t, r.hole_mm / scale);
+    if (c) parts.push(c);
+  }
+  if (r.cutter_stl) {
+    const src = stlPath(filesDir, r.cutter_stl);
+    if (src) parts.push(fitMesh(readStl(src), (r.fit_scale as FitScale) ?? null));
+  }
+  if (!parts.length) return null;
+  const m = meshCentre(t);
+  const out = new Float32Array(parts.reduce((a, p) => a + p.length, 0));
+  let o = 0;
+  for (const p of parts) for (let i = 0; i < p.length; i++) out[o++] = p[i] - m[i % 3];
+  return out;
 }

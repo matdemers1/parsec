@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { projectDirs } from "../projects.ts";
 import { writeStl } from "../stl.ts";
 import { addGeneratedFile } from "../uploads.ts";
-import { keyFor, type ImportedPart, type Importer } from "./types.ts";
+import { MATERIALS, type Material } from "../materials.ts";
+import { soup } from "../meshtools.ts";
+import { openZip } from "../zipread.ts";
+import { readPieces, type PlacedPiece } from "./bambu3mf.ts";
+import { keyFor, type ImportedPart, type Importer, type ManifestFilament } from "./types.ts";
 
 /**
  * A 3MF (PARSEC-T-6.4): every distinct object becomes a part (its mesh written out as an STL), its quantity is how many
@@ -153,37 +156,155 @@ export function rotated(t: Float32Array, m: number[] | null): Float32Array {
   return out;
 }
 
+/** sRGB #RRGGBB to CIE L*a*b* (D65). */
+function lab(hex: string): [number, number, number] {
+  const lin = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const xyz = [
+    (0.4124 * lin[0] + 0.3576 * lin[1] + 0.1805 * lin[2]) / 0.95047,
+    0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2],
+    (0.0193 * lin[0] + 0.1192 * lin[1] + 0.9505 * lin[2]) / 1.08883,
+  ].map((v) => (v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116));
+  return [116 * xyz[1] - 16, 500 * (xyz[0] - xyz[1]), 200 * (xyz[1] - xyz[2])];
+}
+
+/** How far apart two colours look (CIEDE2000 ΔE): about 2 is just noticeable, over 10 is plainly another colour. */
+export function colourDistance(x: string, y: string): number {
+  const [L1, a1, b1] = lab(x), [L2, a2, b2] = lab(y);
+  const rad = Math.PI / 180;
+  const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2), Cm = (C1 + C2) / 2;
+  const G = 0.5 * (1 - Math.sqrt(Cm ** 7 / (Cm ** 7 + 25 ** 7)));
+  const a1p = (1 + G) * a1, a2p = (1 + G) * a2;
+  const C1p = Math.hypot(a1p, b1), C2p = Math.hypot(a2p, b2);
+  const h = (b: number, a: number) => (b === 0 && a === 0 ? 0 : (Math.atan2(b, a) / rad + 360) % 360);
+  const h1 = h(b1, a1p), h2 = h(b2, a2p);
+  const dL = L2 - L1, dC = C2p - C1p;
+  let dh = h2 - h1;
+  if (C1p * C2p === 0) dh = 0;
+  else if (dh > 180) dh -= 360;
+  else if (dh < -180) dh += 360;
+  const dH = 2 * Math.sqrt(C1p * C2p) * Math.sin((dh / 2) * rad);
+  const Lm = (L1 + L2) / 2, Cmp = (C1p + C2p) / 2;
+  let hm = h1 + h2;
+  if (C1p * C2p !== 0) hm = Math.abs(h1 - h2) > 180 ? (h1 + h2 + (h1 + h2 < 360 ? 360 : -360)) / 2 : (h1 + h2) / 2;
+  const T = 1 - 0.17 * Math.cos((hm - 30) * rad) + 0.24 * Math.cos(2 * hm * rad) + 0.32 * Math.cos((3 * hm + 6) * rad) - 0.2 * Math.cos((4 * hm - 63) * rad);
+  const SL = 1 + (0.015 * (Lm - 50) ** 2) / Math.sqrt(20 + (Lm - 50) ** 2), SC = 1 + 0.045 * Cmp, SH = 1 + 0.015 * Cmp * T;
+  const RT = -2 * Math.sqrt(Cmp ** 7 / (Cmp ** 7 + 25 ** 7)) * Math.sin(60 * Math.exp(-(((hm - 275) / 25) ** 2)) * rad);
+  return Math.sqrt((dL / SL) ** 2 + (dC / SC) ** 2 + (dH / SH) ** 2 + RT * (dC / SC) * (dH / SH));
+}
+
+/** Over this ΔE the import says which filament stood in for a colour. */
+export const COLOUR_WARN = 10;
+
+/** The filament of `material` that looks nearest a colour (#RRGGBB), and how far off it is (ΔE). */
+export function nearestFilament(hex: string, filaments: ManifestFilament[], material: Material): { code: string; name: string; hex: string; distance: number } | null {
+  let best: { code: string; name: string; hex: string; distance: number } | null = null;
+  for (const f of filaments) {
+    if ((f.material ?? "pla-basic") !== material || !f.hex) continue;
+    const d = colourDistance(hex, f.hex);
+    if (!best || d < best.distance) best = { code: f.code, name: f.name, hex: f.hex, distance: d };
+  }
+  return best;
+}
+
+/** Names a tool made up ("body.obj_3_A" after a cut, "object 12") say less than the plate the piece sits on. */
+const madeUp = (name: string) => /\.(stl|obj|step|stp|3mf|amf)_/i.test(name) || /^object \d+$/i.test(name) || !name.trim();
+/** A bare file name ("brust.obj"): the plate's name reads better when the piece has the plate to itself. */
+const fileName = (name: string) => /\.(stl|obj|step|stp|3mf|amf)$/i.test(name);
+
 export const threemfImporter: Importer = {
   id: "3mf",
   label: "3MF project",
   pick: (paths) => paths.filter((p) => /\.3mf$/i.test(p)),
   async read(ctx, paths) {
     const warnings: string[] = [];
-    const parts: ImportedPart[] = [];
+    const parts: (ImportedPart & { plate: number })[] = [];
     for (const file of paths) {
-      const r = read3mf(readFileSync(join(projectDirs(ctx.project).files, file)));
-      if (!r) {
-        warnings.push(`${file}: no 3D/3dmodel.model inside; not a 3MF?`);
+      let zip;
+      try {
+        zip = openZip(join(projectDirs(ctx.project).files, file));
+      } catch (e) {
+        warnings.push(`${file}: ${(e as Error).message}`);
         continue;
       }
-      for (const id of r.missing) warnings.push(`${file}: object ${id} has no mesh; skipped`);
       const stem = file.replace(/\.3mf$/i, "");
+      const pieces: { piece: Omit<PlacedPiece, "mesh" | "cutter">; stl: string; cutterStl?: string; hash: string }[] = [];
+      let title: string | undefined;
+      try {
+        const it = readPieces(zip);
+        for (let r = await it.next(); ; r = await it.next()) {
+          if (r.done) {
+            warnings.push(...r.value.warnings.map((w) => `${file}: ${w}`));
+            title = (r.value.meta.Title ?? "").trim();
+            break;
+          }
+          const { mesh, cutter, ...piece } = r.value;
+          const hash = createHash("sha256").update(new Uint8Array(mesh.v.buffer, mesh.v.byteOffset, mesh.v.byteLength)).update(new Uint8Array(mesh.t.buffer, mesh.t.byteOffset, mesh.t.byteLength)).digest("hex");
+          const safe = (piece.name || `object ${piece.id}`).replace(/\.(stl|obj|step|3mf)$/i, "").replace(/[^\w .-]+/g, "_").slice(0, 100);
+          const stl = await addGeneratedFile(ctx.sql, ctx.project, ctx.userId, `${stem}/${safe}-${piece.id}.stl`, writeStl(soup(mesh), safe));
+          const cutterStl = cutter ? await addGeneratedFile(ctx.sql, ctx.project, ctx.userId, `${stem}/cutters/${safe}-${piece.id}.stl`, writeStl(soup(cutter), `${safe} cutter`)) : undefined;
+          pieces.push({ piece, stl, cutterStl, hash });
+        }
+      } catch (e) {
+        warnings.push(`${file}: ${(e as Error).message}`);
+        continue;
+      } finally {
+        zip.close();
+      }
+      // A plate named after the file's title (as Parsec's own plate files are) is as good as unnamed.
+      for (const { piece } of pieces) if (piece.plate && title && piece.plate.name === title) piece.plate = { ...piece.plate, name: "" };
+      const onPlate = new Map<number, number>();
+      for (const { piece } of pieces) if (piece.plate) onPlate.set(piece.plate.plate, (onPlate.get(piece.plate.plate) ?? 0) + 1);
+      const nth = new Map<number, number>();
+      const far = new Map<string, { f: { name: string; hex: string }; pieces: string[] }>();
       const byMesh = new Map<string, ImportedPart>();
-      for (const o of r.objects) {
-        const section = o.plate !== null ? `${basename(stem)} plate ${o.plate}` : basename(stem);
-        const hash = createHash("sha256").update(new Uint8Array(o.mesh.buffer)).digest("hex") + section;
-        const same = byMesh.get(hash);
+      for (const { piece, stl, cutterStl, hash } of [...pieces].sort((a, b) => (a.piece.plate?.plate ?? 0) - (b.piece.plate?.plate ?? 0) || Number(a.piece.id) - Number(b.piece.id))) {
+        const plate = piece.plate;
+        const section = plate ? (plate.name ? `Plate ${plate.plate}: ${plate.name}` : `${basename(stem)} plate ${plate.plate}`) : basename(stem);
+        let name = piece.name.replace(/\.(stl|obj|step|3mf)$/i, "");
+        const alone = (onPlate.get(plate?.plate ?? -1) ?? 0) === 1;
+        if (plate?.name && (madeUp(piece.name) || (alone && fileName(piece.name)))) {
+          const i = (nth.get(plate.plate) ?? 0) + 1;
+          nth.set(plate.plate, i);
+          name = (onPlate.get(plate.plate) ?? 1) > 1 ? `${plate.name} ${i}` : plate.name;
+        }
+        const same = byMesh.get(hash + section);
         if (same) {
-          same.qty += o.qty;
+          same.qty += piece.qty;
           continue;
         }
-        const name = o.name.replace(/\.(stl|obj|step|3mf)$/i, "").slice(0, 120);
-        const stl = await addGeneratedFile(ctx.sql, ctx.project, ctx.userId, `${stem}/${name.replace(/[^\w .-]+/g, "_")}.stl`, writeStl(o.mesh, name));
-        const part = { key: keyFor(`${stem}/${name}-${o.id}`), name, stl, qty: o.qty, section };
-        byMesh.set(hash, part);
+        let filament: string | undefined;
+        if (piece.colour) {
+          const f = nearestFilament(piece.colour, ctx.filaments, ctx.material);
+          if (f) {
+            filament = f.code;
+            if (f.distance > COLOUR_WARN) far.set(piece.colour, { f, pieces: [...(far.get(piece.colour)?.pieces ?? []), name] });
+          }
+        }
+        for (const n of piece.notes) warnings.push(`${name}: ${n}`);
+        const part: ImportedPart & { plate: number } = {
+          key: keyFor(`${stem}/${name}-${piece.id}`),
+          name: name.slice(0, 120),
+          stl,
+          qty: piece.qty,
+          section,
+          filament,
+          plate: plate?.plate ?? 0,
+          ...(piece.laidOut ? { down: "-z" as const, fixedDown: true } : {}),
+          ...(piece.supports !== null ? { supports: piece.supports } : {}),
+          ...(piece.noBrim ? { noBrim: true } : {}),
+          ...(cutterStl ? { cutterStl } : {}),
+        };
+        byMesh.set(hash + section, part);
         parts.push(part);
       }
+      for (const [colour, { f, pieces: names }] of far)
+        warnings.push(
+          `${colour} has no close ${MATERIALS[ctx.material].name}; ${names.length === 1 ? names[0] : `${names.length} pieces (${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""})`} will print in ${f.name} (${f.hex}): change it if another suits better`,
+        );
     }
-    return { parts, warnings };
+    return { parts: parts.map(({ plate: _plate, ...p }) => p), warnings };
   },
 };

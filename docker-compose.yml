@@ -55,7 +55,8 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8795}:8795"
     networks: [default, slicing]
-    mem_limit: 768m
+    # 1 GB since PARSEC-T-6.4: importing a Bambu project thins a 3-million-triangle sculpt in memory (~550 MB at peak).
+    mem_limit: 1g
 
   # One-off heavy jobs with more room than the app: indexing a model library holds whole 300 MB meshes in memory.
   #   docker compose --profile tools run --rm tools node dist/cli.js library index <slug>

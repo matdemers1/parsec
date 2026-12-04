@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
+import { strToU8, zipSync } from "fflate";
 import type { Slice } from "../src/domain/estimate.ts";
 import { buildParts, type PartView } from "../src/domain/model.ts";
+import { indexMesh } from "../src/domain/stl.ts";
 import { DEFAULT_SETTINGS, type Preset, type PrinterProfile, type Settings } from "../src/domain/settings.ts";
 
 /** The catalogue as imported (sizes, orientation, preset rules), so tests don't need the STL files. */
@@ -48,3 +50,51 @@ export function box(w: number, d: number, h: number): Float32Array {
   for (const [a, b, c, d] of quads) out.push(...a, ...b, ...c, ...a, ...c, ...d);
   return Float32Array.from(out);
 }
+
+/** A box as indexed mesh XML, offset so the object's origin isn't at a corner. */
+function meshXml(id: number, w: number, d: number, h: number, at = [0, 0, 0]): string {
+  const m = indexMesh(box(w, d, h), [0, 0, 0]);
+  let s = `<object id="${id}" type="model"><mesh><vertices>`;
+  for (let i = 0; i < m.vertices.length; i += 3) s += `<vertex x="${m.vertices[i] + at[0]}" y="${m.vertices[i + 1] + at[1]}" z="${m.vertices[i + 2] + at[2]}"/>`;
+  s += "</vertices><triangles>";
+  for (let i = 0; i < m.triangles.length; i += 3) s += `<triangle v1="${m.triangles[i]}" v2="${m.triangles[i + 1]}" v3="${m.triangles[i + 2]}"/>`;
+  return s + "</triangles></mesh></object>";
+}
+
+/**
+ * A Bambu Studio project as it saves one: meshes in Objects/ files, components in the main model, build items placing
+ * them (one turned to stand on its end), plates and extruders in model_settings, colours and supports in project_settings.
+ */
+export function bambuProject(): Uint8Array {
+  const head = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"><resources>`;
+  const main =
+    head +
+    `<object id="3" type="model"><components><component p:path="/3D/Objects/object_1.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/><component p:path="/3D/Objects/object_1.model" objectid="2" transform="1 0 0 0 1 0 0 0 1 5 5 0"/></components></object>` +
+    `<object id="5" type="model"><components><component p:path="/3D/Objects/object_2.model" objectid="4" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></components></object>` +
+    `</resources><build>` +
+    // Object 3 turned 90° about X: its 40 mm depth stands up.
+    `<item objectid="3" transform="1 0 0 0 0 1 0 -1 0 100 100 20" printable="1"/>` +
+    `<item objectid="5" transform="1 0 0 0 1 0 0 0 1 200 100 5" printable="1"/>` +
+    `<item objectid="5" transform="1 0 0 0 1 0 0 0 1 230 100 5" printable="1"/>` +
+    `</build></model>`;
+  const obj1 = head + meshXml(1, 30, 40, 10) + meshXml(2, 4, 4, 4) + `</resources><build/></model>`;
+  const obj2 = head + meshXml(4, 10, 10, 10) + `</resources><build/></model>`;
+  const settings = `<?xml version="1.0" encoding="UTF-8"?><config>
+  <object id="3"><metadata key="name" value="body-placed.obj_3_A"/><metadata key="extruder" value="2"/><metadata key="brim_type" value="no_brim"/>
+    <part id="1" subtype="normal_part"><metadata key="name" value="body"/></part>
+    <part id="2" subtype="negative_part"><metadata key="name" value="Connector"/></part></object>
+  <object id="5"><metadata key="name" value="Nose &amp; Tip"/><metadata key="extruder" value="3"/><metadata key="enable_support" value="0"/>
+    <part id="4" subtype="normal_part"><metadata key="name" value="nose"/></part></object>
+  <plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Belly &amp; Back"/><model_instance><metadata key="object_id" value="3"/></model_instance></plate>
+  <plate><metadata key="plater_id" value="2"/><metadata key="plater_name" value=""/><model_instance><metadata key="object_id" value="5"/></model_instance></plate>
+</config>`;
+  const project = JSON.stringify({ filament_colour: ["#000000", "#9D432C", "#FF0000"], enable_support: "1", brim_type: "auto_brim" });
+  return zipSync({
+    "3D/3dmodel.model": strToU8(main),
+    "3D/Objects/object_1.model": strToU8(obj1),
+    "3D/Objects/object_2.model": strToU8(obj2),
+    "Metadata/model_settings.config": strToU8(settings),
+    "Metadata/project_settings.config": strToU8(project),
+  });
+}
+

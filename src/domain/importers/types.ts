@@ -2,6 +2,7 @@ import type { Sql } from "../../db/index.ts";
 import type { Material } from "../materials.ts";
 import type { Project } from "../projects.ts";
 import type { Preset } from "../settings.ts";
+import type { Down } from "../stl.ts";
 
 /**
  * Importers (PARSEC-REQ-024): each turns some of a project's source files into the same part list, and the import
@@ -20,6 +21,14 @@ export interface ImportedPart {
   /** Bambu filament code, if the source says. */
   filament?: string;
   preset?: Preset;
+  /** The side it prints on, when the source says (a Bambu project's piece as laid on its plate). */
+  down?: Down;
+  /** Print only on `down`: the source was laid out to print. */
+  fixedDown?: boolean;
+  supports?: boolean;
+  noBrim?: boolean;
+  /** A negative part (a connector's hole) as an STL in the part's own frame, cut out when it's printed. */
+  cutterStl?: string;
   /** Importer-specific fields (the v1 importer's booklet page, steps, colour). */
   extra?: Record<string, unknown>;
 }

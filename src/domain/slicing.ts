@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Sql } from "../db/index.ts";
-import { stlPath } from "./assets.ts";
+import { partCutters, stlPath } from "./assets.ts";
 import { orientationFor } from "./fit.ts";
 import { DEFAULT_MATERIAL, MATERIALS, type Material } from "./materials.ts";
 import { printerLibrary } from "./printers.ts";
@@ -151,8 +151,8 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   const project = await projectById(sql, job.project_id);
   if (!project) throw new SliceError("project is gone");
   const material = job.material ?? DEFAULT_MATERIAL;
-  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null }[]>`
-    select stl, size_x, size_y, size_z, down, fit_scale, no_brim, fixed_down, supports, library_file_id from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
+  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null; hole_mm: number; cutter_stl: string | null }[]>`
+    select stl, size_x, size_y, size_z, down, fit_scale, no_brim, fixed_down, supports, library_file_id, hole_mm, cutter_stl from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
   if (!part) throw new SliceError("part is gone");
   const lib = printerLibrary(seedDir).find((p) => p.key === job.model);
   if (!lib) throw new SliceError(`no printer model ${job.model}`);
@@ -189,6 +189,8 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   }
   const path = stlPath(projectDirs(project).files, part.stl);
   if (!path) throw new SliceError(`STL ${part.stl} is missing`);
+  const mesh = fitMesh(readStl(path), part.fit_scale);
+  const cutters = partCutters(projectDirs(project).files, part, mesh, Number(job.scale));
   return write3mf(
     {
       model: job.model,
@@ -198,8 +200,12 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       material,
       bedType: "Textured PEI Plate",
       pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
-      meshes: new Map([[job.elem, fitMesh(readStl(path), part.fit_scale)]]),
+      meshes: new Map([[job.elem, mesh]]),
       noBrim: part.no_brim ? new Set([job.elem]) : undefined,
+      // Supports and negative parts weigh in the slice as they will on the plate.
+      supports: part.supports ? new Set([job.elem]) : undefined,
+      holes: part.hole_mm ? new Map([[job.elem, part.hole_mm]]) : undefined,
+      cutters: cutters ? new Map([[job.elem, cutters]]) : undefined,
       title: job.elem,
     },
     seedDir,

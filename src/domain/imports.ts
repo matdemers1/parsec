@@ -95,15 +95,17 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
       continue;
     }
     const b = bounds(tris);
-    const down = largestFaceDown(tris, b.size);
+    const down = p.down ?? largestFaceDown(tris, b.size);
     let key = p.key;
     for (let i = 2; keys.has(key); i++) key = `${p.key}-${i}`;
     keys.add(key);
     await sql`
-      insert into parts (project_id, import_id, elem, n, name, colour, qty, page, steps, stl, vol_mm3, size_x, size_y, size_z, tris, down, preset_auto, preset_rule, filament_code)
+      insert into parts (project_id, import_id, elem, n, name, colour, qty, page, steps, stl, vol_mm3, size_x, size_y, size_z, tris, down, preset_auto, preset_rule, filament_code,
+        fixed_down, supports, no_brim, cutter_stl)
       values (${project.id}, ${imp.id}, ${key}, ${++n}, ${p.name}, '', ${p.qty}, ${page0 + 1 + sections.indexOf(p.section)}, ${p.section}, ${p.stl},
         ${volume(tris)}, ${b.size[0]}, ${b.size[1]}, ${b.size[2]}, ${tris.length / 9}, ${down}, ${p.preset ?? "standard"},
-        ${p.preset ? "set by the manifest" : "generic part: Standard unless you pick Strength"}, ${p.filament ?? defaultFilament(project.material)})`;
+        ${p.preset ? "set by the manifest" : "generic part: Standard unless you pick Strength"}, ${p.filament ?? defaultFilament(project.material)},
+        ${p.fixedDown ?? false}, ${p.supports ?? false}, ${p.noBrim ?? false}, ${p.cutterStl ?? null})`;
   }
   await syncColours(sql, project.id);
   await sql`update imports set warnings = ${sql.json(warnings)} where id = ${imp.id}`;

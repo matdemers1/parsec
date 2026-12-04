@@ -226,23 +226,47 @@ export function meshCentre(t: Triangles): [number, number, number] {
   return [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
 }
 
-/** Shared vertices, moved so `c` (the bounding box's middle unless given) is the origin. */
+/**
+ * Shared vertices, moved so `c` (the bounding box's middle unless given) is the origin. Corners merge when their floats
+ * are identical (as an STL's shared corners are), found through an open-addressing table on their bits rather than
+ * string keys, so a million-triangle part indexes in tens of megabytes (PARSEC-T-6.4).
+ */
 export function indexMesh(t: Triangles, c: [number, number, number] = meshCentre(t)): IndexedMesh {
-  const map = new Map<string, number>();
-  const verts: number[] = [];
-  const tris = new Uint32Array(t.length / 3);
+  const n = t.length / 3;
+  let cap = 1 << Math.ceil(Math.log2(Math.max(64, n)));
+  let slots = new Int32Array(cap).fill(-1);
+  const bits = new Uint32Array(t.buffer, t.byteOffset, t.length);
+  const first = new Uint32Array(n);
+  let count = 0;
+  const tris = new Uint32Array(n);
+  const hash = (a: number, b: number, d: number) => (Math.imul(a, 0x9e3779b1) ^ Math.imul(b ^ (b >>> 15), 0x85ebca77) ^ Math.imul(d ^ (d >>> 13), 0xc2b2ae3d)) >>> 0;
+  const same = (v: number, i: number) => bits[first[v]] === bits[i] && bits[first[v] + 1] === bits[i + 1] && bits[first[v] + 2] === bits[i + 2];
   for (let i = 0; i < t.length; i += 3) {
-    const x = t[i] - c[0], y = t[i + 1] - c[1], z = t[i + 2] - c[2];
-    const key = `${x.toFixed(5)},${y.toFixed(5)},${z.toFixed(5)}`;
-    let idx = map.get(key);
-    if (idx === undefined) {
-      idx = verts.length / 3;
-      verts.push(x, y, z);
-      map.set(key, idx);
+    let s = hash(bits[i], bits[i + 1], bits[i + 2]) & (cap - 1);
+    let v = slots[s];
+    while (v !== -1 && !same(v, i)) {
+      s = (s + 1) & (cap - 1);
+      v = slots[s];
     }
-    tris[i / 3] = idx;
+    if (v === -1) {
+      v = count++;
+      first[v] = i;
+      slots[s] = v;
+      if (count * 2 > cap) {
+        cap *= 2;
+        slots = new Int32Array(cap).fill(-1);
+        for (let u = 0; u < count; u++) {
+          let q = hash(bits[first[u]], bits[first[u] + 1], bits[first[u] + 2]) & (cap - 1);
+          while (slots[q] !== -1) q = (q + 1) & (cap - 1);
+          slots[q] = u;
+        }
+      }
+    }
+    tris[i / 3] = v;
   }
-  return { vertices: Float32Array.from(verts), triangles: tris };
+  const vertices = new Float32Array(count * 3);
+  for (let v = 0; v < count; v++) for (let k = 0; k < 3; k++) vertices[v * 3 + k] = t[first[v] + k] - c[k];
+  return { vertices, triangles: tris };
 }
 
 /**

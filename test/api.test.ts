@@ -18,7 +18,7 @@ import { runJob, SliceError, type SliceBackend } from "../src/domain/slicing.ts"
 import { startWatcher } from "../src/domain/watcher.ts";
 import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
-import { box } from "./helpers.ts";
+import { bambuProject, box } from "./helpers.ts";
 import { place, problems } from "../src/shared/geom.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
 
@@ -1346,5 +1346,65 @@ describe("drop-off links (PARSEC-REQ-032)", () => {
     expect((await req(S)).status).toBe(404);
     expect((await req(`${S}/uploads`, { method: "POST", json: { name: "x.stl", size: 10 } })).status).toBe(404);
     expect(await j(req(`${P}/share-links`, { cookie: owner }))).toEqual([]);
+  });
+});
+
+describe("Bambu project 3MF import (PARSEC-T-6.4)", () => {
+  let owner = "";
+  let P = "";
+  let pid = 0;
+  const seen: Record<string, string>[] = [];
+  const capture: SliceBackend = {
+    name: "capture",
+    slice: async (tmf) => {
+      const z = unzipSync(tmf);
+      seen.push({ settings: strFromU8(z["Metadata/model_settings.config"]), files: Object.keys(z).join(" ") });
+      return { grams: 10, seconds: 600 };
+    },
+  };
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Deer" } }));
+    P = `/api/p/${p.slug}`;
+    pid = p.id;
+  });
+
+  it("keeps each piece as laid on its plate, its colour, supports, brim and connector hole, named by its plate", async () => {
+    const up = await j(req(`${P}/source-files?name=deer.3mf`, { method: "POST", cookie: owner, body: bambuProject() }));
+    const d = await j(req(`${P}/imports`, { method: "POST", cookie: owner, json: { paths: [up.path] } }));
+    const draft = await j(req(`${P}/imports/${d.id}`, { cookie: owner }));
+    const by = Object.fromEntries(draft.parts.map((p: { name: string }) => [p.name, p]));
+    expect(Object.keys(by).sort()).toEqual(["Belly & Back", "Nose & Tip"]);
+    expect(by["Belly & Back"]).toMatchObject({ section: "Plate 1: Belly & Back", qty: 1, down: "-z", filament: "10800" });
+    expect(by["Belly & Back"].size.map(Math.round)).toEqual([30, 10, 40]);
+    expect(by["Nose & Tip"]).toMatchObject({ section: "deer plate 2", qty: 2, filament: "10200" });
+    const rows = await sql<{ name: string; fixed_down: boolean; supports: boolean; no_brim: boolean; cutter_stl: string | null }[]>`
+      select name, fixed_down, supports, no_brim, cutter_stl from parts where project_id = ${pid} order by name`;
+    expect(rows.map((r) => [r.name, r.fixed_down, r.supports, r.no_brim, r.cutter_stl !== null])).toEqual([
+      ["Belly & Back", true, true, true, true],
+      ["Nose & Tip", true, false, false, false],
+    ]);
+    // Sliced with its supports and its hole, as it will print.
+    for (;;) {
+      const [job] = await sql<{ id: number; project_id: number; elem: string; model: string; scale: number; preset: "strength" | "standard"; material: "pla-basic"; attempts: number }[]>`
+        update slice_jobs set status = 'running', attempts = attempts + 1 where id = (select id from slice_jobs where status = 'queued' and project_id = ${pid} order by id limit 1)
+        returning id, project_id, elem, model, scale, preset, material, attempts`;
+      if (!job) break;
+      await runJob(sql, job, capture, "seed");
+    }
+    const body = seen.filter((s) => s.settings.includes("negative_part"));
+    expect(body.length).toBeGreaterThan(0);
+    expect(body.every((s) => s.settings.includes('key="enable_support" value="1"') && s.settings.includes('value="no_brim"'))).toBe(true);
+    expect(seen.filter((s) => !s.settings.includes("negative_part")).every((s) => !s.settings.includes("enable_support"))).toBe(true);
+    // Committed: the body's plate 3MF carries the negative part too.
+    await j(req(`${P}/imports/${d.id}/commit`, { method: "POST", cookie: owner }));
+    const q = await j(req(`${P}/queues`, { cookie: owner }));
+    const plates = q.printers.flatMap((x: { queued: { id: number; filament: { code: string } }[] }) => x.queued);
+    const brown = plates.find((p: { filament: { code: string } }) => p.filament.code === "10800");
+    const res = await req(`${P}/plates/${brown.id}/3mf`, { cookie: owner });
+    expect(res.status).toBe(200);
+    const z = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    expect(strFromU8(z["Metadata/model_settings.config"])).toMatch(/subtype="negative_part"/);
   });
 });
