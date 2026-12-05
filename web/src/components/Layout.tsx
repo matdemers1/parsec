@@ -4,20 +4,53 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { api, type ProjectListItem } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 import { useSession, useSignOut } from "../lib/session.tsx";
+import { useTheme, type Theme } from "../lib/theme.ts";
 
+/** The Parsec mark: a spool on a teal tile. Fixed colours, the same in both themes (PARSEC-T-16.1). */
 export function Logo({ className = "" }: { className?: string }) {
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden>
-      <circle cx="32" cy="34" r="17" fill="none" stroke="rgb(var(--ginger))" strokeWidth="4" />
-      <rect x="25" y="13" width="14" height="8" rx="2" fill="rgb(var(--teal))" />
-      <rect x="27" y="10" width="4" height="4" rx="1" fill="rgb(var(--teal))" />
-      <rect x="33" y="10" width="4" height="4" rx="1" fill="rgb(var(--teal))" />
-      <circle cx="32" cy="34" r="4" fill="rgb(var(--ink))" />
+      <rect width="64" height="64" rx="16" fill="#0F766E" />
+      <circle cx="32" cy="35" r="14" fill="none" stroke="#FFFFFF" strokeWidth="5" />
+      <rect x="26" y="14" width="12" height="7" rx="2" fill="#FDBA74" />
+      <circle cx="32" cy="35" r="4" fill="#FFFFFF" />
     </svg>
   );
 }
 
-type IconName = "progress" | "log" | "queues" | "build" | "steps" | "parts" | "colours" | "filament" | "import" | "settings" | "library" | "projects" | "account" | "signout" | "signin" | "menu" | "close" | "collapse";
+/** Dark (the default), Light or Auto. In the rail it cycles through them with one button. */
+function ThemeSwitch({ rail }: { rail: boolean }) {
+  const [theme, setTheme] = useTheme();
+  const opts: { id: Theme; label: string; icon: IconName }[] = [
+    { id: "dark", label: "Dark", icon: "moon" },
+    { id: "light", label: "Light", icon: "sun" },
+    { id: "auto", label: "Auto", icon: "monitor" },
+  ];
+  if (rail) {
+    const i = opts.findIndex((o) => o.id === theme);
+    const next = opts[(i + 1) % opts.length];
+    return (
+      <button className="mx-auto grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-card/60 hover:text-ink" onClick={() => setTheme(next.id)} title={`Theme: ${opts[i].label}. Switch to ${next.label}`} aria-label={`Theme: ${opts[i].label}. Switch to ${next.label}`}>
+        <Icon name={opts[i].icon} />
+      </button>
+    );
+  }
+  return (
+    <div className="px-1 pb-1">
+      <div className="label px-2 pb-1">Theme</div>
+      <div className="flex gap-0.5 rounded-lg bg-surface-control p-0.5" role="radiogroup" aria-label="Theme">
+        {opts.map((o) => (
+          <button key={o.id} role="radio" aria-checked={theme === o.id} onClick={() => setTheme(o.id)} className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium ${theme === o.id ? "bg-surface-raised text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}>
+            <Icon name={o.icon} className="h-3.5 w-3.5" />
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type IconName = "progress" | "log" | "queues" | "build" | "steps" | "parts" | "colours" | "filament" | "import" | "settings" | "library" | "projects" | "account" | "signout" | "signin" | "menu" | "close" | "collapse" | "moon" | "sun" | "monitor";
 
 /** Line icons for the sidebar, drawn on a 24-unit grid with the text colour. */
 function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
@@ -68,6 +101,19 @@ function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: str
     menu: <path d="M4 6h16M4 12h16M4 18h16" />,
     close: <path d="M6 6l12 12M18 6 6 18" />,
     collapse: <path d="M11 6l-6 6 6 6M19 6l-6 6 6 6" />,
+    moon: <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" />,
+    sun: (
+      <>
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      </>
+    ),
+    monitor: (
+      <>
+        <rect x="3" y="4" width="18" height="12" rx="2" />
+        <path d="M8 20h8M12 16v4" />
+      </>
+    ),
   };
   return (
     <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -239,6 +285,7 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
         {group("Workshop", workshop)}
       </nav>
       <div className="space-y-0.5 border-t border-line pt-2">
+        <ThemeSwitch rail={rail} />
         {signedIn ? (
           <>
             <NavLink to="/account" title={rail ? "Account" : session?.user?.email} aria-label={rail ? "Account" : undefined} className={({ isActive }) => `${bottom} ${rail ? "justify-center" : "px-3"} ${isActive ? "bg-card text-ink" : ""}`}>
