@@ -122,6 +122,26 @@ export async function attachOutlines(sql: Sql, projectId: number, parts: PartVie
   }
 }
 
+/**
+ * What each printer will have loaded when this project's new plates start (colour runs, PARSEC-T-7.5): the filament of
+ * its last kept plate queued here, else of what it's printing or last printed for any project.
+ */
+async function loadedFilaments(sql: Sql, projectId: number, printerIds: number[]): Promise<Map<number, string>> {
+  const loaded = new Map<number, string>();
+  if (!printerIds.length) return loaded;
+  for (const r of await sql<{ printer_id: number; filament_code: string }[]>`
+    select distinct on (printer_id) printer_id, filament_code from plates
+    where printer_id = any(${printerIds}::int[]) and status in ('printing', 'done')
+    order by printer_id, (status = 'printing') desc, coalesce(done_at, started_at) desc nulls last`)
+    loaded.set(r.printer_id, r.filament_code);
+  for (const r of await sql<{ printer_id: number; filament_code: string }[]>`
+    select distinct on (p.printer_id) p.printer_id, p.filament_code from plates p
+    where ${KEPT(projectId, sql)} and p.status = 'queued' and p.printer_id = any(${printerIds}::int[])
+    order by p.printer_id, p.position desc`)
+    loaded.set(r.printer_id, r.filament_code);
+  return loaded;
+}
+
 /** Plates a re-plan leaves alone (PARSEC-T-8.3): printing, done, pinned, or holding a pinned part. */
 const KEPT = (projectId: number, tx: Sql) => tx`
   p.project_id = ${projectId} and (p.status <> 'queued' or p.pinned
@@ -170,8 +190,9 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
     // Paused printers keep what they have; new plates go to the rest (PARSEC-T-13.2). With every printer paused nothing
     // is queued, and nothing is called too big either: the parts are waiting, not homeless.
     const active = printers.filter((p) => !p.paused);
+    const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
     const result = active.length
-      ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours })
+      ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
       : { plates: [], needsSplit: printers.length ? [] : parts, waiting: printers.length ? parts : [], hours: new Map() };
     const summary = {
       kept,

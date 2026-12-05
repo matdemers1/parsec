@@ -168,6 +168,10 @@ export interface Settings {
   utilisation: number;
   /** Pack plates by bounding boxes, or nest parts by their outlines (P-8). */
   nesting: "box" | "outline";
+  /** Plan each printer's plates in runs of one filament, about a spool at a time (PARSEC-T-7.5). */
+  colourRuns: boolean;
+  /** Grams on a spool: how long a colour run lasts. */
+  spoolGrams: number;
 }
 
 export interface Overview {

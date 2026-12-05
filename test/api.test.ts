@@ -733,6 +733,9 @@ describe("steps board and stage pipelines (P-7: PARSEC-T-7.1..7.4)", () => {
     const front = [layout[layout.length - 1], ...layout.slice(0, -1)];
     // A stale layout that leaves a step out is refused.
     expect((await req(`${P}/board/arrange`, { method: "PUT", cookie: owner, json: { sections: front.slice(1) } })).status).toBe(403);
+    // New projects plan in colour runs (PARSEC-T-7.5); in build order the queue follows the steps as arranged.
+    expect((await j(req(`${P}/settings`, { cookie: owner }))).settings).toMatchObject({ colourRuns: true, spoolGrams: 1000 });
+    expect((await req(`${P}/settings`, { method: "PATCH", cookie: owner, json: { colourRuns: false } })).status).toBe(200);
     const r = await j(req(`${P}/board/arrange`, { method: "PUT", cookie: owner, json: { sections: front } }));
     expect(r.plates).toBeGreaterThan(0);
     b = await board();
@@ -743,6 +746,7 @@ describe("steps board and stage pipelines (P-7: PARSEC-T-7.1..7.4)", () => {
     const q = await j(req(`${P}/queues`, { cookie: owner }));
     const plates = q.printers.flatMap((p: { queued: { step: unknown }[] }) => p.queued);
     expect(plates.some((p: { step: { section: string } | null }) => p.step?.section === "Tower B")).toBe(true);
+    expect((await req(`${P}/settings`, { method: "PATCH", cookie: owner, json: { colourRuns: true } })).status).toBe(200);
   });
 
   it("a painting pipeline, and bulk-advancing 12 printed pieces through it", async () => {

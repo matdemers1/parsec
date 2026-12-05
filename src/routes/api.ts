@@ -729,6 +729,8 @@ function projectRoutes() {
         spacingMm: z.number().min(1).max(30).optional(),
         utilisation: z.number().min(0.05).max(1).optional(),
         nesting: z.enum(["box", "outline"]).optional(),
+        colourRuns: z.boolean().optional(),
+        spoolGrams: z.number().min(100).max(10_000).optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);

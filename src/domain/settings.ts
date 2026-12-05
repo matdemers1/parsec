@@ -14,6 +14,13 @@ export interface Settings {
   utilisation: number;
   /** Planner: pack plates by bounding boxes, or nest parts by their outlines (PARSEC-T-8.4). */
   nesting: "box" | "outline";
+  /**
+   * Planner: print in colour runs (PARSEC-T-7.5). A printer keeps the filament it has loaded until about a spool has gone
+   * through it, taking that colour's pieces from anywhere in the build; off, plates follow build order.
+   */
+  colourRuns: boolean;
+  /** Planner: grams on a spool, the length of a colour run. */
+  spoolGrams: number;
 }
 
 export type Preset = "strength" | "standard";
@@ -55,6 +62,9 @@ export const DEFAULT_SETTINGS: Settings = {
   spacingMm: 4,
   utilisation: 0.6,
   nesting: "box",
+  // The v1 build follows its booklet; new projects turn colour runs on (projects.ts).
+  colourRuns: false,
+  spoolGrams: 1000,
 };
 
 export function withDefaults(saved: Record<string, unknown>): Settings {

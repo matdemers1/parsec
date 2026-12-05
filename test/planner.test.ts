@@ -177,3 +177,74 @@ describe("generic step order (PARSEC-T-7.3)", () => {
     ]);
   });
 });
+
+describe("colour runs (PARSEC-T-7.5)", () => {
+  // One piece per plate (10 h each against a 14 h plate): the order of plates is the order of colours.
+  const base = fixtureParts().find((p) => !p.fit.needsSplit && p.fit.printers.length === 2)!;
+  const BROWN = "10800", BEIGE = "10201";
+  const mk = (elem: string, n: number, filament: string, at: number, grams: number, batch = 0) => ({
+    ...base,
+    elem,
+    n,
+    qty: 1,
+    filament,
+    needs: [{ at, qty: 1, batch }],
+    est: { ...base.est, grams, seconds: 10 * 3600 },
+  });
+  // Build order alternates brown and beige, the way a figure's pieces come.
+  const parts = [mk("b1", 1, BROWN, 1, 600), mk("e1", 2, BEIGE, 2, 300), mk("b2", 3, BROWN, 3, 500), mk("e2", 4, BEIGE, 4, 300), mk("b3", 5, BROWN, 5, 400)];
+  const s = { ...DEFAULT_SETTINGS, lookaheadPages: 3, colourRuns: true, spoolGrams: 1000 };
+  const colours = (r: ReturnType<typeof plan>, printer = X1C.id) => r.plates.filter((p) => p.printerId === printer).map((p) => [...p.items.keys()].join("+"));
+
+  it("off, plates follow build order and swap filament every plate", () => {
+    const r = plan({ parts, colourMap: new Map(), settings: { ...s, colourRuns: false }, printers: [X1C], locked: new Map() });
+    expect(colours(r)).toEqual(["b1", "e1", "b2", "e2", "b3"]);
+    expect(filamentSwaps(r.plates)).toEqual({ [X1C.id]: 4 });
+  });
+
+  it("on, a printer stays on a filament for about a spool, then takes what the build needs next", () => {
+    const r = plan({ parts, colourMap: new Map(), settings: s, printers: [X1C], locked: new Map() });
+    // Brown 600 + 500 g is a spool's worth; then beige (both); then the last brown.
+    expect(colours(r)).toEqual(["b1", "b2", "e1", "e2", "b3"]);
+    expect(filamentSwaps(r.plates)).toEqual({ [X1C.id]: 2 });
+    expect(r.plates.length).toBe(5);
+  });
+
+  it("a bigger spool keeps the run going", () => {
+    const r = plan({ parts, colourMap: new Map(), settings: { ...s, spoolGrams: 2000 }, printers: [X1C], locked: new Map() });
+    expect(colours(r)).toEqual(["b1", "b2", "b3", "e1", "e2"]);
+    expect(filamentSwaps(r.plates)).toEqual({ [X1C.id]: 1 });
+  });
+
+  it("carries on with the filament the printer has loaded", () => {
+    const r = plan({ parts, colourMap: new Map(), settings: s, printers: [X1C], locked: new Map(), loaded: new Map([[X1C.id, BEIGE]]) });
+    expect(colours(r)).toEqual(["e1", "e2", "b1", "b2", "b3"]);
+    expect(filamentSwaps(r.plates)).toEqual({ [X1C.id]: 1 });
+  });
+
+  it("two printers each run their own filament and every piece is planned once", () => {
+    // Three filaments in turn: alternating printers can't keep each on one colour.
+    const GREEN = "10501";
+    const more = Array.from({ length: 9 }, (_, i) => mk(`p${i}`, i + 1, [BROWN, BEIGE, GREEN][i % 3], i + 1, 300));
+    const off = plan({ parts: more, colourMap: new Map(), settings: { ...s, colourRuns: false }, printers: [X1C, H2S], locked: new Map() });
+    const on = plan({ parts: more, colourMap: new Map(), settings: s, printers: [X1C, H2S], locked: new Map() });
+    const total = (r: ReturnType<typeof plan>) => Object.values(filamentSwaps(r.plates)).reduce((a, b) => a + b, 0);
+    expect(total(off)).toBeGreaterThan(3);
+    expect(total(on)).toBeLessThan(total(off));
+    expect(on.plates.flatMap((p) => [...p.items.keys()]).sort()).toEqual(more.map((p) => p.elem).sort());
+    for (const pr of [X1C, H2S]) expect(on.plates.some((p) => p.printerId === pr.id)).toBe(true);
+  });
+
+  it("kit groups still print in turn: a run never reaches into the next group", () => {
+    const kits = [mk("k1", 1, BROWN, 1, 300, 1), mk("k2", 2, BEIGE, 2, 300, 1), mk("k3", 3, BROWN, 3, 300, 2)];
+    const r = plan({ parts: kits, colourMap: new Map(), settings: s, printers: [X1C], locked: new Map() });
+    expect(colours(r)).toEqual(["k1", "k2", "k3"]);
+  });
+
+  it("fills a plate with its filament from later steps", () => {
+    const small = [mk("s1", 1, BROWN, 1, 50), mk("s2", 2, BEIGE, 2, 50), mk("s3", 3, BROWN, 9, 50)].map((p) => ({ ...p, est: { ...p.est, seconds: 3600 } }));
+    const r = plan({ parts: small, colourMap: new Map(), settings: s, printers: [X1C], locked: new Map() });
+    expect(colours(r)).toEqual(["s1+s3", "s2"]);
+    expect(r.plates[0].minPage).toBe(1);
+  });
+});

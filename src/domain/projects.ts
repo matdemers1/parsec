@@ -98,7 +98,7 @@ export async function createProject(sql: Sql, userId: string, input: { name: str
     for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
     const [p] = await tx<ProjectRow[]>`
       insert into projects (slug, name, public, material, settings)
-      values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${input.material ?? DEFAULT_MATERIAL}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD } as never)})
+      values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${input.material ?? DEFAULT_MATERIAL}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD, colourRuns: true } as never)})
       returning id, slug, name, kind, public, material, settings`;
     await tx`insert into project_members (project_id, user_id, role) values (${p.id}, ${userId}, 'owner')`;
     await createStages(tx as unknown as Sql, p.id);

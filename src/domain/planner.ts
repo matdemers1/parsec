@@ -12,6 +12,13 @@ import type { Down } from "./stl.ts";
  * printer's bed, up to `targetPlateHours`. Each plate goes to whichever printer that takes its first piece has the
  * fewest queued hours (ties: the project's first printer), so a part only one printer takes goes there. Parts
  * that fit no printer are held out ('needs split').
+ *
+ * Colour runs (`colourRuns`, PARSEC-T-7.5): swapping filament is the slow, fiddly part of running a printer, so each
+ * printer works through about a spool (`spoolGrams`) of one filament before it changes. The printer with the fewest
+ * queued hours takes the next plate; while its current run is short of a spool, that plate is the earliest-needed
+ * piece in the run's filament, from anywhere in the build, and fills with that filament across steps. When the spool's
+ * worth is done (or the filament runs out) the next run starts with whatever the build needs soonest. A printer's
+ * first run carries on with the filament it has loaded (`loaded`). Kit groups still print in turn.
  */
 
 export interface LayoutItem {
@@ -52,6 +59,8 @@ export interface PlanInput {
   locked: Map<string, number>;
   /** Hours already committed per printer id (printing plates). */
   startHours?: Map<number, number>;
+  /** Filament code each printer has loaded when this plan's plates start (colour runs). */
+  loaded?: Map<number, string>;
 }
 
 export interface Plan {
@@ -118,14 +127,40 @@ export function plan(input: PlanInput): Plan {
   const target = s.targetPlateHours * 3600;
   const half = s.spacingMm / 2;
   let cursor = 0;
+  const codeOf = (pc: Piece) => pc.group.slice(0, pc.group.indexOf("|"));
+  // Colour runs: each printer's filament and the grams of it planned since it was loaded.
+  const runs = new Map(printers.map((p) => [p.id, { code: input.loaded?.get(p.id) ?? null, grams: 0 }]));
+
+  /** The next plate's first piece and printer when printing in colour runs; null if no printer takes anything left. */
+  const nextInRun = (): { at: number; printer: PrinterProfile } | null => {
+    const batch = pieces[cursor].batch;
+    const byHours = [...printers].sort((a, b) => hours.get(a.id)! - hours.get(b.id)! || printers.indexOf(a) - printers.indexOf(b));
+    for (const pr of byHours) {
+      const run = runs.get(pr.id)!;
+      const going = run.code !== null && run.grams < s.spoolGrams;
+      let first = -1;
+      for (let i = cursor; i < pieces.length; i++) {
+        const pc = pieces[i];
+        if (pc.batch !== batch) break;
+        if (planned[i] || !pc.part.fit.on[pr.id]) continue;
+        if (going && codeOf(pc) === run.code) return { at: i, printer: pr };
+        if (first < 0) first = i;
+        if (!going) break;
+      }
+      if (first >= 0) return { at: first, printer: pr };
+    }
+    return null;
+  };
 
   while (true) {
     while (cursor < pieces.length && planned[cursor]) cursor++;
     if (cursor >= pieces.length) break;
-    const seed = pieces[cursor];
-    const printer = printers
-      .filter((p) => seed.part.fit.on[p.id])
-      .reduce((a, b) => (hours.get(b.id)! < hours.get(a.id)! ? b : a));
+    const pick = s.colourRuns ? nextInRun() : null;
+    const seedAt = pick?.at ?? cursor;
+    const seed = pieces[seedAt];
+    const printer =
+      pick?.printer ??
+      printers.filter((p) => seed.part.fit.on[p.id]).reduce((a, b) => (hours.get(b.id)! < hours.get(a.id)! ? b : a));
     const bed = printer.bed;
     const obstacles = printer.exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm }));
     const packer = new MaxRects(bed.x - s.spacingMm, bed.y - s.spacingMm, obstacles);
@@ -133,9 +168,10 @@ export function plan(input: PlanInput): Plan {
     const nest = s.nesting === "outline" ? new RasterNest(bed.x, bed.y, printer.exclude, { spacing: s.spacingMm, res: NEST_RES }) : null;
     const [code, preset] = seed.group.split("|") as [string, Preset];
     const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.at, layout: [], items: new Map() };
-    const maxPage = seed.at + s.lookaheadPages;
+    // In colour runs a plate fills with its filament from anywhere in the build (within its kit group).
+    const maxPage = s.colourRuns ? Infinity : seed.at + s.lookaheadPages;
 
-    for (let i = cursor; i < pieces.length; i++) {
+    for (let i = seedAt; i < pieces.length; i++) {
       const pc = pieces[i];
       if (pc.at > maxPage || pc.batch !== seed.batch) break;
       if (planned[i] || pc.group !== seed.group) continue;
@@ -190,9 +226,12 @@ export function plan(input: PlanInput): Plan {
       plate.grams = seed.part.est.grams;
       plate.seconds = seed.part.est.seconds;
       plate.legoColours = [seed.part.colour];
-      planned[cursor] = 1;
+      planned[seedAt] = 1;
     }
     hours.set(printer.id, hours.get(printer.id)! + plate.seconds / 3600);
+    const run = runs.get(printer.id)!;
+    if (run.code === plate.filamentCode && run.grams < s.spoolGrams) run.grams += plate.grams;
+    else Object.assign(run, { code: plate.filamentCode, grams: plate.grams });
     plates.push(plate);
   }
   return { plates, needsSplit, waiting, hours };
@@ -202,6 +241,7 @@ export function plan(input: PlanInput): Plan {
 export const NEST_RES = 0.5;
 
 function add(plate: PlannedPlate, pc: Piece) {
+  plate.minPage = Math.min(plate.minPage, pc.at);
   plate.items.set(pc.part.elem, (plate.items.get(pc.part.elem) ?? 0) + 1);
   plate.grams += pc.part.est.grams;
   plate.seconds += pc.part.est.seconds;

@@ -394,7 +394,7 @@ function Build() {
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   if (!draft) return <Spinner />;
-  const num = (k: keyof S, label: string, step = 1, help?: string) => (
+  const num = (k: { [K in keyof S]: S[K] extends number ? K : never }[keyof S], label: string, step = 1, help?: string) => (
     <label className="block space-y-1">
       <span className="label">{label}</span>
       <input className="input" type="number" step={step} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: Number(e.target.value) })} />
@@ -419,6 +419,17 @@ function Build() {
           </select>
           <span className="block text-xs text-muted">Outlines help round, angled and L-shaped parts. Mostly-rectangular parts gain little.</span>
         </label>
+        <label className="block space-y-1">
+          <span className="label">Plate order</span>
+          <select className="input" value={draft.colourRuns ? "runs" : "build"} onChange={(e) => setDraft({ ...draft, colourRuns: e.target.value === "runs" })}>
+            <option value="runs">Colour runs: fewer filament swaps</option>
+            <option value="build">Build order: as the steps go</option>
+          </select>
+          <span className="block text-xs text-muted">
+            Colour runs keep each printer on one filament for about a spool, pulling that colour from anywhere in the build, then move to whatever is needed soonest.
+          </span>
+        </label>
+        {draft.colourRuns && num("spoolGrams", "Spool size (grams)", 50, "How long a colour run lasts before the next colour: 1000 for a Bambu 1 kg spool.")}
       </div>
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>
