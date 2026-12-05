@@ -1,3 +1,4 @@
+import tls from "node:tls";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
@@ -75,24 +76,55 @@ export async function printerLan(sql: Sql, userId: string, id: number) {
   return { lan: lan ? { host: lan.host, serial: lan.serial, enabled: lan.enabled, pinned: !!lan.cert_sha256, hasCode: true } : null, status: status ?? null };
 }
 
+/** Where the serial reader dials: the printer's own MQTT port, unless a test points it at a stand-in. */
+export const serialProbe: { host: string | null; port: number; timeoutMs: number } = { host: null, port: 8883, timeoutMs: 6000 };
+
+/**
+ * A Bambu printer's serial number, read from the certificate its MQTT port presents (PARSEC-T-9.2): Bambu's CA issues
+ * each printer a certificate whose common name is its serial (the owner's X1C: 00M09A350100456). No login is needed,
+ * so the serial field can be left blank. Null with a reason when the printer can't be reached or doesn't say.
+ */
+export function readPrinterSerial(host: string): Promise<{ serial: string } | { error: string }> {
+  return new Promise((resolve) => {
+    const done = (r: { serial: string } | { error: string }) => {
+      sock.destroy();
+      resolve(r);
+    };
+    const sock = tls.connect({ host: serialProbe.host ?? host, port: serialProbe.port, rejectUnauthorized: false, timeout: serialProbe.timeoutMs }, () => {
+      const cn = sock.getPeerCertificate()?.subject?.CN;
+      const serial = Array.isArray(cn) ? cn[0] : cn;
+      done(serial && /^[A-Z0-9]{8,32}$/.test(serial) ? { serial } : { error: `the printer at ${host} didn't name its serial; type it in` });
+    });
+    sock.on("timeout", () => done({ error: `no answer from ${host} on port ${serialProbe.port}: check the address, that the printer is on, and that Parsec's server can reach your printers' network` }));
+    sock.on("error", (e) => done({ error: `couldn't reach ${host} on port ${serialProbe.port} (${(e as NodeJS.ErrnoException).code ?? e.message}): check the address and that Parsec's server can reach your printers' network` }));
+  });
+}
+
 /**
  * Save LAN settings. The access code is sealed before it's stored and never sent back; leave it out to keep the one
- * stored. A new host or code forgets the pinned certificate, so the next connection pins afresh.
+ * stored. A new host or code forgets the pinned certificate, so the next connection pins afresh. Leave the serial out
+ * to have it read from the printer.
  */
-export async function savePrinterLan(sql: Sql, secretKey: string, userId: string, id: number, input: { host: string; serial: string; accessCode?: string; enabled: boolean }) {
+export async function savePrinterLan(sql: Sql, secretKey: string, userId: string, id: number, input: { host: string; serial?: string; accessCode?: string; enabled: boolean }) {
   const [p] = await sql`select 1 from printers where id = ${id} and owner_id = ${userId}`;
   if (!p) throw new NotFound("no such printer");
   if (!isLanHost(input.host)) throw new Forbidden("the printer's address must be on your local network (e.g. 192.168.1.40 or x1c.local)");
+  let serial = input.serial?.trim().toUpperCase() ?? "";
+  if (!serial) {
+    const r = await readPrinterSerial(input.host);
+    if ("error" in r) throw new Forbidden(`couldn't read the serial: ${r.error}`);
+    serial = r.serial;
+  }
   const [cur] = await sql<{ host: string }[]>`select host from printer_lan where printer_id = ${id}`;
   if (!cur && !input.accessCode) throw new Forbidden("the access code is needed the first time");
   const sealed = input.accessCode ? encryptSecret(input.accessCode, secretKey) : null;
   if (!cur) {
-    await sql`insert into printer_lan (printer_id, host, serial, access_code, enabled) values (${id}, ${input.host}, ${input.serial}, ${sealed!}, ${input.enabled})`;
+    await sql`insert into printer_lan (printer_id, host, serial, access_code, enabled) values (${id}, ${input.host}, ${serial}, ${sealed!}, ${input.enabled})`;
     return;
   }
   const fresh = cur.host !== input.host || sealed !== null;
   await sql`
-    update printer_lan set host = ${input.host}, serial = ${input.serial}, enabled = ${input.enabled}, access_code = coalesce(${sealed}, access_code),
+    update printer_lan set host = ${input.host}, serial = ${serial}, enabled = ${input.enabled}, access_code = coalesce(${sealed}, access_code),
       cert_sha256 = ${fresh ? null : sql`cert_sha256`}, updated_at = now()
     where printer_id = ${id}`;
 }
