@@ -4,6 +4,7 @@ import { Empty, Spinner } from "../components/bits.tsx";
 import { PauseButton, PlateActions, PlateSummary, PrinterLive, ReplanButton } from "../components/plates.tsx";
 import { api, type Queue } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
+import { SharedQueueNote } from "./ProjectOverview.tsx";
 
 export default function Queues() {
   const { base, falcon, canEdit } = useProject();
@@ -23,6 +24,7 @@ export default function Queues() {
         Each plate is one filament and one preset. Order follows {falcon ? "the booklet" : "the build order"}, batching nearby same-colour parts. A failed plate goes back to the front. Open a plate to rearrange it or move pieces between plates; edited and pinned
         plates stay put when the queue is re-planned.
       </p>
+      <SharedQueueNote />
       {printers.length === 0 && <Empty>This project has no printers yet. The owner adds them in Settings.</Empty>}
       <div className={`grid gap-4 ${printers.length > 1 ? "lg:grid-cols-2" : ""} ${printers.length > 2 ? "xl:grid-cols-3" : ""}`}>
         {printers.map((pr) => (

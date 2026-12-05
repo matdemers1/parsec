@@ -12,7 +12,8 @@ import { int } from "../lib/format.ts";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
-import { useWorkspace } from "./Workspace.tsx";
+import { useWorkspace } from "../lib/workspace.ts";
+import { DueDateInput, PrioritySelect, usePatchProject } from "../components/projectFields.tsx";
 
 /**
  * Every project in one list, in priority order (PARSEC-T-16.4): drag to reorder (the Schedule mixes plates in this
@@ -21,48 +22,15 @@ import { useWorkspace } from "./Workspace.tsx";
 
 type Tab = "active" | "archived" | "shared";
 
-function usePatch() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  return useMutation({
-    mutationFn: ({ slug, body }: { slug: string; body: Record<string, unknown> }) => api(`/api/p/${slug}/project`, { method: "PATCH", json: body }),
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["workspace"] });
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-    },
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-}
+const usePatch = usePatchProject;
 
 // Grid columns: grip, project, status, progress, due, finish, priority, archive.
 const COLS = "grid grid-cols-[18px_minmax(160px,1fr)_140px_110px_116px_64px_86px_28px] items-center gap-3";
 // With the New project panel open: progress as a number, no finish column.
 const COLS_COMPACT = "grid grid-cols-[18px_minmax(160px,1fr)_140px_48px_116px_86px_28px] items-center gap-3";
 
-/** A due date you can set in place; empty, it's a quiet "Set date" instead of the browser's mm/dd/yyyy. */
 function DueDate({ p, onChange }: { p: WorkspaceProject; onChange: (v: string | null) => void }) {
-  const [editing, setEditing] = useState(false);
-  if (!p.dueDate && !editing)
-    return (
-      <button className="rounded-md px-1 py-0.5 text-xs text-fg-muted hover:bg-surface-sunken hover:text-fg" onClick={() => setEditing(true)}>
-        Set date
-      </button>
-    );
-  return (
-    <input
-      type="date"
-      aria-label={`Due date for ${p.name}`}
-      value={p.dueDate ?? ""}
-      autoFocus={editing}
-      onFocus={(e) => editing && !p.dueDate && e.currentTarget.showPicker?.()}
-      onBlur={() => setEditing(false)}
-      onChange={(e) => {
-        onChange(e.target.value || null);
-        setEditing(false);
-      }}
-      className={`w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-mono text-xs hover:border-edge focus:border-accent-teal focus:outline-none ${p.late ? "text-status-warn" : "text-fg-secondary"}`}
-    />
-  );
+  return <DueDateInput value={p.dueDate} late={p.late} label={`Due date for ${p.name}`} onChange={onChange} />;
 }
 
 function Row({ p, owner, compact }: { p: WorkspaceProject; owner: boolean; compact: boolean }) {
@@ -104,18 +72,7 @@ function Row({ p, owner, compact }: { p: WorkspaceProject; owner: boolean; compa
       {!compact && <div className="font-mono text-xs text-fg-secondary">{p.eta ? dayMonth(p.eta) : "—"}</div>}
       <div>
         {owner ? (
-          <select
-            aria-label={`Priority for ${p.name}`}
-            value={p.priority}
-            onChange={(e) => patch.mutate({ slug: p.slug, body: { priority: e.target.value } })}
-            className={`w-full rounded-md border border-edge bg-surface-sunken px-1.5 py-1 text-xs font-medium focus:border-accent-teal focus:outline-none ${p.priority === "high" ? "text-accent-ginger" : "text-fg-secondary"}`}
-          >
-            {(["high", "normal", "low"] as Priority[]).map((x) => (
-              <option key={x} value={x}>
-                {PRIORITY_LABEL[x]}
-              </option>
-            ))}
-          </select>
+          <PrioritySelect className="w-full" value={p.priority} label={`Priority for ${p.name}`} onChange={(v) => patch.mutate({ slug: p.slug, body: { priority: v } })} />
         ) : (
           <span className="text-xs text-fg-secondary">{PRIORITY_LABEL[p.priority]}</span>
         )}

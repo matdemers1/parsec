@@ -426,10 +426,12 @@ function projectRoutes() {
   });
 
   r.get("/events", edit, async (c) => {
+    // ?quiet=1 leaves out the planner's own bookkeeping (re-plans), for the project's Activity card (PARSEC-T-16.6).
+    const quiet = c.req.query("quiet") === "1";
     const rows = await sql`
       select e.id, e.at, e.action, e.plate_id, e.after, e.undone_at, pr.code as printer, p.seq, u.email as "by"
       from events e left join plates p on p.id = e.plate_id left join printers pr on pr.id = p.printer_id left join users u on u.id = e.user_id
-      where e.project_id = ${pid(c)} order by e.id desc limit 50`;
+      where e.project_id = ${pid(c)} ${quiet ? sql`and e.action not in ('replan', 'plate_layout')` : sql``} order by e.id desc limit ${quiet ? 12 : 50}`;
     return c.json(rows);
   });
 

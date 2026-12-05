@@ -1,10 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, Empty, Spinner } from "../components/bits.tsx";
 import { Icon, useProjects, type IconName } from "../components/Layout.tsx";
 import { clock, dayMonth, PageHead, Panel, Pill, PriorityPill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
-import { api, type Attention, type ScheduleSlot, type ScheduleView, type Workspace, type WorkspaceProject } from "../lib/api.ts";
+import { type Attention, type ScheduleSlot, type ScheduleView, type WorkspaceProject } from "../lib/api.ts";
+import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { hours, int } from "../lib/format.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { useSession } from "../lib/session.tsx";
@@ -14,13 +14,7 @@ import { useSession } from "../lib/session.tsx";
  * until R5 and R7.
  */
 
-export function useWorkspace() {
-  return useQuery({ queryKey: ["workspace"], queryFn: () => api<Workspace>("/api/workspace"), refetchInterval: 60_000 });
-}
-
-function useSchedule(days = 7) {
-  return useQuery({ queryKey: ["schedule", days], queryFn: () => api<ScheduleView>(`/api/schedule?days=${days}`), refetchInterval: 120_000 });
-}
+export { useWorkspace } from "../lib/workspace.ts";
 
 function greeting() {
   const h = new Date().getHours();

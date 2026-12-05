@@ -2,14 +2,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { Layout, LegacyRedirect, ProjectFrame, ProjectGate } from "./components/Layout.tsx";
+import { Layout, LegacyRedirect, ProjectGate } from "./components/Layout.tsx";
+import { ProjectFrame } from "./components/ProjectFrame.tsx";
 import "./index.css";
 import { ToastProvider } from "./lib/toast.tsx";
 import Account from "./pages/Account.tsx";
 import Board from "./pages/Board.tsx";
 import Build from "./pages/Build.tsx";
 import Colours from "./pages/Colours.tsx";
-import Home from "./pages/Home.tsx";
+import ProjectOverview from "./pages/ProjectOverview.tsx";
 import Import from "./pages/Import.tsx";
 import ImportReview from "./pages/ImportReview.tsx";
 import Invite from "./pages/Invite.tsx";
@@ -35,7 +36,7 @@ const gate = (page: ReactNode) => <ProjectGate>{page}</ProjectGate>;
 /** One project's pages, under /p/<slug> inside its header and tabs (PARSEC-T-5.4, T-16.2). */
 const projectPages = (
   <>
-    <Route index element={gate(<Home />)} />
+    <Route index element={gate(<ProjectOverview />)} />
     <Route path="queues" element={gate(<Queues />)} />
     <Route path="plates/:id" element={gate(<PlatePage />)} />
     <Route path="parts" element={gate(<Parts />)} />

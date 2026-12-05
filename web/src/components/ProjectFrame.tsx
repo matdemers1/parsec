@@ -1,0 +1,139 @@
+import { Link, NavLink, Outlet } from "react-router-dom";
+import { MATERIALS, type WorkspaceProject } from "../lib/api.ts";
+import { int } from "../lib/format.ts";
+import { useProject } from "../lib/project.tsx";
+import { projectColour, projectTint } from "../lib/projectColour.ts";
+import { useSession } from "../lib/session.tsx";
+import { useSchedule, useWorkspace } from "../lib/workspace.ts";
+import { Icon } from "./Layout.tsx";
+import { DueDateInput, PrioritySelect, usePatchProject } from "./projectFields.tsx";
+import { dayMonth, PRIORITY_LABEL, StatusPill } from "./ui.tsx";
+
+/**
+ * One project's pages: its header, its properties, its tabs, then the page (PARSEC-T-16.2, T-16.6). Members see the
+ * portfolio properties (status, due, finish, priority…) from the workspace; visitors to a public project see the name.
+ */
+export function ProjectFrame() {
+  const { info, to, falcon, canEdit, isOwner, missing } = useProject();
+  const { signedIn } = useSession();
+  const member = !!info?.role;
+  const ws = useWorkspace(signedIn && member);
+  const sched = useSchedule(7, signedIn && member);
+  const card = ws.data?.projects.find((p) => p.id === info?.id);
+  const nextPlate = info ? sched.data?.printers.flatMap((pr) => pr.slots.filter((s) => s.projectId === info.id).slice(0, 1)).sort((a, b) => a.start.localeCompare(b.start))[0] : undefined;
+  const tabs: { to: string; label: string; end?: boolean }[] = [
+    { to: to("/"), label: "Overview", end: true },
+    { to: to("/queues"), label: "Plates" },
+    falcon ? { to: to("/build"), label: "Build" } : { to: to("/steps"), label: "Steps" },
+    { to: to("/parts"), label: "Parts" },
+    falcon ? { to: to("/colours"), label: "Colours" } : { to: to("/materials"), label: "Materials" },
+    { to: to("/stock"), label: "Filament" },
+    { to: to("/log"), label: "Activity" },
+    ...(isOwner ? [{ to: to("/settings"), label: "Settings" }] : []),
+  ];
+  // A missing or private project: no header, and the page's own ProjectGate says so. The wrapper and <Outlet> stay in
+  // the same place either way; remounting them restarts the project query's watchers, which refetch, which loops.
+  return (
+    <div className="space-y-6">
+      {!missing && (
+        <div className="space-y-4 border-b border-edge">
+          {signedIn && (
+            <div className="flex items-center gap-1.5 text-sm text-fg-muted">
+              <Link to="/projects" className="hover:text-fg">
+                Projects
+              </Link>
+              <Icon name="chevron" className="h-3.5 w-3.5" />
+              <span className="truncate text-fg-secondary">{info?.name ?? "…"}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap items-start gap-4">
+            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl" style={info ? { background: projectTint(info.id, 0.16) } : undefined}>
+              {info && <span className="h-3 w-3 rounded-full" style={{ background: projectColour(info.id) }} />}
+            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <h1 className="text-2xl font-semibold sm:truncate">{info?.name ?? " "}</h1>
+              {card ? (
+                <p className="text-sm text-fg-muted">
+                  {card.progress.of ? `${int(card.progress.of)} pieces · ${int(card.progress.pieces)} printed` : "No parts yet"} · {info?.materialName}
+                </p>
+              ) : (
+                info && (
+                  <div className="flex flex-wrap gap-1.5">
+                    <span className="chip">{info.materialName}</span>
+                    <span className="chip">{info.public ? "Public progress page" : "Private"}</span>
+                  </div>
+                )
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {isOwner && (
+                <Link className="btn-ghost" to={`${to("/settings")}#dropoffs`}>
+                  <Icon name="share" className="h-4 w-4" />
+                  Share
+                </Link>
+              )}
+              {canEdit && !falcon && (
+                <Link className="btn-ghost" to={to("/import")}>
+                  <Icon name="import" className="h-4 w-4" />
+                  Import files
+                </Link>
+              )}
+              {canEdit && nextPlate && (
+                <Link className="btn-primary" to={to(`/plates/${nextPlate.id}`)} title={`#${nextPlate.seq} in ${nextPlate.filament}, ${new Date(nextPlate.start).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`}>
+                  <Icon name="play" className="h-4 w-4" />
+                  Print next plate
+                </Link>
+              )}
+            </div>
+          </div>
+          {card && info && <Properties card={card} slug={info.slug} owner={isOwner} />}
+          <nav className="-mb-px flex gap-5 overflow-x-auto" aria-label="Project pages">
+            {tabs.map((t) => (
+              <NavLink key={t.label} to={t.to} end={t.end} className={({ isActive }) => `shrink-0 border-b-2 pb-2.5 text-sm ${isActive ? "border-accent-teal font-medium text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}>
+                {t.label}
+              </NavLink>
+            ))}
+          </nav>
+        </div>
+      )}
+      <Outlet />
+      {falcon && <p className="pt-4 text-xs text-fg-muted">A personal build log. Part renders are made from the STL files; no logos or booklet pages are shown publicly. Not affiliated with any toy company or film studio.</p>}
+    </div>
+  );
+}
+
+function Properties({ card, slug, owner }: { card: WorkspaceProject; slug: string; owner: boolean }) {
+  const patch = usePatchProject();
+  const prop = (label: string, value: React.ReactNode) => (
+    <div className="min-w-0 space-y-1">
+      <div className="text-xs text-fg-muted">{label}</div>
+      <div className="text-sm font-medium">{value}</div>
+    </div>
+  );
+  return (
+    <div className="flex flex-wrap gap-x-8 gap-y-3">
+      {prop("Status", <StatusPill project={card} />)}
+      {prop("Due", owner ? <div className="-ml-1 w-32"><DueDateInput value={card.dueDate} late={card.late} label="Due date" onChange={(v) => patch.mutate({ slug, body: { dueDate: v } })} /></div> : card.dueDate ? dayMonth(card.dueDate) : "—")}
+      {prop("Est. finish", <span className={card.late ? "text-status-warn" : ""}>{card.eta ? dayMonth(card.eta) : card.status === "done" ? "Done" : "—"}</span>)}
+      {prop("Priority", owner ? <PrioritySelect value={card.priority} label="Priority" onChange={(v) => patch.mutate({ slug, body: { priority: v } })} /> : PRIORITY_LABEL[card.priority])}
+      {prop("Material", MATERIALS.find((m) => m.id === card.material)?.name ?? card.material)}
+      {prop(
+        "Printers",
+        card.printers.length ? (
+          <span>
+            {card.printers.map((p, i) => (
+              <span key={p.id} className={p.paused ? "text-status-warn" : ""} title={p.paused ? "Paused for this project" : undefined}>
+                {i > 0 && ", "}
+                {p.name}
+                {p.paused && " (paused)"}
+              </span>
+            ))}
+          </span>
+        ) : (
+          "None yet"
+        ),
+      )}
+      {prop("Visibility", card.public ? "Public page" : "Private")}
+    </div>
+  );
+}
