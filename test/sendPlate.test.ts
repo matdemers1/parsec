@@ -1,4 +1,11 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import tls from "node:tls";
 import { describe, expect, it } from "vitest";
+import { encryptSecret } from "../src/auth/totp.ts";
+import { ftpTarget, uploadToPrinter } from "../src/domain/printerFiles.ts";
 import { projectFile, SendInput, sendRefusal } from "../src/domain/sendPlate.ts";
 import { parseTelemetry } from "../src/domain/telemetry.ts";
 
@@ -37,4 +44,60 @@ describe("timelapse dates (PARSEC-T-17.5)", () => {
     expect(timelapseDate("clip.mp4")).toBeNull();
     expect(timelapseDate("video_2026-09-16_21-49-49.mp4", new Date("2026-10-01T00:00:00Z"))).toBe("2026-10-01T00:00:00.000Z");
   });
+});
+
+describe("uploading to a printer's storage (PARSEC-T-17.5)", () => {
+  it("tries a stalled upload once more, and the second copy replaces the first", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "parsec-ftp-"));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=00M09A350100123", "-days", "1", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
+    const creds = { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) };
+    // A printer's FTPS that stops reading the first file partway, as an X1C writing to its card does, and takes the second.
+    let stors = 0;
+    const received: number[] = [];
+    const control = tls.createServer(creds, (s) => {
+      s.on("error", () => {});
+      let data: Promise<tls.TLSSocket> | null = null;
+      s.write("220 ready\r\n");
+      let buf = "";
+      s.on("data", async (b) => {
+        buf += b.toString();
+        for (let i = buf.indexOf("\r\n"); i >= 0; i = buf.indexOf("\r\n")) {
+          const [cmd] = buf.slice(0, i).split(" ");
+          buf = buf.slice(i + 2);
+          if (cmd === "USER") s.write("331 password\r\n");
+          else if (cmd === "PASS") s.write("230 in\r\n");
+          else if (cmd === "FEAT") s.write("211-Features:\r\n EPSV\r\n211 End\r\n");
+          else if (cmd === "EPSV") {
+            const srv = tls.createServer(creds);
+            data = new Promise((res) => srv.once("secureConnection", (d) => (d.on("error", () => {}), srv.close(), res(d))));
+            await new Promise<void>((res) => srv.listen(0, "127.0.0.1", res));
+            s.write(`229 Entering Extended Passive Mode (|||${(srv.address() as { port: number }).port}|)\r\n`);
+          } else if (cmd === "STOR") {
+            s.write("150 Ok to send data.\r\n");
+            const d = await data!;
+            if (++stors === 1) d.pause();
+            else {
+              let n = 0;
+              d.on("data", (c: Buffer) => (n += c.length));
+              d.on("end", () => (received.push(n), s.write("226 Transfer complete.\r\n")));
+            }
+          } else if (cmd === "QUIT") s.end("221 bye\r\n");
+          else s.write("200 ok\r\n");
+        }
+      });
+    });
+    await new Promise<void>((res) => control.listen(0, "127.0.0.1", res));
+    Object.assign(ftpTarget, { host: "127.0.0.1", port: (control.address() as { port: number }).port });
+    const key = Buffer.alloc(32, 1).toString("base64");
+    const sql = (async () => [{ host: "x1c.local", access_code: encryptSecret("12345678", key) }]) as never;
+    const bytes = new Uint8Array(32 * 1024 * 1024);
+    try {
+      await uploadToPrinter(sql, key, 1, "plate.3mf", bytes, 500);
+      expect(stors).toBe(2);
+      expect(received).toEqual([bytes.length]);
+    } finally {
+      control.close();
+      Object.assign(ftpTarget, { host: null, port: 990 });
+    }
+  }, 30_000);
 });
