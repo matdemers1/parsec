@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { api, type ProjectListItem } from "../lib/api.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { api, type ProjectInfo, type ProjectListItem } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
+import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { useSession, useSignOut } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
 
@@ -18,60 +19,43 @@ export function Logo({ className = "" }: { className?: string }) {
   );
 }
 
-/** Dark (the default), Light or Auto. In the rail it cycles through them with one button. */
-function ThemeSwitch({ rail }: { rail: boolean }) {
-  const [theme, setTheme] = useTheme();
-  const opts: { id: Theme; label: string; icon: IconName }[] = [
-    { id: "dark", label: "Dark", icon: "moon" },
-    { id: "light", label: "Light", icon: "sun" },
-    { id: "auto", label: "Auto", icon: "monitor" },
-  ];
-  if (rail) {
-    const i = opts.findIndex((o) => o.id === theme);
-    const next = opts[(i + 1) % opts.length];
-    return (
-      <button className="mx-auto grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-card/60 hover:text-ink" onClick={() => setTheme(next.id)} title={`Theme: ${opts[i].label}. Switch to ${next.label}`} aria-label={`Theme: ${opts[i].label}. Switch to ${next.label}`}>
-        <Icon name={opts[i].icon} />
-      </button>
-    );
-  }
-  return (
-    <div className="px-1 pb-1">
-      <div className="label px-2 pb-1">Theme</div>
-      <div className="flex gap-0.5 rounded-lg bg-surface-control p-0.5" role="radiogroup" aria-label="Theme">
-        {opts.map((o) => (
-          <button key={o.id} role="radio" aria-checked={theme === o.id} onClick={() => setTheme(o.id)} className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium ${theme === o.id ? "bg-surface-raised text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}>
-            <Icon name={o.icon} className="h-3.5 w-3.5" />
-            {o.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
+export type IconName =
+  | "home"
+  | "projects"
+  | "schedule"
+  | "printer"
+  | "filament"
+  | "library"
+  | "inbox"
+  | "settings"
+  | "search"
+  | "import"
+  | "share"
+  | "signout"
+  | "signin"
+  | "menu"
+  | "close"
+  | "collapse"
+  | "moon"
+  | "sun"
+  | "monitor"
+  | "chevron";
 
-type IconName = "progress" | "log" | "queues" | "build" | "steps" | "parts" | "colours" | "filament" | "import" | "settings" | "library" | "projects" | "account" | "signout" | "signin" | "menu" | "close" | "collapse" | "moon" | "sun" | "monitor";
-
-/** Line icons for the sidebar, drawn on a 24-unit grid with the text colour. */
-function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
+/** Line icons on a 24-unit grid, drawn in the text colour. */
+export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
   const paths: Record<IconName, React.ReactNode> = {
-    progress: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
-    log: (
+    home: <path d="M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10" />,
+    projects: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
+    schedule: (
       <>
-        <rect x="5" y="3" width="14" height="18" rx="2" />
-        <path d="M9 8h6M9 12h6M9 16h4" />
+        <rect x="3" y="5" width="18" height="16" rx="2" />
+        <path d="M3 10h18M8 3v4M16 3v4" />
       </>
     ),
-    queues: <path d="M12 3 3 8l9 5 9-5-9-5ZM3 13l9 5 9-5M3 17.5l9 5 9-5" />,
-    build: <path d="M14 6l4 4M3 21l8-8M12 4l8 8-3 3-8-8 3-3ZM9 15l-2-2" />,
-    steps: <path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10" />,
-    parts: <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3ZM4 7.5l8 4.5 8-4.5M12 12v9" />,
-    colours: (
+    printer: (
       <>
-        <path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5S14 15 15 15h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8Z" />
-        <circle cx="7.5" cy="11" r="1" />
-        <circle cx="10" cy="7" r="1" />
-        <circle cx="15" cy="7.5" r="1" />
+        <path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2" />
+        <rect x="6" y="14" width="12" height="7" rx="1" />
       </>
     ),
     filament: (
@@ -81,19 +65,27 @@ function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: str
         <path d="M12 3v6M12 15v6" />
       </>
     ),
-    import: <path d="M12 3v12M7 10l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
+    library: <path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 4.5l3.8 1-3.9 14.5-3.8-1" />,
+    inbox: <path d="M3 13h5l1.5 3h5L16 13h5M5 5h14l2 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6l2-8Z" />,
     settings: (
       <>
         <circle cx="12" cy="12" r="3" />
         <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
       </>
     ),
-    library: <path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 4.5l3.8 1-3.9 14.5-3.8-1" />,
-    projects: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
-    account: (
+    search: (
       <>
-        <circle cx="12" cy="8" r="4" />
-        <path d="M4 21c1-4 4-6 8-6s7 2 8 6" />
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </>
+    ),
+    import: <path d="M12 15V3M7 8l5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
+    share: (
+      <>
+        <circle cx="18" cy="5" r="2.5" />
+        <circle cx="6" cy="12" r="2.5" />
+        <circle cx="18" cy="19" r="2.5" />
+        <path d="m8.3 10.8 7.4-4.4M8.3 13.2l7.4 4.4" />
       </>
     ),
     signout: <path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 8l4 4-4 4M19 12H9" />,
@@ -114,6 +106,7 @@ function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: str
         <path d="M8 20h8M12 16v4" />
       </>
     ),
+    chevron: <path d="m9 6 6 6-6 6" />,
   };
   return (
     <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -122,81 +115,73 @@ function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: str
   );
 }
 
-/** Which project you're looking at, and the others you can open (PARSEC-T-5.4). */
-function ProjectSwitcher({ rail }: { rail: boolean }) {
-  const { info } = useProject();
-  const { session, signedIn } = useSession();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const loc = useLocation();
-  const list = useQuery({ queryKey: ["projects", signedIn], queryFn: () => api<ProjectListItem[]>("/api/projects"), staleTime: 60_000 });
-  useEffect(() => setOpen(false), [loc.pathname]);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-  const projects = list.data ?? [];
-  if (!signedIn && projects.length <= 1) return null;
-  const mine = projects.filter((p) => p.role);
-  const others = projects.filter((p) => !p.role);
-  const href = (p: ProjectListItem) => `/p/${p.slug}`;
-  const name = info?.name ?? "Projects";
-  const initials = name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase())
-    .join("");
+/** Projects you can open: yours (with a role) and public ones. */
+export function useProjects() {
+  const { signedIn } = useSession();
+  return useQuery({
+    queryKey: ["projects", signedIn],
+    queryFn: () => api<ProjectListItem[]>("/api/projects"),
+    staleTime: 60_000,
+  });
+}
+
+/** Dark (the default), Light or Auto. In the rail it cycles through them with one button. */
+function ThemeSwitch({ rail }: { rail: boolean }) {
+  const [theme, setTheme] = useTheme();
+  const opts: { id: Theme; label: string; icon: IconName }[] = [
+    { id: "dark", label: "Dark", icon: "moon" },
+    { id: "light", label: "Light", icon: "sun" },
+    { id: "auto", label: "Auto", icon: "monitor" },
+  ];
+  if (rail) {
+    const i = opts.findIndex((o) => o.id === theme);
+    const next = opts[(i + 1) % opts.length];
+    return (
+      <button
+        className="mx-auto grid h-10 w-10 place-items-center rounded-lg text-fg-muted hover:bg-surface-sunken hover:text-fg"
+        onClick={() => setTheme(next.id)}
+        title={`Theme: ${opts[i].label}. Switch to ${next.label}`}
+        aria-label={`Theme: ${opts[i].label}. Switch to ${next.label}`}
+      >
+        <Icon name={opts[i].icon} />
+      </button>
+    );
+  }
   return (
-    <div className="relative" ref={ref}>
-      {rail ? (
-        <button className="mx-auto grid h-10 w-10 place-items-center rounded-xl border border-line bg-card font-display text-sm font-bold text-ink2 hover:border-ginger/60" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title={name} aria-label={`Project: ${name}`}>
-          {initials}
-        </button>
-      ) : (
-        <button className="flex w-full items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 text-left hover:border-ginger/60" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[11px] uppercase tracking-wide text-muted">Project</span>
-            <span className="line-clamp-2 text-sm font-semibold leading-snug text-ink">{name}</span>
-          </span>
-          <span aria-hidden className="text-muted">
-            ▾
-          </span>
-        </button>
-      )}
-      {open && (
-        <div role="menu" className={`absolute z-50 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-card p-2 shadow-xl ${rail ? "left-full top-0 ml-2" : "left-0 top-full mt-1"}`}>
-          {mine.length > 0 && <div className="label px-2 pb-1 pt-1">Your projects</div>}
-          {mine.map((p) => (
-            <Link key={p.id} role="menuitem" to={href(p)} className={`flex items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm hover:bg-bg2 ${p.id === info?.id ? "bg-bg2 font-semibold" : ""}`}>
-              <span className="truncate">{p.name}</span>
-              <span className="shrink-0 text-xs text-muted">{p.role}</span>
-            </Link>
-          ))}
-          {others.length > 0 && <div className="label px-2 pb-1 pt-2">Public</div>}
-          {others.map((p) => (
-            <Link key={p.id} role="menuitem" to={href(p)} className={`block truncate rounded-lg px-2 py-2 text-sm hover:bg-bg2 ${p.id === info?.id ? "bg-bg2 font-semibold" : ""}`}>
-              {p.name}
-            </Link>
-          ))}
-          <div className="mt-1 border-t border-line pt-1">
-            <Link role="menuitem" to="/projects" className="block rounded-lg px-2 py-2 text-sm text-teal hover:bg-bg2">
-              {session?.canCreateProjects ? "All projects · New project" : "All projects"}
-            </Link>
-          </div>
-        </div>
-      )}
+    <div className="px-1 pb-1">
+      <div className="label px-2 pb-1">Theme</div>
+      <div className="flex gap-0.5 rounded-lg bg-surface-control p-0.5" role="radiogroup" aria-label="Theme">
+        {opts.map((o) => (
+          <button
+            key={o.id}
+            role="radio"
+            aria-checked={theme === o.id}
+            onClick={() => setTheme(o.id)}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium ${theme === o.id ? "bg-surface-raised text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
+          >
+            <Icon name={o.icon} className="h-3.5 w-3.5" />
+            {o.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
 
 type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
+
+/** The workshop's pages, the same on every screen (PARSEC-T-16.2). */
+function workspaceNav(hasLibrary: boolean): NavItem[] {
+  return [
+    { to: "/", label: "Home", icon: "home", end: true },
+    { to: "/projects", label: "Projects", icon: "projects" },
+    { to: "/schedule", label: "Schedule", icon: "schedule" },
+    { to: "/printers", label: "Printers", icon: "printer" },
+    { to: "/filament", label: "Filament", icon: "filament" },
+    ...(hasLibrary ? [{ to: "/library", label: "Library", icon: "library" as const }] : []),
+    { to: "/dropoffs", label: "Drop-offs", icon: "inbox" },
+  ];
+}
 
 const RAIL_KEY = "parsec.sidebar.rail";
 function readRail() {
@@ -208,115 +193,214 @@ function readRail() {
 }
 
 /**
- * The sidebar: the project and its pages, then the workshop (libraries, all projects), then you. At 1024 px and wider
- * it sits beside the page, 240 px or a 64 px strip of icons; narrower, it's a drawer behind the menu button.
+ * The sidebar: the workshop's pages, then your projects, then theme and settings. At 1024 px and wider it sits beside
+ * the page, 240 px or a 64 px strip of icons; narrower, it's a drawer behind the menu button.
  */
 function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: () => void; drawer?: boolean; onClose?: () => void }) {
-  const { signedIn, session } = useSession();
   const signOut = useSignOut();
-  const loc = useLocation();
-  const { to, falcon, isOwner, canEdit, info, slug } = useProject();
-  // Model libraries you own or reach through a project (PARSEC-REQ-030).
-  const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<unknown[]>("/api/libraries"), enabled: signedIn, staleTime: 5 * 60_000 });
-  const hasLibrary = (libs.data?.length ?? 0) > 0;
-  // Account-level pages (/projects, /account) sit outside any project: the project pages point at the default project.
-  const project: NavItem[] = [
-    { to: to("/"), label: "Progress", icon: "progress", end: true },
-    { to: to("/log"), label: "Log", icon: "log" },
-    { to: to("/queues"), label: "Queues", icon: "queues" },
-    ...(falcon ? [{ to: to("/build"), label: "Build", icon: "build" as const }] : info ? [{ to: to("/steps"), label: "Steps", icon: "steps" as const }] : []),
-    { to: to("/parts"), label: "Parts", icon: "parts" },
-    ...(falcon ? [{ to: to("/colours"), label: "Colours", icon: "colours" as const }] : info ? [{ to: to("/materials"), label: "Materials", icon: "colours" as const }] : []),
-    { to: to("/stock"), label: "Filament", icon: "filament" },
-    ...(canEdit && info && !falcon ? [{ to: to("/import"), label: "Import", icon: "import" as const }] : []),
-    ...(isOwner ? [{ to: to("/settings"), label: "Settings", icon: "settings" as const }] : []),
-  ];
-  const workshop: NavItem[] = signedIn
-    ? [
-        { to: "/filament", label: "Filament shelf", icon: "filament" },
-        ...(hasLibrary ? [{ to: "/library", label: "Library", icon: "library" as const }] : []),
-        { to: "/projects", label: "All projects", icon: "projects" },
-      ]
-    : [];
-  const item = (n: NavItem) => (
-    <NavLink
-      key={n.to + n.label}
-      to={n.to}
-      end={n.end}
-      title={rail ? n.label : undefined}
-      aria-label={rail ? n.label : undefined}
-      className={({ isActive }) =>
-        `flex min-h-[40px] items-center gap-3 rounded-lg text-sm font-medium ${rail ? "justify-center px-0" : "px-3"} ${isActive ? "bg-card text-ink shadow-[inset_3px_0_0_rgb(var(--ginger))]" : "text-muted hover:bg-card/60 hover:text-ink"}`
-      }
-    >
-      <Icon name={n.icon} />
-      {!rail && <span className="truncate">{n.label}</span>}
-    </NavLink>
-  );
-  const group = (label: string, items: NavItem[]) =>
-    items.length > 0 && (
-      <div className="space-y-0.5">
-        {rail ? <div className="mx-3 my-2 border-t border-line" /> : label ? <div className="label px-3 pb-1 pt-3">{label}</div> : <div className="h-1" />}
-        {items.map(item)}
-      </div>
-    );
-  const bottom = "flex min-h-[40px] w-full items-center gap-3 rounded-lg text-sm font-medium text-muted hover:bg-card/60 hover:text-ink";
+  const { slug } = useProject();
+  const libs = useQuery({
+    queryKey: ["libraries"],
+    queryFn: () => api<unknown[]>("/api/libraries"),
+    staleTime: 5 * 60_000,
+  });
+  const projects = (useProjects().data ?? []).filter((p) => p.role);
+  const row = (active: boolean) =>
+    `flex min-h-[38px] items-center gap-3 rounded-lg text-sm ${rail ? "justify-center px-0" : "px-3"} ${active ? "bg-surface-sunken font-medium text-fg" : "text-fg-secondary hover:bg-surface-sunken/60 hover:text-fg"}`;
   return (
     <div className="flex h-full flex-col gap-3 p-3">
       <div className={`flex items-center ${rail ? "flex-col gap-2" : "gap-2"}`}>
-        <Link to={slug ? to("/") : "/"} className="flex min-w-0 flex-1 items-center gap-2 py-1" aria-label="Parsec home">
-          <Logo className="h-8 w-8 shrink-0" />
-          {!rail && <span className="font-display text-xl font-bold tracking-tight">Parsec</span>}
+        <Link to="/" className="flex min-w-0 flex-1 items-center gap-2.5 px-1 py-1" aria-label="Parsec home">
+          <Logo className="h-7 w-7 shrink-0" />
+          {!rail && <span className="text-lg font-semibold tracking-tight">Parsec</span>}
         </Link>
         {drawer ? (
-          <button className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-ink2 hover:bg-card" onClick={onClose} aria-label="Close the menu">
+          <button className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-edge text-fg-secondary hover:bg-surface-sunken" onClick={onClose} aria-label="Close the menu">
             <Icon name="close" />
           </button>
         ) : (
-          <button className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-card hover:text-ink" onClick={onRail} aria-label={rail ? "Widen the sidebar" : "Narrow the sidebar to icons"} title={rail ? "Widen" : "Narrow to icons"}>
+          <button
+            className="grid h-8 w-8 place-items-center rounded-lg text-fg-muted hover:bg-surface-sunken hover:text-fg"
+            onClick={onRail}
+            aria-label={rail ? "Widen the sidebar" : "Narrow the sidebar to icons"}
+            title={rail ? "Widen" : "Narrow to icons"}
+          >
             <Icon name="collapse" className={`h-4 w-4 transition-transform ${rail ? "rotate-180" : ""}`} />
           </button>
         )}
       </div>
-      <ProjectSwitcher rail={rail} />
-      <nav className="-mx-1 flex-1 space-y-1 overflow-y-auto px-1" aria-label="Pages">
-        {/* The project's pages sit under its switcher, so they need no heading of their own. */}
-        {group("", project)}
-        {group("Workshop", workshop)}
-      </nav>
-      <div className="space-y-0.5 border-t border-line pt-2">
-        <ThemeSwitch rail={rail} />
-        {signedIn ? (
-          <>
-            <NavLink to="/account" title={rail ? "Account" : session?.user?.email} aria-label={rail ? "Account" : undefined} className={({ isActive }) => `${bottom} ${rail ? "justify-center" : "px-3"} ${isActive ? "bg-card text-ink" : ""}`}>
-              <Icon name="account" />
-              {!rail && (
-                <span className="min-w-0 flex-1 text-left">
-                  <span className="block">Account</span>
-                  {session?.user?.email && <span className="block truncate text-xs font-normal text-muted">{session.user.email}</span>}
-                </span>
+      <nav className="-mx-1 flex-1 space-y-4 overflow-y-auto px-1" aria-label="Pages">
+        <div className="space-y-0.5">
+          {workspaceNav((libs.data?.length ?? 0) > 0).map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.end} title={rail ? n.label : undefined} aria-label={rail ? n.label : undefined} className={({ isActive }) => `group ${row(isActive)}`}>
+              {({ isActive }) => (
+                <>
+                  <span className={isActive ? "text-accent-teal" : "text-fg-muted group-hover:text-fg"}>
+                    <Icon name={n.icon} className="h-[18px] w-[18px]" />
+                  </span>
+                  {!rail && <span className="truncate">{n.label}</span>}
+                </>
               )}
             </NavLink>
-            <button className={`${bottom} ${rail ? "justify-center" : "px-3"}`} onClick={signOut} title={rail ? "Sign out" : undefined} aria-label={rail ? "Sign out" : undefined}>
-              <Icon name="signout" />
-              {!rail && "Sign out"}
-            </button>
-          </>
-        ) : (
-          <Link to={`/signin?next=${encodeURIComponent(loc.pathname)}`} className={`${bottom} ${rail ? "justify-center" : "px-3"}`} title={rail ? "Sign in" : undefined} aria-label={rail ? "Sign in" : undefined}>
-            <Icon name="signin" />
-            {!rail && "Sign in"}
-          </Link>
+          ))}
+        </div>
+        {projects.length > 0 && (
+          <div className="space-y-0.5">
+            {rail ? <div className="mx-3 border-t border-edge" /> : <div className="label px-3 pb-1">Your projects</div>}
+            {projects.map((p) => (
+              <Link
+                key={p.id}
+                to={`/p/${p.slug}`}
+                title={rail ? p.name : undefined}
+                aria-label={rail ? p.name : undefined}
+                aria-current={slug === p.slug ? "page" : undefined}
+                className={row(slug === p.slug)}
+              >
+                <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px]" style={{ background: projectTint(p.id, 0.18) }}>
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: projectColour(p.id) }} />
+                </span>
+                {!rail && <span className="truncate">{p.name}</span>}
+              </Link>
+            ))}
+          </div>
         )}
+      </nav>
+      <div className="space-y-1 border-t border-edge pt-2">
+        <ThemeSwitch rail={rail} />
+        <NavLink to="/account" title={rail ? "Settings" : undefined} aria-label={rail ? "Settings" : undefined} className={({ isActive }) => row(isActive)}>
+          <Icon name="settings" className="h-[18px] w-[18px]" />
+          {!rail && "Settings"}
+        </NavLink>
+        <button className={`w-full ${row(false)}`} onClick={signOut} title={rail ? "Sign out" : undefined} aria-label={rail ? "Sign out" : undefined}>
+          <Icon name="signout" className="h-[18px] w-[18px]" />
+          {!rail && "Sign out"}
+        </button>
       </div>
     </div>
   );
 }
 
-export function Layout() {
-  const { signedIn, session } = useSession();
+type Jump = { label: string; hint: string; to: string; colour?: string };
+
+/** Jump to any page or project from the keyboard (⌘K / Ctrl-K). Full-text search over parts and plates comes later. */
+function JumpTo() {
+  const nav = useNavigate();
+  const projects = (useProjects().data ?? []).filter((p) => p.role);
+  const libs = useQuery({
+    queryKey: ["libraries"],
+    queryFn: () => api<unknown[]>("/api/libraries"),
+    staleTime: 5 * 60_000,
+  });
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        input.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
+  const items = useMemo(() => {
+    const pages: Jump[] = [...workspaceNav((libs.data?.length ?? 0) > 0), { to: "/account", label: "Settings", icon: "settings" as const }].map((n) => ({ label: n.label, hint: "Page", to: n.to }));
+    const tabs: [string, string][] = [
+      ["Plates", "/queues"],
+      ["Parts", "/parts"],
+      ["Filament", "/stock"],
+      ["Activity", "/log"],
+      ["Settings", "/settings"],
+    ];
+    const proj: Jump[] = projects.flatMap((p) => [
+      {
+        label: p.name,
+        hint: "Project",
+        to: `/p/${p.slug}`,
+        colour: projectColour(p.id),
+      },
+      ...tabs.map(([l, t]) => ({
+        label: `${p.name} › ${l}`,
+        hint: "",
+        to: `/p/${p.slug}${t}`,
+        colour: projectColour(p.id),
+      })),
+    ]);
+    const s = q.trim().toLowerCase();
+    const all = [...proj, ...pages];
+    return (s ? all.filter((x) => x.label.toLowerCase().includes(s)) : all.filter((x) => x.hint)).slice(0, 9);
+  }, [q, projects, libs.data]);
+  useEffect(() => setSel(0), [q]);
+  const go = (to: string) => {
+    nav(to);
+    setQ("");
+    setOpen(false);
+    input.current?.blur();
+  };
+  return (
+    <div className="relative w-full max-w-md">
+      <label className="flex items-center gap-2 rounded-lg border border-edge bg-surface-sunken px-3 py-1.5 text-fg-muted focus-within:border-accent-teal">
+        <Icon name="search" className="h-4 w-4 shrink-0" />
+        <input
+          ref={input}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 120)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setSel((i) => Math.min(i + 1, items.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setSel((i) => Math.max(i - 1, 0));
+            } else if (e.key === "Enter" && items[sel]) go(items[sel].to);
+            else if (e.key === "Escape") input.current?.blur();
+          }}
+          placeholder="Jump to a project or page…"
+          aria-label="Jump to a project or page"
+          className="min-w-0 flex-1 bg-transparent text-sm text-fg placeholder:text-fg-muted focus:outline-none"
+        />
+        <kbd className="hidden font-mono text-[11px] text-fg-muted sm:block">⌘K</kbd>
+      </label>
+      {open && items.length > 0 && (
+        <ul className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-xl border border-edge bg-surface-raised py-1 shadow-xl" role="listbox">
+          {items.map((it, i) => (
+            <li key={it.to} role="option" aria-selected={i === sel}>
+              <button
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  go(it.to);
+                }}
+                onMouseEnter={() => setSel(i)}
+                className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm ${i === sel ? "bg-surface-sunken text-fg" : "text-fg-secondary"}`}
+              >
+                {it.colour ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: it.colour }} /> : <span className="h-2 w-2 shrink-0" />}
+                <span className="min-w-0 flex-1 truncate">{it.label}</span>
+                {it.hint && <span className="text-xs text-fg-muted">{it.hint}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function initials(s: string) {
+  const parts = s
+    .replace(/@.*/, "")
+    .split(/[\s._-]+/)
+    .filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "·";
+}
+
+/** Signed in: sidebar, top bar with jump-to, and the page. */
+function AppShell() {
+  const { session } = useSession();
   const loc = useLocation();
-  const { falcon, info } = useProject();
   const [rail, setRail] = useState(readRail);
   const [drawer, setDrawer] = useState(false);
   const toggleRail = () =>
@@ -340,44 +424,186 @@ export function Layout() {
       document.body.style.overflow = was;
     };
   }, [drawer]);
+  const name = session?.user?.displayName || session?.user?.email || "";
   return (
     <div className="min-h-screen lg:flex">
-      <aside className={`sticky top-0 z-30 hidden h-screen shrink-0 border-r border-line bg-bg2/60 lg:block ${rail ? "w-16" : "w-60"}`}>
+      <aside className={`sticky top-0 z-30 hidden h-screen shrink-0 border-r border-edge bg-surface-raised lg:block ${rail ? "w-16" : "w-60"}`}>
         <Sidebar rail={rail} onRail={toggleRail} />
       </aside>
       {drawer && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
           <button className="absolute inset-0 bg-black/50" onClick={() => setDrawer(false)} aria-label="Close the menu" tabIndex={-1} />
-          <div className="absolute inset-y-0 left-0 w-full border-r border-line bg-bg md:w-72">
+          <div className="absolute inset-y-0 left-0 w-full border-r border-edge bg-surface-raised md:w-72">
             <Sidebar rail={false} drawer onClose={() => setDrawer(false)} />
           </div>
         </div>
       )}
-      <div className="min-w-0 flex-1 pb-24">
-        <header className="sticky top-0 z-40 flex items-center gap-2 border-b border-line bg-bg/90 px-3 py-2 backdrop-blur lg:hidden">
-          <button className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-ink2 hover:bg-card" onClick={() => setDrawer(true)} aria-label="Open the menu" aria-expanded={drawer}>
+      <div className="min-w-0 flex-1 pb-16">
+        <header className="sticky top-0 z-40 flex items-center gap-3 border-b border-edge bg-surface-raised/90 px-3 py-2.5 backdrop-blur lg:px-8">
+          <button
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-edge text-fg-secondary hover:bg-surface-sunken lg:hidden"
+            onClick={() => setDrawer(true)}
+            aria-label="Open the menu"
+            aria-expanded={drawer}
+          >
             <Icon name="menu" />
           </button>
-          <Logo className="h-7 w-7 shrink-0" />
-          <span className="min-w-0 truncate font-display text-lg font-bold">{info?.name ?? "Parsec"}</span>
+          <JumpTo />
+          <div className="flex-1" />
+          <Link
+            to="/account"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-teal text-xs font-semibold text-fg-on-accent"
+            title={session?.user?.email}
+            aria-label="Settings"
+          >
+            {initials(name)}
+          </Link>
         </header>
-        {signedIn && session && session.hasPassword && !session.totpEnrolled && (
-          <div className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-center text-sm">
+        {session && session.hasPassword && !session.totpEnrolled && (
+          <div className="border-b border-status-warn/40 bg-status-warn/10 px-4 py-2 text-center text-sm">
             Two-factor sign-in isn't on yet.{" "}
-            <Link className="font-semibold text-ginger underline" to="/account#security">
+            <Link className="font-medium text-accent-teal underline" to="/account#security">
               Set up an authenticator
             </Link>
           </div>
         )}
-        <main className="mx-auto max-w-6xl px-4 py-5">
+        <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
           <Outlet />
         </main>
-        <footer className="mx-auto max-w-6xl px-4 pb-6 text-xs text-muted">
-          {falcon || !info
-            ? "A personal build log. Part renders are made from the STL files; no logos or booklet pages are shown publicly. Not affiliated with any toy company or film studio."
-            : `${info.name} · tracked with Parsec, a dormice.ai resident.`}
-        </footer>
       </div>
+    </div>
+  );
+}
+
+/** Signed out, on a public project's pages: no workshop, just the project and a way to sign in. */
+function PublicShell() {
+  const loc = useLocation();
+  return (
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-40 flex items-center gap-3 border-b border-edge bg-surface-raised/90 px-4 py-2.5 backdrop-blur lg:px-8">
+        <span className="flex items-center gap-2.5">
+          <Logo className="h-7 w-7" />
+          <span className="text-lg font-semibold tracking-tight">Parsec</span>
+        </span>
+        <div className="flex-1" />
+        <Link className="btn-ghost min-h-[34px] px-3" to={`/signin?next=${encodeURIComponent(loc.pathname)}`}>
+          <Icon name="signin" className="h-4 w-4" />
+          Sign in
+        </Link>
+      </header>
+      <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+/**
+ * Every route that isn't the sign-in or a share page. Signed in: the workshop. Signed out: public project pages get
+ * a bare frame; anything else (including / , which used to show the freighter) goes to sign-in (owner decision,
+ * 5 Dec 2026).
+ */
+export function Layout() {
+  const { signedIn, loading } = useSession();
+  const loc = useLocation();
+  if (loading) return null;
+  if (signedIn) return <AppShell />;
+  if (loc.pathname.startsWith("/p/")) return <PublicShell />;
+  return <Navigate replace to={loc.pathname === "/" ? "/signin" : `/signin?next=${encodeURIComponent(loc.pathname + loc.search)}`} />;
+}
+
+/** The old root paths of the default project (/queues, /plates/12…) now live under /p/<its slug>. */
+export function LegacyRedirect() {
+  const loc = useLocation();
+  const q = useQuery({
+    queryKey: ["/api", "project"],
+    queryFn: () => api<ProjectInfo>("/api/project"),
+    staleTime: 60_000,
+    retry: false,
+  });
+  if (q.isError) return <Navigate replace to="/" />;
+  if (!q.data) return null;
+  return <Navigate replace to={`/p/${q.data.slug}${loc.pathname}${loc.search}${loc.hash}`} />;
+}
+
+/** One project's pages: its header, its tabs, then the page (PARSEC-T-16.2). */
+export function ProjectFrame() {
+  const { info, to, falcon, canEdit, isOwner, missing } = useProject();
+  const { signedIn } = useSession();
+  const tabs: { to: string; label: string; end?: boolean }[] = [
+    { to: to("/"), label: "Overview", end: true },
+    { to: to("/queues"), label: "Plates" },
+    falcon ? { to: to("/build"), label: "Build" } : { to: to("/steps"), label: "Steps" },
+    { to: to("/parts"), label: "Parts" },
+    falcon ? { to: to("/colours"), label: "Colours" } : { to: to("/materials"), label: "Materials" },
+    { to: to("/stock"), label: "Filament" },
+    { to: to("/log"), label: "Activity" },
+    ...(isOwner ? [{ to: to("/settings"), label: "Settings" }] : []),
+  ];
+  // A missing or private project: no header, and the page's own ProjectGate says so. The wrapper and <Outlet> stay in
+  // the same place either way; remounting them restarts the project query's watchers, which refetch, which loops.
+  return (
+    <div className="space-y-6">
+      {!missing && (
+        <div className="space-y-4 border-b border-edge">
+          {signedIn && (
+            <div className="flex items-center gap-1.5 text-sm text-fg-muted">
+              <Link to="/projects" className="hover:text-fg">
+                Projects
+              </Link>
+              <Icon name="chevron" className="h-3.5 w-3.5" />
+              <span className="truncate text-fg-secondary">{info?.name ?? "…"}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl" style={info ? { background: projectTint(info.id, 0.16) } : undefined}>
+              {info && <span className="h-3 w-3 rounded-full" style={{ background: projectColour(info.id) }} />}
+            </span>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <h1 className="text-2xl font-semibold sm:truncate">{info?.name ?? " "}</h1>
+              {info && (
+                <div className="flex flex-wrap gap-1.5">
+                  <span className="chip">{info.materialName}</span>
+                  <span className="chip">{info.public ? "Public progress page" : "Private"}</span>
+                  {info.role && info.role !== "owner" && <span className="chip">{info.role === "edit" ? "You can edit" : "View only"}</span>}
+                </div>
+              )}
+            </div>
+            <div className="flex gap-2">
+              {isOwner && (
+                <Link className="btn-ghost" to={`${to("/settings")}#dropoffs`}>
+                  <Icon name="share" className="h-4 w-4" />
+                  Share
+                </Link>
+              )}
+              {canEdit && !falcon && (
+                <Link className="btn-primary" to={to("/import")}>
+                  <Icon name="import" className="h-4 w-4" />
+                  Import files
+                </Link>
+              )}
+            </div>
+          </div>
+          <nav className="-mb-px flex gap-5 overflow-x-auto" aria-label="Project pages">
+            {tabs.map((t) => (
+              <NavLink
+                key={t.label}
+                to={t.to}
+                end={t.end}
+                className={({ isActive }) => `shrink-0 border-b-2 pb-2.5 text-sm ${isActive ? "border-accent-teal font-medium text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}
+              >
+                {t.label}
+              </NavLink>
+            ))}
+          </nav>
+        </div>
+      )}
+      <Outlet />
+      {falcon && (
+        <p className="pt-4 text-xs text-fg-muted">
+          A personal build log. Part renders are made from the STL files; no logos or booklet pages are shown publicly. Not affiliated with any toy company or film studio.
+        </p>
+      )}
     </div>
   );
 }
@@ -390,8 +616,8 @@ export function ProjectGate({ children }: { children: React.ReactNode }) {
   if (!missing) return <>{children}</>;
   return (
     <div className="card mx-auto max-w-md space-y-3 p-6 text-center">
-      <h1 className="font-display text-2xl font-bold">Nothing to see here</h1>
-      <p className="text-sm text-muted">This project doesn't exist, or it's private and you're not a member.</p>
+      <h1 className="text-2xl font-semibold">Nothing to see here</h1>
+      <p className="text-sm text-fg-muted">This project doesn't exist, or it's private and you're not a member.</p>
       {!signedIn && (
         <Link className="btn-primary" to={`/signin?next=${encodeURIComponent(loc.pathname)}`}>
           Sign in

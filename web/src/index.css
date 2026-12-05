@@ -73,6 +73,40 @@
   }
 }
 
+/* Project identity colours (web/src/lib/projectColour.ts): brighter in dark, deeper in light. */
+:root {
+  --project-1: 96 165 250;
+  --project-2: 244 114 182;
+  --project-3: 167 139 250;
+  --project-4: 52 211 153;
+  --project-5: 251 191 36;
+  --project-6: 34 211 238;
+  --project-7: 251 113 133;
+  --project-8: 163 163 163;
+}
+:root[data-theme="light"] {
+  --project-1: 37 99 235;
+  --project-2: 219 39 119;
+  --project-3: 124 58 237;
+  --project-4: 5 150 105;
+  --project-5: 217 119 6;
+  --project-6: 8 145 178;
+  --project-7: 225 29 72;
+  --project-8: 115 115 115;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-theme="auto"] {
+    --project-1: 37 99 235;
+    --project-2: 219 39 119;
+    --project-3: 124 58 237;
+    --project-4: 5 150 105;
+    --project-5: 217 119 6;
+    --project-6: 8 145 178;
+    --project-7: 225 29 72;
+    --project-8: 115 115 115;
+  }
+}
+
 /*
  * The old dormice names, kept as aliases so every page picks up the new look at once. "ginger" was the main
  * accent (selection, primary buttons, focus), which is teal now; the new orange lives at accent-ginger.

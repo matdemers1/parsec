@@ -13,9 +13,10 @@ export function useProject() {
   const base = slug ? `/api/p/${slug}` : "/api";
   const files = slug ? `/files/p/${slug}` : "/files";
   const to = (path: string) => (slug ? `/p/${slug}${path === "/" ? "" : path}` : path);
-  const q = useQuery({ queryKey: [base, "project"], queryFn: () => api<ProjectInfo>(`${base}/project`), staleTime: 60_000, retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 1 });
-  const info = q.data;
-  const role = info?.role ?? null;
+  // retryOnMount off: a refetch clears the error while it runs, so "missing" would flicker, the page under the gate
+  // would remount, its mount would refetch, and so on, hundreds of times a second.
+  const q = useQuery({ queryKey: [base, "project"], queryFn: () => api<ProjectInfo>(`${base}/project`), staleTime: 60_000, retryOnMount: false, retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 1 });
+  const info = q.data;  const role = info?.role ?? null;
   return {
     slug: slug ?? null,
     base,

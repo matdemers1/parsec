@@ -7,9 +7,10 @@ export default defineConfig({
   plugins: [react()],
   css: { postcss: fileURLToPath(new URL(".", import.meta.url)) },
   build: { outDir: "../dist/web", emptyOutDir: true },
+  // WEB_PORT / API_PORT let a second checkout (e.g. a git worktree) run its own dev stack beside the usual one.
   server: {
-    port: 5183,
+    port: Number(process.env.WEB_PORT ?? 5183),
     strictPort: true,
-    proxy: Object.fromEntries(["/api", "/files", "/auth", "/healthz", "/mcp"].map((p) => [p, { target: "http://localhost:8795", changeOrigin: false }])),
+    proxy: Object.fromEntries(["/api", "/files", "/auth", "/healthz", "/mcp"].map((p) => [p, { target: `http://localhost:${process.env.API_PORT ?? 8795}`, changeOrigin: false }])),
   },
 });

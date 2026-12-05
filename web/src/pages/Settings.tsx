@@ -326,7 +326,7 @@ function DropOffLinks() {
   const revoke = useMutation({ mutationFn: (id: number) => api(`${base}/share-links/${id}`, { method: "DELETE" }), onSuccess: refresh, onError });
   if (!q.data) return <Spinner />;
   return (
-    <section className="card space-y-4 p-4">
+    <section id="dropoffs" className="card scroll-mt-20 space-y-4 p-4">
       <div>
         <h2 className="font-display text-lg font-bold">Drop-off links</h2>
         <p className="text-sm text-muted">

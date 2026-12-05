@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { Layout, ProjectGate } from "./components/Layout.tsx";
+import { Layout, LegacyRedirect, ProjectFrame, ProjectGate } from "./components/Layout.tsx";
 import "./index.css";
 import { ToastProvider } from "./lib/toast.tsx";
 import Account from "./pages/Account.tsx";
@@ -26,12 +26,13 @@ import Shelf from "./pages/Shelf.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import Stock from "./pages/Stock.tsx";
 import Timeline from "./pages/Timeline.tsx";
+import { DropOffs, Printers, Schedule, WorkspaceHome } from "./pages/Workspace.tsx";
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 
 const gate = (page: ReactNode) => <ProjectGate>{page}</ProjectGate>;
 
-/** One project's pages: at the root for the default project, and under /p/<slug> for any project (PARSEC-T-5.4). */
+/** One project's pages, under /p/<slug> inside its header and tabs (PARSEC-T-5.4, T-16.2). */
 const projectPages = (
   <>
     <Route index element={gate(<Home />)} />
@@ -50,6 +51,9 @@ const projectPages = (
   </>
 );
 
+/** Where the default project's pages used to live, at the site root; they redirect to /p/<slug>/…. */
+const LEGACY = ["queues", "plates/:id", "parts", "colours", "materials", "import", "import/:id", "stock", "log", "build", "steps", "settings"];
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={qc}>
@@ -59,10 +63,18 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/signin" element={<SignIn />} />
             <Route path="/invite/:token" element={<Invite />} />
             <Route path="/s/:token" element={<Share />} />
+            {LEGACY.map((p) => (
+              <Route key={p} path={`/${p}`} element={<LegacyRedirect />} />
+            ))}
             <Route element={<Layout />}>
-              <Route path="/">{projectPages}</Route>
-              <Route path="/p/:slug">{projectPages}</Route>
+              <Route path="/" element={<WorkspaceHome />} />
+              <Route path="/p/:slug" element={<ProjectFrame />}>
+                {projectPages}
+              </Route>
               <Route path="/projects" element={<Projects />} />
+              <Route path="/schedule" element={<Schedule />} />
+              <Route path="/printers" element={<Printers />} />
+              <Route path="/dropoffs" element={<DropOffs />} />
               <Route path="/account" element={<Account />} />
               <Route path="/filament" element={<Shelf />} />
               <Route path="/library" element={<LibraryIndex />} />
