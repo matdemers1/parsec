@@ -194,7 +194,7 @@ function AmsStrip({ t }: { t: Telemetry }) {
             {u.trays.map((tr) => (
               <div key={tr.slot} className="w-14 space-y-1">
                 <Spool tray={tr} />
-                <div className="truncate text-[11px] text-fg-secondary">{tr.empty ? "Empty" : (tr.type ?? "?")}</div>
+                <div className="truncate text-[11px] text-fg-secondary">{tr.empty ? "Empty" : (tr.type ?? "Loaded")}</div>
                 <div className="font-mono text-[11px] text-fg-muted">{tr.empty ? "" : tr.remain !== null ? `${tr.remain}%` : "—"}</div>
               </div>
             ))}
@@ -594,10 +594,10 @@ function Slot({ tray }: { tray: AmsTray }) {
     <div className={`space-y-2 rounded-xl border bg-surface-sunken p-3 ${tray.active ? "border-2 border-accent-teal" : "border-edge"}`}>
       <span className={`block h-9 rounded-md ${tray.empty ? "border border-dashed border-edge-strong" : "border border-fg/25"}`} style={tray.empty || !tray.colour ? undefined : { background: tray.colour }} />
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{tray.empty ? "Empty" : (tray.type ?? "Unknown")}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{tray.empty ? "Empty" : (tray.type ?? "Loaded")}</span>
         {tray.active && <Pill tone="teal">In use</Pill>}
       </div>
-      {!tray.empty && <div className="truncate text-xs text-fg-muted">{tray.brand ?? "No tag"}</div>}
+      {!tray.empty && <div className="truncate text-xs text-fg-muted">{tray.brand ?? (tray.type ? "No tag" : "No tag, not set up")}</div>}
       {!tray.empty &&
         (tray.remain !== null ? (
           <>

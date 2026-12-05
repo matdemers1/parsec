@@ -63,18 +63,26 @@ export function decide(prev: Seen, next: Seen, plate: Pick<PlateRow, "id" | "sta
   return out;
 }
 
+/**
+ * Which plate a job name points at: "parsec-[project-]X1C-0042-black" → { slug, seq }. The slug is matched lazily:
+ * some firmware reports the name twice ("name_name"), and a greedy match would run on into the second copy.
+ */
+export function jobRef(job: string, printerCode: string): { slug: string | null; seq: number } | null {
+  const esc = printerCode.replace(/[^A-Za-z0-9]/g, "");
+  const m = new RegExp(`parsec-(?:(.+?)-)?${esc}-(\\d{4})(?:[-._]|$)`, "i").exec(job);
+  return m ? { slug: m[1]?.toLowerCase() ?? null, seq: Number(m[2]) } : null;
+}
+
 /** Which of our plates a job is: on this printer, by the name of the 3MF it was sent from. */
 export async function plateForJob(sql: Sql, printerId: number, job: string | null): Promise<PlateRow | null> {
   if (!job) return null;
   const [pr] = await sql<{ code: string }[]>`select code from printers where id = ${printerId}`;
   if (!pr) return null;
-  const esc = pr.code.replace(/[^A-Za-z0-9]/g, "");
-  const m = new RegExp(`parsec-(?:(.+)-)?${esc}-(\\d{4})(?:[-.]|$)`, "i").exec(job);
-  if (!m) return null;
-  const [, slug, seq] = m;
-  const [plate] = slug
-    ? await sql<PlateRow[]>`select p.* from plates p join projects pj on pj.id = p.project_id where pj.slug = ${slug.toLowerCase()} and p.printer_id = ${printerId} and p.seq = ${Number(seq)}`
-    : await sql<PlateRow[]>`select p.* from plates p join projects pj on pj.id = p.project_id where pj.kind = 'falcon' and p.printer_id = ${printerId} and p.seq = ${Number(seq)} order by pj.id limit 1`;
+  const ref = jobRef(job, pr.code);
+  if (!ref) return null;
+  const [plate] = ref.slug
+    ? await sql<PlateRow[]>`select p.* from plates p join projects pj on pj.id = p.project_id where pj.slug = ${ref.slug} and p.printer_id = ${printerId} and p.seq = ${ref.seq}`
+    : await sql<PlateRow[]>`select p.* from plates p join projects pj on pj.id = p.project_id where pj.kind = 'falcon' and p.printer_id = ${printerId} and p.seq = ${ref.seq} order by pj.id limit 1`;
   return plate ?? null;
 }
 

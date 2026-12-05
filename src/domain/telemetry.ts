@@ -90,6 +90,7 @@ const STAGES: Record<number, [string, boolean?]> = {
   33: ["Paused: cutter fault", true], 34: ["Paused: first layer problem", true], 35: ["Paused: nozzle clogged", true],
   39: ["Calibrating the nozzle offset"], 49: ["Heating the chamber"], 54: ["Waiting for the bed to heat"], 64: ["Preparing the hotend"], 77: ["Preparing the AMS"],
 };
+const H2_FAMILIES = new Set(["093", "094"]);
 const SPEEDS: Record<number, string> = { 1: "Silent", 2: "Standard", 3: "Sport", 4: "Ludicrous" };
 
 /** Legacy fan speeds are "0".."15"; Bambu's apps show them in steps of 10%. */
@@ -103,14 +104,15 @@ const colour = (v: unknown) => {
   return s && /^[0-9A-Fa-f]{6,8}$/.test(s) ? `#${s.slice(0, 6).toUpperCase()}` : null;
 };
 
-function tray(t: Obj, slot: number, active: boolean): AmsTray {
+function tray(t: Obj, slot: number, active: boolean, present?: boolean): AmsTray {
   const type = str(t.tray_type);
   const c = colour(t.tray_color);
   const remain = num(t.remain);
   return {
     slot,
-    // An empty slot reports only its id and state, or blanks.
-    empty: !type && (!c || c === "#000000"),
+    // The AMS says which slots hold a spool (tray_exist_bits); without that, an empty slot reports only blanks. A spool
+    // without a tag, never set up in the slicer, is present with no type or colour.
+    empty: present !== undefined ? !present : !type && (!c || c === "#000000"),
     type,
     brand: str(t.tray_sub_brands),
     colour: c,
@@ -122,14 +124,23 @@ function tray(t: Obj, slot: number, active: boolean): AmsTray {
 const nozzleLabel = (diameter: number | null, type: string | null) => {
   if (!type && diameter === null) return null;
   let kind = type?.replace(/_/g, " ") ?? null;
-  // H2 codes: second letter is the flow (S standard, H/E high flow, U TPU), last two digits the material.
-  const m = type && /^[A-Z]([SHEU])(\d\d)$/.exec(type);
+  // Type codes (H2, and X1 on current firmware): the second letter is the flow (H or E high flow, U TPU high flow,
+  // anything else standard), the last two digits the material.
+  const m = type && /^[A-Z]([A-Z])(\d\d)$/.exec(type);
   if (m) {
     const mat = { "00": "stainless steel", "01": "hardened steel", "05": "tungsten carbide" }[m[2]] ?? "nozzle";
-    kind = `${m[1] === "S" ? "" : m[1] === "U" ? "TPU high-flow " : "high-flow "}${mat}`;
+    kind = `${m[1] === "U" ? "TPU high-flow " : m[1] === "H" || m[1] === "E" ? "high-flow " : ""}${mat}`;
   }
   return [diameter !== null ? `${diameter} mm` : null, kind].filter(Boolean).join(" ");
 };
+
+/** The job's name. H2 firmware sends some as "name_name"; show it once. */
+export function jobName(v: unknown): string | null {
+  const s = str(v);
+  if (!s) return null;
+  const half = (s.length - 1) / 2;
+  return Number.isInteger(half) && s[half] === "_" && s.slice(0, half) === s.slice(half + 1) ? s.slice(0, half) : s;
+}
 
 /** Read a merged report. `prefix` picks the printer family's error texts (familyPrefix). */
 export function parseTelemetry(report: Obj, prefix: string): Telemetry {
@@ -150,7 +161,9 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
   const flatTemp = (cur: unknown, tgt: unknown): Temp | null => (num(cur) === null ? null : { current: Math.round(num(cur)!), target: num(tgt) === null ? null : Math.round(num(tgt)!) });
   const nozzle = (ext && unpackTemp(ext.temp)) ?? flatTemp(p.nozzle_temper, p.nozzle_target_temper);
   const bed = unpackTemp(get(dev, "bed", "info", "temp")) ?? flatTemp(p.bed_temper, p.bed_target_temper);
-  const chamber = unpackTemp(get(dev, "ctc", "info", "temp")) ?? flatTemp(p.chamber_temper, null);
+  const ctc = unpackTemp(get(dev, "ctc", "info", "temp")) ?? flatTemp(p.chamber_temper, null);
+  // Only the H2 series heats its chamber; elsewhere a target of 0 means there's no heater, not that it's off.
+  const chamber = ctc && !H2_FAMILIES.has(prefix) && !ctc.target ? { current: ctc.current, target: null } : ctc;
 
   // Fans: H2 lists them as airduct parts (fan id in bits 4-11, percent in the low byte of state).
   const parts = (get(dev, "airduct", "parts") as Obj[] | undefined) ?? [];
@@ -172,10 +185,11 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
   const workLight = light("work_light");
 
   // Door: X1-series in home_flag; H2 in the `stat` hex string. Other printers don't say.
+  // (X1 firmware now sends `stat` too, but its door bit there doesn't match the door; home_flag does.)
   let doorOpen: boolean | null = null;
   const statHex = str(p.stat);
-  if (statHex && /^[0-9A-Fa-f]+$/.test(statHex)) doorOpen = (Number.parseInt(statHex.slice(-8), 16) & 0x00800000) !== 0;
-  else if ((prefix === "00M" || prefix === "03W") && num(p.home_flag) !== null) doorOpen = ((num(p.home_flag)! | 0) & 0x00800000) !== 0;
+  if ((prefix === "00M" || prefix === "03W") && num(p.home_flag) !== null) doorOpen = ((num(p.home_flag)! | 0) & 0x00800000) !== 0;
+  else if (statHex && /^[0-9A-Fa-f]+$/.test(statHex)) doorOpen = (Number.parseInt(statHex.slice(-8), 16) & 0x00800000) !== 0;
 
   const wifi = str(p.wifi_signal);
   const nozzleInfo = (get(dev, "nozzle", "info") as Obj[] | undefined)?.[0];
@@ -185,6 +199,8 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
   // AMS: the active tray is ams*4 + tray; 254 is the external spool, 255 none.
   const amsRoot = isObj(p.ams) ? p.ams : {};
   const trayNow = num(amsRoot.tray_now);
+  const existHex = str(amsRoot.tray_exist_bits);
+  const exist = existHex && /^[0-9A-Fa-f]+$/.test(existHex) ? BigInt(`0x${existHex}`) : null;
   const modules = (Array.isArray(p._modules) ? p._modules : []) as Obj[];
   const units: AmsUnit[] = ((Array.isArray(amsRoot.ams) ? amsRoot.ams : []) as Obj[]).map((u) => {
     const id = num(u.id) ?? 0;
@@ -198,7 +214,9 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
       temp: num(u.temp),
       trays: ((Array.isArray(u.tray) ? u.tray : []) as Obj[]).map((t) => {
         const slot = num(t.id) ?? 0;
-        return tray(t, slot, trayNow !== null && trayNow < 254 && (id >= 128 ? trayNow === id : Math.floor(trayNow / 4) === id && trayNow % 4 === slot));
+        const present = exist !== null && id < 128 ? ((exist >> BigInt(id * 4 + slot)) & 1n) === 1n : undefined;
+        const tr = tray(t, slot, trayNow !== null && trayNow < 254 && (id >= 128 ? trayNow === id : Math.floor(trayNow / 4) === id && trayNow % 4 === slot), present);
+        return tr.empty ? { ...tr, colour: null, remain: null } : tr;
       }),
     };
   });
@@ -222,7 +240,7 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
     state,
     stage: stageCode === null ? null : { code: stageCode, label: stageDef?.[0] ?? `Stage ${stageCode}`, attention: stageDef?.[1] ?? false },
     job: {
-      name: str(p.subtask_name),
+      name: jobName(p.subtask_name),
       percent: num(p.mc_percent),
       remainingMin: num(p.mc_remaining_time),
       layer: num(p.layer_num),

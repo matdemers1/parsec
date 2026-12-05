@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { familyPrefix, hmsIssue, mergeReport, parseTelemetry, printErrorIssue, unpackTemp } from "../src/domain/telemetry.ts";
+import { familyPrefix, hmsIssue, jobName, mergeReport, parseTelemetry, printErrorIssue, unpackTemp } from "../src/domain/telemetry.ts";
+import { jobRef } from "../src/domain/watcher.ts";
 
 const h2s = JSON.parse(readFileSync(new URL("./fixtures/printer-h2s.json", import.meta.url), "utf8"));
 
@@ -153,5 +154,43 @@ describe("stages and errors", () => {
     expect(t.state).toBeNull();
     expect(t.temps).toEqual({ nozzle: null, bed: null, chamber: null });
     expect(t.ams).toEqual({ units: [], external: null, active: null });
+  });
+});
+
+describe("what real printers sent (R2D2 and Gonk, 5 Dec 2026)", () => {
+  // The fields that differed from the docs, as the live X1C (current firmware) and H2S reported them.
+  const x1cNow = {
+    gcode_state: "RUNNING",
+    stat: "47A180F0",
+    home_flag: -1067072089,
+    nozzle_type: "HX01",
+    nozzle_diameter: "0.4",
+    device: { ctc: { info: { temp: 39 }, state: 0 }, nozzle: { info: [{ id: 0, type: "HX01", diameter: 0.4 }] }, extruder: { info: [{ id: 0, temp: 14418140 }], state: 1 } },
+    ams: { tray_now: "0", tray_exist_bits: "3", tray_is_bbl_bits: "0", ams: [{ id: "0", humidity: "3", humidity_raw: "24", temp: "35.9", tray: [{ id: "0", state: 9 }, { id: "1", state: 9 }, { id: "2", state: 0 }, { id: "3", state: 0 }] }] },
+  };
+  it("X1C: chamber from `device` without a heater, a standard-flow nozzle code, the door from home_flag", () => {
+    const t = parseTelemetry(x1cNow, "00M");
+    expect(t.temps.chamber).toEqual({ current: 39, target: null });
+    expect(t.temps.nozzle).toEqual({ current: 220, target: 220 });
+    expect(t.nozzle.label).toBe("0.4 mm hardened steel");
+    expect(t.doorOpen).toBe(false);
+  });
+  it("X1C: spools without a tag are loaded, not empty", () => {
+    const [u] = parseTelemetry(x1cNow, "00M").ams.units;
+    expect(u.trays.map((x) => x.empty)).toEqual([false, false, true, true]);
+    expect(u.trays[0]).toMatchObject({ type: null, colour: null, remain: null, active: true });
+    expect(u).toMatchObject({ humidity: 24, humidityLevel: 3 });
+  });
+  it("H2S: a heated chamber that's off reads as off", () => {
+    expect(parseTelemetry({ device: { ctc: { info: { temp: 30 } } } }, "093").temps.chamber).toEqual({ current: 30, target: 0 });
+  });
+  it("H2S: a job name sent twice shows once, and still finds its plate", () => {
+    const doubled = "parsec-reindeer-for-mom-H2S-0001-beige_parsec-reindeer-for-mom-H2S-0001-beige";
+    expect(jobName(doubled)).toBe("parsec-reindeer-for-mom-H2S-0001-beige");
+    expect(jobName("Stackable Storage Bin")).toBe("Stackable Storage Bin");
+    expect(jobRef(doubled, "h2s")).toEqual({ slug: "reindeer-for-mom", seq: 1 });
+    expect(jobRef("parsec-trench-run-X1C-0042-black", "x1c")).toEqual({ slug: "trench-run", seq: 42 });
+    expect(jobRef("parsec-X1C-0042-black.3mf", "x1c")).toEqual({ slug: null, seq: 42 });
+    expect(jobRef("Stackable Storage Bin", "x1c")).toBeNull();
   });
 });
