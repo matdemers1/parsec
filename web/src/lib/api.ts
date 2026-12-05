@@ -66,6 +66,10 @@ export interface ProjectInfo {
   printers: PrinterProfile[];
   /** Model libraries the project uses; its members can browse them (P-10). */
   libraries: { slug: string; name: string }[];
+  /** Portfolio fields (PARSEC-T-16.3). */
+  dueDate: string | null;
+  priority: Priority;
+  archivedAt: string | null;
 }
 
 export interface ProjectListItem {
@@ -80,6 +84,10 @@ export interface ProjectListItem {
   pieces: number;
   /** Model libraries it uses (members only). */
   libraries: string[];
+  dueDate: string | null;
+  priority: Priority;
+  rank: number;
+  archivedAt: string | null;
 }
 
 export interface Filament {
@@ -409,3 +417,95 @@ export interface Board {
 }
 
 export type StagedOverview = Overview & { stages: StageSummary[]; steps: number };
+
+// ---------- the workshop (PARSEC-T-16.3) ----------
+
+export type Priority = "low" | "normal" | "high";
+export type ProjectStatus = "waiting" | "done" | "paused" | "blocked" | "at_risk" | "on_track";
+
+export interface WorkspaceProject {
+  id: number;
+  slug: string;
+  name: string;
+  kind: string;
+  public: boolean;
+  material: Material;
+  role: Role | null;
+  priority: Priority;
+  rank: number;
+  dueDate: string | null;
+  status: ProjectStatus;
+  late: boolean;
+  progress: { pieces: number; of: number; percent: number };
+  eta: string | null;
+  printerHoursLeft: number;
+  printers: { id: number; name: string; paused: boolean; queued: number; printing: number; hours: number }[];
+  pausedOn: { id: number; name: string }[];
+  short: { code: string; name: string; hex: string; need: number; onHand: number }[];
+  tooBig: number;
+}
+
+export interface PlateBrief {
+  id: number;
+  seq: number;
+  projectId: number;
+  slug: string;
+  project: string;
+  filamentCode: string;
+  filament: string;
+  hex: string;
+  pieces: number;
+  grams: number;
+  hours: number;
+}
+
+export interface WorkspacePrinter {
+  id: number;
+  code: string;
+  name: string;
+  model: string;
+  bed: Bed;
+  watched: boolean;
+  connected: boolean;
+  printing: (PlateBrief & { startedAt: string | null; finishAt: string | null; progress: number | null }) | null;
+  next: PlateBrief[];
+  pausedFor: { id: number; slug: string; name: string }[];
+}
+
+export interface Attention {
+  id: string;
+  kind: "ask" | "idle" | "finishing" | "short" | "paused" | "late" | "too_big" | "empty";
+  severity: "bad" | "warn" | "info";
+  title: string;
+  detail: string;
+  at?: string;
+  projectId: number | null;
+  printerId: number | null;
+  action: { label: string; to: string } | null;
+}
+
+export interface Workspace {
+  projects: WorkspaceProject[];
+  archived: { id: number; slug: string; name: string; archivedAt: string }[];
+  printers: WorkspacePrinter[];
+  attention: Attention[];
+}
+
+export interface ScheduleView {
+  printers: {
+    id: number;
+    code: string;
+    name: string;
+    printing: { id: number; seq: number; projectId: number; slug: string; project: string; filament: string; hex: string; startedAt: string | null; hours: number } | null;
+    projects: {
+      projectId: number;
+      slug: string;
+      project: string;
+      priority: Priority;
+      paused: boolean;
+      queued: number;
+      hours: number;
+      plates: { id: number; seq: number; filamentCode: string; filament: string; hex: string; pieces: number; grams: number; hours: number; short: boolean }[];
+    }[];
+  }[];
+}

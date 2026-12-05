@@ -31,6 +31,15 @@ export type IconName =
   | "search"
   | "import"
   | "share"
+  | "alert"
+  | "clock"
+  | "cart"
+  | "pause"
+  | "check"
+  | "plus"
+  | "grip"
+  | "archive"
+  | "restore"
   | "signout"
   | "signin"
   | "menu"
@@ -107,6 +116,50 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
       </>
     ),
     chevron: <path d="m9 6 6 6-6 6" />,
+    alert: (
+      <>
+        <path d="M12 3 2 20h20L12 3Z" />
+        <path d="M12 10v4M12 17h.01" />
+      </>
+    ),
+    clock: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </>
+    ),
+    cart: (
+      <>
+        <path d="M3 4h2l2.4 11h11L21 7H6.2" />
+        <circle cx="9" cy="20" r="1.3" />
+        <circle cx="18" cy="20" r="1.3" />
+      </>
+    ),
+    pause: (
+      <>
+        <rect x="6" y="5" width="4" height="14" rx="1" />
+        <rect x="14" y="5" width="4" height="14" rx="1" />
+      </>
+    ),
+    check: <path d="m5 12 5 5 9-10" />,
+    plus: <path d="M12 5v14M5 12h14" />,
+    grip: (
+      <>
+        <circle cx="9" cy="6" r="1" />
+        <circle cx="15" cy="6" r="1" />
+        <circle cx="9" cy="12" r="1" />
+        <circle cx="15" cy="12" r="1" />
+        <circle cx="9" cy="18" r="1" />
+        <circle cx="15" cy="18" r="1" />
+      </>
+    ),
+    archive: (
+      <>
+        <rect x="3" y="4" width="18" height="5" rx="1" />
+        <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
+      </>
+    ),
+    restore: <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" />,
   };
   return (
     <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -204,7 +257,7 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
     queryFn: () => api<unknown[]>("/api/libraries"),
     staleTime: 5 * 60_000,
   });
-  const projects = (useProjects().data ?? []).filter((p) => p.role);
+  const projects = (useProjects().data ?? []).filter((p) => p.role && !p.archivedAt);
   const row = (active: boolean) =>
     `flex min-h-[38px] items-center gap-3 rounded-lg text-sm ${rail ? "justify-center px-0" : "px-3"} ${active ? "bg-surface-sunken font-medium text-fg" : "text-fg-secondary hover:bg-surface-sunken/60 hover:text-fg"}`;
   return (
@@ -285,7 +338,7 @@ type Jump = { label: string; hint: string; to: string; colour?: string };
 /** Jump to any page or project from the keyboard (⌘K / Ctrl-K). Full-text search over parts and plates comes later. */
 function JumpTo() {
   const nav = useNavigate();
-  const projects = (useProjects().data ?? []).filter((p) => p.role);
+  const projects = (useProjects().data ?? []).filter((p) => p.role && !p.archivedAt);
   const libs = useQuery({
     queryKey: ["libraries"],
     queryFn: () => api<unknown[]>("/api/libraries"),
