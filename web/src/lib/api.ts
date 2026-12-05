@@ -467,8 +467,8 @@ export interface WorkspacePrinter {
   bed: Bed;
   watched: boolean;
   connected: boolean;
-  printing: (PlateBrief & { startedAt: string | null; finishAt: string | null; progress: number | null }) | null;
-  next: PlateBrief[];
+  printing: (PlateBrief & { startedAt: string | null; finishAt: string | null; progress: number | null; overdue: boolean }) | null;
+  next: ScheduleSlot[];
   pausedFor: { id: number; slug: string; name: string }[];
 }
 
@@ -491,21 +491,43 @@ export interface Workspace {
   attention: Attention[];
 }
 
+export interface ScheduleSlot extends PlateBrief {
+  start: string;
+  end: string;
+  /** A different filament from the plate before it. */
+  swap: boolean;
+  /** A different material: clean the plate, load the other spools. */
+  materialChange: boolean;
+  material: Material;
+  /** Why it goes here (PARSEC-T-16.5 rules). */
+  why: "priority" | "due date" | "order" | "material run" | "loaded";
+}
+
+export interface ScheduleJob {
+  at: string;
+  printerId: number;
+  printer: string;
+  kind: "start" | "clear" | "swap" | "material";
+  title: string;
+  detail: string;
+  overdue: boolean;
+  plate: { id: number; slug: string } | null;
+}
+
 export interface ScheduleView {
+  from: string;
+  days: number;
+  projects: { id: number; slug: string; name: string; priority: Priority; rank: number; material: Material; late: boolean }[];
   printers: {
     id: number;
     code: string;
     name: string;
-    printing: { id: number; seq: number; projectId: number; slug: string; project: string; filament: string; hex: string; startedAt: string | null; hours: number } | null;
-    projects: {
-      projectId: number;
-      slug: string;
-      project: string;
-      priority: Priority;
-      paused: boolean;
-      queued: number;
-      hours: number;
-      plates: { id: number; seq: number; filamentCode: string; filament: string; hex: string; pieces: number; grams: number; hours: number; short: boolean }[];
-    }[];
+    watched: boolean;
+    printing: WorkspacePrinter["printing"];
+    freeAt: string;
+    queued: number;
+    slots: ScheduleSlot[];
+    waiting: { id: number; seq: number; projectId: number; slug: string; project: string; filament: string; hex: string; hours: number }[];
   }[];
+  jobs: ScheduleJob[];
 }

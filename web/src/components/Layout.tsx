@@ -40,6 +40,10 @@ export type IconName =
   | "grip"
   | "archive"
   | "restore"
+  | "play"
+  | "hand"
+  | "swap"
+  | "drop"
   | "signout"
   | "signin"
   | "menu"
@@ -160,6 +164,10 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
       </>
     ),
     restore: <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" />,
+    play: <path d="M7 4v16l13-8L7 4Z" />,
+    hand: <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v7c0 4-2.5 7-6 7s-5-2-6.5-4.5L3 12.5a1.5 1.5 0 0 1 2.5-1.5L8 13" />,
+    swap: <path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />,
+    drop: <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11Z" />,
   };
   return (
     <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>

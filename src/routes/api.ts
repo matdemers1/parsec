@@ -879,8 +879,11 @@ function accountRoutes() {
   /** The workshop at a glance (PARSEC-T-16.3): your projects, your printers, and what needs you next. */
   r.get("/workspace", requireUser, async (c) => c.json(await workspace(sql, c.get("userId")!)));
 
-  /** Every queued plate on your printers, by project, read-only (PARSEC-T-16.3); the merged timeline is T-16.5. */
-  r.get("/schedule", requireUser, async (c) => c.json(await schedule(sql, c.get("userId")!, Math.min(Number(c.req.query("limit") ?? 40), 500))));
+  /** Your printers' shared queues across projects (PARSEC-T-16.5): a timeline per printer, swaps, waiting plates, jobs. */
+  r.get("/schedule", requireUser, async (c) => {
+    const days = Math.min(Math.max(Number(c.req.query("days") ?? 7) || 7, 1), 28);
+    return c.json(await schedule(sql, c.get("userId")!, days));
+  });
 
   r.post("/projects", requireUser, async (c) => {
     const b = z

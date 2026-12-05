@@ -627,14 +627,31 @@ describe("the workshop: due dates, priority, order, archive, workspace and sched
     expect((await j(req(`${P}/project`, { cookie: owner }))).archivedAt).toBe(null);
   });
 
-  it("the schedule lists each printer's queued plates by project, read-only", async () => {
+  it("the schedule lays each printer's plates out across projects, with swaps and jobs (PARSEC-T-16.5)", async () => {
     expect((await req("/api/schedule")).status).toBe(401);
-    const s = await j(req("/api/schedule?limit=5", { cookie: owner }));
+    const s = await j(req("/api/schedule?days=2", { cookie: owner }));
+    expect(s.days).toBe(2);
     expect(s.printers.map((p: { code: string }) => p.code)).toEqual(["x1c", "h2s"]);
-    const lane = s.printers[0].projects.find((l: { slug: string }) => l.slug === "freighter");
-    expect(lane.plates.length).toBeLessThanOrEqual(5);
-    expect(lane.queued).toBeGreaterThanOrEqual(lane.plates.length);
-    expect(lane.plates[0]).toMatchObject({ seq: expect.any(Number), filament: expect.any(String), hex: expect.stringMatching(/^#/), short: expect.any(Boolean) });
+    const x1c = s.printers[0];
+    expect(x1c.slots.length).toBeGreaterThan(0);
+    expect(x1c.slots[0]).toMatchObject({ seq: expect.any(Number), slug: "freighter", filament: expect.any(String), hex: expect.stringMatching(/^#/), swap: expect.any(Boolean), materialChange: false, why: expect.any(String) });
+    // Back to back, and within the two days asked for (the last plate may run past the end).
+    for (let i = 1; i < x1c.slots.length; i++) expect(x1c.slots[i].start).toBe(x1c.slots[i - 1].end);
+    expect(new Date(x1c.slots.at(-1).start).getTime()).toBeLessThan(Date.now() + 2 * 86400_000);
+    // A plate goes on a printer, so the first job on each is to start it or clear the bed for it.
+    expect(s.jobs.length).toBeGreaterThan(0);
+    expect(["start", "clear", "swap", "material"]).toContain(s.jobs[0].kind);
+    expect(s.projects.map((p: { slug: string }) => p.slug)).toContain("freighter");
+  });
+
+  it("a high-priority project goes ahead on the shared printer", async () => {
+    const plain = await j(req("/api/schedule?days=2", { cookie: owner }));
+    expect(plain.printers[0].slots[0].slug).toBe("freighter");
+    // Give the empty Trench run project nothing to print: the freighter still goes first.
+    await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { priority: "high" } });
+    const again = await j(req("/api/schedule?days=2", { cookie: owner }));
+    expect(again.printers[0].slots[0].slug).toBe("freighter");
+    await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { priority: "normal" } });
   });
 
   it("a new project can start with a due date and priority, and goes to the bottom of the list", async () => {

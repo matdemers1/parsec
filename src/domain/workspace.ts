@@ -1,12 +1,15 @@
 import type { Sql } from "../db/index.ts";
+import { dispatch, RUN_MIN_HOURS, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { listProjects, type Priority } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
 import { overview } from "./service.ts";
 import { projectStock } from "./shelf.ts";
 
 /**
- * The workshop at a glance (PARSEC-T-16.3): every project a user belongs to, the printers they own, and a ranked list of
- * what needs them next. Built from each project's own overview and stock, so it agrees with the project pages.
+ * The workshop at a glance (PARSEC-T-16.3) and its shared printer queues (PARSEC-T-16.5): every project a user
+ * belongs to, the printers they own, what each prints next across projects (dispatch.ts), the hands-on jobs that
+ * follow from it, and a ranked list of what needs them. Built from each project's own overview and stock, so it agrees
+ * with the project pages.
  */
 
 export type ProjectStatus = "waiting" | "done" | "paused" | "blocked" | "at_risk" | "on_track";
@@ -25,7 +28,7 @@ export interface Attention {
   action: { label: string; to: string } | null;
 }
 
-interface PlateBrief {
+interface PlateRow {
   id: number;
   seq: number;
   printerId: number;
@@ -41,10 +44,8 @@ interface PlateBrief {
   startedAt: Date | null;
 }
 
-const PRIORITY_ORDER = `case pj.priority when 'high' then 0 when 'normal' then 1 else 2 end`;
-
-async function plates(sql: Sql, where: ReturnType<Sql>, order: ReturnType<Sql>, limit?: number): Promise<PlateBrief[]> {
-  return sql<PlateBrief[]>`
+async function plates(sql: Sql, where: ReturnType<Sql>, order: ReturnType<Sql>, limit?: number): Promise<PlateRow[]> {
+  return sql<PlateRow[]>`
     select p.id, p.seq, p.printer_id as "printerId", pj.id as "projectId", pj.slug, pj.name as project, p.filament_code as "filamentCode",
       coalesce(f.name, p.filament_code) as filament, coalesce(f.hex, '#888888') as hex, p.pieces, p.grams, p.seconds, p.started_at as "startedAt"
     from plates p join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code
@@ -54,30 +55,170 @@ async function plates(sql: Sql, where: ReturnType<Sql>, order: ReturnType<Sql>, 
 /** Due date (YYYY-MM-DD) vs. estimated finish (ISO): late when it finishes after the end of the due day. */
 const lateFor = (due: string | null, eta: string) => due !== null && new Date(eta).getTime() > new Date(`${due}T23:59:59`).getTime();
 
+type Listed = Awaited<ReturnType<typeof listProjects>>[number];
+
+/** Each active project with its overview, stock and whether it will miss its due date. */
+async function health(sql: Sql, projects: Listed[]) {
+  const out = new Map<number, { p: Listed; o: Awaited<ReturnType<typeof overview>>; short: Awaited<ReturnType<typeof projectStock>>; late: boolean; done: boolean }>();
+  for (const p of projects) {
+    const o = await overview(sql, p.id);
+    const short = (await projectStock(sql, p.id)).filter((s) => s.short);
+    const done = o.progress.of > 0 && o.progress.pieces >= o.progress.of;
+    out.set(p.id, { p, o, short, late: !done && lateFor(p.dueDate, o.eta.date), done });
+  }
+  return out;
+}
+
+type Health = Awaited<ReturnType<typeof health>>;
+
+const brief = (p: PlateRow) => ({ id: p.id, seq: p.seq, projectId: p.projectId, slug: p.slug, project: p.project, filamentCode: p.filamentCode, filament: p.filament, hex: p.hex, pieces: p.pieces, grams: p.grams, hours: p.seconds / 3600 });
+const slotView = (s: Slot) => ({
+  id: s.plate.id,
+  seq: s.plate.seq,
+  projectId: s.projectId,
+  slug: s.slug,
+  project: s.project,
+  filamentCode: s.plate.filamentCode,
+  filament: s.plate.filament,
+  hex: s.plate.hex,
+  pieces: s.plate.pieces,
+  grams: s.plate.grams,
+  hours: s.plate.seconds / 3600,
+  start: new Date(s.start).toISOString(),
+  end: new Date(s.end).toISOString(),
+  swap: s.swap,
+  materialChange: s.materialChange,
+  material: s.material,
+  why: s.why,
+});
+
+/**
+ * Each of the user's printers: what's on it, when it's free, and what it prints after that across projects, by the
+ * agreed rules (dispatch.ts), out to `horizonHours`.
+ */
+async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number }) {
+  const printers = await userPrinters(sql, userId);
+  const ids = printers.map((p) => p.id);
+  const now = Date.now();
+  const printing = ids.length ? await plates(sql, sql`p.printer_id = any(${ids}::int[]) and p.status = 'printing'`, sql`p.printer_id`) : [];
+  const live = ids.length
+    ? await sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; updated_at: Date }[]>`
+        select s.printer_id, s.connected, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.updated_at from printer_status s
+        where s.printer_id = any(${ids}::int[]) and exists (select 1 from printer_lan l where l.printer_id = s.printer_id and l.enabled)`
+    : [];
+  const liveBy = new Map(live.map((l) => [l.printer_id, l]));
+  const material = new Map([...h.values()].map((x) => [x.p.id, x.p.material as string]));
+  const shortCodes = new Map([...h.values()].map((x) => [x.p.id, new Set(x.short.map((s) => s.code))]));
+  const out = [];
+  for (const pr of printers) {
+    const now_ = printing.find((p) => p.printerId === pr.id) ?? null;
+    const l = liveBy.get(pr.id);
+    let finishAt: number | null = null;
+    if (now_) finishAt = l?.connected && l.remaining_min !== null ? l.updated_at.getTime() + l.remaining_min * 60_000 : now_.startedAt ? now_.startedAt.getTime() + now_.seconds * 1000 : null;
+    const overdue = !!now_ && finishAt !== null && finishAt < now - 10 * 60_000 && !l?.connected;
+    const startAt = Math.max(now, finishAt ?? now);
+    // What's loaded: the plate on the bed, else the last one printed here, from any project.
+    const [last] = await sql<{ filament_code: string; project_id: number; material: string }[]>`
+      select p.filament_code, p.project_id, pj.material from plates p join projects pj on pj.id = p.project_id
+      where p.printer_id = ${pr.id} and p.status in ('printing', 'done')
+      order by (p.status = 'printing') desc, coalesce(p.done_at, p.started_at) desc nulls last limit 1`;
+    // Every active project's queue on this printer, unless it's paused here.
+    const queued = await plates(
+      sql,
+      sql`p.printer_id = ${pr.id} and p.status = 'queued' and pj.id = any(${[...h.keys()]}::int[])
+        and not exists (select 1 from project_printers pp where pp.project_id = p.project_id and pp.printer_id = ${pr.id} and pp.paused)`,
+      sql`p.project_id, p.position`,
+    );
+    const lanes: Lane[] = [];
+    for (const x of h.values()) {
+      const mine = queued.filter((q) => q.projectId === x.p.id);
+      if (!mine.length) continue;
+      const short = shortCodes.get(x.p.id)!;
+      lanes.push({
+        projectId: x.p.id,
+        slug: x.p.slug,
+        project: x.p.name,
+        priority: x.p.priority as Priority,
+        late: x.late,
+        rank: x.p.rank,
+        material: x.p.material,
+        plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: short.has(q.filamentCode) })),
+      });
+    }
+    const spoolGrams = Math.max(1000, ...[...h.values()].map((x) => x.o.settings.spoolGrams ?? 1000));
+    const d = dispatch({
+      startAt,
+      loadedFilament: last?.filament_code ?? null,
+      loadedMaterial: last ? (material.get(last.project_id) ?? last.material) : null,
+      lanes,
+      horizonHours: opts.horizonHours,
+      maxPlates: opts.maxPlates,
+      spoolGrams,
+      runMinHours: RUN_MIN_HOURS,
+    });
+    const started = now_?.startedAt ? now_.startedAt.getTime() : null;
+    const progress = l?.connected && l.percent !== null ? l.percent / 100 : started && finishAt ? Math.min(0.99, Math.max(0, (now - started) / (finishAt - started))) : null;
+    out.push({
+      printer: pr,
+      live: l ?? null,
+      printing: now_ ? { ...brief(now_), startedAt: now_.startedAt, finishAt: finishAt ? new Date(finishAt).toISOString() : null, progress, overdue } : null,
+      freeAt: new Date(startAt).toISOString(),
+      slots: d.slots.map(slotView),
+      waiting: d.waiting.map((w) => ({ id: w.plate.id, seq: w.plate.seq, projectId: w.projectId, slug: w.slug, project: w.project, filament: w.plate.filament, hex: w.plate.hex, hours: w.plate.seconds / 3600 })),
+      queued: queued.length,
+    });
+  }
+  return out;
+}
+
+type Timeline = Awaited<ReturnType<typeof timelines>>[number];
+
+/** The hands-on jobs that follow from the timelines: clear a bed, load a spool, switch material (PARSEC-T-16.5). */
+function jobs(tl: Timeline[], withinHours: number) {
+  const until = Date.now() + withinHours * 3600_000;
+  const out: { at: string; printerId: number; printer: string; kind: "start" | "clear" | "swap" | "material"; title: string; detail: string; overdue: boolean; plate: { id: number; slug: string } | null }[] = [];
+  for (const t of tl) {
+    const name = t.printer.name;
+    let first = true;
+    for (const s of t.slots) {
+      const at = first ? t.freeAt : s.start;
+      if (new Date(at).getTime() > until) break;
+      const onBed = first ? t.printing !== null : true;
+      const kind = s.materialChange ? "material" : s.swap ? "swap" : onBed ? "clear" : "start";
+      const what = `${s.project} #${s.seq}`;
+      const title =
+        kind === "material"
+          ? `Switch to ${s.material === "petg-hf" ? "PETG HF" : "PLA"}: clean the plate, load ${s.filament}`
+          : kind === "swap"
+            ? `${onBed ? "Clear the bed, then load" : "Load"} ${s.filament}`
+            : kind === "clear"
+              ? "Clear the bed"
+              : `Start ${what}`;
+      out.push({ at, printerId: t.printer.id, printer: name, kind, title, detail: kind === "start" ? `${s.filament}, ${s.hours.toFixed(1)} h` : `Then ${what} in ${s.filament}`, overdue: first && !!t.printing?.overdue, plate: { id: s.id, slug: s.slug } });
+      first = false;
+    }
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
 export async function workspace(sql: Sql, userId: string) {
   const all = (await listProjects(sql, userId)).filter((p) => p.role);
   const active = all.filter((p) => !p.archivedAt);
-  const printers = await userPrinters(sql, userId);
-  const printerIds = printers.map((p) => p.id);
-  const printerName = new Map(printers.map((p) => [p.id, p.name]));
+  const h = await health(sql, active);
+  const tl = await timelines(sql, userId, h, { horizonHours: 48, maxPlates: 4 });
 
   // ---------- projects ----------
   const cards = [];
   const shortByCode = new Map<string, { code: string; name: string; hex: string; need: number; onHand: number; projects: { id: number; slug: string; name: string }[] }>();
-  for (const p of active) {
-    const o = await overview(sql, p.id);
-    const stock = await projectStock(sql, p.id);
-    const short = stock.filter((s) => s.short);
+  for (const { p, o, short, late, done } of h.values()) {
     for (const s of short) {
       const e = shortByCode.get(s.code) ?? { code: s.code, name: s.name, hex: s.hex, need: 0, onHand: s.onHand, projects: [] };
       e.need += s.needNext;
       e.projects.push({ id: p.id, slug: p.slug, name: p.name });
       shortByCode.set(s.code, e);
     }
-    const done = o.progress.of > 0 && o.progress.pieces >= o.progress.of;
     const pausedOn = o.printers.filter((pr) => pr.paused).map((pr) => ({ id: pr.id, name: pr.name }));
     const allPaused = o.printers.length > 0 && pausedOn.length === o.printers.length;
-    const late = !done && lateFor(p.dueDate, o.eta.date);
     const status: ProjectStatus = o.progress.of === 0 ? "waiting" : done ? "done" : allPaused ? "paused" : short.length ? "blocked" : late ? "at_risk" : "on_track";
     cards.push({
       id: p.id,
@@ -103,97 +244,61 @@ export async function workspace(sql: Sql, userId: string) {
   }
 
   // ---------- printers ----------
-  const printing = printerIds.length ? await plates(sql, sql`p.printer_id = any(${printerIds}::int[]) and p.status = 'printing'`, sql`p.printer_id`) : [];
-  // What each printer prints next, for now: the first queued plate of the highest-priority project that isn't paused there.
-  // The Schedule (PARSEC-T-16.5) will decide this properly, batching by filament across projects.
-  const next = new Map<number, PlateBrief[]>();
-  for (const id of printerIds) {
-    next.set(
-      id,
-      await plates(
-        sql,
-        sql`p.printer_id = ${id} and p.status = 'queued' and pj.archived_at is null
-          and not exists (select 1 from project_printers pp where pp.project_id = p.project_id and pp.printer_id = ${id} and pp.paused)`,
-        sql`${sql.unsafe(PRIORITY_ORDER)}, pj.rank, p.position`,
-        3,
-      ),
-    );
-  }
-  const live = printerIds.length
-    ? await sql<{ printer_id: number; connected: boolean; state: string | null; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; updated_at: Date }[]>`
-        select s.printer_id, s.connected, s.state, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.updated_at from printer_status s
-        where s.printer_id = any(${printerIds}::int[]) and exists (select 1 from printer_lan l where l.printer_id = s.printer_id and l.enabled)`
-    : [];
-  const liveBy = new Map(live.map((l) => [l.printer_id, l]));
-  const pausedRows = printerIds.length
+  const printerCards = tl.map((t) => ({
+    id: t.printer.id,
+    code: t.printer.code,
+    name: t.printer.name,
+    model: t.printer.model,
+    bed: t.printer.bed,
+    watched: !!t.live,
+    connected: t.live?.connected ?? false,
+    printing: t.printing,
+    next: t.slots.slice(0, 3),
+    pausedFor: [] as { id: number; slug: string; name: string }[],
+  }));
+  const pausedRows = tl.length
     ? await sql<{ printer_id: number; project_id: number; slug: string; name: string }[]>`
         select pp.printer_id, pj.id as project_id, pj.slug, pj.name from project_printers pp join projects pj on pj.id = pp.project_id
-        where pp.paused and pp.printer_id = any(${printerIds}::int[]) and pj.archived_at is null order by pj.rank`
+        where pp.paused and pp.printer_id = any(${tl.map((t) => t.printer.id)}::int[]) and pj.archived_at is null order by pj.rank`
     : [];
-  const finishAt = (p: PlateBrief) => {
-    const l = liveBy.get(p.printerId);
-    if (l?.connected && l.remaining_min !== null) return new Date(l.updated_at.getTime() + l.remaining_min * 60_000);
-    return p.startedAt ? new Date(p.startedAt.getTime() + p.seconds * 1000) : null;
-  };
-  const brief = (p: PlateBrief) => ({ id: p.id, seq: p.seq, projectId: p.projectId, slug: p.slug, project: p.project, filamentCode: p.filamentCode, filament: p.filament, hex: p.hex, pieces: p.pieces, grams: p.grams, hours: p.seconds / 3600 });
-  const printerCards = printers.map((pr) => {
-    const now = printing.find((p) => p.printerId === pr.id) ?? null;
-    const l = liveBy.get(pr.id);
-    const end = now ? finishAt(now) : null;
-    const started = now?.startedAt ? now.startedAt.getTime() : null;
-    const progress = l?.connected && l.percent !== null ? l.percent / 100 : started && end ? Math.min(0.99, Math.max(0, (Date.now() - started) / (end.getTime() - started))) : null;
-    return {
-      id: pr.id,
-      code: pr.code,
-      name: pr.name,
-      model: pr.model,
-      bed: pr.bed,
-      watched: !!l,
-      connected: l?.connected ?? false,
-      printing: now ? { ...brief(now), startedAt: now.startedAt, finishAt: end?.toISOString() ?? null, progress } : null,
-      next: (next.get(pr.id) ?? []).map(brief),
-      pausedFor: pausedRows.filter((r) => r.printer_id === pr.id).map((r) => ({ id: r.project_id, slug: r.slug, name: r.name })),
-    };
-  });
+  for (const c of printerCards) c.pausedFor = pausedRows.filter((r) => r.printer_id === c.id).map((r) => ({ id: r.project_id, slug: r.slug, name: r.name }));
 
   // ---------- what needs you, worst first ----------
   const attention: Attention[] = [];
-  for (const pr of printerCards) {
-    const l = liveBy.get(pr.id);
+  for (const t of tl) {
+    const name = t.printer.name;
+    const l = t.live;
     if (l?.prompt === "failed" && l.prompt_plate_id) {
       const [pl] = await plates(sql, sql`p.id = ${l.prompt_plate_id}`, sql`p.id`);
-      if (pl)
-        attention.push({ id: `ask-${pr.id}`, kind: "ask", severity: "bad", title: `${pr.name} stopped early`, detail: `Did ${pl.project} #${pl.seq} fail?`, projectId: pl.projectId, printerId: pr.id, action: { label: "Answer", to: `/p/${pl.slug}/plates/${pl.id}` } });
+      if (pl) attention.push({ id: `ask-${t.printer.id}`, kind: "ask", severity: "bad", title: `${name} stopped early`, detail: `Did ${pl.project} #${pl.seq} fail?`, projectId: pl.projectId, printerId: t.printer.id, action: { label: "Answer", to: `/p/${pl.slug}/plates/${pl.id}` } });
     }
-    const up = pr.next[0];
-    if (!pr.printing && up) {
-      attention.push({ id: `idle-${pr.id}`, kind: "idle", severity: "warn", title: `${pr.name} is free`, detail: `Next: ${up.project} #${up.seq} in ${up.filament}`, projectId: up.projectId, printerId: pr.id, action: { label: "Start it", to: `/p/${up.slug}/plates/${up.id}` } });
-    } else if (pr.printing?.finishAt && new Date(pr.printing.finishAt).getTime() < Date.now() - 10 * 60_000 && !l?.connected) {
-      // Past its estimated finish and nobody's said: probably done and waiting on the bed.
-      const p = pr.printing;
+    const up = t.slots[0];
+    const p = t.printing;
+    if (!p && up) {
+      attention.push({ id: `idle-${t.printer.id}`, kind: "idle", severity: "warn", title: `${name} is free`, detail: `Next: ${up.project} #${up.seq} in ${up.filament}`, projectId: up.projectId, printerId: t.printer.id, action: { label: "Start it", to: `/p/${up.slug}/plates/${up.id}` } });
+    } else if (p?.overdue) {
       attention.push({
-        id: `overdue-${pr.id}`,
+        id: `overdue-${t.printer.id}`,
         kind: "finishing",
         severity: "warn",
-        title: `${pr.name} should be done`,
+        title: `${name} should be done`,
         detail: `${p.project} #${p.seq} was due off the bed${up ? `; next is ${up.project} #${up.seq}` : ""}. Mark it done or failed`,
         at: p.finishAt ?? undefined,
         projectId: p.projectId,
-        printerId: pr.id,
+        printerId: t.printer.id,
         action: { label: "Mark it", to: `/p/${p.slug}/plates/${p.id}` },
       });
-    } else if (pr.printing?.finishAt && new Date(pr.printing.finishAt).getTime() - Date.now() < 12 * 3600_000) {
-      const swap = up && up.filamentCode !== pr.printing.filamentCode;
+    } else if (p?.finishAt && new Date(p.finishAt).getTime() - Date.now() < 12 * 3600_000) {
       attention.push({
-        id: `finishing-${pr.id}`,
+        id: `finishing-${t.printer.id}`,
         kind: "finishing",
         severity: "info",
-        title: `${pr.name} frees up`,
-        detail: up ? `Next: ${up.project} #${up.seq}${swap ? `; swap ${pr.printing.filament} for ${up.filament}` : ` in ${up.filament}`}` : "Nothing queued after this plate",
-        at: pr.printing.finishAt,
-        projectId: pr.printing.projectId,
-        printerId: pr.id,
-        action: up ? { label: swap ? "Plan swap" : "See plate", to: `/p/${up.slug}/plates/${up.id}` } : null,
+        title: `${name} frees up`,
+        detail: up ? `Next: ${up.project} #${up.seq}${up.materialChange ? `; switch to ${up.material === "petg-hf" ? "PETG HF" : "PLA"} and load ${up.filament}` : up.swap ? `; swap ${p.filament} for ${up.filament}` : ` in ${up.filament}`}` : "Nothing queued after this plate",
+        at: p.finishAt,
+        projectId: p.projectId,
+        printerId: t.printer.id,
+        action: up ? { label: up.swap ? "Plan swap" : "See plate", to: `/p/${up.slug}/plates/${up.id}` } : null,
       });
     }
   }
@@ -211,12 +316,13 @@ export async function workspace(sql: Sql, userId: string) {
     });
   }
   for (const r of pausedRows) {
-    if (!active.some((p) => p.id === r.project_id)) continue;
-    attention.push({ id: `paused-${r.printer_id}-${r.project_id}`, kind: "paused", severity: "warn", title: `${printerName.get(r.printer_id)} is paused for ${r.name}`, detail: `${r.name}'s plates skip it until you resume`, projectId: r.project_id, printerId: r.printer_id, action: { label: "Resume", to: `/p/${r.slug}/queues` } });
+    if (!h.has(r.project_id)) continue;
+    const pname = tl.find((t) => t.printer.id === r.printer_id)?.printer.name;
+    attention.push({ id: `paused-${r.printer_id}-${r.project_id}`, kind: "paused", severity: "warn", title: `${pname} is paused for ${r.name}`, detail: `${r.name}'s plates skip it until you resume`, projectId: r.project_id, printerId: r.printer_id, action: { label: "Resume", to: `/p/${r.slug}/queues` } });
   }
   for (const c of cards) {
     if (c.late && c.eta && c.dueDate)
-      attention.push({ id: `late-${c.id}`, kind: "late", severity: "warn", title: `${c.name} finishes after it's due`, detail: `Due ${c.dueDate}; at this pace it finishes ${c.eta.slice(0, 10)}`, projectId: c.id, printerId: null, action: { label: "Raise priority", to: `/p/${c.slug}/settings` } });
+      attention.push({ id: `late-${c.id}`, kind: "late", severity: "warn", title: `${c.name} finishes after it's due`, detail: `Due ${c.dueDate}; at this pace it finishes ${c.eta.slice(0, 10)}. It goes first on the printers until it's back on track`, projectId: c.id, printerId: null, action: { label: "See schedule", to: "/schedule" } });
     if (c.tooBig > 0 && c.status !== "done")
       attention.push({ id: `too-big-${c.id}`, kind: "too_big", severity: "warn", title: `${c.tooBig} ${c.tooBig === 1 ? "part is" : "parts are"} too big for any printer`, detail: `${c.name}: split them or mark them bought`, projectId: c.id, printerId: null, action: { label: "Open parts", to: `/p/${c.slug}/parts` } });
     if (c.status === "waiting" && c.role !== "view")
@@ -234,47 +340,29 @@ function kgText(g: number) {
 }
 
 /**
- * Every queued plate on the user's printers, grouped by project in priority order (PARSEC-T-16.3). Read-only: it shows
- * each project's own queue as planned today. The merged, swap-aware timeline is PARSEC-T-16.5.
+ * The shared printer queues (PARSEC-T-16.5): for each of the user's printers, what's on it and the plates it prints
+ * next across projects for `days` days, with spool swaps and material changes marked, plates held back for filament,
+ * and the hands-on jobs for the next day.
  */
-export async function schedule(sql: Sql, userId: string, limit = 40) {
-  const printers = await userPrinters(sql, userId);
-  const out = [];
-  const shortCache = new Map<number, Set<string>>();
-  const shortFor = async (projectId: number) => {
-    let s = shortCache.get(projectId);
-    if (!s) shortCache.set(projectId, (s = new Set((await projectStock(sql, projectId)).filter((r) => r.short).map((r) => r.code))));
-    return s;
+export async function schedule(sql: Sql, userId: string, days = 7) {
+  const active = (await listProjects(sql, userId)).filter((p) => p.role && !p.archivedAt);
+  const h = await health(sql, active);
+  const tl = await timelines(sql, userId, h, { horizonHours: days * 24, maxPlates: 400 });
+  return {
+    from: new Date().toISOString(),
+    days,
+    projects: [...h.values()].map(({ p, late }) => ({ id: p.id, slug: p.slug, name: p.name, priority: p.priority, rank: p.rank, material: p.material, late })),
+    printers: tl.map((t) => ({
+      id: t.printer.id,
+      code: t.printer.code,
+      name: t.printer.name,
+      watched: !!t.live,
+      printing: t.printing,
+      freeAt: t.freeAt,
+      queued: t.queued,
+      slots: t.slots,
+      waiting: t.waiting,
+    })),
+    jobs: jobs(tl, 24),
   };
-  for (const pr of printers) {
-    const [now] = await plates(sql, sql`p.printer_id = ${pr.id} and p.status = 'printing'`, sql`p.id`);
-    const projects = await sql<{ id: number; slug: string; name: string; priority: Priority; rank: number; paused: boolean; queued: number; seconds: number }[]>`
-      select pj.id, pj.slug, pj.name, pj.priority, pj.rank, coalesce(pp.paused, false) as paused, count(*)::int as queued, sum(p.seconds)::float8 as seconds
-      from plates p join projects pj on pj.id = p.project_id left join project_printers pp on pp.project_id = p.project_id and pp.printer_id = p.printer_id
-      where p.printer_id = ${pr.id} and p.status = 'queued' and pj.archived_at is null
-      group by pj.id, pp.paused order by ${sql.unsafe(PRIORITY_ORDER)}, pj.rank`;
-    const lanes = [];
-    for (const pj of projects) {
-      const short = await shortFor(pj.id);
-      const list = await plates(sql, sql`p.printer_id = ${pr.id} and p.project_id = ${pj.id} and p.status = 'queued'`, sql`p.position`, limit);
-      lanes.push({
-        projectId: pj.id,
-        slug: pj.slug,
-        project: pj.name,
-        priority: pj.priority,
-        paused: pj.paused,
-        queued: pj.queued,
-        hours: pj.seconds / 3600,
-        plates: list.map((p) => ({ id: p.id, seq: p.seq, filamentCode: p.filamentCode, filament: p.filament, hex: p.hex, pieces: p.pieces, grams: p.grams, hours: p.seconds / 3600, short: short.has(p.filamentCode) })),
-      });
-    }
-    out.push({
-      id: pr.id,
-      code: pr.code,
-      name: pr.name,
-      printing: now ? { id: now.id, seq: now.seq, projectId: now.projectId, slug: now.slug, project: now.project, filament: now.filament, hex: now.hex, startedAt: now.startedAt, hours: now.seconds / 3600 } : null,
-      projects: lanes,
-    });
-  }
-  return { printers: out };
 }
