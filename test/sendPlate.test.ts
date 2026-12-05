@@ -29,3 +29,12 @@ describe("sending a plate to a printer (PARSEC-T-17.5)", () => {
     expect(sendRefusal({ status: "queued" }, null, input())).toMatch(/hasn't reported/);
   });
 });
+
+describe("timelapse dates (PARSEC-T-17.5)", () => {
+  it("come from the listing, or from the file's name when the printer doesn't say", async () => {
+    const { timelapseDate } = await import("../src/domain/printerFiles.ts");
+    expect(timelapseDate("video_2026-09-16_21-49-49.mp4")).toBe("2026-09-16T21:49:49");
+    expect(timelapseDate("clip.mp4")).toBeNull();
+    expect(timelapseDate("video_2026-09-16_21-49-49.mp4", new Date("2026-10-01T00:00:00Z"))).toBe("2026-10-01T00:00:00.000Z");
+  });
+});
