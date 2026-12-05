@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Logo } from "../components/Layout.tsx";
-import { api, ApiError } from "../lib/api.ts";
+import { Icon, Logo, type IconName } from "../components/Layout.tsx";
+import { api, ApiError, type ProjectInfo } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
 
 /** GL-007: form in one column, a product panel in the other. */
@@ -12,6 +12,7 @@ export default function SignIn() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const { session } = useSession();
+  const def = useDefaultProject();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -40,15 +41,15 @@ export default function SignIn() {
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       <ProductPanel />
-      <div className="flex items-center justify-center px-5 py-10">
+      <div className="flex items-center justify-center bg-surface-canvas px-5 py-10">
         <form onSubmit={submit} className="w-full max-w-sm space-y-4">
-          <Link to="/" className="mb-6 flex items-center gap-2 lg:hidden">
-            <Logo className="h-9 w-9" />
-            <span className="text-2xl font-semibold">Parsec</span>
-          </Link>
+          <div className="mb-8 flex items-center gap-2 lg:hidden">
+            <Logo className="h-8 w-8" />
+            <span className="text-xl font-semibold tracking-tight">Parsec</span>
+          </div>
           <div>
             <h1 className="text-[28px] font-semibold leading-tight">Sign in</h1>
-            <p className="mt-1 text-sm text-muted">Anyone can follow a public build. Signing in lets you check off plates, download 3MFs and run the projects you're part of.</p>
+            <p className="mt-1 text-sm text-fg-muted">Your projects, printers and schedule.</p>
           </div>
           {!needCode ? (
             <>
@@ -68,15 +69,15 @@ export default function SignIn() {
             </label>
           )}
           {error && (
-            <p role="alert" className="rounded-xl border border-bad/40 bg-bad/10 px-3 py-2 text-sm text-bad">
+            <p role="alert" className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
               {error}
             </p>
           )}
           <button className="btn-primary w-full" disabled={busy}>
             {busy ? "Checking…" : needCode ? "Verify" : "Sign in"}
           </button>
-          <div className="flex items-center gap-3 text-xs text-muted">
-            <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
+          <div className="flex items-center gap-3 text-xs text-fg-muted">
+            <span className="h-px flex-1 bg-edge" /> or <span className="h-px flex-1 bg-edge" />
           </div>
           {session?.oidcAvailable ? (
             <a className="btn-ghost w-full" href="/auth/oidc/start">
@@ -87,40 +88,92 @@ export default function SignIn() {
               Sign in with D3 Auth
             </button>
           )}
-          <p className="text-center text-xs text-muted">New here? Accounts come from an invite link.</p>
+          <p className="text-center text-xs text-fg-muted">New here? Accounts come from an invite link.</p>
+          {def.data?.public && (
+            <p className="text-center text-xs lg:hidden">
+              <Link to={`/p/${def.data.slug}`} className="text-accent-teal">
+                Following {def.data.name}? See how far it has come →
+              </Link>
+            </p>
+          )}
         </form>
       </div>
     </div>
   );
 }
 
+/** A few made-up plates on two printers: what the Schedule looks like, without anyone's data. */
+const DEMO: { printer: string; plates: { w: number; c: string; swap?: boolean }[] }[] = [
+  { printer: "H2S", plates: [{ w: 22, c: "--project-1" }, { w: 16, c: "--project-1" }, { w: 26, c: "--project-3", swap: true }, { w: 18, c: "--project-3" }] },
+  { printer: "X1C", plates: [{ w: 14, c: "--project-2" }, { w: 30, c: "--project-1", swap: true }, { w: 20, c: "--project-2", swap: true }, { w: 12, c: "--project-2" }] },
+];
+
+const POINTS: { icon: IconName; title: string; body: string }[] = [
+  { icon: "inbox", title: "See what needs you next", body: "Plates to clear, spools to swap and projects running late, in one list." },
+  { icon: "schedule", title: "One schedule for both printers", body: "Every project's plates on shared queues, in priority order, with the swaps marked." },
+  { icon: "filament", title: "Know what filament to buy", body: "What the next plates need against what's on the shelf, before a print stalls." },
+];
+
+/** The site's default project, which signed-out visitors used to land on; linked when it's public. */
+const useDefaultProject = () => useQuery({ queryKey: ["/api", "project"], queryFn: () => api<ProjectInfo>("/api/project"), staleTime: 60_000, retry: false });
+
+/** GL-007: the product side of the sign-in and invite pages. */
 export function ProductPanel() {
-  const bricks = Array.from({ length: 14 }, (_, i) => ({ left: (i * 41) % 100, delay: (i * 0.73) % 6, hue: ["--ginger", "--teal", "--pink", "--ink2"][i % 4], w: 14 + (i % 3) * 8 }));
+  const def = useDefaultProject();
   return (
-    <div className="relative hidden overflow-hidden border-r border-line bg-gradient-to-b from-bg2 to-bg lg:flex lg:flex-col lg:justify-between lg:p-12">
-      <div className="absolute inset-0" aria-hidden>
-        {bricks.map((b, i) => (
-          <span key={i} className="absolute top-24 rounded-[3px]" style={{ left: `${b.left}%`, width: b.w, height: 9, background: `rgb(var(${b.hue}))`, opacity: 0.7, animation: `fall 6s ${b.delay}s linear infinite` }} />
-        ))}
-        <div className="absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-line" style={{ animation: "orbit 60s linear infinite" }}>
-          <span className="absolute -top-2 left-1/2 h-4 w-4 rounded-full bg-ginger" />
-        </div>
-        <div className="absolute left-1/2 top-1/2 h-[280px] w-[280px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-line/70" style={{ animation: "orbit 34s linear infinite reverse" }}>
-          <span className="absolute -bottom-1.5 left-1/2 h-3 w-3 rounded-full bg-teal" />
-        </div>
-      </div>
-      <Link to="/" className="relative flex items-center gap-3">
-        <Logo className="h-10 w-10" />
-        <span className="text-2xl font-semibold">Parsec</span>
+    <div className="hidden border-l border-edge bg-surface-sunken lg:order-last lg:flex lg:flex-col lg:justify-between lg:gap-10 lg:p-12">
+      <Link to="/signin" className="flex items-center gap-3">
+        <Logo className="h-9 w-9" />
+        <span className="text-xl font-semibold tracking-tight">Parsec</span>
       </Link>
-      <div className="relative max-w-md space-y-4">
-        <h2 className="font-display text-4xl font-bold leading-tight">Big prints, one plate at a time.</h2>
-        <p className="text-ink2">
-          Parsec plans every piece of a many-part print onto single-colour plates for your Bambu printers, hands over a ready-to-print 3MF for each, and keeps count as they come off the bed.
-        </p>
-        <p className="text-sm text-muted">You're here to check off a plate, grab the next file, or see how far a build has come.</p>
+      <div className="max-w-lg space-y-8">
+        <div className="space-y-3">
+          <h2 className="text-[32px] font-semibold leading-tight">Plan every print across every project.</h2>
+          <p className="text-fg-secondary">Parsec lays your parts out on plates for your Bambu printers, slices them, and keeps one schedule across everything you're building.</p>
+        </div>
+        <div className="rounded-xl border border-edge bg-surface-raised p-4 shadow-sm" aria-hidden>
+          <div className="mb-3 flex items-center justify-between text-xs text-fg-muted">
+            <span className="font-medium text-fg-secondary">Schedule</span>
+            <span className="font-mono">Today → Thu</span>
+          </div>
+          <div className="relative space-y-2.5">
+            {DEMO.map((row) => (
+              <div key={row.printer} className="flex items-center gap-3">
+                <span className="w-9 shrink-0 font-mono text-[11px] text-fg-muted">{row.printer}</span>
+                <div className="flex h-7 flex-1 gap-1">
+                  {row.plates.map((pl, i) => (
+                    <span key={i} className="relative rounded" style={{ width: `${pl.w}%`, background: `rgb(var(${pl.c}) / 0.85)` }}>
+                      {pl.swap && <span className="absolute -left-[3px] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-fg" />}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <span className="absolute bottom-[-4px] top-[-4px] w-px bg-accent-ginger" style={{ left: "calc(3rem + 18%)" }} />
+          </div>
+        </div>
+        <ul className="space-y-4">
+          {POINTS.map((p) => (
+            <li key={p.title} className="flex gap-3">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-teal/15 text-accent-teal">
+                <Icon name={p.icon} className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="text-sm font-semibold">{p.title}</div>
+                <p className="text-sm text-fg-muted">{p.body}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
       </div>
-      <div className="relative text-xs text-muted">A dormice.ai resident.</div>
+      <div className="flex items-center justify-between gap-4 text-xs text-fg-muted">
+        <span>A dormice.ai resident.</span>
+        {def.data?.public && (
+          <Link to={`/p/${def.data.slug}`} className="hover:text-fg">
+            Following {def.data.name}? See how far it has come →
+          </Link>
+        )}
+      </div>
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { Icon, useProjects, type IconName } from "../components/Layout.tsx";
 import { PrinterManager } from "./Account.tsx";
 import { DropOffLinks } from "./Settings.tsx";
 import { clock, dayMonth, PageHead, Panel, Pill, PriorityPill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
-import { type Attention, type ScheduleSlot, type ScheduleView, type WorkspaceProject } from "../lib/api.ts";
+import { type Attention, type ScheduleJob, type ScheduleSlot, type ScheduleView, type WorkspaceProject } from "../lib/api.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { hours, int } from "../lib/format.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
@@ -202,6 +202,7 @@ export function WorkspaceHome() {
           New project
         </Link>
       </PageHead>
+      {sched.data?.jobs[0] && <NextJob job={sched.data.jobs[0]} more={sched.data.jobs.length - 1} />}
       <NeedsAttention items={attention} />
       {projects.length === 0 ? (
         <Empty>No projects yet. Start one from Projects.</Empty>
@@ -216,6 +217,39 @@ export function WorkspaceHome() {
       )}
       {sched.data && <Capacity sched={sched.data} projects={projects} />}
     </div>
+  );
+}
+
+/** On a phone, Home opens on the next thing to do at the printer (PARSEC-T-16.8). */
+function NextJob({ job, more }: { job: ScheduleJob; more: number }) {
+  return (
+    <section className="card space-y-3 p-4 lg:hidden">
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-medium uppercase tracking-wide text-fg-muted">Next at the printer</span>
+        <span className={`font-mono ${job.overdue ? "text-status-warn" : "text-fg-secondary"}`}>{job.overdue ? "Now" : new Date(job.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}</span>
+      </div>
+      <div className="flex items-start gap-3">
+        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${job.kind === "material" ? "bg-status-bad/10 text-status-bad" : job.kind === "swap" ? "bg-accent-ginger/10 text-accent-ginger" : "bg-accent-teal/10 text-accent-teal"}`}>
+          <Icon name={JOB_ICON[job.kind]} className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold">{job.title}</div>
+          <div className="text-sm text-fg-muted">
+            {job.printer} · {job.detail}
+          </div>
+        </div>
+      </div>
+      <div className="flex gap-2">
+        {job.plate && (
+          <Link to={`/p/${job.plate.slug}/plates/${job.plate.id}`} className="btn-primary flex-1">
+            Open the plate
+          </Link>
+        )}
+        <Link to="/schedule" className="btn-ghost flex-1">
+          {more > 0 ? `${more} more ${more === 1 ? "job" : "jobs"}` : "Schedule"}
+        </Link>
+      </div>
+    </section>
   );
 }
 

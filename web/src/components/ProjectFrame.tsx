@@ -50,7 +50,7 @@ export function ProjectFrame() {
             <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl" style={info ? { background: projectTint(info.id, 0.16) } : undefined}>
               {info && <span className="h-3 w-3 rounded-full" style={{ background: projectColour(info.id) }} />}
             </span>
-            <div className="min-w-0 flex-1 space-y-1">
+            <div className="min-w-[min(100%,14rem)] flex-1 space-y-1">
               <h1 className="text-2xl font-semibold sm:truncate">{info?.name ?? " "}</h1>
               {card ? (
                 <p className="text-sm text-fg-muted">

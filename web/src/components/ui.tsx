@@ -10,7 +10,7 @@ import { projectColour, projectTint } from "../lib/projectColour.ts";
 export function PageHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-end gap-3">
-      <div className="min-w-0 flex-1 space-y-1">
+      <div className="min-w-[min(100%,20rem)] flex-1 space-y-1">
         <h1 className="text-[28px] font-semibold leading-tight">{title}</h1>
         {sub && <p className="text-fg-secondary">{sub}</p>}
       </div>

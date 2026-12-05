@@ -8,17 +8,17 @@ import { ago, int, kg } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
-import Home from "./Home.tsx";
+import PublicProgress from "./PublicProgress.tsx";
 
 /**
  * A project's Overview tab (PARSEC-T-16.6): what blocks it, how far each step has come, its parts, where its plates
- * sit on the shared printer queues and when they print, and what happened lately. Visitors to a public project see the
- * progress page until R8 redesigns it.
+ * sit on the shared printer queues and when they print, and what happened lately. Visitors to a public project see its
+ * progress page instead.
  */
 export default function ProjectOverview() {
   const { info } = useProject();
   if (!info) return <Spinner />;
-  if (!info.role) return <Home />;
+  if (!info.role) return <PublicProgress />;
   return <MemberOverview />;
 }
 
@@ -63,13 +63,13 @@ function Blockers({ card, to }: { card: WorkspaceProject; to: (p: string) => str
     <div className="space-y-3">
       {items.map((b) => (
         <section key={b.title} className="rounded-xl border border-callout-warn-border bg-callout-warn-bg p-4">
-          <div className="flex items-start gap-3">
+          <div className="flex flex-wrap items-start gap-3">
             <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0 text-callout-warn-text" />
-            <div className="min-w-0 flex-1 space-y-1">
+            <div className="min-w-[min(100%,16rem)] flex-1 space-y-1">
               <div className="font-semibold text-callout-warn-text">{b.title}</div>
               <p className="text-sm text-callout-warn-text/90">{b.detail}</p>
             </div>
-            <Link to={b.action.to} className="btn-primary min-h-[32px] shrink-0 px-3 text-xs">
+            <Link to={b.action.to} className="btn-primary ml-7 min-h-[32px] shrink-0 px-3 text-xs sm:ml-0">
               {b.action.label}
             </Link>
           </div>

@@ -255,7 +255,7 @@ function readRail() {
 
 /**
  * The sidebar: the workshop's pages, then your projects, then theme and settings. At 1024 px and wider it sits beside
- * the page, 240 px or a 64 px strip of icons; narrower, it's a drawer behind the menu button.
+ * the page, 240 px or a 64 px strip of icons; narrower, it's a drawer behind the tab bar's More.
  */
 function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: () => void; drawer?: boolean; onClose?: () => void }) {
   const signOut = useSignOut();
@@ -513,16 +513,11 @@ function AppShell() {
           </div>
         </div>
       )}
-      <div className="min-w-0 flex-1 pb-16">
+      <div className="min-w-0 flex-1 pb-24 lg:pb-16">
         <header className="sticky top-0 z-40 flex items-center gap-3 border-b border-edge bg-surface-raised/90 px-3 py-2.5 backdrop-blur lg:px-8">
-          <button
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-edge text-fg-secondary hover:bg-surface-sunken lg:hidden"
-            onClick={() => setDrawer(true)}
-            aria-label="Open the menu"
-            aria-expanded={drawer}
-          >
-            <Icon name="menu" />
-          </button>
+          <Link to="/" className="shrink-0 lg:hidden" aria-label="Home">
+            <Logo className="h-8 w-8" />
+          </Link>
           <JumpTo />
           <div className="flex-1" />
           <Link
@@ -546,7 +541,37 @@ function AppShell() {
           <Outlet />
         </main>
       </div>
+      <TabBar more={drawer} onMore={() => setDrawer(true)} />
     </div>
+  );
+}
+
+const TABS: (NavItem & { also?: string[] })[] = [
+  { to: "/", label: "Home", icon: "home", end: true },
+  { to: "/schedule", label: "Schedule", icon: "schedule" },
+  { to: "/projects", label: "Projects", icon: "projects", also: ["/p/"] },
+  { to: "/filament", label: "Filament", icon: "filament" },
+];
+
+/** Narrower than 1024 px: the four pages you reach for at the printer, and the rest behind More (PARSEC-T-16.8). */
+function TabBar({ more, onMore }: { more: boolean; onMore: () => void }) {
+  const loc = useLocation();
+  const on = (t: (typeof TABS)[number]) => (t.end ? loc.pathname === t.to : loc.pathname.startsWith(t.to) || !!t.also?.some((a) => loc.pathname.startsWith(a)));
+  const elsewhere = !TABS.some(on);
+  const cls = (active: boolean) => `flex flex-1 flex-col items-center gap-0.5 pb-1.5 pt-2 text-[11px] font-medium ${active ? "text-accent-teal" : "text-fg-muted"}`;
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-edge bg-surface-raised/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="Main">
+      {TABS.map((t) => (
+        <Link key={t.to} to={t.to} className={cls(on(t))} aria-current={on(t) ? "page" : undefined}>
+          <Icon name={t.icon} className="h-5 w-5" />
+          {t.label}
+        </Link>
+      ))}
+      <button className={cls(more || elsewhere)} onClick={onMore} aria-expanded={more} aria-label="More pages">
+        <Icon name="menu" className="h-5 w-5" />
+        More
+      </button>
+    </nav>
   );
 }
 

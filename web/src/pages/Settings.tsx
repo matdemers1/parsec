@@ -84,7 +84,7 @@ function ProjectCard() {
           {info!.public && (
             <span className="block text-xs text-muted">
               Link: {location.origin}
-              {info!.isDefault ? "/" : `/p/${info!.slug}`}
+              /p/{info!.slug}
             </span>
           )}
         </span>
