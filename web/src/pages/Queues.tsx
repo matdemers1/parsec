@@ -17,7 +17,7 @@ export default function Queues() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <h1 className="font-display text-3xl font-bold">Queues</h1>
+        <h1 className="text-[28px] font-semibold leading-tight">Queues</h1>
         {canEdit && <ReplanButton />}
       </div>
       <p className="text-sm text-muted">
@@ -30,7 +30,7 @@ export default function Queues() {
         {printers.map((pr) => (
           <section key={pr.id} id={pr.code} className="card">
             <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
-              <h2 className="font-display text-lg font-bold">{pr.name}</h2>
+              <h2 className="text-base font-semibold">{pr.name}</h2>
               <PauseButton printerId={pr.id} />
             </div>
             {pr.paused && <p className="border-b border-line bg-warn/10 px-4 py-2 text-xs">Paused for this project. It keeps what it's printing; new plates go to the other printers.</p>}

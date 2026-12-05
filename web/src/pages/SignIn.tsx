@@ -44,10 +44,10 @@ export default function SignIn() {
         <form onSubmit={submit} className="w-full max-w-sm space-y-4">
           <Link to="/" className="mb-6 flex items-center gap-2 lg:hidden">
             <Logo className="h-9 w-9" />
-            <span className="font-display text-2xl font-bold">Parsec</span>
+            <span className="text-2xl font-semibold">Parsec</span>
           </Link>
           <div>
-            <h1 className="font-display text-3xl font-bold">Sign in</h1>
+            <h1 className="text-[28px] font-semibold leading-tight">Sign in</h1>
             <p className="mt-1 text-sm text-muted">Anyone can follow a public build. Signing in lets you check off plates, download 3MFs and run the projects you're part of.</p>
           </div>
           {!needCode ? (
@@ -111,7 +111,7 @@ export function ProductPanel() {
       </div>
       <Link to="/" className="relative flex items-center gap-3">
         <Logo className="h-10 w-10" />
-        <span className="font-display text-2xl font-bold">Parsec</span>
+        <span className="text-2xl font-semibold">Parsec</span>
       </Link>
       <div className="relative max-w-md space-y-4">
         <h2 className="font-display text-4xl font-bold leading-tight">Big prints, one plate at a time.</h2>

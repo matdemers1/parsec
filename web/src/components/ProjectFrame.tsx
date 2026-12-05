@@ -67,7 +67,7 @@ export function ProjectFrame() {
             </div>
             <div className="flex flex-wrap gap-2">
               {isOwner && (
-                <Link className="btn-ghost" to={`${to("/settings")}#dropoffs`}>
+                <Link className="btn-ghost" to={falcon ? to("/settings") : `/dropoffs#${info?.slug}`}>
                   <Icon name="share" className="h-4 w-4" />
                   Share
                 </Link>

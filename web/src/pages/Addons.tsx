@@ -71,7 +71,7 @@ export function Addons({ lib }: { lib: LibraryData }) {
   return (
     <section className="card space-y-3 p-4">
       <div>
-        <h2 className="font-display text-lg font-bold">Add-ons</h2>
+        <h2 className="text-base font-semibold">Add-ons</h2>
         <p className="text-xs text-muted">
           Trays and inserts other people designed for Gridfinity. Upload the .3mf or .stl (or a .zip of them): Parsec finds the feet under each one to work out how many cells it covers, and the grid planner can then place it like a bin.
         </p>

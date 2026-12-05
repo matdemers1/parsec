@@ -40,7 +40,7 @@ export default function Materials() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="font-display text-3xl font-bold">Materials</h1>
+        <h1 className="text-[28px] font-semibold leading-tight">Materials</h1>
         <p className="mt-1 text-sm text-muted">Each plate is one filament. Set a whole section (as arranged on the Steps board), or any part on its own; the queue re-plans.</p>
       </div>
       <section className="card flex flex-wrap gap-2 p-4">
@@ -56,7 +56,7 @@ export default function Materials() {
         return (
           <section key={s} className="card divide-y divide-line">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-              <h2 className="font-display text-lg font-bold">
+              <h2 className="text-base font-semibold">
                 {s} <span className="text-sm font-normal text-muted">· {int(list.reduce((a, p) => a + p.qty, 0))} pieces</span>
               </h2>
               {select(codes.size === 1 ? [...codes][0] ?? "" : "", (code) => set.mutate({ code, elems: list.map((p) => p.elem) }), `Filament for ${s}`)}

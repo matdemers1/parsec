@@ -17,7 +17,7 @@ export function PrinterCard({ queue, overview }: { queue: Queue; overview: Overv
     <section className="card overflow-hidden">
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <div>
-          <h2 className="font-display text-lg font-bold">{queue.name}</h2>
+          <h2 className="text-base font-semibold">{queue.name}</h2>
           <div className="text-xs text-muted tabular">
             {p.done.n} done · {p.queued.n} queued · {hours((p.queued.seconds + p.printing.seconds) / 3600)} to go
           </div>
@@ -86,7 +86,7 @@ export default function Home() {
   if (t.parts === 0)
     return (
       <div className="space-y-4">
-        <h1 className="font-display text-3xl font-bold">{info.name}</h1>
+        <h1 className="text-[28px] font-semibold leading-tight">{info.name}</h1>
         <Empty>
           No parts yet.{" "}
           {canEdit ? (o.printers.length === 0 && isOwner ? "Add printers in Settings, then import a folder of STLs." : "Import a folder of STLs, a zip or a 3MF to get started.") : "Check back once the owner adds some."}
@@ -120,7 +120,7 @@ export default function Home() {
           <div className="label text-teal">
             Build log · {o.settings.scale * 100}% scale · {printerWord}
           </div>
-          <h1 className="mt-2 max-w-2xl font-display text-3xl font-bold leading-tight sm:text-5xl">
+          <h1 className="mt-2 max-w-2xl text-[28px] font-semibold leading-tight leading-tight sm:text-5xl">
             {falcon ? `A brick-built light freighter, printed at ${o.settings.scale * 100}% to hang as a chandelier.` : info.name}
           </h1>
           <div className="mt-6 flex flex-wrap items-end gap-x-8 gap-y-3">
@@ -155,7 +155,7 @@ export default function Home() {
       {o.stages.length > 1 && (
         <section className="card p-4 sm:p-5">
           <div className="flex items-baseline justify-between gap-2">
-            <h2 className="font-display text-lg font-bold">By stage</h2>
+            <h2 className="text-base font-semibold">By stage</h2>
             <Link to={to(falcon ? "/build" : "/steps")} className="text-sm font-semibold text-teal">
               {falcon ? "Build →" : "Steps →"}
             </Link>
@@ -182,7 +182,7 @@ export default function Home() {
       )}
 
       <section className="card p-4 sm:p-5">
-        <h2 className="font-display text-lg font-bold">By colour</h2>
+        <h2 className="text-base font-semibold">By colour</h2>
         <ul className="mt-3 space-y-3">
           {o.byColour.map((c) => (
             <li key={c.colour} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1">
@@ -201,7 +201,7 @@ export default function Home() {
       </section>
 
       <section className="card space-y-2 p-4 text-sm sm:p-5">
-        <h2 className="font-display text-lg font-bold">{falcon ? "Hanging weight" : "Weight"}</h2>
+        <h2 className="text-base font-semibold">{falcon ? "Hanging weight" : "Weight"}</h2>
         <p className="text-ink2">
           Printed so far: <b className="text-ink">{kg(o.progress.gramsDone)}</b>. Finished, the model comes to roughly <b className="text-ink">{kg(o.progress.gramsTotal)}</b> of {o.material && o.material.id !== "pla-basic" ? o.material.name : "PLA"}
           {falcon && " before any frame. That's a structural load: it needs anchoring into a ceiling joist (not an electrical box), and most likely a hidden internal frame"}.

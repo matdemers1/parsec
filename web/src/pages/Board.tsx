@@ -186,7 +186,7 @@ export default function Board() {
     <div className="space-y-4 pb-24">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="font-display text-3xl font-bold">Steps</h1>
+          <h1 className="text-[28px] font-semibold leading-tight">Steps</h1>
           <p className="text-sm text-muted">
             {d.editable
               ? edit
@@ -382,7 +382,7 @@ function SectionCard(props: { id: number; name: string; index: number; edit: boo
       <div className="flex items-center gap-1">
         {props.edit && <Grip {...s.attributes} {...s.listeners} />}
         <span className="label shrink-0 pr-1 tabular">{props.index + 1}</span>
-        <Name value={props.name} edit={props.edit} onSave={props.onRename} className="font-display text-lg font-bold" />
+        <Name value={props.name} edit={props.edit} onSave={props.onRename} className="text-base font-semibold" />
         {props.edit && (
           <button className="shrink-0 px-2 text-xs text-bad" onClick={props.onRemove}>
             Remove
@@ -590,7 +590,7 @@ function MoveSheet({ ask, part, board, onClose, onMove }: { ask: MoveAsk; part: 
   const [n, setN] = useState(ask.max);
   const target = ask.to === null ? "Unassigned" : board.sections.flatMap((s) => s.steps).find((s) => s.id === ask.to)?.name;
   return (
-    <Sheet title={<h2 className="font-display text-lg font-bold">Move {part.name} to {target}</h2>} onClose={onClose}>
+    <Sheet title={<h2 className="text-base font-semibold">Move {part.name} to {target}</h2>} onClose={onClose}>
       <form className="space-y-3" onSubmit={(e) => (e.preventDefault(), n >= 1 && n <= ask.max && onMove(n))}>
         <label className="block text-sm">
           How many of the {ask.max}?
@@ -634,7 +634,7 @@ function PartSheet({ step, elem, part, stages, canEdit, onClose }: { step: Board
         <div className="flex items-center gap-3">
           <PartThumb elem={elem} size={48} v={part.hex} />
           <div className="min-w-0">
-            <h2 className="truncate font-display text-lg font-bold">{part.name}</h2>
+            <h2 className="truncate text-base font-semibold">{part.name}</h2>
             <div className="text-xs text-muted">
               {p.qty} in {step.name} · {part.colour}
             </div>
@@ -725,7 +725,7 @@ function KitGroupsCard({ canEdit }: { canEdit: boolean }) {
   return (
     <section className="card space-y-3 p-4 text-sm">
       <div>
-        <h2 className="font-display text-lg font-bold">Kit groups</h2>
+        <h2 className="text-base font-semibold">Kit groups</h2>
         <p className="text-xs text-muted">Started groups print in the order you started them, each on plates of its own. Waiting ones stay out of the queue until you start them.</p>
       </div>
       <ul className="divide-y divide-line rounded-xl border border-line">

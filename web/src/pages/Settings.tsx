@@ -17,12 +17,22 @@ export default function Settings() {
   if (!isOwner) return <p className="text-sm text-muted">Only the project's owners change its settings.</p>;
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <h1 className="font-display text-3xl font-bold">Settings</h1>
+      <h1 className="text-[28px] font-semibold leading-tight">Settings</h1>
       <ProjectCard />
       <PrintersCard />
       <LibrariesCard />
       <People />
-      {info.kind !== "falcon" && <DropOffLinks />}
+      {info.kind !== "falcon" && (
+        <section id="dropoffs" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-semibold">Drop-off links</h2>
+            <p className="text-sm text-muted">Links for people without an account to send files into this project now live on the Drop-offs page, with every project's links together.</p>
+          </div>
+          <Link className="btn-ghost" to={`/dropoffs#${info.slug}`}>
+            Open Drop-offs
+          </Link>
+        </section>
+      )}
       <Build />
       {info.kind === "falcon" && <Files />}
       <Sources />
@@ -54,7 +64,7 @@ function ProjectCard() {
   });
   return (
     <section className="card space-y-4 p-4">
-      <h2 className="font-display text-lg font-bold">Project</h2>
+      <h2 className="text-base font-semibold">Project</h2>
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -127,7 +137,7 @@ function PrintersCard() {
   const options = [...(mine.data ?? []), ...info!.printers.filter((p) => !(mine.data ?? []).some((m) => m.id === p.id))];
   return (
     <section className="card space-y-3 p-4">
-      <h2 className="font-display text-lg font-bold">Printers</h2>
+      <h2 className="text-base font-semibold">Printers</h2>
       <p className="text-sm text-muted">
         Plates are planned onto these, balancing hours; a part only some of them take goes to those. Pause a printer to keep it on another project for a while: it keeps
         what it has printed here, and new plates go to the others until you resume it.
@@ -153,7 +163,7 @@ function PrintersCard() {
         })}
       </ul>
       <p className="text-xs text-muted">
-        Add a printer on <Link className="text-teal" to="/account#printers">Account</Link>; it shows up here.
+        Add a printer on <Link className="text-teal" to="/printers">Printers</Link>; it shows up here.
       </p>
     </section>
   );
@@ -175,7 +185,7 @@ function LibrariesCard() {
   if (mine.length === 0 && current.length === 0) return null;
   return (
     <section className="card space-y-3 p-4">
-      <h2 className="font-display text-lg font-bold">Model libraries</h2>
+      <h2 className="text-base font-semibold">Model libraries</h2>
       <p className="text-sm text-muted">Everyone in this project can browse and download a library you attach here. Check its license allows that first.</p>
       <ul className="space-y-2">
         {mine.map((l) => {
@@ -223,7 +233,7 @@ function People() {
   if (!q.data) return <Spinner />;
   return (
     <section className="card space-y-4 p-4">
-      <h2 className="font-display text-lg font-bold">People</h2>
+      <h2 className="text-base font-semibold">People</h2>
       <ul className="divide-y divide-line text-sm">
         {q.data.members.map((m) => (
           <li key={m.userId} className="flex flex-wrap items-center gap-2 py-2">
@@ -304,9 +314,11 @@ interface ShareLinkRow {
   bytes: number;
 }
 
-/** Drop-off links (PARSEC-REQ-032): someone without an account sends files into this project's queue and follows them. */
-function DropOffLinks() {
-  const { base } = useProject();
+/**
+ * Drop-off links (PARSEC-REQ-032): someone without an account sends files into this project's queue and follows them.
+ * Shown on the Drop-offs page for every project you own (PARSEC-T-16.7); `base` names the project.
+ */
+export function DropOffLinks({ base, bare = false }: { base: string; bare?: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: [base, "share-links"], queryFn: () => api<ShareLinkRow[]>(`${base}/share-links`) });
@@ -326,14 +338,16 @@ function DropOffLinks() {
   const revoke = useMutation({ mutationFn: (id: number) => api(`${base}/share-links/${id}`, { method: "DELETE" }), onSuccess: refresh, onError });
   if (!q.data) return <Spinner />;
   return (
-    <section id="dropoffs" className="card scroll-mt-20 space-y-4 p-4">
-      <div>
-        <h2 className="font-display text-lg font-bold">Drop-off links</h2>
-        <p className="text-sm text-muted">
-          A link for someone without an account: they send .stl and .3mf files, pick a colour and how many, and the parts go straight into this project's queue
-          under a step with their name. The same link shows them what has printed. You can change or remove their parts like any others.
-        </p>
-      </div>
+    <section className={bare ? "space-y-4 p-4" : "card space-y-4 p-4"}>
+      {!bare && (
+        <div>
+          <h2 className="text-base font-semibold">Drop-off links</h2>
+          <p className="text-sm text-muted">
+            A link for someone without an account: they send .stl and .3mf files, pick a colour and how many, and the parts go straight into this project's queue
+            under a step with their name. The same link shows them what has printed. You can change or remove their parts like any others.
+          </p>
+        </div>
+      )}
       {q.data.length > 0 && (
         <ul className="divide-y divide-line text-sm">
           {q.data.map((l) => (
@@ -371,7 +385,7 @@ function DropOffLinks() {
           Make link
         </button>
       </form>
-      <p className="text-xs text-muted">Anyone with the link can send files here, so send it only to them. Turn it off any time.</p>
+      {!bare && <p className="text-xs text-muted">Anyone with the link can send files here, so send it only to them. Turn it off any time.</p>}
     </section>
   );
 }
@@ -403,7 +417,7 @@ function Build() {
   );
   return (
     <section className="card space-y-4 p-4">
-      <h2 className="font-display text-lg font-bold">Planner</h2>
+      <h2 className="text-base font-semibold">Planner</h2>
       <div className="grid gap-4 sm:grid-cols-2">
         {num("scale", "Scale (1 = 100%)", 0.05, "Changes fit, splits, weight and time everywhere.")}
         {num("nozzle", "Nozzle (mm)", 0.1)}
@@ -446,7 +460,7 @@ function Files() {
   const { files } = useProject();
   return (
     <section className="card space-y-2 p-4 text-sm">
-      <h2 className="font-display text-lg font-bold">Source files</h2>
+      <h2 className="text-base font-semibold">Source files</h2>
       <p className="text-muted">Editors only. STLs download from each part's card.</p>
       <div className="flex flex-wrap gap-2">
         <a className="btn-ghost" href={`${files}/booklet`} target="_blank" rel="noreferrer">
@@ -467,7 +481,7 @@ function Sources() {
   if (!q.data?.length) return null;
   return (
     <section className="card space-y-2 p-4">
-      <h2 className="font-display text-lg font-bold">Model sources</h2>
+      <h2 className="text-base font-semibold">Model sources</h2>
       <ul className="divide-y divide-line">
         {q.data.map((s) => (
           <li key={s.id} className="flex flex-wrap items-baseline justify-between gap-x-3 py-2">
@@ -487,7 +501,7 @@ function Activity() {
   const q = useQuery({ queryKey: [base, "events"], queryFn: () => api<{ id: number; at: string; action: string; printer: string | null; seq: number | null; by: string | null; undone_at: string | null }[]>(`${base}/events`) });
   return (
     <section className="card p-4">
-      <h2 className="font-display text-lg font-bold">Activity</h2>
+      <h2 className="text-base font-semibold">Activity</h2>
       <ul className="mt-2 divide-y divide-line text-sm">
         {(q.data ?? []).slice(0, 20).map((e) => (
           <li key={e.id} className={`flex justify-between gap-2 py-2 ${e.undone_at ? "line-through opacity-50" : ""}`}>

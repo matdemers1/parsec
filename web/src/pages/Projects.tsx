@@ -225,7 +225,7 @@ function NewProject({ onClose }: { onClose: () => void }) {
           {printers.data?.length === 0 ? (
             <p className="text-sm text-fg-muted">
               No printers yet:{" "}
-              <Link className="text-accent-teal" to="/account#printers">
+              <Link className="text-accent-teal" to="/printers">
                 add one
               </Link>{" "}
               first, or add them to the project later.

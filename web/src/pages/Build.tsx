@@ -32,7 +32,7 @@ export default function Build() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <h1 className="font-display text-3xl font-bold">Assembly</h1>
+        <h1 className="text-[28px] font-semibold leading-tight">Assembly</h1>
         <div className="text-sm text-muted tabular">
           {pct((100 * r.glued) / r.total)} glued · {r.dryfit} dry-fit · buildable to step {r.buildableTo}
           {r.blockedAtPage && <> (waiting on parts for p.{r.blockedAtPage})</>}
@@ -125,7 +125,7 @@ function StepRow({ s, buildable, focused, onFocus }: { s: StepsReport["steps"][n
   return (
     <div id={`step-${s.step}`} className={`card flex flex-wrap items-center gap-3 p-3 ${focused ? "ring-2 ring-ginger" : ""}`}>
       <button
-        className="font-display text-2xl font-bold tabular hover:text-ginger"
+        className="text-2xl font-semibold tabular hover:text-ginger"
         title="Show on the page"
         onClick={() => {
           onFocus();

@@ -182,7 +182,7 @@ function MakeKit({ lib }: { lib: LibraryData }) {
   const big = o.family === "L" || o.family === "XL";
   return (
     <section className="card space-y-3 p-4">
-      <h2 className="font-display text-lg font-bold">Make a kit</h2>
+      <h2 className="text-base font-semibold">Make a kit</h2>
       <Chips label="Type" values={["drawer", "sustainer"] as const} value={o.type} onChange={(type) => set({ type })} show={(v) => (v === "drawer" ? "Drawer" : "Sustainer (lidded box)")} />
       <Chips label="Size" values={FAMILIES[o.type]} value={o.family} onChange={(family) => set({ family })} />
       <Chips label="Depth" values={[3, 4, 5, 6, 7] as const} value={o.depth} onChange={(depth) => set({ depth })} />
@@ -359,7 +359,7 @@ function ColoursCard({ lib }: { lib: LibraryData }) {
   });
   return (
     <section className="card space-y-2 p-4 text-sm">
-      <h2 className="font-display text-lg font-bold">Kit colours</h2>
+      <h2 className="text-base font-semibold">Kit colours</h2>
       <p className="text-muted">Each kit part has a colour role; printing a kit uses these filaments (PLA Basic; a PETG HF project takes the same colour in PETG HF). The defaults are the designer's.</p>
       <div className="grid gap-2 sm:grid-cols-3">
         {ROLES.map(([role, label]) => (
@@ -422,9 +422,9 @@ export function KitPage() {
       </Link>
       <div className="flex flex-wrap items-center gap-2">
         {canEdit ? (
-          <input className="input min-w-0 flex-1 font-display text-2xl font-bold" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} aria-label="Kit name" maxLength={120} />
+          <input className="input min-w-0 flex-1 text-2xl font-semibold" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} aria-label="Kit name" maxLength={120} />
         ) : (
-          <h1 className="flex-1 font-display text-3xl font-bold">{draft.name}</h1>
+          <h1 className="flex-1 text-[28px] font-semibold leading-tight">{draft.name}</h1>
         )}
         <a className="btn-ghost" href={`/api/libraries/${slug}/zip?ids=${draft.items.map((i) => i.fileId).join(",")}&name=${encodeURIComponent(draft.name)}`} download>
           Download files ({mb(draft.items.reduce((a, i) => a + i.bytes, 0))})
@@ -571,7 +571,7 @@ function PrintKit({ slug, kit, dirty, ownLibrary }: { slug: string; kit: Kit; di
   const ready = !dirty && !add.isPending && (fresh ? newName.trim().length > 0 : !!chosen && usable(chosen));
   return (
     <section id="print" className="card scroll-mt-20 space-y-2 p-4 text-sm">
-      <h2 className="font-display text-lg font-bold">Add to a project</h2>
+      <h2 className="text-base font-semibold">Add to a project</h2>
       {mine.length === 0 && !ownLibrary ? (
         <p className="text-muted">Kits go into a project of their own, with this library attached. Ask the library's owner to attach it to one of your projects.</p>
       ) : (

@@ -24,7 +24,7 @@ export default function Timeline() {
   ].sort((a, b) => (a.at < b.at ? 1 : -1));
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <h1 className="font-display text-3xl font-bold">Build log</h1>
+      <h1 className="text-[28px] font-semibold leading-tight">Build log</h1>
       <section className="card space-y-4 p-4 sm:p-5">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <Fig label="Printed" value={pct(o.progress.percent)} sub={`${int(o.progress.pieces)} / ${int(o.progress.of)} pcs`} />
@@ -71,7 +71,7 @@ function Fig({ label, value, sub }: { label: string; value: string; sub: string 
   return (
     <div>
       <div className="label">{label}</div>
-      <div className="font-display text-2xl font-bold tabular">{value}</div>
+      <div className="text-2xl font-semibold tabular">{value}</div>
       <div className="text-xs text-muted">{sub}</div>
     </div>
   );
@@ -93,7 +93,7 @@ function PostCard({ post, canEdit }: { post: Post; canEdit: boolean }) {
       )}
       <div className="space-y-1 p-4">
         <div className="text-xs text-muted">{date(post.at)}</div>
-        {post.title && <h2 className="font-display text-xl font-bold">{post.title}</h2>}
+        {post.title && <h2 className="text-lg font-semibold">{post.title}</h2>}
         {post.body && <p className="whitespace-pre-line text-sm text-ink2">{post.body}</p>}
         {canEdit && (
           <button

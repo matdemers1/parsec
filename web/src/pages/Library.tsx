@@ -97,13 +97,13 @@ export function LibraryIndex() {
   if (!q.data) return <Spinner />;
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <h1 className="font-display text-3xl font-bold">Library</h1>
+      <h1 className="text-[28px] font-semibold leading-tight">Library</h1>
       {q.data.length === 0 && <Empty>No model libraries yet. A library is a purchased archive the admin adds on the server.</Empty>}
       <ul className="grid gap-3 sm:grid-cols-2">
         {q.data.map((l) => (
           <li key={l.slug}>
             <Link to={`/library/${l.slug}`} className="card block space-y-1 p-4 hover:border-ginger/60">
-              <div className="font-display text-lg font-bold">{l.name}</div>
+              <div className="text-base font-semibold">{l.name}</div>
               <div className="text-xs text-muted tabular">
                 {int(l.files)} files · {mb(l.bytes)} · {l.mine ? "yours" : "shared with you through a project"}
               </div>
@@ -175,7 +175,7 @@ export default function Library() {
           <Link to="/library" className="text-sm text-teal">
             ← Library
           </Link>
-          <h1 className="font-display text-3xl font-bold">{d.name}</h1>
+          <h1 className="text-[28px] font-semibold leading-tight">{d.name}</h1>
           <p className="text-sm text-muted tabular">
             {int(models.length)} models · {mb(d.files.reduce((a, f) => a + f.bytes, 0))}
             {!d.mine && " · shared with you through a project; please keep the files to yourself"}

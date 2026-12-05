@@ -474,6 +474,20 @@ function AppShell() {
       return !r;
     });
   useEffect(() => setDrawer(false), [loc.pathname]);
+  // Links to a section (/dropoffs#trench-run, /account#security): scroll to it once the page has drawn it.
+  useEffect(() => {
+    if (!loc.hash) return;
+    const id = decodeURIComponent(loc.hash.slice(1));
+    let tries = 0;
+    const t = setInterval(() => {
+      const el = document.getElementById(id);
+      if (el || ++tries > 20) {
+        clearInterval(t);
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 100);
+    return () => clearInterval(t);
+  }, [loc.hash, loc.pathname]);
   useEffect(() => {
     if (!drawer) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);

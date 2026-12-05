@@ -1,3 +1,4 @@
+import { ImportSteps } from "../components/ui.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -90,9 +91,10 @@ export default function ImportReview() {
   const fil = filaments.data ?? [];
   return (
     <div className="space-y-4">
+      <ImportSteps step={2} />
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="font-display text-3xl font-bold">Review import #{d.id}</h1>
+          <h1 className="text-[28px] font-semibold leading-tight">Review import #{d.id}</h1>
           <p className="text-sm text-muted tabular">
             {d.parts.length} parts · {int(pieces)} pieces · ~{kg(grams)} · {d.scale * 100}% scale
             {slicing > 0 ? ` · slicing ${slicing} on the server…` : " · all sliced"}

@@ -1,3 +1,4 @@
+import { ImportSteps } from "../components/ui.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -71,7 +72,8 @@ export default function Import() {
   };
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <h1 className="font-display text-3xl font-bold">Import parts</h1>
+      <ImportSteps step={1} />
+      <h1 className="text-[28px] font-semibold leading-tight">Import parts</h1>
       <p className="text-sm text-muted">
         Drop a folder of STLs, a zip, or a 3MF project. <code>wall_x12.stl</code> means 12 of <code>wall</code>; subfolders become sections; a CSV with
         columns like <code>file, qty, name, section, filament, preset</code> overrides any of that.
@@ -95,7 +97,7 @@ export default function Import() {
         onDrop={onDrop}
         className={`card flex flex-col items-center gap-3 border-2 border-dashed p-8 text-center ${over ? "border-ginger bg-ginger/5" : ""}`}
       >
-        <div className="font-display text-lg font-bold">Drop a folder or files here</div>
+        <div className="text-base font-semibold">Drop a folder or files here</div>
         <div className="flex flex-wrap justify-center gap-2">
           <button className="btn-ghost" onClick={() => folder.current?.click()}>
             Choose a folder

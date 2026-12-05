@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Bar, Empty, FilamentTag, Spinner } from "../components/bits.tsx";
+import { Bar, Empty, FilamentTag, Spinner, Swatch } from "../components/bits.tsx";
+import { PageHead, Segmented } from "../components/ui.tsx";
 import { Scanner, type Read } from "../components/Scanner.tsx";
 import { api, type KnownBarcode, type Shelf as ShelfData, type Spool, type SpoolStatus } from "../lib/api.ts";
 import { date, kg } from "../lib/format.ts";
@@ -42,39 +43,105 @@ export default function Shelf() {
   if (!signedIn) return <Empty>Sign in to see your filament shelf.</Empty>;
   if (!q.data) return <Spinner />;
   const s = q.data;
-  const short = s.filaments.filter((f) => f.short && f.spools > 0);
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <div>
-        <h1 className="font-display text-3xl font-bold">Filament shelf</h1>
-        <p className="mt-1 max-w-2xl text-sm text-muted">
-          Every spool you have, shared by all your projects. A finished plate takes its grams off an open spool of its colour (the one with least left first), and undoing it
-          puts them back. Weigh a spool to correct it.
-        </p>
-      </div>
+    <div className="space-y-5">
+      <PageHead title="Filament shelf" sub="Every spool you have, shared by all your projects, against what their queued plates need. A finished plate takes its grams off an open spool of its colour; weigh a spool to correct it." />
       {!s.started && <StartShelf shelf={s} />}
-      {short.length > 0 && (
-        <div className="rounded-2xl border border-bad/50 bg-bad/10 p-4 text-sm">
-          <b className="text-bad">Running short:</b> {short.map((f) => `${f.name} (${kg(f.needNext - f.onHand)} more for the next plates)`).join(", ")}
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0 space-y-5">
+          <ScanPanel barcodes={s.barcodes} />
+          <AddSpools />
+          {s.filaments.length === 0 ? (
+            <Empty>No spools yet. Add what's on your shelf above.</Empty>
+          ) : (
+            <ul className="space-y-3">
+              {s.filaments.map((f) => (
+                <FilamentCard key={f.code} f={f} spools={s.spools.filter((x) => x.code === f.code)} />
+              ))}
+            </ul>
+          )}
+          {s.barcodes.length > 0 && <Barcodes barcodes={s.barcodes} />}
         </div>
-      )}
-      <ScanPanel barcodes={s.barcodes} />
-      <AddSpools />
-      {s.filaments.length === 0 ? (
-        <Empty>No spools yet. Add what's on your shelf above.</Empty>
-      ) : (
-        <ul className="space-y-3">
-          {s.filaments.map((f) => (
-            <FilamentCard key={f.code} f={f} spools={s.spools.filter((x) => x.code === f.code)} />
-          ))}
-        </ul>
-      )}
-      {s.barcodes.length > 0 && <Barcodes barcodes={s.barcodes} />}
+        <ShoppingList filaments={s.filaments} />
+      </div>
     </div>
   );
 }
 
-/** Set the shelf up from the old per-project counts, which the owner confirms or corrects. */
+/**
+ * What to buy (PARSEC-T-16.7): tracked colours the queued plates need more of than the shelf has, in whole 1 kg spools,
+ * for the next few plates or for everything queued. Untracked colours aren't counted; weigh them in first.
+ */
+function ShoppingList({ filaments }: { filaments: ShelfData["filaments"] }) {
+  const toast = useToast();
+  const [scope, setScope] = useState<"next" | "all">("next");
+  const rows = filaments
+    .filter((f) => f.spools > 0 || f.onHand > 0)
+    .map((f) => {
+      const need = scope === "next" ? f.needNext : f.needAll;
+      const missing = Math.max(0, need - f.onHand);
+      return { f, need, missing, spools: Math.ceil(missing / 1000) };
+    })
+    .filter((r) => r.spools > 0)
+    .sort((a, b) => Number(b.f.short) - Number(a.f.short) || b.missing - a.missing);
+  const untracked = filaments.filter((f) => f.spools === 0 && f.onHand === 0 && f.needAll > 0).length;
+  const total = rows.reduce((a, r) => a + r.spools, 0);
+  const text = rows.map((r) => `${r.f.material === "petg-hf" ? "PETG HF" : "PLA Basic"} ${r.f.name} (${r.f.code}) × ${r.spools}`).join("\n");
+  return (
+    <section className="card overflow-hidden lg:sticky lg:top-20">
+      <div className="flex items-center gap-2 border-b border-edge px-5 py-3.5">
+        <h2 className="min-w-0 flex-1 font-semibold">Shopping list</h2>
+        {rows.length > 0 && <span className="rounded-md bg-status-bad/10 px-2 py-0.5 text-xs font-medium text-status-bad">{rows.length} {rows.length === 1 ? "colour" : "colours"}</span>}
+      </div>
+      <div className="space-y-4 p-5">
+        <Segmented
+          label="Cover"
+          options={[
+            { id: "next", label: "Next plates" },
+            { id: "all", label: "Everything queued" },
+          ]}
+          value={scope}
+          onChange={setScope}
+        />
+        {rows.length === 0 ? (
+          <p className="text-sm text-fg-muted">Nothing to buy: the shelf covers {scope === "next" ? "the next plates" : "everything queued"} for the colours you track.</p>
+        ) : (
+          <ul className="space-y-3">
+            {rows.map((r) => (
+              <li key={r.f.code} className="flex items-start gap-3">
+                <Swatch hex={r.f.hex} size="h-7 w-7" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-sm font-semibold">
+                      {r.f.name} <span className="font-mono text-xs font-normal text-fg-muted">{r.f.code}</span>
+                    </span>
+                    <span className="shrink-0 font-mono text-xs text-fg-secondary">{r.spools} × 1 kg</span>
+                  </div>
+                  <div className={`text-xs ${r.f.short ? "text-status-bad" : "text-fg-muted"}`}>
+                    Need {kg(r.need)}, have {kg(r.f.onHand)}
+                  </div>
+                  <div className="truncate text-xs text-fg-muted">{r.f.projects.map((p) => p.name).join(", ")}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {rows.length > 0 && (
+          <div className="flex items-center gap-2 border-t border-edge pt-3">
+            <span className="min-w-0 flex-1 text-sm font-medium">{total} spools</span>
+            <button className="btn-ghost min-h-[32px] px-3 text-xs" onClick={() => void navigator.clipboard?.writeText(text).then(() => toast({ text: "List copied", tone: "good" }, 2000))}>
+              Copy list
+            </button>
+          </div>
+        )}
+        <p className="text-xs text-fg-muted">
+          Rounded up to whole 1 kg spools.{untracked > 0 && ` ${untracked} colour${untracked === 1 ? " isn't" : "s aren't"} tracked yet: weigh them in so Parsec can tell you before they run out.`}
+        </p>
+      </div>
+    </section>
+  );
+}
+
 function StartShelf({ shelf }: { shelf: ShelfData }) {
   const action = useShelfAction();
   const [grams, setGrams] = useState<Record<string, string>>(() => Object.fromEntries(shelf.starting.map((c) => [c.code, String(c.grams / 1000)])));
@@ -92,13 +159,13 @@ function StartShelf({ shelf }: { shelf: ShelfData }) {
   if (shelf.starting.length === 0)
     return (
       <section className="card space-y-2 p-4 text-sm">
-        <h2 className="font-display text-lg font-bold">Set up your shelf</h2>
+        <h2 className="text-base font-semibold">Set up your shelf</h2>
         <p className="text-muted">Add the spools you have below. Plates you finish from then on come off them.</p>
       </section>
     );
   return (
     <section className="card space-y-3 p-4">
-      <h2 className="font-display text-lg font-bold">Start from your projects' counts</h2>
+      <h2 className="text-base font-semibold">Start from your projects' counts</h2>
       <p className="text-sm text-muted">
         Each project used to keep its own stock. Two projects may have counted the same spools, so each filament starts at the largest count, not the total. Correct anything
         that's off; each becomes one open spool you can weigh later.
@@ -233,7 +300,7 @@ function ScanPanel({ barcodes }: { barcodes: KnownBarcode[] }) {
   return (
     <section className="card space-y-3 p-4">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="font-display text-lg font-bold">Scan a box</h2>
+        <h2 className="text-base font-semibold">Scan a box</h2>
         <button className="text-xs text-teal" onClick={() => setOpen(false)}>
           Close
         </button>
@@ -303,7 +370,7 @@ function Barcodes({ barcodes }: { barcodes: KnownBarcode[] }) {
   const forget = useMutation(action((text: string) => api("/api/shelf/barcodes", { method: "DELETE", json: { text } }), "Barcode forgotten"));
   return (
     <details className="card p-4">
-      <summary className="cursor-pointer font-display text-lg font-bold">Barcodes Parsec knows ({barcodes.length})</summary>
+      <summary className="cursor-pointer text-base font-semibold">Barcodes Parsec knows ({barcodes.length})</summary>
       <p className="mt-2 text-xs text-muted">Scanning one adds a spool of it. Forget one that was named wrong, and the next scan asks again.</p>
       <ul className="mt-3 space-y-2">
         {barcodes.map((b) => (
@@ -373,7 +440,7 @@ function FilamentCard({ f, spools }: { f: ShelfData["filaments"][number]; spools
           </span>
         </span>
         <span className="text-right tabular">
-          <span className={`block font-display text-xl font-bold ${isShort ? "text-bad" : ""}`}>{f.spools > 0 ? kg(f.onHand) : "none"}</span>
+          <span className={`block text-lg font-semibold ${isShort ? "text-bad" : ""}`}>{f.spools > 0 ? kg(f.onHand) : "none"}</span>
           <span className="block text-xs text-muted">{f.needAll > 0 ? `queued work needs ${kg(f.needAll)}` : "nothing queued"}</span>
         </span>
       </button>

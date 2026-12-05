@@ -335,7 +335,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
     <section className="card space-y-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="font-display text-lg font-bold">{editing ? `Laying out “${editing.name}” again` : "Grid planner"}</h2>
+          <h2 className="text-base font-semibold">{editing ? `Laying out “${editing.name}” again` : "Grid planner"}</h2>
           <p className="text-xs text-muted">Pick a baseplate and a height, then draw bins on the grid: drag across empty cells, drag a size from below, or pick a size and click. Drag a bin to move it.</p>
         </div>
         {editing && (

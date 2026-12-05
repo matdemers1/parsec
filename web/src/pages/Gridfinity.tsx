@@ -73,7 +73,7 @@ export function MakeGridfinity({ lib }: { lib: LibraryData }) {
   return (
     <section className="card space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-lg font-bold">Make any size</h2>
+        <h2 className="text-base font-semibold">Make any size</h2>
         <div className="flex gap-1.5">
           {(["bin", "plate"] as const).map((k) => (
             <button key={k} className={`chip min-h-[30px] ${what === k ? "border-ginger bg-ginger/15 text-ink" : ""}`} aria-pressed={what === k} onClick={() => (setWhat(k), setMade(null))}>
@@ -234,7 +234,7 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
   return (
     <section className="card space-y-3 p-4">
       <div>
-        <h2 className="font-display text-lg font-bold">VAULT drawer kit</h2>
+        <h2 className="text-base font-semibold">VAULT drawer kit</h2>
         <p className="text-xs text-muted">Bins sized to the drawer's Gridfinity baseplate and as tall as its box takes. Save it, then add it to the same project as the drawers.</p>
       </div>
       {chips("Size", ["S", "M", "L"] as const, o.family, (family) => set({ family }))}

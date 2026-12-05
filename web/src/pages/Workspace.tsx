@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, Empty, Spinner } from "../components/bits.tsx";
 import { Icon, useProjects, type IconName } from "../components/Layout.tsx";
+import { PrinterManager } from "./Account.tsx";
+import { DropOffLinks } from "./Settings.tsx";
 import { clock, dayMonth, PageHead, Panel, Pill, PriorityPill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
 import { type Attention, type ScheduleSlot, type ScheduleView, type WorkspaceProject } from "../lib/api.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
@@ -440,77 +442,140 @@ export function Schedule() {
   );
 }
 
+/** Every printer: what it's doing, what's next on the shared queue, who it's paused for, and managing them (PARSEC-T-16.7). */
 export function Printers() {
   const ws = useWorkspace();
+  const sched = useSchedule(2);
   if (!ws.data) return <Spinner />;
+  const printers = ws.data.printers;
+  const unwatched = printers.filter((p) => !p.watched);
   return (
     <div className="space-y-6">
-      <PageHead title="Printers" sub={`${ws.data.printers.length} ${ws.data.printers.length === 1 ? "printer" : "printers"}.`}>
-        <Link className="btn-ghost" to="/account#printers">
-          Add or change printers
-        </Link>
-      </PageHead>
-      <ul className="grid gap-4 md:grid-cols-2">
-        {ws.data.printers.map((p) => (
-          <li key={p.id} className="card space-y-3 p-5">
-            <div className="flex items-center gap-3">
-              <span className="grid h-10 w-10 place-items-center rounded-lg bg-surface-sunken text-fg-secondary">
-                <Icon name="printer" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold">{p.name}</div>
-                <div className="text-xs text-fg-muted">
-                  Bed {p.bed.x} × {p.bed.y} × {p.bed.z} mm
-                </div>
-              </div>
-              <Pill tone={p.printing ? "good" : "muted"} dot>
-                {p.printing ? "Printing" : "Idle"}
-              </Pill>
+      <PageHead title="Printers" sub={`${printers.length} ${printers.length === 1 ? "printer" : "printers"} · ${printers.filter((p) => p.printing).length} printing`} />
+      {unwatched.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3">
+          <Icon name="printer" className="h-5 w-5 text-accent-teal" />
+          <div className="min-w-0 flex-1 text-sm">
+            <div className="font-medium">Live status is off for {unwatched.map((p) => p.name).join(", ")}</div>
+            <div className="text-fg-secondary">
+              Parsec shows the plan for {unwatched.length === 1 ? "it" : "them"}. To see real progress and failures, turn on LAN Only and Developer Mode on the printer, then set it up below with its IP and access code.
             </div>
-            {p.printing && (
-              <div className="space-y-1.5 text-sm">
-                <div className="flex items-center gap-2">
-                  <ProjectDot id={p.printing.projectId} />
-                  {p.printing.project} #{p.printing.seq} · {p.printing.filament}
+          </div>
+          <a href="#manage" className="btn-ghost">
+            Set up live status
+          </a>
+        </div>
+      )}
+      <ul className="grid gap-5 lg:grid-cols-2">
+        {printers.map((p) => {
+          const tl = sched.data?.printers.find((x) => x.id === p.id);
+          return (
+            <li key={p.id} className="card overflow-hidden">
+              <div className="flex items-center gap-3 border-b border-edge px-5 py-4">
+                <span className="grid h-11 w-11 place-items-center rounded-lg bg-surface-sunken text-fg-secondary">
+                  <Icon name="printer" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-lg font-semibold">{p.name}</div>
+                  <div className="text-xs text-fg-muted">
+                    {p.model.toUpperCase()} · bed {p.bed.x} × {p.bed.y} × {p.bed.z} mm{p.watched ? (p.connected ? " · live" : " · live status not connected") : ""}
+                  </div>
                 </div>
-                {p.printing.progress !== null && <Bar value={p.printing.progress * 100} of={100} colour={projectColour(p.printing.projectId)} className="h-1.5" />}
+                <Pill tone={p.printing ? (p.printing.overdue ? "warn" : "good") : p.next.length ? "warn" : "muted"} dot>
+                  {p.printing ? (p.printing.overdue ? "Should be done" : "Printing") : p.next.length ? "Free" : "Idle"}
+                </Pill>
               </div>
-            )}
-            {p.next[0] && (
-              <div className="text-sm text-fg-muted">
-                Next: {p.next[0].project} #{p.next[0].seq} in {p.next[0].filament}
+              <div className="space-y-4 px-5 py-4">
+                {p.printing ? (
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-fg-muted">ON THE BED</div>
+                    <Link to={`/p/${p.printing.slug}/plates/${p.printing.id}`} className="flex items-center gap-2 text-sm font-medium hover:underline">
+                      <ProjectDot id={p.printing.projectId} />
+                      {p.printing.project} #{p.printing.seq} · {p.printing.filament} · {p.printing.pieces} pcs
+                    </Link>
+                    {p.printing.progress !== null && <Bar value={p.printing.progress * 100} of={100} colour={projectColour(p.printing.projectId)} className="h-2" />}
+                    {p.printing.finishAt && <div className="text-xs text-fg-muted">{p.printing.overdue ? `Was due off the bed at ${clock(p.printing.finishAt)}` : `Done about ${clock(p.printing.finishAt)}`}</div>}
+                  </div>
+                ) : (
+                  <div className="text-sm text-fg-muted">Nothing on the bed.</div>
+                )}
+                {p.pausedFor.length > 0 && (
+                  <div className="flex items-center gap-2 rounded-lg bg-status-warn/10 px-3 py-2 text-xs text-status-warn">
+                    <Icon name="pause" className="h-3.5 w-3.5" />
+                    Paused for {p.pausedFor.map((x) => x.name).join(", ")}: their plates skip it until you resume.
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-fg-muted">NEXT ON THE SHARED QUEUE</div>
+                  {p.next.length === 0 ? (
+                    <div className="text-sm text-fg-muted">Nothing queued.</div>
+                  ) : (
+                    <ul className="space-y-1">
+                      {p.next.map((n) => (
+                        <li key={n.id} className="flex items-center gap-2 text-sm">
+                          <ProjectDot id={n.projectId} />
+                          <Link to={`/p/${n.slug}/plates/${n.id}`} className="min-w-0 flex-1 truncate hover:underline">
+                            {n.project} #{n.seq}
+                          </Link>
+                          <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: n.hex }} />
+                          <span className="w-28 truncate text-xs text-fg-secondary">{n.filament}</span>
+                          <span className="w-14 text-right font-mono text-xs text-fg-muted">{hours(n.hours)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-6 border-t border-edge pt-3 text-sm">
+                  <div>
+                    <div className="text-xs text-fg-muted">Queued</div>
+                    <div className="font-medium">{tl ? `${tl.queued} plates` : "…"}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-fg-muted">Next 2 days</div>
+                    <div className="font-medium">{tl ? `${tl.slots.filter((s) => s.swap).length} spool swaps` : "…"}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-fg-muted">Waiting on filament</div>
+                    <div className="font-medium">{tl ? tl.waiting.length : "…"}</div>
+                  </div>
+                </div>
               </div>
-            )}
-            {p.pausedFor.length > 0 && <div className="text-sm text-status-warn">Paused for {p.pausedFor.map((x) => x.name).join(", ")}</div>}
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
+      <div id="manage" className="scroll-mt-20">
+        <PrinterManager />
+      </div>
     </div>
   );
 }
 
-/** Drop-off links live in each project's Settings for now; this page lists where. */
+/** Drop-off links for every project you own, in one place (PARSEC-REQ-032, PARSEC-T-16.7). /s/:token is unchanged. */
 export function DropOffs() {
   const projects = useProjects();
   if (!projects.data) return <Spinner />;
-  const owned = projects.data.filter((p) => p.role === "owner" && !p.archivedAt);
+  const owned = projects.data.filter((p) => p.role === "owner" && !p.archivedAt && p.kind !== "falcon");
   return (
     <div className="space-y-6">
-      <PageHead title="Drop-offs" sub="Links people use to send you files for a project. You review what arrives before it prints." />
-      <ul className="card divide-y divide-edge">
-        {owned.map((p) => (
-          <li key={p.id}>
-            <Link to={`/p/${p.slug}/settings#dropoffs`} className="flex items-center gap-3 px-5 py-3.5 hover:bg-surface-sunken/50">
-              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg" style={{ background: projectTint(p.id, 0.16) }}>
-                <ProjectDot id={p.id} />
-              </span>
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="text-sm text-fg-muted">Drop-off links</span>
-              <Icon name="chevron" className="h-4 w-4 text-fg-muted" />
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <PageHead title="Drop-offs" sub="Links for people without an account: they send .stl and .3mf files, pick a colour and how many, and the parts go into that project's queue under a step with their name. The same link shows them what has printed." />
+      {owned.length === 0 ? (
+        <Empty>You don't own a project that takes drop-offs yet.</Empty>
+      ) : (
+        owned.map((p) => (
+          <section key={p.id} id={p.slug} className="card scroll-mt-20 overflow-hidden">
+            <div className="flex items-center gap-3 border-b border-edge px-5 py-3.5">
+              <ProjectDot id={p.id} />
+              <Link to={`/p/${p.slug}`} className="min-w-0 flex-1 truncate font-semibold hover:underline">
+                {p.name}
+              </Link>
+              <span className="text-xs text-fg-muted">{p.public ? "public" : "private"}</span>
+            </div>
+            <DropOffLinks base={`/api/p/${p.slug}`} bare />
+          </section>
+        ))
+      )}
+      <p className="text-xs text-fg-muted">Anyone with a link can send files into that project, so send it only to the person it's for. Turn it off any time; what they sent stays.</p>
     </div>
   );
 }

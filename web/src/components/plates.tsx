@@ -173,7 +173,7 @@ export function ReplanButton({ className = "btn-ghost" }: { className?: string }
       {preview && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={() => setPreview(null)}>
           <div role="dialog" aria-modal className="w-full max-w-md space-y-3 rounded-t-3xl border border-line bg-card p-5 sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
-            <h2 className="font-display text-lg font-bold">Re-plan the queue?</h2>
+            <h2 className="text-base font-semibold">Re-plan the queue?</h2>
             <p className="text-sm text-muted">
               {preview.before.plates} queued plates are replaced. Printing, printed{preview.kept ? ` and ${preview.kept} pinned` : " and pinned"} plates stay as they are.
             </p>

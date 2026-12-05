@@ -53,19 +53,19 @@ export default function Invite() {
         <div className="w-full max-w-sm space-y-4">
           <Link to="/" className="mb-6 flex items-center gap-2 lg:hidden">
             <Logo className="h-9 w-9" />
-            <span className="font-display text-2xl font-bold">Parsec</span>
+            <span className="text-2xl font-semibold">Parsec</span>
           </Link>
           {q.isLoading || loading ? (
             <p className="text-sm text-muted">Checking the invite…</p>
           ) : !inv ? (
             <div className="space-y-2">
-              <h1 className="font-display text-3xl font-bold">This link doesn't work</h1>
+              <h1 className="text-[28px] font-semibold leading-tight">This link doesn't work</h1>
               <p className="text-sm text-muted">It's been used, it expired, or it was revoked. Ask whoever sent it for a new one.</p>
             </div>
           ) : (
             <>
               <div>
-                <h1 className="font-display text-3xl font-bold">You're invited</h1>
+                <h1 className="text-[28px] font-semibold leading-tight">You're invited</h1>
                 <p className="mt-1 text-sm text-ink2">
                   {inv.invitedBy} invited you to {what}
                   {inv.projectName && inv.canCreateProjects && ", and to start your own projects"}.

@@ -44,7 +44,7 @@ export default function Parts() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <h1 className="font-display text-3xl font-bold">Parts</h1>
+        <h1 className="text-[28px] font-semibold leading-tight">Parts</h1>
         <div className="text-sm text-muted tabular">
           {int(list.length)} of {int(q.data.parts.length)} types · {int(list.reduce((a, p) => a + p.qty, 0))} pieces
         </div>

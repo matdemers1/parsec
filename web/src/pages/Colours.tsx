@@ -30,14 +30,14 @@ export default function Colours() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="font-display text-3xl font-bold">Colours</h1>
+        <h1 className="text-[28px] font-semibold leading-tight">Colours</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">
           Every LEGO colour maps to one Bambu PLA Basic filament, nearest by CIEDE2000. Colours under 0.3 kg join a filament that's already being bought. Plates and stock use this mapping.
         </p>
       </div>
       <section className="card p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display text-lg font-bold">
+          <h2 className="text-base font-semibold">
             {r.used.length} filaments · {totalSpools} × 1 kg spools
           </h2>
           <span className="text-xs text-muted">kg as planned, spools with 15% spare</span>

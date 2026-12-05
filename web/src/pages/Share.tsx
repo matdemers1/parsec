@@ -69,19 +69,19 @@ export default function Share() {
       <div className="mx-auto max-w-2xl space-y-6">
         <header className="flex items-center gap-3">
           <Logo className="h-9 w-9" />
-          <span className="font-display text-2xl font-bold">Parsec</span>
+          <span className="text-2xl font-semibold">Parsec</span>
         </header>
         {q.isLoading ? (
           <p className="text-sm text-muted">Opening the link…</p>
         ) : !v ? (
           <div className="space-y-2">
-            <h1 className="font-display text-3xl font-bold">This link doesn't work</h1>
+            <h1 className="text-[28px] font-semibold leading-tight">This link doesn't work</h1>
             <p className="text-sm text-muted">It may have been turned off. Ask whoever sent it for a new one.</p>
           </div>
         ) : (
           <>
             <div>
-              <h1 className="font-display text-3xl font-bold">Hi {v.sender}</h1>
+              <h1 className="text-[28px] font-semibold leading-tight">Hi {v.sender}</h1>
               <p className="mt-1 text-ink2">
                 Send {v.owner ? `${v.owner} ` : ""}files to print for <b>{v.project}</b>, and see here how they're getting on.
               </p>
@@ -166,7 +166,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
   };
   return (
     <section className="card space-y-4 p-4 sm:p-5">
-      <h2 className="font-display text-lg font-bold">Send files</h2>
+      <h2 className="text-base font-semibold">Send files</h2>
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -251,7 +251,7 @@ function Sends({ sends }: { sends: ShareSend[] }) {
   if (!sends.length) return <p className="text-center text-sm text-muted">Nothing sent yet. Files you send show up here with how far they've got.</p>;
   return (
     <section className="space-y-3">
-      <h2 className="font-display text-lg font-bold">What you've sent</h2>
+      <h2 className="text-base font-semibold">What you've sent</h2>
       {sends.map((s) => (
         <article key={s.id} className="card space-y-3 p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">

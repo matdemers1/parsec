@@ -312,7 +312,7 @@ export function ModelDialog({ slug, file, colour, onClose }: { slug: string; fil
       <div role="dialog" aria-modal aria-label={file.title} className="flex w-full max-w-3xl flex-col gap-3 rounded-t-3xl border border-line bg-card p-4 sm:rounded-3xl sm:p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="truncate font-display text-lg font-bold">{file.title}</h2>
+            <h2 className="truncate text-base font-semibold">{file.title}</h2>
             {file.size && <div className="text-xs text-muted tabular">{file.size.map((v) => Math.round(v)).join(" × ")} mm, as it sits on the bed</div>}
           </div>
           <button className="btn shrink-0" onClick={onClose} aria-label="Close">

@@ -19,7 +19,7 @@ export default function Stock() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="font-display text-3xl font-bold">Filament</h1>
+        <h1 className="text-[28px] font-semibold leading-tight">Filament</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">
           What this project needs, against {isOwner ? "your" : "the owner's"} filament shelf, which every project {isOwner ? "you own" : "of theirs"} prints from. Finished
           plates come off the shelf. A colour turns red when the next 8 queued plates of it, in every project, need more than is on hand.
@@ -55,7 +55,7 @@ function StockCard({ row: r }: { row: StockRow }) {
       <div className="flex items-end justify-between gap-2 tabular">
         <div>
           <div className="label">On the shelf</div>
-          <div className={`font-display text-2xl font-bold ${r.short ? "text-bad" : ""}`}>{r.tracked ? kg(Math.max(0, r.onHand)) : "—"}</div>
+          <div className={`text-2xl font-semibold ${r.short ? "text-bad" : ""}`}>{r.tracked ? kg(Math.max(0, r.onHand)) : "—"}</div>
         </div>
         <div className="text-right text-xs text-muted">
           next {r.nextPlates} plates need <b className="text-ink">{kg(r.needNext)}</b>

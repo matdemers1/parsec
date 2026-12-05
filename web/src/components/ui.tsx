@@ -114,3 +114,24 @@ export function Panel({ title, right, children, className = "" }: { title?: Reac
 
 export const dayMonth = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+/** Where you are in an import (PARSEC-T-16.7): upload, review, add to the queue. */
+export function ImportSteps({ step }: { step: 1 | 2 | 3 }) {
+  const steps = ["Upload", "Review", "Add to queue"];
+  return (
+    <ol className="flex flex-wrap items-center gap-2 text-sm" aria-label="Import steps">
+      {steps.map((s, i) => {
+        const n = i + 1;
+        const done = n < step;
+        const on = n === step;
+        return (
+          <li key={s} className="flex items-center gap-2">
+            {i > 0 && <span className="h-px w-6 bg-edge-strong" />}
+            <span className={`grid h-6 w-6 place-items-center rounded-full text-xs font-semibold ${done || on ? "bg-accent-teal text-fg-on-accent" : "border border-edge-strong text-fg-muted"}`}>{done ? "✓" : n}</span>
+            <span className={on ? "font-semibold" : done ? "text-fg" : "text-fg-muted"}>{s}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

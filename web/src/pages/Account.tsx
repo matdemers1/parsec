@@ -4,25 +4,93 @@ import { Link } from "react-router-dom";
 import { Bar, Spinner } from "../components/bits.tsx";
 import { api, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
+import { useTheme, type Theme } from "../lib/theme.ts";
+import { PageHead } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
 
-/** You, across projects: how you sign in, your printers, your storage (PARSEC-REQ-020, PARSEC-REQ-021). */
+/**
+ * Settings: you, across projects (PARSEC-REQ-020, PARSEC-REQ-021): how you sign in, how Parsec looks, your storage,
+ * API tokens and invites, with a section list (PARSEC-T-16.7). Printers have their own page now.
+ */
 export default function Account() {
   const { session, signedIn, loading } = useSession();
   if (loading) return <Spinner />;
-  if (!signedIn || !session) return <p className="text-sm text-muted">Sign in to see your account.</p>;
+  if (!signedIn || !session) return <p className="text-sm text-muted">Sign in to see your settings.</p>;
+  const sections: [string, string][] = [
+    ["security", "Sign-in & security"],
+    ["appearance", "Appearance"],
+    ["printers", "Printers"],
+    ["storage", "Storage"],
+    ["api", "API & Claude"],
+    ...(session.isAdmin ? ([["invites", "Invites"]] as [string, string][]) : []),
+  ];
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <div>
-        <h1 className="font-display text-3xl font-bold">Account</h1>
-        <p className="text-sm text-muted">{session.user?.email}</p>
+    <div className="space-y-6">
+      <PageHead title="Settings" sub={`Signed in as ${session.user?.email}. How you sign in, how Parsec looks, and how it connects to printers and Claude.`} />
+      <div className="grid items-start gap-6 lg:grid-cols-[200px_minmax(0,1fr)]">
+        <nav className="sticky top-20 hidden space-y-0.5 lg:block" aria-label="Settings sections">
+          {sections.map(([id, label]) => (
+            <a key={id} href={`#${id}`} className="block rounded-md px-3 py-1.5 text-sm text-fg-secondary hover:bg-surface-sunken hover:text-fg">
+              {label}
+            </a>
+          ))}
+        </nav>
+        <div className="max-w-3xl space-y-5">
+          <Security />
+          <Appearance />
+          <section id="printers" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-semibold">Printers</h2>
+              <p className="text-sm text-muted">Add, rename and remove printers, and set up live status, on the Printers page.</p>
+            </div>
+            <Link className="btn-ghost" to="/printers">
+              Open Printers
+            </Link>
+          </section>
+          <Storage />
+          <ApiAccess />
+          {session.isAdmin && <AdminInvite />}
+        </div>
       </div>
-      <Security />
-      <Printers />
-      <Storage />
-      <ApiAccess />
-      {session.isAdmin && <AdminInvite />}
     </div>
+  );
+}
+
+/** Dark (the default), Light, or Auto to follow the system (PARSEC-T-16.1). */
+function Appearance() {
+  const [theme, setTheme] = useTheme();
+  const opts: { id: Theme; label: string; sub: string; a: string; b: string }[] = [
+    { id: "dark", label: "Dark", sub: "The default", a: "#121212", b: "#1B1B1B" },
+    { id: "light", label: "Light", sub: "", a: "#F5F5F5", b: "#FFFFFF" },
+    { id: "auto", label: "Auto", sub: "Follows your system", a: "split", b: "" },
+  ];
+  return (
+    <section id="appearance" className="card scroll-mt-20 space-y-3 p-4">
+      <h2 className="text-base font-semibold">Appearance</h2>
+      <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Theme">
+        {opts.map((o) => (
+          <button
+            key={o.id}
+            role="radio"
+            aria-checked={theme === o.id}
+            onClick={() => setTheme(o.id)}
+            className={`space-y-2 rounded-xl border p-2.5 text-left ${theme === o.id ? "border-accent-teal bg-accent-teal/10 ring-1 ring-accent-teal" : "border-edge hover:border-edge-strong"}`}
+          >
+            <span className="relative block h-16 overflow-hidden rounded-md border border-black/20" style={{ background: o.a === "split" ? "linear-gradient(90deg, #121212 50%, #F5F5F5 50%)" : o.a }}>
+              {o.b && (
+                <>
+                  <span className="absolute inset-y-0 left-0 w-1/5" style={{ background: o.b }} />
+                  <span className="absolute left-1/3 right-3 top-4 h-6 rounded" style={{ background: o.b }} />
+                </>
+              )}
+            </span>
+            <span className="block text-sm font-medium">{o.label}</span>
+            {o.sub && <span className="block text-xs text-muted">{o.sub}</span>}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-muted">Saved in this browser.</p>
+    </section>
   );
 }
 
@@ -34,8 +102,8 @@ function Security() {
   const [code, setCode] = useState("");
   const s = session!;
   return (
-    <section id="security" className="card space-y-3 p-4">
-      <h2 className="font-display text-lg font-bold">Sign-in</h2>
+    <section id="security" className="card scroll-mt-20 space-y-3 p-4">
+      <h2 className="text-base font-semibold">Sign-in</h2>
       {s.hasPassword && (
         <>
           <div className="text-sm">
@@ -112,7 +180,8 @@ function PasswordForm() {
 }
 
 /** Your printers, added from Bambu Studio's printer list. A project prints on some of its owner's printers. */
-function Printers() {
+/** Your printers: add, rename, remove, and watch over the LAN (PARSEC-REQ-021, T-9.2). On the Printers page (T-16.7). */
+export function PrinterManager() {
   const qc = useQueryClient();
   const toast = useToast();
   const mine = useQuery({ queryKey: ["printers"], queryFn: () => api<MyPrinter[]>("/api/printers") });
@@ -134,8 +203,8 @@ function Printers() {
   const remove = useMutation({ mutationFn: (id: number) => api(`/api/printers/${id}`, { method: "DELETE" }), onSuccess: refresh, onError });
   const chosen = lib.data?.find((p) => p.key === model);
   return (
-    <section id="printers" className="card space-y-3 p-4">
-      <h2 className="font-display text-lg font-bold">Your printers</h2>
+    <section className="card space-y-3 p-4">
+      <h2 className="text-base font-semibold">Manage printers</h2>
       {!mine.data ? (
         <Spinner />
       ) : mine.data.length === 0 ? (
@@ -201,8 +270,8 @@ function Storage() {
   const q = useQuery({ queryKey: ["storage"], queryFn: () => api<{ quota: number; used: number; projects: { id: number; name: string; bytes: number }[] }>("/api/me/storage") });
   if (!q.data) return null;
   return (
-    <section className="card space-y-2 p-4 text-sm">
-      <h2 className="font-display text-lg font-bold">Storage</h2>
+    <section id="storage" className="card scroll-mt-20 space-y-2 p-4 text-sm">
+      <h2 className="text-base font-semibold">Storage</h2>
       <div className="flex justify-between tabular">
         <span>Uploaded files in projects you own</span>
         <span>
@@ -276,9 +345,9 @@ function ApiAccess() {
   const origin = window.location.origin;
   const mcp = `claude mcp add --transport http parsec ${origin}/mcp --header "Authorization: Bearer ${fresh?.token ?? "$PARSEC_TOKEN"}"`;
   return (
-    <section id="api" className="card space-y-3 p-4">
+    <section id="api" className="card scroll-mt-20 space-y-3 p-4">
       <div>
-        <h2 className="font-display text-lg font-bold">API and Claude</h2>
+        <h2 className="text-base font-semibold">API and Claude</h2>
         <p className="text-sm text-muted">
           A token lets a script, or Claude through Parsec's MCP endpoint, work in your projects as you: upload and import models, review and commit them, and read queues, time and filament. It can't change your password, make tokens, invite people or see printer access codes.
         </p>
@@ -347,8 +416,8 @@ function AdminInvite() {
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   return (
-    <section className="card space-y-3 p-4">
-      <h2 className="font-display text-lg font-bold">Invite someone to make their own projects</h2>
+    <section id="invites" className="card scroll-mt-20 space-y-3 p-4">
+      <h2 className="text-base font-semibold">Invite someone to make their own projects</h2>
       <p className="text-sm text-muted">
         To share one project, make the link from that project's{" "}
         <Link className="text-teal" to="/projects">
