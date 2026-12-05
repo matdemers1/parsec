@@ -138,6 +138,14 @@ interface Conn {
  * Keep one MQTT connection per enabled printer, picking up changes every `pollMs`. Reports are merged (printers send
  * partial updates) and applied one at a time per printer.
  */
+/** What a failed connection means, in words the owner can act on. */
+export function lanError(message: string, host: string): string {
+  if (message.includes("Not authorized") || message.includes("Bad username")) return "the printer refused the access code";
+  if (/connack timeout|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED/.test(message))
+    return `no answer from ${host} on port 8883: check the printer is on with LAN mode and Developer Mode on, and that Parsec's server can reach your printers' network (${message})`;
+  return message;
+}
+
 export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: number; port?: number; log?: (s: string) => void; /** Tests: dial this instead of the saved host. */ host?: string } = {}) {
   const log = opts.log ?? console.log;
   const conns = new Map<number, Conn>();
@@ -200,7 +208,7 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
         c.seen = await applyReport(sql, row.printer_id, c.seen, snapshot, log);
       }).catch((e) => log(`[watch] printer ${row.printer_id}: ${(e as Error).message}`));
     });
-    client.on("error", (e) => void setStatus(row.printer_id, false, e.message.includes("Not authorized") || e.message.includes("Bad username") ? "the printer refused the access code" : e.message));
+    client.on("error", (e) => void setStatus(row.printer_id, false, lanError(e.message, row.host)));
     // A refused login closes too: keep the error that said why.
     client.on("close", () => void sql`update printer_status set connected = false, updated_at = now() where printer_id = ${row.printer_id}`.catch(() => {}));
     return c;

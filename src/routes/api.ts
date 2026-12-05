@@ -940,7 +940,8 @@ function accountRoutes() {
     const b = z
       .object({
         host: z.string().trim().min(1).max(253),
-        serial: z.string().trim().regex(/^[A-Za-z0-9]{6,32}$/, "letters and digits, as on the printer's Device screen"),
+        // Left out or blank: read from the printer's certificate.
+        serial: z.union([z.literal(""), z.string().trim().regex(/^[A-Za-z0-9]{6,32}$/, "letters and digits, as on the printer's Device screen")]).optional(),
         accessCode: z.string().trim().regex(/^[A-Za-z0-9]{4,32}$/, "letters and digits, as on the printer's network screen").optional(),
         enabled: z.boolean(),
       })

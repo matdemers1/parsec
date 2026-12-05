@@ -392,8 +392,9 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
   const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
   const save = useMutation({
     mutationFn: () => api<Lan>(`/api/printers/${printerId}/lan`, { method: "PUT", json: { ...form, accessCode: form!.accessCode.trim() || undefined } }),
-    onSuccess: () => {
-      setForm((f) => f && { ...f, accessCode: "" });
+    onSuccess: (r) => {
+      // A blank serial was read from the printer: show it.
+      setForm((f) => f && { ...f, accessCode: "", serial: r.lan?.serial ?? f.serial });
       toast({ text: `Saved. Parsec is connecting to ${name}…`, tone: "good" });
       void qc.invalidateQueries({ queryKey: ["printer-lan", printerId] });
     },
@@ -433,7 +434,7 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
         </label>
         <label className="space-y-1">
           <span className="label">Serial number</span>
-          <input className="input py-1 font-mono" placeholder="00M09A…" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} autoComplete="off" spellCheck={false} />
+          <input className="input py-1 font-mono" placeholder="blank: read from printer" title="Leave it blank and Parsec reads it from the printer when you save" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} autoComplete="off" spellCheck={false} />
         </label>
         <label className="space-y-1">
           <span className="label">Access code</span>
@@ -459,8 +460,8 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
             Forget
           </button>
         )}
-        <button className="btn-primary py-1" disabled={save.isPending || !form.host.trim() || !form.serial.trim() || (!q.data.lan && !form.accessCode.trim())} onClick={() => save.mutate()}>
-          Save
+        <button className="btn-primary py-1" disabled={save.isPending || !form.host.trim() || (!q.data.lan && !form.accessCode.trim())} onClick={() => save.mutate()}>
+          {save.isPending && !form.serial.trim() ? "Reading serial…" : "Save"}
         </button>
       </div>
     </div>

@@ -15,7 +15,8 @@ import { replan, seedFilaments } from "../src/domain/service.ts";
 import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
 import { runJob, SliceError, type SliceBackend } from "../src/domain/slicing.ts";
-import { startWatcher } from "../src/domain/watcher.ts";
+import { lanError, startWatcher } from "../src/domain/watcher.ts";
+import { serialProbe } from "../src/domain/printers.ts";
 import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
 import { bambuProject, box } from "./helpers.ts";
@@ -936,7 +937,7 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
   beforeAll(async () => {
     owner = (await signIn()).cookie;
     const dir = mkdtempSync(join(tmpdir(), "parsec-printer-"));
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=printer", "-days", "1", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", `/CN=${SERIAL}`, "-days", "1", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
     broker = await Aedes.createBroker({ authenticate: (_c, user, pass, done) => done(null, user === "bblp" && pass?.toString() === CODE) });
     broker.on("publish", (packet, client) => client && fromParsec.push({ topic: packet.topic, payload: packet.payload.toString() }));
     broker.on("subscribe", (subs) => subscribed.push(...subs.map((s) => s.topic)));
@@ -959,6 +960,23 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
     expect(text).not.toContain(CODE);
     const [row] = await sql<{ access_code: string }[]>`select access_code from printer_lan where printer_id = 1`;
     expect(row.access_code).not.toContain(CODE);
+  });
+
+  it("reads the serial from the printer's certificate when it's left blank, and says when it can't reach the printer", async () => {
+    const addr = server.address() as { port: number };
+    Object.assign(serialProbe, { host: "127.0.0.1", port: addr.port });
+    try {
+      const r = await j(req("/api/printers/1/lan", { method: "PUT", cookie: owner, json: { host: "x1c.local", serial: "", enabled: true } }));
+      expect(r.lan.serial).toBe(SERIAL);
+      Object.assign(serialProbe, { port: 1, timeoutMs: 1500 });
+      const bad = await req("/api/printers/1/lan", { method: "PUT", cookie: owner, json: { host: "x1c.local", enabled: true } });
+      expect(bad.status).toBe(403);
+      expect(((await bad.json()) as { error: string }).error).toMatch(/couldn't read the serial: (couldn't reach|no answer from) x1c\.local/);
+    } finally {
+      Object.assign(serialProbe, { host: null, port: 8883, timeoutMs: 6000 });
+    }
+    expect(lanError("connack timeout", "192.168.1.198")).toMatch(/^no answer from 192\.168\.1\.198 on port 8883/);
+    expect(lanError("Connection refused: Not authorized", "h")).toBe("the printer refused the access code");
   });
 
   it("a plate starts when the printer starts its job, and is done when the printer finishes", async () => {
