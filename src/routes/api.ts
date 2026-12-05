@@ -1075,7 +1075,7 @@ function accountRoutes() {
   /** The printer's command log, newest first (owner only). */
   r.get("/printers/:id/commands", requireUser, async (c) => {
     const rows = await sql`
-      select pc.id, pc.at, pc.kind, pc.label, pc.ok, pc.error, coalesce(u.display_name, u.email) as who
+      select pc.id, pc.at, pc.kind, pc.label, pc.ok, pc.error, coalesce(nullif(u.display_name, ''), u.email) as who
       from printer_commands pc join printers p on p.id = pc.printer_id left join users u on u.id = pc.user_id
       where pc.printer_id = ${Number(param(c, "id"))} and p.owner_id = ${c.get("userId")!}
       order by pc.at desc limit 50`;
