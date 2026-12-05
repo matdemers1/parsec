@@ -1,0 +1,220 @@
+{
+ "ams": {
+  "ams": [
+   {
+    "dry_time": 0,
+    "humidity": "1",
+    "humidity_raw": "36",
+    "id": "0",
+    "info": "1003",
+    "temp": "42.7",
+    "tray": [
+     {
+      "id": "0",
+      "remain": -1,
+      "state": 11,
+      "tray_color": "FFFFFFFF",
+      "tray_sub_brands": "",
+      "tray_type": "ABS"
+     },
+     {
+      "id": "1",
+      "state": 8
+     },
+     {
+      "id": "2",
+      "state": 0
+     },
+     {
+      "id": "3",
+      "state": 0
+     }
+    ]
+   }
+  ],
+  "tray_now": "0",
+  "tray_tar": "0"
+ },
+ "bed_target_temper": 105.0,
+ "bed_temper": 105.0,
+ "big_fan1_speed": "0",
+ "big_fan2_speed": "0",
+ "cooling_fan_speed": "2",
+ "device": {
+  "airduct": {
+   "modeCur": 1,
+   "modeList": [
+    {
+     "ctrl": [
+      16,
+      32,
+      48
+     ],
+     "modeId": 0,
+     "off": [
+      96
+     ]
+    },
+    {
+     "ctrl": [
+      16
+     ],
+     "modeId": 1,
+     "off": [
+      32,
+      48
+     ]
+    },
+    {
+     "ctrl": [
+      48
+     ],
+     "modeId": 2,
+     "off": []
+    }
+   ],
+   "parts": [
+    {
+     "func": 0,
+     "id": 16,
+     "range": 6553600,
+     "state": 10
+    },
+    {
+     "func": 1,
+     "id": 32,
+     "range": 6553600,
+     "state": 0
+    },
+    {
+     "func": 2,
+     "id": 48,
+     "range": 6553600,
+     "state": 0
+    },
+    {
+     "func": 3,
+     "id": 96,
+     "range": 6553600,
+     "state": 100
+    }
+   ],
+   "subMode": 0
+  },
+  "bed": {
+   "info": {
+    "temp": 6881385
+   },
+   "state": 2
+  },
+  "bed_temp": 6881385,
+  "ctc": {
+   "info": {
+    "temp": 3932220
+   },
+   "state": 2
+  },
+  "extruder": {
+   "info": [
+    {
+     "filam_bak": [],
+     "hnow": 0,
+     "hpre": 0,
+     "htar": 0,
+     "id": 0,
+     "info": 78,
+     "snow": 0,
+     "spre": 0,
+     "star": 0,
+     "stat": 197376,
+     "temp": 18022675
+    }
+   ],
+   "state": 1
+  },
+  "fan": 411904,
+  "nozzle": {
+   "exist": 1,
+   "info": [
+    {
+     "diameter": 0.4,
+     "id": 0,
+     "tm": 0,
+     "type": "HS01",
+     "wear": 0
+    }
+   ],
+   "state": 0
+  },
+  "type": 1
+ },
+ "gcode_state": "RUNNING",
+ "heatbreak_fan_speed": "15",
+ "hms": [],
+ "home_flag": -1066967617,
+ "ipcam": {
+  "rtsp_url": "rtsps://192.168.1.92:322/streaming/live/1",
+  "timelapse": "disable",
+  "resolution": "1080p"
+ },
+ "layer_num": 24,
+ "lights_report": [
+  {
+   "mode": "on",
+   "node": "chamber_light"
+  },
+  {
+   "mode": "flashing",
+   "node": "work_light"
+  },
+  {
+   "mode": "on",
+   "node": "chamber_light2"
+  }
+ ],
+ "mc_percent": 42,
+ "mc_remaining_time": 78,
+ "nozzle_diameter": "0.4",
+ "nozzle_target_temper": 275.0,
+ "nozzle_temper": 275.0,
+ "print_error": 0,
+ "print_type": "cloud",
+ "spd_lvl": 2,
+ "spd_mag": 100,
+ "stat": "16382180F0",
+ "stg_cur": 0,
+ "subtask_name": "Kabelfuehrung_v3",
+ "total_layer_num": 75,
+ "vir_slot": [
+  {
+   "id": "255",
+   "remain": 0,
+   "tray_color": "00000000",
+   "tray_sub_brands": "",
+   "tray_type": ""
+  }
+ ],
+ "wifi_signal": "-44dBm",
+ "xcam": {
+  "allow_skip_parts": false,
+  "buildplate_marker_detector": true,
+  "cfg": 224695,
+  "first_layer_inspector": true,
+  "halt_print_sensitivity": "medium",
+  "print_halt": true,
+  "printing_monitor": true,
+  "spaghetti_detector": true
+ },
+ "_modules": [
+  {
+   "name": "ota",
+   "product_name": "Bambu Lab H2S",
+   "sw_ver": "01.01.00.00"
+  },
+  {
+   "name": "n3f/0",
+   "product_name": "AMS 2 Pro (1)",
+   "sw_ver": "03.00.21.29"
+  }
+ ]
+}

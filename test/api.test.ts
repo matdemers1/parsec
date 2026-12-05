@@ -1115,11 +1115,54 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
     expect((await j(req("/api/p/trench-run/queues", { cookie: owner }))).printers.find((p: { id: number }) => p.id === 1).live.ask).toBeNull();
   });
 
-  it("is read-only: the only thing Parsec ever sends the printer is a request for a full status report", () => {
+  it("shows the whole report on the Printers page, live and saved (PARSEC-T-17.2)", async () => {
+    await report({ gcode_state: "RUNNING", stg_cur: 2, nozzle_temper: 219.6, nozzle_target_temper: 220, bed_temper: 54.8, bed_target_temper: 55, chamber_temper: 30, cooling_fan_speed: "15", spd_lvl: 3, spd_mag: 124, wifi_signal: "-51dBm", ams: { tray_now: "1", ams: [{ id: "0", humidity: "3", tray: [{ id: "0", tray_type: "PLA", tray_color: "FFFFFFFF", remain: 80 }, { id: "1", tray_type: "PETG", tray_color: "000000FF", remain: 20 }] }] }, hms: [{ attr: 0x07002300, code: 0x00030001 }] });
+    // A partial update to one tray keeps the rest of the AMS.
+    await report({ ams: { ams: [{ id: "0", tray: [{ id: "1", remain: 19 }] }] } });
+    const p = await waitFor(async () => {
+      const all = await j(req("/api/printers/live", { cookie: owner }));
+      const x = all.find((q: { id: number }) => q.id === 1);
+      return x?.telemetry?.ams.units[0]?.trays[1]?.remain === 19 && x;
+    });
+    expect(p).toMatchObject({ code: "x1c", watched: true, connected: true });
+    expect(p.telemetry).toMatchObject({ state: "RUNNING", stage: { label: "Heating the bed" }, temps: { nozzle: { current: 220, target: 220 }, chamber: { current: 30, target: null } }, fans: { part: 100 }, speed: { name: "Sport", percent: 124 }, wifiDbm: -51 });
+    expect(p.telemetry.ams.units[0].trays[0]).toMatchObject({ colour: "#FFFFFF", remain: 80, active: false });
+    expect(p.telemetry.ams.active).toEqual({ unit: 0, slot: 1 });
+    expect(p.telemetry.hms[0]).toMatchObject({ code: "0700_2300_0003_0001" });
+    // A state change saves the report, so it's there after a restart.
+    const saved = await waitFor(async () => (await sql<{ report: { gcode_state: string } | null }[]>`select report from printer_status where printer_id = 1`)[0]?.report?.gcode_state === "RUNNING");
+    expect(saved).toBe(true);
+    expect((await j(req("/api/printers/1/report", { cookie: owner }))).report.ams.tray_now).toBe("1");
+    expect((await req("/api/printers/live")).status).toBe(401);
+    expect((await req("/api/printers/9999/report", { cookie: owner })).status).toBe(404);
+  });
+
+  it("streams printers as they report", async () => {
+    const res = await req("/api/printers/live/stream", { cookie: owner });
+    expect(res.headers.get("content-type")).toMatch(/text\/event-stream/);
+    const reader = res.body!.getReader();
+    let text = "";
+    const read = async (until: (t: string) => boolean) => {
+      while (!until(text)) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += new TextDecoder().decode(value);
+      }
+    };
+    await read((t) => t.includes("event: printer"));
+    expect(text).toContain('"code":"x1c"');
+    text = "";
+    await report({ mc_percent: 77 });
+    await read((t) => t.includes('"percent":77'));
+    expect(text).toContain('"percent":77');
+    await reader.cancel();
+  });
+
+  it("is read-only: Parsec only ever asks the printer for its status report and firmware list", () => {
     expect(fromParsec.length).toBeGreaterThan(0);
     for (const m of fromParsec) {
       expect(m.topic).toBe(`device/${SERIAL}/request`);
-      expect(JSON.parse(m.payload)).toEqual({ pushing: { sequence_id: "0", command: "pushall" } });
+      expect([{ pushing: { sequence_id: "0", command: "pushall" } }, { info: { sequence_id: "0", command: "get_version" } }]).toContainEqual(JSON.parse(m.payload));
     }
   });
 

@@ -1,0 +1,612 @@
+import { Link, useParams } from "react-router-dom";
+import { Bar, Empty, Spinner } from "../components/bits.tsx";
+import { Icon } from "../components/Layout.tsx";
+import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
+import type { WorkspacePrinter } from "../lib/api.ts";
+import { hours } from "../lib/format.ts";
+import { MODEL_NAMES, STALE_MS, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry, type Temp } from "../lib/printers.ts";
+import { projectColour } from "../lib/projectColour.ts";
+import { useSchedule, useWorkspace } from "../lib/workspace.ts";
+import { PrinterManager } from "./Account.tsx";
+
+/**
+ * The printers (PARSEC-T-16.7, T-17.2): each one as it reports over the LAN, with what's printing, temperatures, fans,
+ * the AMS and anything that needs you; printers without live status show the plan. One printer's page has the rest.
+ */
+export function Printers() {
+  const ws = useWorkspace();
+  const live = usePrintersLive();
+  const sched = useSchedule(2);
+  if (!ws.data) return <Spinner />;
+  const printers = ws.data.printers;
+  const liveBy = new Map((live.data ?? []).map((p) => [p.id, p]));
+  const unwatched = printers.filter((p) => !p.watched);
+  const needs = printers.map((p) => ({ p, l: liveBy.get(p.id) })).filter(({ l }) => l?.telemetry && problems(l.telemetry).length > 0);
+  const printing = printers.filter((p) => liveBy.get(p.id)?.telemetry?.state === "RUNNING" || (!p.watched && p.printing)).length;
+  return (
+    <div className="space-y-6">
+      <PageHead
+        title="Printers"
+        sub={`${printers.length} ${printers.length === 1 ? "printer" : "printers"} · ${printing} printing${needs.length ? `, ${needs.length} ${needs.length === 1 ? "needs" : "need"} you` : ""}${printers.length && !unwatched.length ? " · watched live over the LAN" : ""}`}
+      >
+        <a href="#manage" className="btn-ghost">
+          <Icon name="printer" className="h-4 w-4" />
+          Manage printers
+        </a>
+      </PageHead>
+      {needs.map(({ p, l }) => (
+        <NeedsYou key={p.id} printer={p} live={l!} />
+      ))}
+      {unwatched.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3">
+          <Icon name="printer" className="h-5 w-5 text-accent-teal" />
+          <div className="min-w-[min(100%,16rem)] flex-1 text-sm">
+            <div className="font-medium">Live status is off for {unwatched.map((p) => p.name).join(", ")}</div>
+            <div className="text-fg-secondary">
+              Parsec shows the plan for {unwatched.length === 1 ? "it" : "them"}. To see real progress, temperatures and errors, turn on LAN Only and Developer Mode on the printer, then set it up below with its IP and access code.
+            </div>
+          </div>
+          <a href="#manage" className="btn-ghost">
+            Set up live status
+          </a>
+        </div>
+      )}
+      {printers.length === 0 ? (
+        <Empty>No printers yet. Add one below.</Empty>
+      ) : (
+        <ul className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {printers.map((p) => (
+            <li key={p.id} className="min-w-0">
+              <PrinterCard printer={p} live={liveBy.get(p.id)} waiting={sched.data?.printers.find((x) => x.id === p.id)?.waiting.length ?? null} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div id="manage" className="scroll-mt-20">
+        <PrinterManager />
+      </div>
+    </div>
+  );
+}
+
+/** What on a printer wants a person: printer errors, a print error, or a pause that waits on someone. */
+function problems(t: Telemetry): { title: string; issue: PrinterIssue | null }[] {
+  const out: { title: string; issue: PrinterIssue | null }[] = [];
+  if (t.stage?.attention && t.stage.code !== 16) out.push({ title: t.stage.label, issue: null });
+  for (const h of t.hms) if (h.severity !== "info") out.push({ title: h.text ?? `Printer error ${h.code}`, issue: h });
+  if (t.printError && (t.state === "FAILED" || t.state === "PAUSE")) out.push({ title: t.printError.text ?? `Print error ${t.printError.code}`, issue: t.printError });
+  return out;
+}
+
+function NeedsYou({ printer, live }: { printer: WorkspacePrinter; live: PrinterLive }) {
+  const t = live.telemetry!;
+  const list = problems(t);
+  const [first] = list;
+  const codes = list.filter((x) => x.issue).map((x) => x.issue!);
+  return (
+    <section className="flex flex-wrap items-start gap-3 rounded-xl border border-status-bad/40 bg-status-bad/10 px-4 py-3">
+      <Icon name="alert" className="mt-0.5 h-5 w-5 shrink-0 text-status-bad" />
+      <div className="min-w-[min(100%,16rem)] flex-1 space-y-1">
+        <div className="font-semibold text-status-bad">{/^Paused: /.test(first.title) ? `${printer.name} paused: ${first.title.slice(8)}` : `${printer.name}${t.state === "PAUSE" ? " paused" : ""}: ${first.title}`}</div>
+        <div className="text-sm text-fg-secondary">
+          {[...codes.map((c) => `${c.code.length > 9 ? "HMS" : "Error"} ${c.code}`), t.job.layer && t.job.layers ? `layer ${t.job.layer} of ${t.job.layers}` : null, list.length > 1 ? `${list.length - 1} more` : null].filter(Boolean).join(" · ")}
+        </div>
+      </div>
+      {codes[0]?.url && (
+        <a className="btn-ghost min-h-[32px] px-3 text-xs" href={codes[0].url} target="_blank" rel="noreferrer">
+          What this code means
+          <Icon name="external" className="h-3.5 w-3.5" />
+        </a>
+      )}
+      <Link className="btn-primary min-h-[32px] px-3 text-xs" to={`/printers/${printer.code}`}>
+        Open {printer.name}
+      </Link>
+    </section>
+  );
+}
+
+/** The printer's state in a word, from what it reports, or from the plan when it isn't watched. */
+function stateOf(printer: WorkspacePrinter, live: PrinterLive | undefined): { label: string; tone: Tone } {
+  const t = live?.telemetry;
+  if (!printer.watched || !live?.watched)
+    return printer.printing ? (printer.printing.overdue ? { label: "Should be done", tone: "warn" } : { label: "Printing (plan)", tone: "good" }) : printer.next.length ? { label: "Free", tone: "warn" } : { label: "Idle", tone: "muted" };
+  if (!live.connected) return { label: "Not connected", tone: "muted" };
+  if (!t) return { label: "Connecting…", tone: "muted" };
+  const hurt = t.hms.some((h) => h.severity === "fatal" || h.severity === "serious");
+  switch (t.state) {
+    case "RUNNING":
+      return { label: "Printing", tone: hurt ? "bad" : "good" };
+    case "PREPARE":
+    case "SLICING":
+    case "INIT":
+      return { label: t.stage?.label ?? "Starting", tone: "teal" };
+    case "PAUSE":
+      return t.stage?.attention && t.stage.code !== 16 ? { label: "Paused · needs you", tone: "bad" } : { label: "Paused", tone: "warn" };
+    case "FAILED":
+      return { label: "Failed", tone: "bad" };
+    case "FINISH":
+      return { label: "Finished · clear the bed", tone: "warn" };
+    default:
+      return hurt ? { label: "Error", tone: "bad" } : { label: "Idle", tone: "muted" };
+  }
+}
+
+const active = (t: Telemetry | null | undefined) => !!t && ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
+
+function jobLine(t: Telemetry) {
+  const j = t.job;
+  const left = j.remainingMin !== null && t.state === "RUNNING" ? j.remainingMin : null;
+  return [
+    j.percent !== null ? `${j.percent}%` : null,
+    j.layer !== null && j.layers ? `layer ${j.layer}/${j.layers}` : null,
+    left !== null ? `${hours(left / 60)} left` : t.state === "PAUSE" && j.remainingMin !== null ? `${hours(j.remainingMin / 60)} left once resumed` : null,
+    left !== null ? `off the bed ~${clock(new Date(Date.now() + left * 60_000).toISOString())}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+const deg = (t: Temp | null) => (t ? `${t.current}°` : "—");
+const target = (t: Temp | null) => (!t ? null : t.target === null ? null : t.target === 0 ? "off" : `of ${t.target}°`);
+
+function Metric({ label, value, sub, warn }: { label: string; value: string; sub?: string | null; warn?: boolean }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-xs text-fg-muted">{label}</div>
+      <div className={`font-mono text-[15px] ${warn ? "text-status-warn" : ""}`}>{value}</div>
+      {sub && <div className="text-xs text-fg-muted">{sub}</div>}
+    </div>
+  );
+}
+
+function metrics(t: Telemetry) {
+  const heating = (x: Temp | null) => !!x && !!x.target && Math.abs(x.current - x.target) > 5;
+  return [
+    { label: "Nozzle", value: deg(t.temps.nozzle), sub: target(t.temps.nozzle), warn: heating(t.temps.nozzle) && active(t) },
+    { label: "Bed", value: deg(t.temps.bed), sub: target(t.temps.bed), warn: heating(t.temps.bed) && active(t) },
+    { label: "Chamber", value: deg(t.temps.chamber), sub: target(t.temps.chamber) },
+    { label: "Part fan", value: t.fans.part === null ? "—" : `${t.fans.part}%` },
+    { label: "Speed", value: t.speed?.name ?? "—", sub: t.speed?.percent ? `${t.speed.percent}%` : null },
+  ];
+}
+
+function Spool({ tray, size = "h-6 w-14" }: { tray: AmsTray; size?: string }) {
+  return (
+    <span
+      className={`block rounded-md ${size} ${tray.empty ? "border border-dashed border-edge-strong" : "border border-fg/25"} ${tray.active ? "ring-2 ring-accent-teal ring-offset-2 ring-offset-surface-raised" : ""}`}
+      style={tray.empty || !tray.colour ? undefined : { background: tray.colour }}
+      title={tray.empty ? "Empty" : [tray.brand ?? tray.type, tray.remain !== null ? `${tray.remain}% left` : null].filter(Boolean).join(" · ")}
+    />
+  );
+}
+
+function AmsStrip({ t }: { t: Telemetry }) {
+  if (!t.ams.units.length && !t.ams.external) return null;
+  return (
+    <div className="space-y-3">
+      {t.ams.units.map((u) => (
+        <div key={u.id} className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium uppercase tracking-wide text-fg-muted">{u.name}</span>
+            <span className="text-fg-muted">{[u.humidity !== null ? `Humidity ${u.humidity}%` : u.humidityLevel !== null ? `Humidity level ${u.humidityLevel}/5` : null, u.temp !== null ? `${Math.round(u.temp)}°` : null].filter(Boolean).join(" · ")}</span>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            {u.trays.map((tr) => (
+              <div key={tr.slot} className="w-14 space-y-1">
+                <Spool tray={tr} />
+                <div className="truncate text-[11px] text-fg-secondary">{tr.empty ? "Empty" : (tr.type ?? "?")}</div>
+                <div className="font-mono text-[11px] text-fg-muted">{tr.empty ? "" : tr.remain !== null ? `${tr.remain}%` : "—"}</div>
+              </div>
+            ))}
+            {t.ams.external && (
+              <div className="w-14 space-y-1">
+                <Spool tray={t.ams.external} />
+                <div className="truncate text-[11px] text-fg-secondary">External</div>
+                <div className="font-mono text-[11px] text-fg-muted">{t.ams.external.empty ? "empty" : (t.ams.external.type ?? "")}</div>
+              </div>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Stale({ live }: { live: PrinterLive }) {
+  if (!live.watched) return null;
+  if (!live.connected) return <p className="text-xs text-fg-muted">{live.error ? `Not connected: ${live.error}` : "Not connected right now."}</p>;
+  if (live.updatedAt && Date.now() - new Date(live.updatedAt).getTime() > STALE_MS) return <p className="text-xs text-status-warn">Last heard from at {clock(live.updatedAt)}.</p>;
+  return null;
+}
+
+function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; live: PrinterLive | undefined; waiting: number | null }) {
+  const t = live?.telemetry ?? null;
+  const st = stateOf(printer, live);
+  const plate = printer.printing;
+  return (
+    <section className="card overflow-hidden">
+      <div className="space-y-4 p-5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Link to={`/printers/${printer.code}`} className="text-lg font-semibold hover:underline">
+            {printer.name}
+          </Link>
+          <span className="text-sm text-fg-muted">{MODEL_NAMES[printer.model] ?? printer.model.toUpperCase()}</span>
+          <span className="flex-1" />
+          {t?.wifiDbm !== null && t?.wifiDbm !== undefined && (
+            <span className="flex items-center gap-1 font-mono text-[11px] text-fg-muted" title="Wi-Fi signal">
+              <Icon name="wifi" className="h-3.5 w-3.5" />
+              {t.wifiDbm} dBm
+            </span>
+          )}
+          <Pill tone={st.tone} dot>
+            {st.label}
+          </Pill>
+        </div>
+        {live && <Stale live={live} />}
+
+        {(plate || active(t)) && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 text-sm">
+              {plate ? (
+                <Link to={`/p/${plate.slug}/plates/${plate.id}`} className="flex min-w-0 items-center gap-2 font-medium hover:underline">
+                  <ProjectDot id={plate.projectId} />
+                  <span className="truncate">
+                    {plate.project} · #{String(plate.seq).padStart(4, "0")}
+                  </span>
+                </Link>
+              ) : (
+                <span className="truncate font-medium">{t?.job.name ?? "A job Parsec didn't send"}</span>
+              )}
+              <span className="flex-1" />
+              {plate && (
+                <span className="flex shrink-0 items-center gap-1.5 text-xs text-fg-secondary">
+                  <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ background: plate.hex }} />
+                  {plate.filament} · {plate.pieces} pcs
+                </span>
+              )}
+            </div>
+            {t && active(t) ? (
+              <>
+                <Bar value={t.job.percent ?? 0} of={100} colour={t.state === "PAUSE" ? "rgb(var(--status-warn))" : "rgb(var(--accent-teal))"} className="h-1.5" />
+                <div className="font-mono text-xs text-fg-secondary">{jobLine(t)}</div>
+                {t.stage && t.stage.code !== 0 && <div className="text-xs text-fg-muted">{t.stage.label}</div>}
+              </>
+            ) : (
+              plate && (
+                <>
+                  {plate.progress !== null && <Bar value={plate.progress * 100} of={100} colour={projectColour(plate.projectId)} className="h-1.5" />}
+                  {plate.finishAt && <div className="text-xs text-fg-muted">{plate.overdue ? `Was due off the bed at ${clock(plate.finishAt)}` : `Done about ${clock(plate.finishAt)} (plan)`}</div>}
+                </>
+              )
+            )}
+          </div>
+        )}
+        {t && !active(t) && !plate && <div className="text-sm text-fg-muted">{t.state === "FINISH" ? "Done: clear the bed for the next plate." : t.state === "FAILED" ? "The last print failed." : "Nothing on the bed."}</div>}
+        {!t && !plate && <div className="text-sm text-fg-muted">Nothing on the bed.</div>}
+
+        {t && (
+          <div className="grid grid-cols-3 gap-x-4 gap-y-3 border-t border-edge pt-4 sm:grid-cols-5">
+            {metrics(t).map((m) => (
+              <Metric key={m.label} {...m} />
+            ))}
+          </div>
+        )}
+        {t && (t.ams.units.length > 0 || t.ams.external) && (
+          <div className="border-t border-edge pt-4">
+            <AmsStrip t={t} />
+          </div>
+        )}
+
+        {printer.pausedFor.length > 0 && (
+          <div className="flex items-center gap-2 rounded-lg bg-status-warn/10 px-3 py-2 text-xs text-status-warn">
+            <Icon name="pause" className="h-3.5 w-3.5" />
+            Paused for {printer.pausedFor.map((x) => x.name).join(", ")}: their plates skip it until you resume.
+          </div>
+        )}
+        <div className="space-y-1.5 border-t border-edge pt-4">
+          <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">Next on the shared queue</div>
+          {printer.next.length === 0 ? (
+            <div className="text-sm text-fg-muted">Nothing queued.</div>
+          ) : (
+            <ul className="space-y-1">
+              {printer.next.map((n) => (
+                <li key={n.id} className="flex items-center gap-2 text-sm">
+                  <ProjectDot id={n.projectId} />
+                  <Link to={`/p/${n.slug}/plates/${n.id}`} className="min-w-0 flex-1 truncate hover:underline">
+                    {n.project} #{n.seq}
+                  </Link>
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: n.hex }} />
+                  <span className="w-24 truncate text-xs text-fg-secondary">{n.filament}</span>
+                  <span className="w-14 text-right font-mono text-xs text-fg-muted">{hours(n.hours)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {waiting ? <div className="text-xs text-status-warn">{waiting} waiting on filament</div> : null}
+        </div>
+        <div className="flex justify-end">
+          <Link to={`/printers/${printer.code}`} className="flex items-center gap-1 text-sm font-medium text-accent-teal">
+            Open {printer.name}
+            <Icon name="chevron" className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---------- One printer ----------
+
+export function PrinterPage() {
+  const { code } = useParams();
+  const ws = useWorkspace();
+  const live = usePrintersLive();
+  const sched = useSchedule(2);
+  if (!ws.data) return <Spinner />;
+  const printer = ws.data.printers.find((p) => p.code === code);
+  if (!printer)
+    return (
+      <Empty>
+        No printer called “{code}”. <Link to="/printers" className="text-accent-teal">All printers</Link>
+      </Empty>
+    );
+  const l = live.data?.find((p) => p.id === printer.id);
+  const t = l?.telemetry ?? null;
+  const st = stateOf(printer, l);
+  const tl = sched.data?.printers.find((p) => p.id === printer.id);
+  const plate = printer.printing;
+  const sub = [MODEL_NAMES[printer.model] ?? printer.model.toUpperCase(), t?.nozzle.label ? `${t.nozzle.label} nozzle` : null, t?.firmware ? `firmware ${t.firmware}` : null, t?.wifiDbm !== null && t?.wifiDbm !== undefined ? `Wi-Fi ${t.wifiDbm} dBm` : null, l?.watched ? (l.connected ? "live over the LAN" : "not connected") : "live status off"]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center gap-1.5 text-sm text-fg-muted">
+        <Link to="/printers" className="hover:text-fg">
+          Printers
+        </Link>
+        <Icon name="chevron" className="h-3.5 w-3.5" />
+        <span className="text-fg-secondary">{printer.name}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-4">
+        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-surface-sunken text-fg-secondary">
+          <Icon name="printer" className="h-6 w-6" />
+        </span>
+        <div className="min-w-[min(100%,16rem)] flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-[28px] font-semibold leading-tight">{printer.name}</h1>
+            <Pill tone={st.tone} dot>
+              {st.label}
+            </Pill>
+          </div>
+          <p className="text-sm text-fg-muted">{sub}</p>
+        </div>
+      </div>
+      {l && <Stale live={l} />}
+      {!l?.watched && (
+        <div className="rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3 text-sm">
+          Live status is off for {printer.name}, so this shows the plan. <Link to="/printers#manage" className="font-medium text-accent-teal underline">Set it up</Link> with its IP and access code (LAN Only and Developer Mode on the printer).
+        </div>
+      )}
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0 space-y-5">
+          <Panel title="Current job" right={plate && <Link to={`/p/${plate.slug}/plates/${plate.id}`} className="btn-ghost min-h-[30px] px-3 text-xs">Open plate</Link>}>
+            <div className="space-y-4 px-5 py-4">
+              {plate || active(t) ? (
+                <>
+                  <div className="flex items-center gap-2">
+                    {plate && <ProjectDot id={plate.projectId} className="h-2.5 w-2.5" />}
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold">{plate ? `${plate.project} · plate #${String(plate.seq).padStart(4, "0")}` : (t?.job.name ?? "A job Parsec didn't send")}</div>
+                      <div className="truncate text-xs text-fg-muted">{[plate ? `${plate.filament} · ${plate.pieces} pieces` : null, t?.job.name].filter(Boolean).join(" · ")}</div>
+                    </div>
+                  </div>
+                  {t && active(t) && (
+                    <>
+                      {t.stage && <div className="text-sm text-fg-secondary">{t.stage.label}</div>}
+                      <Bar value={t.job.percent ?? 0} of={100} colour={t.state === "PAUSE" ? "rgb(var(--status-warn))" : "rgb(var(--accent-teal))"} className="h-2" />
+                      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+                        <Metric label="Progress" value={t.job.percent !== null ? `${t.job.percent}%` : "—"} />
+                        <Metric label="Layer" value={t.job.layer !== null && t.job.layers ? `${t.job.layer} / ${t.job.layers}` : "—"} />
+                        <Metric label="Elapsed" value={t.job.startedAt ? hours((Date.now() - new Date(t.job.startedAt).getTime()) / 3_600_000) : "—"} />
+                        <Metric label="Left" value={t.job.remainingMin !== null ? hours(t.job.remainingMin / 60) : "—"} />
+                        <Metric label="Off the bed" value={t.job.remainingMin !== null && t.state === "RUNNING" ? `~${clock(new Date(Date.now() + t.job.remainingMin * 60_000).toISOString())}` : "—"} />
+                      </div>
+                    </>
+                  )}
+                  {!active(t) && plate?.finishAt && <div className="text-sm text-fg-muted">{plate.overdue ? `Was due off the bed at ${clock(plate.finishAt)}` : `Done about ${clock(plate.finishAt)} (plan)`}</div>}
+                </>
+              ) : (
+                <p className="text-sm text-fg-muted">{t?.state === "FINISH" ? "Done: clear the bed for the next plate." : t?.state === "FAILED" ? "The last print failed." : "Nothing on the bed."}</p>
+              )}
+              <p className="text-xs text-fg-muted">Pause, stop, speed and the rest of the controls come in the next update.</p>
+            </div>
+          </Panel>
+
+          {t && (t.ams.units.length > 0 || t.ams.external) && <AmsPanel t={t} />}
+
+          <Panel title="Printer errors" right={t ? <Pill tone={t.hms.length || t.printError ? "bad" : "good"} dot>{t.hms.length || t.printError ? `${t.hms.length + (t.printError ? 1 : 0)} now` : "None now"}</Pill> : null}>
+            {!t ? (
+              <p className="px-5 py-4 text-sm text-fg-muted">Shown once the printer reports.</p>
+            ) : t.hms.length === 0 && !t.printError ? (
+              <p className="px-5 py-4 text-sm text-fg-muted">Nothing wrong right now. Errors show here and at the top of Printers as the printer reports them.</p>
+            ) : (
+              <ul className="divide-y divide-edge">
+                {[...t.hms, ...(t.printError ? [t.printError] : [])].map((h) => (
+                  <li key={h.code} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                    <div className="min-w-[min(100%,16rem)] flex-1">
+                      <div className="text-sm">{h.text ?? "Bambu doesn't describe this code."}</div>
+                      <div className="font-mono text-[11px] text-fg-muted">
+                        {h.code.length > 9 ? "HMS" : "Print error"} {h.code}
+                      </div>
+                    </div>
+                    <Pill tone={h.severity === "fatal" || h.severity === "serious" ? "bad" : h.severity === "info" ? "muted" : "warn"} dot>
+                      {h.severity[0].toUpperCase() + h.severity.slice(1)}
+                    </Pill>
+                    {h.url && (
+                      <a href={h.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs font-medium text-accent-teal">
+                        Bambu wiki
+                        <Icon name="external" className="h-3 w-3" />
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+        </div>
+
+        <div className="space-y-5">
+          {t && (
+            <Panel title="Temperatures">
+              <div className="space-y-3 px-5 py-4">
+                {(
+                  [
+                    ["Nozzle", t.temps.nozzle],
+                    ["Bed", t.temps.bed],
+                    ["Chamber", t.temps.chamber],
+                  ] as const
+                ).map(([name, x]) => (
+                  <div key={name} className="flex items-center gap-3">
+                    <Icon name="thermo" className="h-4 w-4 text-fg-muted" />
+                    <span className="flex-1 text-sm text-fg-secondary">{name}</span>
+                    <span className="font-mono text-xl">{deg(x)}</span>
+                    <span className="w-16 text-right text-xs text-fg-muted">{target(x) ?? (name === "Chamber" && x ? "reads only" : "")}</span>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+          {t && (
+            <Panel title="Fans">
+              <div className="space-y-3 px-5 py-4">
+                {(
+                  [
+                    ["Part cooling", t.fans.part],
+                    ["Aux (side)", t.fans.aux],
+                    ["Chamber", t.fans.chamber],
+                    ["Hotend (heatbreak)", t.fans.heatbreak],
+                  ] as const
+                )
+                  .filter(([, v]) => v !== null)
+                  .map(([name, v]) => (
+                    <div key={name} className="space-y-1.5">
+                      <div className="flex items-center gap-2 text-sm">
+                        <Icon name="fan" className="h-3.5 w-3.5 text-fg-muted" />
+                        <span className="flex-1 text-fg-secondary">{name}</span>
+                        <span className="font-mono text-xs">{v}%</span>
+                      </div>
+                      <Bar value={v!} of={100} colour="rgb(var(--accent-teal))" className="h-1" />
+                    </div>
+                  ))}
+              </div>
+            </Panel>
+          )}
+          {t && (
+            <Panel title="Lights and AI detection">
+              <ul className="space-y-2.5 px-5 py-4 text-sm">
+                {(
+                  [
+                    ["Chamber light", t.lights.chamber === null ? null : t.lights.chamber ? "On" : "Off"],
+                    ["Work light", t.lights.work === null ? null : t.lights.work[0].toUpperCase() + t.lights.work.slice(1)],
+                    ["Door", t.doorOpen === null ? null : t.doorOpen ? "Open" : "Closed"],
+                    ["Spaghetti detection", t.detection.spaghetti === null ? null : t.detection.spaghetti ? `On${t.detection.sensitivity ? ` · ${t.detection.sensitivity}` : ""}${t.detection.pausesPrint ? " · pauses the print" : ""}` : "Off"],
+                    ["First layer inspection", t.detection.firstLayer === null ? null : t.detection.firstLayer ? "On" : "Off"],
+                    ["Build plate check", t.detection.buildPlate === null ? null : t.detection.buildPlate ? "On" : "Off"],
+                    ["Camera (LAN liveview)", t.camera.liveview === null ? null : t.camera.liveview ? "On" : "Off on the printer"],
+                    ["Timelapse", t.camera.timelapse === null ? null : t.camera.timelapse ? "On" : "Off"],
+                  ] as const
+                )
+                  .filter(([, v]) => v !== null)
+                  .map(([k, v]) => (
+                    <li key={k} className="flex items-center gap-3">
+                      <span className="flex-1 text-fg-secondary">{k}</span>
+                      <span className={v === "Open" ? "font-medium text-status-warn" : "text-fg"}>{v}</span>
+                    </li>
+                  ))}
+              </ul>
+            </Panel>
+          )}
+          <Panel title={`Up next on ${printer.name}`} right={<span className="text-xs text-fg-muted">from the Schedule</span>}>
+            {!tl || tl.slots.length === 0 ? (
+              <p className="px-5 py-4 text-sm text-fg-muted">Nothing queued.</p>
+            ) : (
+              <ul className="divide-y divide-edge">
+                {tl.slots.slice(0, 5).map((s) => (
+                  <li key={s.id} className="flex items-center gap-2.5 px-5 py-2.5 text-sm">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: s.hex }} />
+                    <Link to={`/p/${s.slug}/plates/${s.id}`} className="min-w-0 flex-1 truncate hover:underline">
+                      {s.project} #{s.seq} · {s.filament}
+                    </Link>
+                    <span className="font-mono text-xs text-fg-muted">{hours(s.hours)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+          {l?.watched && (
+            <p className="px-1 text-xs text-fg-muted">
+              {l.updatedAt ? `Last report ${clock(l.updatedAt)}. ` : ""}
+              <a className="text-accent-teal" href={`/api/printers/${printer.id}/report`} target="_blank" rel="noreferrer">
+                Everything it sent
+              </a>
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AmsPanel({ t }: { t: Telemetry }) {
+  return (
+    <>
+      {t.ams.units.map((u) => (
+        <Panel
+          key={u.id}
+          title={u.name}
+          right={
+            <span className="flex items-center gap-1.5 text-xs text-fg-muted">
+              <Icon name="drop" className="h-3.5 w-3.5" />
+              {[u.humidity !== null ? `Humidity ${u.humidity}%` : u.humidityLevel !== null ? `Humidity level ${u.humidityLevel}/5` : null, u.temp !== null ? `${Math.round(u.temp)}°` : null].filter(Boolean).join(" · ")}
+            </span>
+          }
+        >
+          <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
+            {u.trays.map((tr) => (
+              <Slot key={tr.slot} tray={tr} />
+            ))}
+          </div>
+        </Panel>
+      ))}
+      {t.ams.external && !t.ams.external.empty && (
+        <Panel title="External spool">
+          <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
+            <Slot tray={t.ams.external} />
+          </div>
+        </Panel>
+      )}
+    </>
+  );
+}
+
+function Slot({ tray }: { tray: AmsTray }) {
+  return (
+    <div className={`space-y-2 rounded-xl border bg-surface-sunken p-3 ${tray.active ? "border-2 border-accent-teal" : "border-edge"}`}>
+      <span className={`block h-9 rounded-md ${tray.empty ? "border border-dashed border-edge-strong" : "border border-fg/25"}`} style={tray.empty || !tray.colour ? undefined : { background: tray.colour }} />
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{tray.empty ? "Empty" : (tray.type ?? "Unknown")}</span>
+        {tray.active && <Pill tone="teal">In use</Pill>}
+      </div>
+      {!tray.empty && <div className="truncate text-xs text-fg-muted">{tray.brand ?? "No tag"}</div>}
+      {!tray.empty &&
+        (tray.remain !== null ? (
+          <>
+            <Bar value={tray.remain} of={100} colour={tray.remain < 20 ? "rgb(var(--status-warn))" : "rgb(var(--text-secondary))"} className="h-1" />
+            <div className={`font-mono text-[11px] ${tray.remain < 20 ? "text-status-warn" : "text-fg-muted"}`}>{tray.remain}% left</div>
+          </>
+        ) : (
+          <div className="text-[11px] text-fg-muted">Amount unknown</div>
+        ))}
+    </div>
+  );
+}

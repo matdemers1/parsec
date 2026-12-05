@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { Hono, type Context, type Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
@@ -58,6 +59,8 @@ import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
 import { schedule, workspace } from "../domain/workspace.ts";
+import { printerReport, printersLive } from "../domain/printerLive.ts";
+import { printerEvents } from "../domain/watcher.ts";
 import { boardRoutes } from "./board.ts";
 import { libraryRoutes } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
@@ -978,6 +981,50 @@ function accountRoutes() {
   r.get("/printer-library", (c) => c.json(printerLibrary(SEED_DIR).map((p) => ({ key: p.key, name: p.name, bed: p.bed, exclude: p.exclude, extruders: p.extruders, presets: p.presets }))));
 
   r.get("/printers", requireUser, async (c) => c.json(await userPrinters(sql, c.get("userId")!)));
+
+  /** Your printers right now (PARSEC-T-17.2): temperatures, fans, the AMS, errors, from each one's status report. */
+  r.get("/printers/live", requireUser, async (c) => c.json(await printersLive(sql, c.get("userId")!)));
+
+  /**
+   * The same, as it changes: one `printer` event per printer at first, then one each time it reports (at most once a
+   * second each) or connects or drops. Browsers reconnect on their own if the stream breaks.
+   */
+  r.get("/printers/live/stream", requireUser, (c) => {
+    const userId = c.get("userId")!;
+    return streamSSE(c, async (stream) => {
+      const first = await printersLive(sql, userId);
+      const mine = new Set(first.map((p) => p.id));
+      for (const p of first) await stream.writeSSE({ event: "printer", data: JSON.stringify(p) });
+      const pending = new Map<number, ReturnType<typeof setTimeout>>();
+      const send = async (id: number) => {
+        pending.delete(id);
+        if (stream.aborted) return;
+        const [p] = await printersLive(sql, userId, id);
+        if (p) await stream.writeSSE({ event: "printer", data: JSON.stringify(p) }).catch(() => {});
+      };
+      const later = (id: number, ms: number) => {
+        if (!mine.has(id) || pending.has(id)) return;
+        pending.set(id, setTimeout(() => void send(id).catch(() => {}), ms));
+      };
+      const onReport = (id: number) => later(id, 1000);
+      const onStatus = (id: number) => later(id, 100);
+      printerEvents.on("report", onReport);
+      printerEvents.on("status", onStatus);
+      // Keep proxies from closing a quiet stream.
+      const ping = setInterval(() => void stream.writeSSE({ event: "ping", data: "" }).catch(() => {}), 25_000);
+      await new Promise<void>((done) => stream.onAbort(() => done()));
+      clearInterval(ping);
+      for (const t of pending.values()) clearTimeout(t);
+      printerEvents.off("report", onReport);
+      printerEvents.off("status", onStatus);
+    });
+  });
+
+  /** What a printer actually sent, merged (owner only): for checking a field Parsec doesn't show yet. */
+  r.get("/printers/:id/report", requireUser, async (c) => {
+    const r2 = await printerReport(sql, c.get("userId")!, Number(param(c, "id")));
+    return r2 ? c.json(r2) : c.json({ error: "no such printer" }, 404);
+  });
 
   r.post("/printers", requireUser, async (c) => {
     const b = z.object({ model: z.string().min(1).max(40), name: z.string().trim().max(60).optional() }).safeParse(await body(c));

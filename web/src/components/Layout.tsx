@@ -52,7 +52,14 @@ export type IconName =
   | "moon"
   | "sun"
   | "monitor"
-  | "chevron";
+  | "chevron"
+  | "wifi"
+  | "thermo"
+  | "fan"
+  | "light"
+  | "door"
+  | "external"
+  | "eye";
 
 /** Line icons on a 24-unit grid, drawn in the text colour. */
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
@@ -168,6 +175,23 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
     hand: <path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6a1.5 1.5 0 0 1 3 0v7c0 4-2.5 7-6 7s-5-2-6.5-4.5L3 12.5a1.5 1.5 0 0 1 2.5-1.5L8 13" />,
     swap: <path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />,
     drop: <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11Z" />,
+    wifi: <path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01" />,
+    thermo: <path d="M14 14V5a2 2 0 0 0-4 0v9a4 4 0 1 0 4 0Z" />,
+    fan: (
+      <>
+        <circle cx="12" cy="12" r="2" />
+        <path d="M12 10c0-4 1-7 4-7 2 0 3 2 2 4l-4 3M14 12c4 0 7 1 7 4 0 2-2 3-4 2l-3-4M12 14c0 4-1 7-4 7-2 0-3-2-2-4l4-3M10 12c-4 0-7-1-7-4 0-2 2-3 4-2l3 4" />
+      </>
+    ),
+    light: <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z" />,
+    door: <path d="M5 21V4a1 1 0 0 1 1-1h9l4 3v15M3 21h18M14 12h.01" />,
+    external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
+    eye: (
+      <>
+        <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />
+        <circle cx="12" cy="12" r="3" />
+      </>
+    ),
   };
   return (
     <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>

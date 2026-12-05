@@ -27,7 +27,8 @@ import Shelf from "./pages/Shelf.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import Stock from "./pages/Stock.tsx";
 import Timeline from "./pages/Timeline.tsx";
-import { DropOffs, Printers, Schedule, WorkspaceHome } from "./pages/Workspace.tsx";
+import { DropOffs, Schedule, WorkspaceHome } from "./pages/Workspace.tsx";
+import { PrinterPage, Printers } from "./pages/Printers.tsx";
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 
@@ -75,6 +76,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/projects" element={<Projects />} />
               <Route path="/schedule" element={<Schedule />} />
               <Route path="/printers" element={<Printers />} />
+              <Route path="/printers/:code" element={<PrinterPage />} />
               <Route path="/dropoffs" element={<DropOffs />} />
               <Route path="/account" element={<Account />} />
               <Route path="/filament" element={<Shelf />} />

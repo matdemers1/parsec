@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 import type { TLSSocket } from "node:tls";
 import mqtt, { type MqttClient } from "mqtt";
 import { decryptSecret } from "../auth/totp.ts";
 import type { Sql } from "../db/index.ts";
 import { ConflictError, plateAction, type PlateRow } from "./service.ts";
+import { mergeReport } from "./telemetry.ts";
 
 /**
  * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
@@ -11,8 +13,8 @@ import { ConflictError, plateAction, type PlateRow } from "./service.ts";
  * It reports on `device/<serial>/report`; the `print` object carries `gcode_state` (IDLE, PREPARE, RUNNING, PAUSE,
  * FINISH, FAILED), `subtask_name` (the job's file name), progress and errors, often as partial updates.
  *
- * Read-only: Parsec subscribes to reports and, on connecting, asks for one full report ("pushall", a status query).
- * It never sends a print command. A job maps back to its plate by the 3MF's name (parsec-[project-]X1C-0042-black);
+ * Read-only: Parsec subscribes to reports and, on connecting, asks for one full report ("pushall") and the firmware
+ * list ("get_version"), both status queries. It never sends a print command. A job maps back to its plate by the 3MF's name (parsec-[project-]X1C-0042-black);
  * when it starts, the plate starts; when it finishes, the plate is done; when it fails or is stopped, the owner is
  * asked rather than told. Manual check-off keeps working throughout.
  */
@@ -77,7 +79,7 @@ export async function plateForJob(sql: Sql, printerId: number, job: string | nul
 }
 
 /** Apply a merged report: record it, and act on the plate when the state or job changed. */
-export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: PrintReport, log = console.log): Promise<Seen> {
+export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: PrintReport, log = console.log, full?: Record<string, unknown>): Promise<Seen> {
   const plate = await plateForJob(sql, printerId, r.subtask_name ?? null);
   const next: Seen = { state: r.gcode_state ?? null, job: r.subtask_name ?? null, plateId: plate?.id ?? null };
   for (const act of decide(prev, next, plate)) {
@@ -102,6 +104,8 @@ export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: Pr
     on conflict (printer_id) do update set connected = true, error = null, state = excluded.state, job = excluded.job, percent = excluded.percent,
       remaining_min = excluded.remaining_min, layer = excluded.layer, layers = excluded.layers, print_error = excluded.print_error,
       plate_id = excluded.plate_id, updated_at = now()`;
+  // The whole report, for the Printers page after a restart (PARSEC-T-17.2); the caller decides how often.
+  if (full) await sql`update printer_status set report = ${sql.json(full as never)}, report_at = now() where printer_id = ${printerId}`;
   return next;
 }
 
@@ -130,9 +134,22 @@ interface Conn {
   client: MqttClient;
   version: string;
   seen: Seen;
-  report: PrintReport;
+  /** The merged report: the last pushall with every partial update since folded in. */
+  report: Record<string, unknown>;
   queue: Promise<unknown>;
+  /** When the report was last saved, and the state it was saved with. */
+  savedAt: number;
+  savedState: unknown;
 }
+
+/**
+ * Live reports for the Printers page (PARSEC-T-17.2): the watcher emits "report" with a printer id whenever one
+ * arrives, and "status" when a connection opens or drops. `latestReports` holds the newest merged report per printer.
+ */
+export const printerEvents = new EventEmitter();
+printerEvents.setMaxListeners(200);
+export const latestReports = new Map<number, { report: Record<string, unknown>; at: Date }>();
+const SAVE_EVERY_MS = 15_000;
 
 /**
  * Keep one MQTT connection per enabled printer, picking up changes every `pollMs`. Reports are merged (printers send
@@ -153,7 +170,9 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
 
   const setStatus = (printerId: number, connected: boolean, error: string | null) =>
     sql`insert into printer_status (printer_id, connected, error) values (${printerId}, ${connected}, ${error})
-      on conflict (printer_id) do update set connected = excluded.connected, error = excluded.error, updated_at = now()`.catch(() => {});
+      on conflict (printer_id) do update set connected = excluded.connected, error = excluded.error, updated_at = now()`
+      .then(() => printerEvents.emit("status", printerId))
+      .catch(() => {});
 
   function connect(row: LanRow): Conn {
     let code: string;
@@ -176,7 +195,7 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       connectTimeout: 10_000,
       protocolVersion: 4,
     });
-    const c: Conn = { client, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve() };
+    const c: Conn = { client, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined };
     client.on("connect", async () => {
       const cert = (client.stream as TLSSocket).getPeerCertificate?.();
       const fp = cert?.fingerprint256 ?? null;
@@ -193,24 +212,44 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       client.subscribe(`device/${row.serial}/report`, { qos: 0 });
       // A status query, not a command: the printer replies with one full report.
       client.publish(`device/${row.serial}/request`, JSON.stringify({ pushing: { sequence_id: "0", command: "pushall" } }));
+      // Also a query: which firmware it runs and which AMS units it has.
+      client.publish(`device/${row.serial}/request`, JSON.stringify({ info: { sequence_id: "0", command: "get_version" } }));
     });
     client.on("message", (_topic, payload) => {
-      let print: PrintReport | undefined;
+      let msg: { print?: unknown; info?: { command?: string; module?: unknown } };
       try {
-        print = (JSON.parse(payload.toString("utf8")) as { print?: PrintReport }).print;
+        msg = JSON.parse(payload.toString("utf8"));
       } catch {
         return;
       }
-      if (!print) return;
-      c.report = { ...c.report, ...Object.fromEntries(Object.entries(print).filter(([, v]) => v !== undefined && v !== null)) };
+      if (msg.info?.command === "get_version" && Array.isArray(msg.info.module)) {
+        // Firmware versions and AMS units, kept beside the report as `_modules` (names, products, versions only).
+        const modules = (msg.info.module as Record<string, unknown>[]).map((m) => ({ name: m.name, product_name: m.product_name, sw_ver: m.sw_ver }));
+        c.report = { ...c.report, _modules: modules };
+      } else if (msg.print && typeof msg.print === "object" && !Array.isArray(msg.print)) {
+        // Commands the printer echoes back aren't status.
+        const { command: _command, sequence_id: _seq, msg: _m, ...rest } = msg.print as Record<string, unknown>;
+        c.report = mergeReport(c.report, rest);
+      } else return;
       const snapshot = c.report;
+      latestReports.set(row.printer_id, { report: snapshot, at: new Date() });
+      printerEvents.emit("report", row.printer_id);
+      const save = Date.now() - c.savedAt > SAVE_EVERY_MS || snapshot.gcode_state !== c.savedState;
+      if (save) {
+        c.savedAt = Date.now();
+        c.savedState = snapshot.gcode_state;
+      }
       c.queue = c.queue.then(async () => {
-        c.seen = await applyReport(sql, row.printer_id, c.seen, snapshot, log);
+        c.seen = await applyReport(sql, row.printer_id, c.seen, snapshot as PrintReport, log, save ? snapshot : undefined);
       }).catch((e) => log(`[watch] printer ${row.printer_id}: ${(e as Error).message}`));
     });
     client.on("error", (e) => void setStatus(row.printer_id, false, lanError(e.message, row.host)));
     // A refused login closes too: keep the error that said why.
-    client.on("close", () => void sql`update printer_status set connected = false, updated_at = now() where printer_id = ${row.printer_id}`.catch(() => {}));
+    client.on("close", () =>
+      void sql`update printer_status set connected = false, updated_at = now() where printer_id = ${row.printer_id}`
+        .then(() => printerEvents.emit("status", row.printer_id))
+        .catch(() => {}),
+    );
     return c;
   }
 

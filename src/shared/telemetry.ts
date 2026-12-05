@@ -1,0 +1,93 @@
+/**
+ * What a watched printer is doing right now, parsed from its own status report (PARSEC-T-17.2). The same shape for
+ * an X1C and an H2S: the H2 series packs some values differently, and the server unpacks them before sending this.
+ * Anything the printer didn't report is null.
+ */
+
+export interface Temp {
+  current: number;
+  /** null when the printer has no heater for it (the X1C chamber) or didn't say. */
+  target: number | null;
+}
+
+export interface AmsTray {
+  /** 0-3 within its unit. */
+  slot: number;
+  empty: boolean;
+  /** e.g. "PLA", "PETG-HF". */
+  type: string | null;
+  /** e.g. "PLA Basic"; null for a spool without a Bambu tag. */
+  brand: string | null;
+  /** "#RRGGBB" */
+  colour: string | null;
+  /** Percent left, from the spool's tag; null when the printer can't tell (a spool without a tag). */
+  remain: number | null;
+  active: boolean;
+}
+
+export interface AmsUnit {
+  id: number;
+  /** "AMS", "AMS 2 Pro", "AMS HT", from the firmware list when known. */
+  name: string;
+  /** The AMS's own 1-5 humidity level. */
+  humidityLevel: number | null;
+  /** Relative humidity in percent (AMS 2 Pro and HT report it). */
+  humidity: number | null;
+  temp: number | null;
+  trays: AmsTray[];
+}
+
+export interface PrinterIssue {
+  /** "0700_2300_0003_0001" for HMS, "0700_8006" for a print error. */
+  code: string;
+  severity: "fatal" | "serious" | "common" | "info";
+  /** Bambu's own wording, when the code is in its list. */
+  text: string | null;
+  url: string | null;
+}
+
+export interface Telemetry {
+  /** gcode_state: IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED, SLICING, INIT. */
+  state: string | null;
+  /** What it's doing within the job, in words ("Heating the bed", "Paused: filament ran out"). */
+  stage: { code: number; label: string; attention: boolean } | null;
+  job: {
+    name: string | null;
+    percent: number | null;
+    remainingMin: number | null;
+    layer: number | null;
+    layers: number | null;
+    startedAt: string | null;
+  };
+  temps: { nozzle: Temp | null; bed: Temp | null; chamber: Temp | null };
+  /** Percent. */
+  fans: { part: number | null; aux: number | null; chamber: number | null; heatbreak: number | null };
+  speed: { level: number; name: string; percent: number | null } | null;
+  lights: { chamber: boolean | null; work: "on" | "off" | "flashing" | null };
+  doorOpen: boolean | null;
+  wifiDbm: number | null;
+  nozzle: { diameter: number | null; label: string | null };
+  ams: { units: AmsUnit[]; external: AmsTray | null; active: { unit: number; slot: number } | "external" | null };
+  /** Printer errors right now (HMS). */
+  hms: PrinterIssue[];
+  /** The print's own error, when it stopped for one. */
+  printError: PrinterIssue | null;
+  camera: { liveview: boolean | null; timelapse: boolean | null };
+  detection: { spaghetti: boolean | null; firstLayer: boolean | null; buildPlate: boolean | null; pausesPrint: boolean | null; sensitivity: string | null };
+  firmware: string | null;
+}
+
+export interface PrinterLive {
+  id: number;
+  code: string;
+  name: string;
+  model: string;
+  /** LAN settings saved and switched on. */
+  watched: boolean;
+  connected: boolean;
+  /** Why it isn't connected, in words. */
+  error: string | null;
+  /** When the printer last reported. */
+  updatedAt: string | null;
+  telemetry: Telemetry | null;
+}
