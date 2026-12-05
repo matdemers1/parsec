@@ -26,7 +26,15 @@ export interface Project {
   /** What it prints in (PARSEC-T-13.1). */
   material: Material;
   settings: Settings;
+  /** Portfolio fields (PARSEC-T-16.3): an optional due date (YYYY-MM-DD), priority, list order, archived when finished. */
+  dueDate: string | null;
+  priority: Priority;
+  rank: number;
+  archivedAt: Date | null;
 }
+
+export type Priority = "low" | "normal" | "high";
+export const PRIORITIES: Priority[] = ["low", "normal", "high"];
 
 interface ProjectRow {
   id: number;
@@ -36,20 +44,38 @@ interface ProjectRow {
   public: boolean;
   material: Material;
   settings: Record<string, unknown>;
+  due_date: string | null;
+  priority: Priority;
+  rank: number;
+  archived_at: Date | null;
 }
 
-const fromRow = (r: ProjectRow): Project => ({ id: r.id, slug: r.slug, name: r.name, kind: r.kind, public: r.public, material: r.material, settings: withDefaults(r.settings) });
+const COLS = "id, slug, name, kind, public, material, settings, to_char(due_date, 'YYYY-MM-DD') as due_date, priority, rank, archived_at";
+
+const fromRow = (r: ProjectRow): Project => ({
+  id: r.id,
+  slug: r.slug,
+  name: r.name,
+  kind: r.kind,
+  public: r.public,
+  material: r.material,
+  settings: withDefaults(r.settings),
+  dueDate: r.due_date,
+  priority: r.priority,
+  rank: r.rank,
+  archivedAt: r.archived_at,
+});
 
 export class NotFound extends Error {}
 export class Forbidden extends Error {}
 
 export async function projectBySlug(sql: Sql, slug: string): Promise<Project | null> {
-  const [r] = await sql<ProjectRow[]>`select id, slug, name, kind, public, material, settings from projects where slug = ${slug}`;
+  const [r] = await sql<ProjectRow[]>`select ${sql.unsafe(COLS)} from projects where slug = ${slug}`;
   return r ? fromRow(r) : null;
 }
 
 export async function projectById(sql: Sql, id: number): Promise<Project | null> {
-  const [r] = await sql<ProjectRow[]>`select id, slug, name, kind, public, material, settings from projects where id = ${id}`;
+  const [r] = await sql<ProjectRow[]>`select ${sql.unsafe(COLS)} from projects where id = ${id}`;
   return r ? fromRow(r) : null;
 }
 
@@ -66,15 +92,18 @@ export async function roleIn(sql: Sql, projectId: number, userId: string | undef
 
 /** Projects a user belongs to, plus every public one, for the switcher. */
 export async function listProjects(sql: Sql, userId: string | undefined) {
-  return sql<{ id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[] }[]>`
+  return sql<
+    { id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[]; dueDate: string | null; priority: Priority; rank: number; archivedAt: Date | null }[]
+  >`
     select p.id, p.slug, p.name, p.kind, p.public, p.material, m.role,
+      to_char(p.due_date, 'YYYY-MM-DD') as "dueDate", p.priority, p.rank, p.archived_at as "archivedAt",
       (select count(*)::int from parts where project_id = p.id and import_id is null) as parts,
       (select coalesce(sum(qty), 0)::int from parts where project_id = p.id and import_id is null) as pieces,
       -- Model libraries it uses, for its members only (PARSEC-REQ-030).
       case when m.role is null then '{}'::text[] else array(select l.slug from project_libraries pl join libraries l on l.id = pl.library_id where pl.project_id = p.id) end as libraries
     from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
     where m.role is not null or p.public
-    order by (m.role is null), p.id`;
+    order by (m.role is null), (p.archived_at is not null), p.rank, p.id`;
 }
 
 export const slugify = (s: string) =>
@@ -89,17 +118,23 @@ export const slugify = (s: string) =>
 /** A new project's planner may pull pieces from this many steps ahead (the booklet's 40 pages is far too loose for a few sections). */
 export const GENERIC_LOOKAHEAD = 3;
 
-export async function createProject(sql: Sql, userId: string, input: { name: string; public?: boolean; printerIds?: number[]; material?: Material }): Promise<Project> {
+export async function createProject(
+  sql: Sql,
+  userId: string,
+  input: { name: string; public?: boolean; printerIds?: number[]; material?: Material; dueDate?: string | null; priority?: Priority },
+): Promise<Project> {
   return sql.begin(async (tx) => {
     const [u] = await tx<{ can_create_projects: boolean }[]>`select can_create_projects from users where id = ${userId}`;
     if (!u?.can_create_projects) throw new Forbidden("your account can't create projects; ask for an invite that allows it");
     const base = slugify(input.name);
     let slug = base;
     for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
+    // A new project goes to the bottom of the list (PARSEC-T-16.3).
     const [p] = await tx<ProjectRow[]>`
-      insert into projects (slug, name, public, material, settings)
-      values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${input.material ?? DEFAULT_MATERIAL}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD, colourRuns: true } as never)})
-      returning id, slug, name, kind, public, material, settings`;
+      insert into projects (slug, name, public, material, settings, due_date, priority, rank)
+      values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${input.material ?? DEFAULT_MATERIAL}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD, colourRuns: true } as never)},
+        ${input.dueDate ?? null}, ${input.priority ?? "normal"}, (select coalesce(max(rank), 0) + 1 from projects))
+      returning ${tx.unsafe(COLS)}`;
     await tx`insert into project_members (project_id, user_id, role) values (${p.id}, ${userId}, 'owner')`;
     await createStages(tx as unknown as Sql, p.id);
     const ids = input.printerIds ?? (await tx<{ id: number }[]>`select id from printers where owner_id = ${userId} order by id`).map((r) => r.id);
@@ -114,9 +149,28 @@ export async function createProject(sql: Sql, userId: string, input: { name: str
   });
 }
 
-export async function updateProject(sql: Sql, projectId: number, patch: { name?: string; public?: boolean }) {
+export async function updateProject(sql: Sql, projectId: number, patch: { name?: string; public?: boolean; dueDate?: string | null; priority?: Priority; archived?: boolean }) {
   if (patch.name !== undefined) await sql`update projects set name = ${patch.name.trim()} where id = ${projectId}`;
   if (patch.public !== undefined) await sql`update projects set public = ${patch.public} where id = ${projectId}`;
+  if (patch.dueDate !== undefined) await sql`update projects set due_date = ${patch.dueDate} where id = ${projectId}`;
+  if (patch.priority !== undefined) await sql`update projects set priority = ${patch.priority} where id = ${projectId}`;
+  if (patch.archived !== undefined) await sql`update projects set archived_at = ${patch.archived ? sql`now()` : null} where id = ${projectId}`;
+}
+
+/**
+ * The order the user lists their projects in (PARSEC-T-16.3); the Schedule mixes plates onto shared printers in this
+ * order. Only projects they own move; the rest keep their places after them.
+ */
+export async function orderProjects(sql: Sql, userId: string, ids: number[]) {
+  return sql.begin(async (tx) => {
+    const owned = new Set((await tx<{ project_id: number }[]>`select project_id from project_members where user_id = ${userId} and role = 'owner'`).map((r) => r.project_id));
+    const bad = ids.filter((id) => !owned.has(id));
+    if (bad.length) throw new Forbidden(`you don't own project ${bad.join(", ")}`);
+    let rank = 1;
+    for (const id of ids) await tx`update projects set rank = ${rank++} where id = ${id}`;
+    const rest = await tx<{ id: number }[]>`select id from projects where id = any(${[...owned]}::int[]) and not (id = any(${ids}::int[])) order by rank, id`;
+    for (const r of rest) await tx`update projects set rank = ${rank++} where id = ${r.id}`;
+  });
 }
 
 /**

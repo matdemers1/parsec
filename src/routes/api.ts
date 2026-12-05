@@ -35,7 +35,9 @@ import {
   listProjects,
   members,
   NotFound,
+  orderProjects,
   pendingInvites,
+  PRIORITIES,
   projectDirs,
   redeemInvite,
   revokeInvite,
@@ -55,6 +57,7 @@ import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, proje
 import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
+import { schedule, workspace } from "../domain/workspace.ts";
 import { boardRoutes } from "./board.ts";
 import { libraryRoutes } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
@@ -129,6 +132,16 @@ const falconOnly = async (c: Context<Env>, next: Next) => {
   await next();
 };
 
+/** A due date, YYYY-MM-DD (PARSEC-T-16.3). */
+const dueDateField = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "dates look like 2026-12-20")
+  // Date.parse rolls 2026-02-31 over to March; a real date reads back the same.
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  }, "not a real date");
+
 /** A project's material: 'pla-basic' or 'petg-hf', or their names ('PETG HF'). */
 const materialField = z.string().transform((v, ctx) => parseMaterial(v) ?? (ctx.addIssue({ code: "custom", message: `material is one of ${MATERIAL_IDS.join(", ")}` }), z.NEVER));
 
@@ -145,7 +158,22 @@ function projectRoutes() {
     const libraries = c.get("role")
       ? await sql<{ slug: string; name: string }[]>`select l.slug, l.name from libraries l join project_libraries pl on pl.library_id = l.id where pl.project_id = ${p.id} order by l.name`
       : [];
-    return c.json({ id: p.id, slug: p.slug, name: p.name, kind: p.kind, public: p.public, material: p.material, materialName: MATERIALS[p.material].name, role: c.get("role"), isDefault: def?.id === p.id, printers: await projectPrinters(sql, p.id), libraries });
+    return c.json({
+      id: p.id,
+      slug: p.slug,
+      name: p.name,
+      kind: p.kind,
+      public: p.public,
+      material: p.material,
+      materialName: MATERIALS[p.material].name,
+      role: c.get("role"),
+      isDefault: def?.id === p.id,
+      printers: await projectPrinters(sql, p.id),
+      libraries,
+      dueDate: p.dueDate,
+      priority: p.priority,
+      archivedAt: p.archivedAt,
+    });
   });
 
   r.route("/", boardRoutes());
@@ -739,7 +767,17 @@ function projectRoutes() {
   });
 
   r.patch("/project", owner, async (c) => {
-    const b = z.object({ name: z.string().trim().min(1).max(80).optional(), public: z.boolean().optional(), material: materialField.optional() }).safeParse(await body(c));
+    const b = z
+      .object({
+        name: z.string().trim().min(1).max(80).optional(),
+        public: z.boolean().optional(),
+        material: materialField.optional(),
+        // Portfolio fields (PARSEC-T-16.3).
+        dueDate: dueDateField.nullable().optional(),
+        priority: z.enum(PRIORITIES).optional(),
+        archived: z.boolean().optional(),
+      })
+      .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const { material, ...rest } = b.data;
     if (Object.keys(rest).length) {
@@ -830,9 +868,30 @@ function accountRoutes() {
 
   r.get("/projects", async (c) => c.json(await listProjects(sql, c.get("userId"))));
 
+  /** Reorder your projects (PARSEC-T-16.3): the Schedule mixes their plates onto shared printers in this order. */
+  r.put("/projects/order", requireUser, async (c) => {
+    const b = z.object({ ids: z.array(z.number().int()).max(500) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await orderProjects(sql, c.get("userId")!, b.data.ids);
+    return c.json({ ok: true });
+  });
+
+  /** The workshop at a glance (PARSEC-T-16.3): your projects, your printers, and what needs you next. */
+  r.get("/workspace", requireUser, async (c) => c.json(await workspace(sql, c.get("userId")!)));
+
+  /** Every queued plate on your printers, by project, read-only (PARSEC-T-16.3); the merged timeline is T-16.5. */
+  r.get("/schedule", requireUser, async (c) => c.json(await schedule(sql, c.get("userId")!, Math.min(Number(c.req.query("limit") ?? 40), 500))));
+
   r.post("/projects", requireUser, async (c) => {
     const b = z
-      .object({ name: z.string().trim().min(1).max(80), public: z.boolean().optional(), printerIds: z.array(z.number().int()).max(20).optional(), material: materialField.optional() })
+      .object({
+        name: z.string().trim().min(1).max(80),
+        public: z.boolean().optional(),
+        printerIds: z.array(z.number().int()).max(20).optional(),
+        material: materialField.optional(),
+        dueDate: dueDateField.nullable().optional(),
+        priority: z.enum(PRIORITIES).optional(),
+      })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const p = await createProject(sql, c.get("userId")!, b.data);

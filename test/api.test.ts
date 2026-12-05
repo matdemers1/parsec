@@ -563,6 +563,88 @@ describe("projects, sharing and printers as data (P-5: PARSEC-REQ-019..021)", ()
   });
 });
 
+describe("the workshop: due dates, priority, order, archive, workspace and schedule (PARSEC-T-16.3)", () => {
+  let owner = "";
+  let trench = 0;
+  const P = "/api/p/trench-run";
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+    trench = (await j(req("/api/projects", { cookie: owner }))).find((p: { slug: string }) => p.slug === "trench-run").id;
+  });
+
+  it("a project takes a due date and a priority, and checks them", async () => {
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: "2026-12-20", priority: "high" } })).status).toBe(200);
+    expect(await j(req(`${P}/project`, { cookie: owner }))).toMatchObject({ dueDate: "2026-12-20", priority: "high", archivedAt: null });
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: "20 Dec" } })).status).toBe(400);
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: "2026-02-31" } })).status).toBe(400);
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { priority: "urgent" } })).status).toBe(400);
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: null } })).status).toBe(200);
+    expect((await j(req(`${P}/project`, { cookie: owner }))).dueDate).toBe(null);
+  });
+
+  it("the owner sets the order their projects are listed (and mixed) in", async () => {
+    expect((await req("/api/projects/order", { method: "PUT", cookie: owner, json: { ids: [trench, 1] } })).status).toBe(200);
+    const mine = (await j(req("/api/projects", { cookie: owner }))).filter((p: { role: string | null }) => p.role);
+    expect(mine.slice(0, 2).map((p: { slug: string }) => p.slug)).toEqual(["trench-run", "freighter"]);
+    expect((await req("/api/projects/order", { method: "PUT", cookie: owner, json: { ids: [999_999] } })).status).toBe(403);
+    expect((await req("/api/projects/order", { method: "PUT", json: { ids: [1] } })).status).toBe(401);
+    await req("/api/projects/order", { method: "PUT", cookie: owner, json: { ids: [1, trench] } });
+  });
+
+  it("the workspace shows each project's health, the printers and what needs you", async () => {
+    expect((await req("/api/workspace")).status).toBe(401);
+    const w = await j(req("/api/workspace", { cookie: owner }));
+    const byslug = new Map(w.projects.map((p: { slug: string }) => [p.slug, p]));
+    expect(byslug.get("freighter")).toMatchObject({ kind: "falcon", priority: "normal", tooBig: expect.any(Number) });
+    expect(byslug.get("trench-run")).toMatchObject({ status: "waiting", priority: "high", eta: null });
+    expect(w.printers.map((p: { code: string }) => p.code)).toEqual(["x1c", "h2s"]);
+    // The freighter has queued plates, so each printer has a next plate (or is printing).
+    for (const pr of w.printers) expect(pr.printing !== null || pr.next.length > 0).toBe(true);
+    const kinds = w.attention.map((a: { kind: string }) => a.kind);
+    expect(kinds).toContain("empty");
+    // Worst first.
+    const sev = w.attention.map((a: { severity: string }) => ({ bad: 0, warn: 1, info: 2 })[a.severity]);
+    expect([...sev].sort((a, b) => a - b)).toEqual(sev);
+  });
+
+  it("a late project is at risk and says so", async () => {
+    await req("/api/p/freighter/project", { method: "PATCH", cookie: owner, json: { dueDate: "2026-01-01" } });
+    const w = await j(req("/api/workspace", { cookie: owner }));
+    const f = w.projects.find((p: { slug: string }) => p.slug === "freighter");
+    expect(f.late).toBe(true);
+    expect(["at_risk", "blocked", "paused"]).toContain(f.status);
+    expect(w.attention.some((a: { kind: string; projectId: number }) => a.kind === "late" && a.projectId === 1)).toBe(true);
+    await req("/api/p/freighter/project", { method: "PATCH", cookie: owner, json: { dueDate: null } });
+  });
+
+  it("archiving takes a project out of the workshop but keeps it", async () => {
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { archived: true } })).status).toBe(200);
+    const w = await j(req("/api/workspace", { cookie: owner }));
+    expect(w.projects.some((p: { slug: string }) => p.slug === "trench-run")).toBe(false);
+    expect(w.archived.map((p: { slug: string }) => p.slug)).toContain("trench-run");
+    expect((await j(req(`${P}/project`, { cookie: owner }))).archivedAt).not.toBe(null);
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { archived: false } })).status).toBe(200);
+    expect((await j(req(`${P}/project`, { cookie: owner }))).archivedAt).toBe(null);
+  });
+
+  it("the schedule lists each printer's queued plates by project, read-only", async () => {
+    expect((await req("/api/schedule")).status).toBe(401);
+    const s = await j(req("/api/schedule?limit=5", { cookie: owner }));
+    expect(s.printers.map((p: { code: string }) => p.code)).toEqual(["x1c", "h2s"]);
+    const lane = s.printers[0].projects.find((l: { slug: string }) => l.slug === "freighter");
+    expect(lane.plates.length).toBeLessThanOrEqual(5);
+    expect(lane.queued).toBeGreaterThanOrEqual(lane.plates.length);
+    expect(lane.plates[0]).toMatchObject({ seq: expect.any(Number), filament: expect.any(String), hex: expect.stringMatching(/^#/), short: expect.any(Boolean) });
+  });
+
+  it("a new project can start with a due date and priority, and goes to the bottom of the list", async () => {
+    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Gift box", dueDate: "2026-12-24", priority: "low" } }));
+    expect(await j(req(`/api/p/${p.slug}/project`, { cookie: owner }))).toMatchObject({ dueDate: "2026-12-24", priority: "low" });
+    const mine = (await j(req("/api/projects", { cookie: owner }))).filter((x: { role: string | null }) => x.role);
+    expect(mine.at(-1).slug).toBe(p.slug);
+  });
+});
+
 describe("STL folder import (P-6: PARSEC-REQ-022..024)", () => {
   let owner = "";
   const P = "/api/p/trench-run";
