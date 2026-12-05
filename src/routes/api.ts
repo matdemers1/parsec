@@ -61,6 +61,7 @@ import { requireUser, type Env } from "./auth.ts";
 import { schedule, workspace } from "../domain/workspace.ts";
 import { printerReport, printersLive } from "../domain/printerLive.ts";
 import { printerEvents } from "../domain/watcher.ts";
+import { cameraBase, ownedPrinter, streamName, syncCamerasNow } from "../domain/camera.ts";
 import { boardRoutes } from "./board.ts";
 import { libraryRoutes } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
@@ -1020,6 +1021,22 @@ function accountRoutes() {
     });
   });
 
+  /**
+   * The camera (PARSEC-T-17.3), owner only. A still frame for the Printers cards, and an MJPEG stream for browsers
+   * that can't play the WebSocket live view. Both come from go2rtc, which reads the printer only while asked.
+   */
+  const camera = async (c: Context<Env>, path: (name: string) => string, type: string) => {
+    const base = cameraBase();
+    if (!base) return c.json({ error: "the camera service isn't running" }, 503);
+    const id = await ownedPrinter(sql, c.get("userId")!, Number(param(c, "id")));
+    if (!id) return c.json({ error: "no such printer, or its live status isn't set up" }, 404);
+    const res = await fetch(`${base}${path(streamName(id))}`, { signal: c.req.raw.signal }).catch(() => null);
+    if (!res?.ok || !res.body) return c.json({ error: "the printer's camera didn't answer: check LAN Only Liveview is on at the printer" }, 502);
+    return new Response(res.body, { headers: { "Content-Type": res.headers.get("content-type") ?? type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+  };
+  r.get("/printers/:id/camera/frame.jpg", requireUser, (c) => camera(c, (n) => `/api/frame.jpeg?src=${n}`, "image/jpeg"));
+  r.get("/printers/:id/camera/stream.mjpeg", requireUser, (c) => camera(c, (n) => `/api/stream.mjpeg?src=${n}-mjpeg`, "multipart/x-mixed-replace"));
+
   /** What a printer actually sent, merged (owner only): for checking a field Parsec doesn't show yet. */
   r.get("/printers/:id/report", requireUser, async (c) => {
     const r2 = await printerReport(sql, c.get("userId")!, Number(param(c, "id")));
@@ -1060,12 +1077,14 @@ function accountRoutes() {
     if (!b.success) return bad(c, b.error);
     await savePrinterLan(sql, config.secretKey, c.get("userId")!, Number(param(c, "id")), b.data);
     await watcher?.sync();
+    void syncCamerasNow();
     return c.json(await printerLan(sql, c.get("userId")!, Number(param(c, "id"))));
   });
 
   r.delete("/printers/:id/lan", requireUser, async (c) => {
     await deletePrinterLan(sql, c.get("userId")!, Number(param(c, "id")));
     await watcher?.sync();
+    void syncCamerasNow();
     return c.json({ ok: true });
   });
 

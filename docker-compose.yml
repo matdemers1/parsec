@@ -36,6 +36,8 @@ services:
       PROJECTS_DIR: /projects
       LIBRARY_DIR: /library
       SLICER_URL: http://slicer:8796
+      # The live camera (PARSEC-T-17.3).
+      GO2RTC_URL: http://camera:1984
       SCAD_URL: http://scad:8797
       # One at a time: a big library part takes most of the slicer's memory (PARSEC-T-10.3).
       SLICE_CONCURRENCY: ${SLICE_CONCURRENCY:-1}
@@ -93,6 +95,16 @@ services:
     volumes:
       - ${GENERATORS_DIR:-/tank/parsec/generators}/gridfinity-rebuilt-openscad:/gen:ro
     mem_limit: 1g
+
+  # Live camera (PARSEC-T-17.3): go2rtc reads each watched printer's RTSPS feed, only while someone is watching, and
+  # the app plays it to the printer's owner. The app adds the streams at runtime, so no access codes sit in a file. No
+  # published ports: only the app talks to it. On the default network because it has to reach the printers on the LAN.
+  camera:
+    image: alexxit/go2rtc:1.10.0@sha256:1908d097d1747e52abc5d17b337869d8bc7c3929938b7d26606550b23287752f
+    restart: unless-stopped
+    volumes:
+      - ./deploy/go2rtc.yaml:/config/go2rtc.yaml:ro
+    mem_limit: 512m
 
   # Nightly compressed dump to tank (the live database sits on the NVMe); keeps 30 days.
   backup:

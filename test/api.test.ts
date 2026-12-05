@@ -16,6 +16,8 @@ import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
 import { runJob, SliceError, type SliceBackend } from "../src/domain/slicing.ts";
 import { lanError, startWatcher } from "../src/domain/watcher.ts";
+import { cameraUpgrade, syncCameras } from "../src/domain/camera.ts";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import { serialProbe } from "../src/domain/printers.ts";
 import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
@@ -1156,6 +1158,64 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
     await read((t) => t.includes('"percent":77'));
     expect(text).toContain('"percent":77');
     await reader.cancel();
+  });
+
+  it("the camera: streams added to go2rtc from the LAN settings, frames only for the owner (PARSEC-T-17.3)", async () => {
+    // A stand-in go2rtc: keeps streams in memory and, like the real one with a read-only config, says it couldn't save.
+    const streams = new Map<string, string>();
+    const calls: string[] = [];
+    const fake: Server = createServer((rq, rs) => {
+      const u = new URL(rq.url!, "http://x");
+      calls.push(`${rq.method} ${u.pathname}`);
+      if (u.pathname === "/api/streams" && rq.method === "GET") return rs.end(JSON.stringify(Object.fromEntries([...streams.keys()].map((k) => [k, {}]))));
+      if (u.pathname === "/api/streams" && (rq.method === "PUT" || rq.method === "PATCH")) {
+        streams.set(u.searchParams.get("name")!, u.searchParams.get("src")!);
+        rs.statusCode = rq.method === "PUT" ? 400 : 200;
+        return rs.end(rq.method === "PUT" ? "open /config/go2rtc.yaml: read-only file system" : "");
+      }
+      if (u.pathname === "/api/streams" && rq.method === "DELETE") return streams.delete(u.searchParams.get("src")!), rs.end();
+      if (u.pathname === "/api/frame.jpeg") return rs.setHeader("Content-Type", "image/jpeg"), rs.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      rs.statusCode = 404;
+      rs.end();
+    });
+    await new Promise<void>((r) => fake.listen(0, "127.0.0.1", r));
+    const was = process.env.GO2RTC_URL;
+    process.env.GO2RTC_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}`;
+    try {
+      streams.set("p999", "rtspx://old"); // a printer that's gone
+      await syncCameras(sql, config.secretKey, () => {});
+      expect(streams.get("p1")).toBe(`rtspx://bblp:${CODE}@x1c.local:322/streaming/live/1`);
+      expect(streams.get("p1-mjpeg")).toBe("ffmpeg:p1#video=mjpeg#width=1280");
+      expect(streams.has("p999")).toBe(false);
+      // Unchanged settings: nothing added again.
+      const before = calls.length;
+      await syncCameras(sql, config.secretKey, () => {});
+      expect(calls.slice(before).filter((c) => !c.startsWith("GET"))).toEqual([]);
+      const frame = await req("/api/printers/1/camera/frame.jpg", { cookie: owner });
+      expect(frame.status).toBe(200);
+      expect(frame.headers.get("content-type")).toBe("image/jpeg");
+      expect(frame.headers.get("cache-control")).toBe("no-store");
+      expect((await req("/api/printers/1/camera/frame.jpg")).status).toBe(401);
+      expect((await req("/api/printers/2/camera/frame.jpg", { cookie: owner })).status).toBe(404); // no LAN settings
+      // The live view's WebSocket: refused without a session, or from another site.
+      const ws: Server = createServer();
+      ws.on("upgrade", (rq, sock, head) => void cameraUpgrade(sql, rq, sock, head));
+      await new Promise<void>((r) => ws.listen(0, "127.0.0.1", r));
+      const upgrade = (headers: Record<string, string>) =>
+        new Promise<number>((res) => {
+          const r = httpRequest({ host: "127.0.0.1", port: (ws.address() as { port: number }).port, path: "/api/printers/1/camera/ws", headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13", ...headers } });
+          r.on("response", (x) => res(x.statusCode!));
+          r.on("upgrade", (x, s2) => (s2.destroy(), res(x.statusCode!)));
+          r.end();
+        });
+      expect(await upgrade({})).toBe(401);
+      expect(await upgrade({ Cookie: owner, Origin: "https://evil.example" })).toBe(403);
+      ws.close();
+    } finally {
+      process.env.GO2RTC_URL = was;
+      if (was === undefined) delete process.env.GO2RTC_URL;
+      fake.close();
+    }
   });
 
   it("is read-only: Parsec only ever asks the printer for its status report and firmware list", () => {

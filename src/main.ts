@@ -7,6 +7,7 @@ import { sql } from "./db/index.ts";
 import { replan } from "./domain/service.ts";
 import { backendFromEnv, startSliceWorker } from "./domain/slicing.ts";
 import { startWatcher } from "./domain/watcher.ts";
+import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
 import { SEED_DIR, setWatcher } from "./routes/api.ts";
 import { createApp } from "./server.ts";
 
@@ -14,7 +15,9 @@ await migrate();
 await bootstrap(SEED_DIR);
 let oidc: OidcClient | null = null;
 const app = createApp(() => oidc);
-serve({ fetch: app.fetch, port: config.port }, (i) => console.log(`[http] listening on :${i.port}`));
+const server = serve({ fetch: app.fetch, port: config.port }, (i) => console.log(`[http] listening on :${i.port}`));
+// The camera's live view is a WebSocket (PARSEC-T-17.3); nothing else upgrades.
+server.on("upgrade", (req, socket, head) => void cameraUpgrade(sql, req, socket, head).catch(() => socket.destroy()));
 // D3 Auth stays dormant until configured; discovery never blocks the password path.
 void createOidcClient({ ...config.d3auth, baseUrl: config.baseUrl }).then((c) => {
   oidc = c;
@@ -27,5 +30,7 @@ if (backend)
 else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are estimated from their volume");
 // Printer watching (PARSEC-T-9.2): only printers whose owner saved LAN settings; PARSEC_WATCH=off turns it off.
 if (process.env.PARSEC_WATCH !== "off") setWatcher(startWatcher(sql, config.secretKey));
+// Live camera (PARSEC-T-17.3): off unless GO2RTC_URL points at the camera service.
+startCameraSync(sql, config.secretKey);
 process.on("unhandledRejection", (e) => console.error("[unhandled]", e));
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));

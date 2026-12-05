@@ -1,0 +1,16 @@
+# go2rtc for Parsec's live camera (PARSEC-T-17.3). Holds no streams and no secrets: the app adds each printer's stream
+# at runtime from its LAN settings (this file is mounted read-only, so they stay in memory). The HTTP API is the only
+# thing reachable, inside the compose network; RTSP listens on loopback only, because go2rtc's ffmpeg re-encodes
+# (the MJPEG stream) hand their output back through it.
+api:
+  listen: ":1984"
+rtsp:
+  listen: "127.0.0.1:8554"
+webrtc:
+  listen: ""
+srtp:
+  listen: ""
+rtmp:
+  listen: ""
+log:
+  level: warn

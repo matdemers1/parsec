@@ -59,7 +59,8 @@ export type IconName =
   | "light"
   | "door"
   | "external"
-  | "eye";
+  | "eye"
+  | "expand";
 
 /** Line icons on a 24-unit grid, drawn in the text colour. */
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
@@ -186,6 +187,7 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
     light: <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z" />,
     door: <path d="M5 21V4a1 1 0 0 1 1-1h9l4 3v15M3 21h18M14 12h.01" />,
     external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
+    expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
     eye: (
       <>
         <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />

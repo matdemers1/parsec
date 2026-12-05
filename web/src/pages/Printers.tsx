@@ -1,5 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { Bar, Empty, Spinner } from "../components/bits.tsx";
+import { CameraStill, LiveCamera } from "../components/Camera.tsx";
 import { Icon } from "../components/Layout.tsx";
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
 import type { WorkspacePrinter } from "../lib/api.ts";
@@ -225,6 +226,11 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
   const plate = printer.printing;
   return (
     <section className="card overflow-hidden">
+      {live?.watched && (
+        <Link to={`/printers/${printer.code}`} className="block" aria-label={`Open ${printer.name}`}>
+          {t?.camera.liveview === false ? <CameraOff /> : <CameraStill printerId={printer.id} label={`${printer.name} camera`} />}
+        </Link>
+      )}
       <div className="space-y-4 p-5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Link to={`/printers/${printer.code}`} className="text-lg font-semibold hover:underline">
@@ -389,6 +395,15 @@ export function PrinterPage() {
       )}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0 space-y-5">
+          {l?.watched && (
+            <section className="card overflow-hidden">
+              {t?.camera.liveview === false ? <CameraOff /> : <LiveCamera printerId={printer.id} />}
+              <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-xs text-fg-muted">
+                <span className="flex-1">Main camera · only you can see it</span>
+                {t?.camera.timelapse !== null && t?.camera.timelapse !== undefined && <span>Timelapse {t.camera.timelapse ? "on" : "off"}</span>}
+              </div>
+            </section>
+          )}
           <Panel title="Current job" right={plate && <Link to={`/p/${plate.slug}/plates/${plate.id}`} className="btn-ghost min-h-[30px] px-3 text-xs">Open plate</Link>}>
             <div className="space-y-4 px-5 py-4">
               {plate || active(t) ? (
@@ -607,6 +622,17 @@ function Slot({ tray }: { tray: AmsTray }) {
         ) : (
           <div className="text-[11px] text-fg-muted">Amount unknown</div>
         ))}
+    </div>
+  );
+}
+
+function CameraOff() {
+  return (
+    <div className="grid aspect-video w-full place-items-center bg-surface-sunken p-6 text-center text-sm text-fg-muted">
+      <div className="max-w-xs space-y-1">
+        <div className="font-medium text-fg-secondary">The camera is off at the printer</div>
+        <div>Turn on LAN Only Liveview in the printer's network settings to watch it here.</div>
+      </div>
     </div>
   );
 }

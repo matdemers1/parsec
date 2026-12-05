@@ -24,6 +24,8 @@ export function createApp(oidc: () => OidcClient | null) {
         // WebAssembly compiles for the barcode reader on iPhone/iPad Safari (PARSEC-T-14.2); JavaScript eval stays off.
         scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
         connectSrc: ["'self'"],
+        // The camera's live view plays from a MediaSource object URL (PARSEC-T-17.3).
+        mediaSrc: ["'self'", "blob:"],
         frameAncestors: ["'none'"],
         objectSrc: ["'self'"],
       },
