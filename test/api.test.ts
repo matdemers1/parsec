@@ -17,6 +17,7 @@ import { createApp } from "../src/server.ts";
 import { runJob, SliceError, type SliceBackend } from "../src/domain/slicing.ts";
 import { lanError, startWatcher } from "../src/domain/watcher.ts";
 import { cameraUpgrade, syncCameras } from "../src/domain/camera.ts";
+import { setWatcher } from "../src/routes/api.ts";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import { serialProbe } from "../src/domain/printers.ts";
 import { writeStl, type Down } from "../src/domain/stl.ts";
@@ -1223,6 +1224,42 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
     for (const m of fromParsec) {
       expect(m.topic).toBe(`device/${SERIAL}/request`);
       expect([{ pushing: { sequence_id: "0", command: "pushall" } }, { info: { sequence_id: "0", command: "get_version" } }]).toContainEqual(JSON.parse(m.payload));
+    }
+  });
+
+  it("controls the printer, only as its state allows, and logs every command (PARSEC-T-17.4)", async () => {
+    setWatcher(watch);
+    try {
+      await report({ gcode_state: "RUNNING", fun: "20011830F9CFB", subtask_id: "77", print_error: 0 });
+      await waitFor(async () => (await j(req("/api/printers/live", { cookie: owner }))).find((p: { id: number }) => p.id === 1)?.telemetry?.state === "RUNNING");
+      const send = (cmd: unknown, cookie = owner) => req("/api/printers/1/command", { method: "POST", cookie, json: cmd });
+      const before = fromParsec.length;
+      expect((await send({ kind: "pause" })).status).toBe(200);
+      expect((await send({ kind: "light", on: false })).status).toBe(200);
+      expect((await send({ kind: "temp", heater: "bed", target: 60 })).status).toBe(200);
+      const sent = await waitFor(async () => fromParsec.length >= before + 3 && fromParsec.slice(before));
+      expect(sent.map((m) => m.topic)).toEqual(Array(3).fill(`device/${SERIAL}/request`));
+      expect(JSON.parse(sent[0].payload)).toMatchObject({ print: { command: "pause", param: "" } });
+      expect(JSON.parse(sent[1].payload)).toMatchObject({ system: { command: "ledctrl", led_node: "chamber_light", led_mode: "off" } });
+      expect(JSON.parse(sent[2].payload).print).toMatchObject({ command: "gcode_line", param: "M140 S60\n" });
+      // Each carries its own sequence id.
+      expect(new Set(sent.map((m) => JSON.parse(m.payload)[Object.keys(JSON.parse(m.payload))[0]].sequence_id)).size).toBe(3);
+      // Refused: stop without confirming; a jog mid-print; nobody signed in.
+      expect((await send({ kind: "stop" })).status).toBe(400);
+      const jog = await send({ kind: "move", axis: "x", mm: 10 });
+      expect(jog.status).toBe(409);
+      expect((await j(jog)).error).toMatch(/not while a print is on/);
+      expect((await req("/api/printers/1/command", { method: "POST", json: { kind: "pause" } })).status).toBe(401);
+      expect(fromParsec.length).toBe(before + 3);
+      const log = await j(req("/api/printers/1/commands", { cookie: owner }));
+      expect(log.slice(0, 4).map((l: { label: string; ok: boolean }) => [l.label, l.ok])).toEqual([
+        ["Moved X +10 mm", false],
+        ["Set the bed to 60°", true],
+        ["Chamber light off", true],
+        ["Paused the print", true],
+      ]);
+    } finally {
+      setWatcher(null);
     }
   });
 

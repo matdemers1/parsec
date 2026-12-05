@@ -60,7 +60,13 @@ export type IconName =
   | "door"
   | "external"
   | "eye"
-  | "expand";
+  | "expand"
+  | "stop"
+  | "lock"
+  | "up"
+  | "down"
+  | "left"
+  | "right";
 
 /** Line icons on a 24-unit grid, drawn in the text colour. */
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
@@ -188,6 +194,17 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
     door: <path d="M5 21V4a1 1 0 0 1 1-1h9l4 3v15M3 21h18M14 12h.01" />,
     external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
     expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+    stop: <rect x="6" y="6" width="12" height="12" rx="1.5" />,
+    lock: (
+      <>
+        <rect x="5" y="11" width="14" height="10" rx="2" />
+        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+      </>
+    ),
+    up: <path d="m6 15 6-6 6 6" />,
+    down: <path d="m6 9 6 6 6-6" />,
+    left: <path d="m15 6-6 6 6 6" />,
+    right: <path d="m9 6 6 6-6 6" />,
     eye: (
       <>
         <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />

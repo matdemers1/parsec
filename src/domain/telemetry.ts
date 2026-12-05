@@ -260,5 +260,8 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
     camera: { liveview: rtsp === null ? null : rtsp !== "disable", timelapse: tl === null ? null : tl === "enable" },
     detection: { spaghetti: bool(x.spaghetti_detector), firstLayer: bool(x.first_layer_inspector), buildPlate: bool(x.buildplate_marker_detector), pausesPrint: bool(x.print_halt), sensitivity: str(x.halt_print_sensitivity) },
     firmware: str(ota?.sw_ver),
+    // `fun` is a hex bit field of what the firmware does; 0x20000000 means MQTT commands must be signed, which is how
+    // a printer behaves without Developer Mode (Bambu Studio's DeviceManager reads it the same way).
+    commandsSigned: str(p.fun) && /^[0-9A-Fa-f]+$/.test(str(p.fun)!) ? (BigInt(`0x${str(p.fun)}`) & 0x20000000n) !== 0n : null,
   };
 }

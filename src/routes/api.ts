@@ -59,7 +59,8 @@ import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
 import { schedule, workspace } from "../domain/workspace.ts";
-import { printerReport, printersLive } from "../domain/printerLive.ts";
+import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
+import { buildCommand, Command, refusal } from "../domain/commands.ts";
 import { printerEvents } from "../domain/watcher.ts";
 import { cameraBase, ownedPrinter, streamName, syncCamerasNow } from "../domain/camera.ts";
 import { boardRoutes } from "./board.ts";
@@ -1037,6 +1038,50 @@ function accountRoutes() {
   r.get("/printers/:id/camera/frame.jpg", requireUser, (c) => camera(c, (n) => `/api/frame.jpeg?src=${n}`, "image/jpeg"));
   r.get("/printers/:id/camera/stream.mjpeg", requireUser, (c) => camera(c, (n) => `/api/stream.mjpeg?src=${n}-mjpeg`, "multipart/x-mixed-replace"));
 
+  /**
+   * Control a printer (PARSEC-T-17.4), owner only: pause, resume, stop (which must say `confirm: true`), speed, light,
+   * temperatures, fans, homing and moving, the AMS, AI detection, clearing an error. Refused with the reason when the
+   * printer's state doesn't allow it. Every command, sent or not, goes in the printer's command log.
+   */
+  r.post("/printers/:id/command", requireUser, async (c) => {
+    const b = Command.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const userId = c.get("userId")!;
+    const p = await printerForCommand(sql, userId, Number(param(c, "id")));
+    if (!p) return c.json({ error: "no such printer" }, 404);
+    if (!p.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
+    const { label, payloads } = buildCommand(b.data, p.prefix, p.report);
+    const log = (ok: boolean, error: string | null) =>
+      sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok, error) values (${p.id}, ${userId}, ${b.data.kind}, ${label}, ${sql.json(payloads as never)}, ${ok}, ${error})`;
+    const why = refusal(b.data, p.telemetry, p.prefix);
+    if (why) {
+      await log(false, why);
+      return c.json({ error: `Not sent: ${why}.` }, 409);
+    }
+    if (!watcher?.command) {
+      await log(false, "printer watching is off");
+      return c.json({ error: "printer watching is off on this server" }, 503);
+    }
+    try {
+      await watcher.command(p.id, payloads);
+    } catch (e) {
+      await log(false, (e as Error).message);
+      return c.json({ error: `Not sent: ${(e as Error).message}.` }, 502);
+    }
+    await log(true, null);
+    return c.json({ ok: true, label });
+  });
+
+  /** The printer's command log, newest first (owner only). */
+  r.get("/printers/:id/commands", requireUser, async (c) => {
+    const rows = await sql`
+      select pc.id, pc.at, pc.kind, pc.label, pc.ok, pc.error, coalesce(u.display_name, u.email) as who
+      from printer_commands pc join printers p on p.id = pc.printer_id left join users u on u.id = pc.user_id
+      where pc.printer_id = ${Number(param(c, "id"))} and p.owner_id = ${c.get("userId")!}
+      order by pc.at desc limit 50`;
+    return c.json(rows);
+  });
+
   /** What a printer actually sent, merged (owner only): for checking a field Parsec doesn't show yet. */
   r.get("/printers/:id/report", requireUser, async (c) => {
     const r2 = await printerReport(sql, c.get("userId")!, Number(param(c, "id")));
@@ -1136,7 +1181,7 @@ function accountRoutes() {
 }
 
 /** The running printer watcher, if any, so saving LAN settings takes effect at once. */
-let watcher: { sync: () => Promise<unknown> } | null = null;
+let watcher: { sync: () => Promise<unknown>; command?: (printerId: number, payloads: Record<string, unknown>[]) => Promise<void> } | null = null;
 export const setWatcher = (w: typeof watcher) => (watcher = w);
 
 export function apiRoutes() {

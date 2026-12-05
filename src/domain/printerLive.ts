@@ -53,3 +53,14 @@ export async function printerReport(sql: Sql, userId: string, id: number) {
   const mem = latestReports.get(id);
   return { at: (mem?.at ?? r.report_at)?.toISOString() ?? null, report: mem?.report ?? r.report };
 }
+
+/** The raw merged report and the printer's family prefix, for building commands (PARSEC-T-17.4). */
+export async function printerForCommand(sql: Sql, userId: string, id: number) {
+  const [r] = await sql<{ id: number; model: string; serial: string | null; enabled: boolean | null; report: Record<string, unknown> | null }[]>`
+    select p.id, p.model, l.serial, l.enabled, s.report from printers p left join printer_lan l on l.printer_id = p.id left join printer_status s on s.printer_id = p.id
+    where p.id = ${id} and p.owner_id = ${userId}`;
+  if (!r) return null;
+  const report = latestReports.get(id)?.report ?? r.report ?? {};
+  const prefix = familyPrefix(r.model, r.serial);
+  return { id: r.id, watched: !!r.enabled, prefix, report, telemetry: r.enabled && Object.keys(report).length ? parseTelemetry(report, prefix) : null };
+}

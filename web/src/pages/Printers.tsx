@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router-dom";
 import { Bar, Empty, Spinner } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
 import { Icon } from "../components/Layout.tsx";
+import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintButtons, SpeedControl, TemperaturesPanel, usePrinterCommand } from "../components/printerControls.tsx";
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
 import type { WorkspacePrinter } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
@@ -303,6 +304,11 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
           </div>
         )}
 
+        {t && active(t) && (
+          <div className="border-t border-edge pt-4">
+            <PrintButtons printer={printer} live={live} plate={plate ? { id: plate.id, slug: plate.slug, seq: plate.seq, pieces: plate.pieces } : null} small />
+          </div>
+        )}
         {printer.pausedFor.length > 0 && (
           <div className="flex items-center gap-2 rounded-lg bg-status-warn/10 px-3 py-2 text-xs text-status-warn">
             <Icon name="pause" className="h-3.5 w-3.5" />
@@ -361,6 +367,7 @@ export function PrinterPage() {
   const st = stateOf(printer, l);
   const tl = sched.data?.printers.find((p) => p.id === printer.id);
   const plate = printer.printing;
+  const off = cantControl(l);
   const sub = [MODEL_NAMES[printer.model] ?? printer.model.toUpperCase(), t?.nozzle.label ? `${t.nozzle.label} nozzle` : null, t?.firmware ? `firmware ${t.firmware}` : null, t?.wifiDbm !== null && t?.wifiDbm !== undefined ? `Wi-Fi ${t.wifiDbm} dBm` : null, l?.watched ? (l.connected ? "live over the LAN" : "not connected") : "live status off"]
     .filter(Boolean)
     .join(" · ");
@@ -386,6 +393,7 @@ export function PrinterPage() {
           </div>
           <p className="text-sm text-fg-muted">{sub}</p>
         </div>
+        <PrintButtons printer={printer} live={l} plate={plate ? { id: plate.id, slug: plate.slug, seq: plate.seq, pieces: plate.pieces } : null} />
       </div>
       {l && <Stale live={l} />}
       {!l?.watched && (
@@ -433,13 +441,26 @@ export function PrinterPage() {
               ) : (
                 <p className="text-sm text-fg-muted">{t?.state === "FINISH" ? "Done: clear the bed for the next plate." : t?.state === "FAILED" ? "The last print failed." : "Nothing on the bed."}</p>
               )}
-              <p className="text-xs text-fg-muted">Pause, stop, speed and the rest of the controls come in the next update.</p>
+              {t && active(t) && <SpeedControl printerId={printer.id} t={t} disabled={!!off} />}
+              {off && l?.watched && <p className="text-xs text-fg-muted">{off}</p>}
             </div>
           </Panel>
 
-          {t && (t.ams.units.length > 0 || t.ams.external) && <AmsPanel t={t} />}
+          {t && (t.ams.units.length > 0 || t.ams.external) && <AmsPanel t={t} printerId={printer.id} disabled={!!off} />}
 
-          <Panel title="Printer errors" right={t ? <Pill tone={t.hms.length || t.printError ? "bad" : "good"} dot>{t.hms.length || t.printError ? `${t.hms.length + (t.printError ? 1 : 0)} now` : "None now"}</Pill> : null}>
+          <Panel
+            title="Printer errors"
+            right={
+              t ? (
+                <span className="flex items-center gap-2">
+                  {(t.hms.length > 0 || t.printError) && <ClearError printerId={printer.id} disabled={!!off} />}
+                  <Pill tone={t.hms.length || t.printError ? "bad" : "good"} dot>
+                    {t.hms.length || t.printError ? `${t.hms.length + (t.printError ? 1 : 0)} now` : "None now"}
+                  </Pill>
+                </span>
+              ) : null
+            }
+          >
             {!t ? (
               <p className="px-5 py-4 text-sm text-fg-muted">Shown once the printer reports.</p>
             ) : t.hms.length === 0 && !t.printError ? (
@@ -471,76 +492,10 @@ export function PrinterPage() {
         </div>
 
         <div className="space-y-5">
-          {t && (
-            <Panel title="Temperatures">
-              <div className="space-y-3 px-5 py-4">
-                {(
-                  [
-                    ["Nozzle", t.temps.nozzle],
-                    ["Bed", t.temps.bed],
-                    ["Chamber", t.temps.chamber],
-                  ] as const
-                ).map(([name, x]) => (
-                  <div key={name} className="flex items-center gap-3">
-                    <Icon name="thermo" className="h-4 w-4 text-fg-muted" />
-                    <span className="flex-1 text-sm text-fg-secondary">{name}</span>
-                    <span className="font-mono text-xl">{deg(x)}</span>
-                    <span className="w-16 text-right text-xs text-fg-muted">{target(x) ?? (name === "Chamber" && x ? "reads only" : "")}</span>
-                  </div>
-                ))}
-              </div>
-            </Panel>
-          )}
-          {t && (
-            <Panel title="Fans">
-              <div className="space-y-3 px-5 py-4">
-                {(
-                  [
-                    ["Part cooling", t.fans.part],
-                    ["Aux (side)", t.fans.aux],
-                    ["Chamber", t.fans.chamber],
-                    ["Hotend (heatbreak)", t.fans.heatbreak],
-                  ] as const
-                )
-                  .filter(([, v]) => v !== null)
-                  .map(([name, v]) => (
-                    <div key={name} className="space-y-1.5">
-                      <div className="flex items-center gap-2 text-sm">
-                        <Icon name="fan" className="h-3.5 w-3.5 text-fg-muted" />
-                        <span className="flex-1 text-fg-secondary">{name}</span>
-                        <span className="font-mono text-xs">{v}%</span>
-                      </div>
-                      <Bar value={v!} of={100} colour="rgb(var(--accent-teal))" className="h-1" />
-                    </div>
-                  ))}
-              </div>
-            </Panel>
-          )}
-          {t && (
-            <Panel title="Lights and AI detection">
-              <ul className="space-y-2.5 px-5 py-4 text-sm">
-                {(
-                  [
-                    ["Chamber light", t.lights.chamber === null ? null : t.lights.chamber ? "On" : "Off"],
-                    ["Work light", t.lights.work === null ? null : t.lights.work[0].toUpperCase() + t.lights.work.slice(1)],
-                    ["Door", t.doorOpen === null ? null : t.doorOpen ? "Open" : "Closed"],
-                    ["Spaghetti detection", t.detection.spaghetti === null ? null : t.detection.spaghetti ? `On${t.detection.sensitivity ? ` · ${t.detection.sensitivity}` : ""}${t.detection.pausesPrint ? " · pauses the print" : ""}` : "Off"],
-                    ["First layer inspection", t.detection.firstLayer === null ? null : t.detection.firstLayer ? "On" : "Off"],
-                    ["Build plate check", t.detection.buildPlate === null ? null : t.detection.buildPlate ? "On" : "Off"],
-                    ["Camera (LAN liveview)", t.camera.liveview === null ? null : t.camera.liveview ? "On" : "Off on the printer"],
-                    ["Timelapse", t.camera.timelapse === null ? null : t.camera.timelapse ? "On" : "Off"],
-                  ] as const
-                )
-                  .filter(([, v]) => v !== null)
-                  .map(([k, v]) => (
-                    <li key={k} className="flex items-center gap-3">
-                      <span className="flex-1 text-fg-secondary">{k}</span>
-                      <span className={v === "Open" ? "font-medium text-status-warn" : "text-fg"}>{v}</span>
-                    </li>
-                  ))}
-              </ul>
-            </Panel>
-          )}
+          {t && <TemperaturesPanel printerId={printer.id} t={t} chamberHeater={H2_MODELS.has(printer.model)} disabled={!!off} />}
+          {t && <FansPanel printerId={printer.id} t={t} disabled={!!off} />}
+          {t && <DetectionPanel printerId={printer.id} t={t} disabled={!!off} />}
+          {t && <MotionPanel printerId={printer.id} t={t} disabled={!!off} />}
           <Panel title={`Up next on ${printer.name}`} right={<span className="text-xs text-fg-muted">from the Schedule</span>}>
             {!tl || tl.slots.length === 0 ? (
               <p className="px-5 py-4 text-sm text-fg-muted">Nothing queued.</p>
@@ -558,6 +513,7 @@ export function PrinterPage() {
               </ul>
             )}
           </Panel>
+          {l?.watched && <CommandLog printerId={printer.id} />}
           {l?.watched && (
             <p className="px-1 text-xs text-fg-muted">
               {l.updatedAt ? `Last report ${clock(l.updatedAt)}. ` : ""}
@@ -572,7 +528,30 @@ export function PrinterPage() {
   );
 }
 
-function AmsPanel({ t }: { t: Telemetry }) {
+const H2_MODELS = new Set(["h2s", "h2d", "h2d-pro", "h2c"]);
+
+function ClearError({ printerId, disabled }: { printerId: number; disabled: boolean }) {
+  const cmd = usePrinterCommand(printerId);
+  return (
+    <button className="btn-ghost min-h-[28px] px-2.5 text-xs" disabled={disabled || cmd.isPending} onClick={() => cmd.mutate({ kind: "clearError" })} title="Tell the printer you've dealt with it">
+      Clear
+    </button>
+  );
+}
+
+function AmsPanel({ t, printerId, disabled }: { t: Telemetry; printerId: number; disabled: boolean }) {
+  const cmd = usePrinterCommand(printerId);
+  const printing = t.state === "RUNNING" || t.state === "PREPARE";
+  const act = (tray: AmsTray, unit: number) =>
+    tray.empty ? null : tray.active ? (
+      <button className="btn-ghost min-h-[28px] w-full px-2 text-xs" disabled={disabled || printing || cmd.isPending} title={printing ? "Pause the print first" : undefined} onClick={() => cmd.mutate({ kind: "unload" })}>
+        Unload
+      </button>
+    ) : (
+      <button className="btn-ghost min-h-[28px] w-full px-2 text-xs" disabled={disabled || printing || cmd.isPending} title={printing ? "Pause the print first" : undefined} onClick={() => cmd.mutate({ kind: "load", unit, slot: tray.slot })}>
+        Load
+      </button>
+    );
   return (
     <>
       {t.ams.units.map((u) => (
@@ -588,7 +567,7 @@ function AmsPanel({ t }: { t: Telemetry }) {
         >
           <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4">
             {u.trays.map((tr) => (
-              <Slot key={tr.slot} tray={tr} />
+              <Slot key={tr.slot} tray={tr} action={act(tr, u.id)} />
             ))}
           </div>
         </Panel>
@@ -604,7 +583,7 @@ function AmsPanel({ t }: { t: Telemetry }) {
   );
 }
 
-function Slot({ tray }: { tray: AmsTray }) {
+function Slot({ tray, action }: { tray: AmsTray; action?: React.ReactNode }) {
   return (
     <div className={`space-y-2 rounded-xl border bg-surface-sunken p-3 ${tray.active ? "border-2 border-accent-teal" : "border-edge"}`}>
       <span className={`block h-9 rounded-md ${tray.empty ? "border border-dashed border-edge-strong" : "border border-fg/25"}`} style={tray.empty || !tray.colour ? undefined : { background: tray.colour }} />
@@ -622,6 +601,7 @@ function Slot({ tray }: { tray: AmsTray }) {
         ) : (
           <div className="text-[11px] text-fg-muted">Amount unknown</div>
         ))}
+      {action}
     </div>
   );
 }

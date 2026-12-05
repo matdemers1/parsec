@@ -140,6 +140,7 @@ interface LanRow {
 
 interface Conn {
   client: MqttClient;
+  serial: string;
   version: string;
   seen: Seen;
   /** The merged report: the last pushall with every partial update since folded in. */
@@ -203,7 +204,7 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       connectTimeout: 10_000,
       protocolVersion: 4,
     });
-    const c: Conn = { client, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined };
+    const c: Conn = { client, serial: row.serial, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined };
     client.on("connect", async () => {
       const cert = (client.stream as TLSSocket).getPeerCertificate?.();
       const fp = cert?.fingerprint256 ?? null;
@@ -285,8 +286,22 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
   const tick = () => sync().catch((e) => log(`[watch] ${(e as Error).message}`));
   void tick();
   const timer = setInterval(tick, opts.pollMs ?? 30_000);
+  let seq = 1000;
   return {
     sync: tick,
+    /**
+     * Send commands to a printer (PARSEC-T-17.4): the caller has already checked who may and whether the printer's
+     * state allows it. Each payload gets a sequence id and goes out with delivery confirmed (QoS 1).
+     */
+    async command(printerId: number, payloads: Record<string, unknown>[]) {
+      const c = conns.get(printerId);
+      if (!c || !c.client.connected) throw new Error("the printer isn't connected right now");
+      for (const p of payloads) {
+        const [[top, body]] = Object.entries(p) as [string, Record<string, unknown>][];
+        const msg = JSON.stringify({ [top]: { sequence_id: String(++seq), ...body } });
+        await new Promise<void>((done, fail) => c.client.publish(`device/${c.serial}/request`, msg, { qos: 1 }, (e) => (e ? fail(e) : done())));
+      }
+    },
     async stop() {
       stopped = true;
       clearInterval(timer);
