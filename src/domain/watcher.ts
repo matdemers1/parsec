@@ -5,7 +5,7 @@ import mqtt, { type MqttClient } from "mqtt";
 import { decryptSecret } from "../auth/totp.ts";
 import type { Sql } from "../db/index.ts";
 import { ConflictError, plateAction, type PlateRow } from "./service.ts";
-import { mergeReport } from "./telemetry.ts";
+import { jobName, mergeReport } from "./telemetry.ts";
 
 /**
  * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
@@ -86,10 +86,35 @@ export async function plateForJob(sql: Sql, printerId: number, job: string | nul
   return plate ?? null;
 }
 
+/**
+ * The printer's job history (PARSEC-T-17.5): a job opens when the printer starts one and closes when it finishes, fails
+ * or goes back to idle mid-print (stopped). Watching again after a restart finds the open row instead of adding one.
+ */
+export async function recordJob(sql: Sql, printerId: number, prev: Seen, next: Seen, printError: number | null) {
+  const active = (s: string | null) => !!s && ACTIVE.has(s);
+  const name = jobName(next.job);
+  if (active(next.state) && name) {
+    const [open] = await sql<{ id: number; name: string }[]>`select id, name from printer_jobs where printer_id = ${printerId} and ended_at is null order by id desc limit 1`;
+    if (open?.name === name) {
+      if (next.plateId) await sql`update printer_jobs set plate_id = coalesce(plate_id, ${next.plateId}) where id = ${open.id}`;
+      return;
+    }
+    // A different job while one was open: the printer moved on without Parsec seeing the end.
+    if (open) await sql`update printer_jobs set ended_at = now(), result = 'unknown' where id = ${open.id}`;
+    await sql`insert into printer_jobs (printer_id, name, plate_id) values (${printerId}, ${name}, ${next.plateId})`;
+    return;
+  }
+  const result = next.state === "FINISH" ? "finished" : next.state === "FAILED" ? "failed" : next.state === "IDLE" && active(prev.state) ? "stopped" : null;
+  if (!result) return;
+  await sql`update printer_jobs set ended_at = now(), result = ${result}, print_error = ${result === "failed" ? printError : null}
+    where printer_id = ${printerId} and ended_at is null`;
+}
+
 /** Apply a merged report: record it, and act on the plate when the state or job changed. */
 export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: PrintReport, log = console.log, full?: Record<string, unknown>): Promise<Seen> {
   const plate = await plateForJob(sql, printerId, r.subtask_name ?? null);
   const next: Seen = { state: r.gcode_state ?? null, job: r.subtask_name ?? null, plateId: plate?.id ?? null };
+  if (prev.state !== next.state || prev.job !== next.job) await recordJob(sql, printerId, prev, next, r.print_error ?? null).catch((e) => log(`[watch] printer ${printerId}: job history: ${(e as Error).message}`));
   for (const act of decide(prev, next, plate)) {
     try {
       if (act.kind === "start" || act.kind === "done") {

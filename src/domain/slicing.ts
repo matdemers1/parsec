@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -30,6 +30,8 @@ export interface SliceResult {
 export interface SliceBackend {
   name: string;
   slice(threeMf: Uint8Array): Promise<SliceResult>;
+  /** Slice and return the printable 3MF (with Metadata/plate_1.gcode), for sending to a printer (PARSEC-T-17.5). */
+  exportPrintable?(threeMf: Uint8Array): Promise<Uint8Array>;
 }
 
 export class SliceError extends Error {}
@@ -43,6 +45,11 @@ export function httpBackend(url: string): SliceBackend {
       const body = (await res.json().catch(() => ({}))) as { ok?: boolean; grams?: number; seconds?: number; error?: string };
       if (!res.ok || !body.ok) throw new SliceError(body.error ?? `slicer said ${res.status}`);
       return { grams: body.grams!, seconds: body.seconds! };
+    },
+    async exportPrintable(threeMf) {
+      const res = await fetch(new URL("/export", url), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
+      if (!res.ok) throw new SliceError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `slicer said ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
     },
   };
 }
@@ -73,6 +80,18 @@ export function cliBackend(cli: string): SliceBackend {
         const r = parseGcodeHead(readFileSync(join(dir, gcode), "utf8").slice(0, 8000));
         if (!r) throw new SliceError("no weight or time in the G-code header");
         return r;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    async exportPrintable(threeMf) {
+      const dir = mkdtempSync(join(tmpdir(), "parsec-export-"));
+      try {
+        writeFileSync(join(dir, "in.3mf"), threeMf);
+        // The CLI writes its temporary file in its working directory, so that has to be where the output goes.
+        await run(cli, ["--slice", "0", "--outputdir", dir, "--export-3mf", "sliced.3mf", join(dir, "in.3mf")], { cwd: dir, timeout: 15 * 60_000, maxBuffer: 64 << 20 }).catch(() => {});
+        if (!existsSync(join(dir, "sliced.3mf"))) throw new SliceError("Bambu Studio didn't write the sliced 3MF");
+        return new Uint8Array(readFileSync(join(dir, "sliced.3mf")));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

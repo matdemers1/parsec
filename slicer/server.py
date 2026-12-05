@@ -48,6 +48,29 @@ def slice_3mf(data: bytes) -> dict:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def export_3mf(data: bytes) -> tuple[bytes | None, str | None]:
+    """Slice and return the printable 3MF (PARSEC-T-17.5): the project with Metadata/plate_1.gcode inside, which a
+    printer can start. The CLI writes its temporary file in its working directory, so that has to be the output one."""
+    work = tempfile.mkdtemp(prefix="export-")
+    try:
+        src = os.path.join(work, "in.3mf")
+        with open(src, "wb") as f:
+            f.write(data)
+        out = os.path.join(work, "out")
+        os.mkdir(out)
+        p = subprocess.run([CLI, "--slice", "0", "--outputdir", out, "--export-3mf", "sliced.3mf", src], cwd=out, capture_output=True, timeout=TIMEOUT)
+        path = os.path.join(out, "sliced.3mf")
+        if not os.path.exists(path):
+            tail = (p.stdout + p.stderr).decode("utf-8", "replace").strip().splitlines()[-3:]
+            return None, " / ".join(tail) or f"exit {p.returncode}"
+        with open(path, "rb") as f:
+            return f.read(), None
+    except subprocess.TimeoutExpired:
+        return None, f"slicing took over {TIMEOUT}s"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code: int, body: dict):
         raw = json.dumps(body).encode()
@@ -63,12 +86,23 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/slice":
+        if self.path not in ("/slice", "/export"):
             return self.reply(404, {"error": "not found"})
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0 or n > MAX_BYTES:
             return self.reply(413, {"error": "send a 3MF under 200 MB"})
         data = self.rfile.read(n)
+        if self.path == "/export":
+            with slots:
+                out, error = export_3mf(data)
+            if out is None:
+                return self.reply(422, {"ok": False, "error": error})
+            self.send_response(200)
+            self.send_header("Content-Type", "model/3mf")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         with slots:
             result = slice_3mf(data)
         self.reply(200 if result["ok"] else 422, result)

@@ -1,10 +1,12 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Bar, Empty, Spinner } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
 import { Icon } from "../components/Layout.tsx";
+import { RecentJobs, SendPlateDialog, Timelapses, type SendablePlate } from "../components/printerJobs.tsx";
 import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintButtons, SpeedControl, TemperaturesPanel, usePrinterCommand } from "../components/printerControls.tsx";
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
-import type { WorkspacePrinter } from "../lib/api.ts";
+import type { ScheduleSlot, WorkspacePrinter } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
 import { MODEL_NAMES, STALE_MS, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry, type Temp } from "../lib/printers.ts";
 import { projectColour } from "../lib/projectColour.ts";
@@ -64,10 +66,29 @@ export function Printers() {
           ))}
         </ul>
       )}
+      {printers.some((p) => p.watched) && <RecentJobs printers={printers.filter((p) => p.watched).map((p) => ({ id: p.id, name: p.name }))} />}
       <div id="manage" className="scroll-mt-20">
         <PrinterManager />
       </div>
     </div>
+  );
+}
+
+const sendable = (s: ScheduleSlot): SendablePlate => ({ id: s.id, slug: s.slug, seq: s.seq, project: s.project, filament: s.filament, hex: s.hex, pieces: s.pieces, hours: s.hours });
+const canSendTo = (live: PrinterLive | undefined) => !cantControl(live) && !active(live?.telemetry);
+
+/** "Send" on a queued plate: opens the send dialog when the printer is free and controllable. */
+function SendButton({ printer, live, plate, primary }: { printer: { id: number; name: string }; live: PrinterLive | undefined; plate: SendablePlate; primary?: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (!canSendTo(live)) return null;
+  return (
+    <>
+      <button className={`${primary ? "btn-primary" : "btn-ghost"} min-h-[28px] shrink-0 px-2.5 text-xs`} onClick={() => setOpen(true)} title={`Send #${plate.seq} to ${printer.name} and start it`}>
+        <Icon name="play" className="h-3.5 w-3.5" />
+        Send
+      </button>
+      {open && live && <SendPlateDialog printer={printer} live={live} plate={plate} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
@@ -321,7 +342,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
             <div className="text-sm text-fg-muted">Nothing queued.</div>
           ) : (
             <ul className="space-y-1">
-              {printer.next.map((n) => (
+              {printer.next.map((n, i) => (
                 <li key={n.id} className="flex items-center gap-2 text-sm">
                   <ProjectDot id={n.projectId} />
                   <Link to={`/p/${n.slug}/plates/${n.id}`} className="min-w-0 flex-1 truncate hover:underline">
@@ -330,6 +351,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: n.hex }} />
                   <span className="w-24 truncate text-xs text-fg-secondary">{n.filament}</span>
                   <span className="w-14 text-right font-mono text-xs text-fg-muted">{hours(n.hours)}</span>
+                  {i === 0 && <SendButton printer={printer} live={live} plate={sendable(n)} primary />}
                 </li>
               ))}
             </ul>
@@ -489,6 +511,8 @@ export function PrinterPage() {
               </ul>
             )}
           </Panel>
+          {l?.watched && <RecentJobs printers={[{ id: printer.id, name: printer.name }]} limit={10} />}
+          {l?.watched && <Timelapses printerId={printer.id} />}
         </div>
 
         <div className="space-y-5">
@@ -501,13 +525,14 @@ export function PrinterPage() {
               <p className="px-5 py-4 text-sm text-fg-muted">Nothing queued.</p>
             ) : (
               <ul className="divide-y divide-edge">
-                {tl.slots.slice(0, 5).map((s) => (
+                {tl.slots.slice(0, 5).map((s, i) => (
                   <li key={s.id} className="flex items-center gap-2.5 px-5 py-2.5 text-sm">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: s.hex }} />
                     <Link to={`/p/${s.slug}/plates/${s.id}`} className="min-w-0 flex-1 truncate hover:underline">
                       {s.project} #{s.seq} · {s.filament}
                     </Link>
                     <span className="font-mono text-xs text-fg-muted">{hours(s.hours)}</span>
+                    <SendButton printer={printer} live={l} plate={sendable(s)} primary={i === 0} />
                   </li>
                 ))}
               </ul>

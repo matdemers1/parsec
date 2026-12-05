@@ -1263,6 +1263,36 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
     }
   });
 
+  it("keeps the printer's job history as jobs start and end (PARSEC-T-17.5)", async () => {
+    await report({ gcode_state: "IDLE", subtask_name: "" });
+    await report({ gcode_state: "PREPARE", subtask_name: "Benchy_Benchy" });
+    await report({ gcode_state: "RUNNING" });
+    await report({ gcode_state: "FINISH" });
+    await report({ gcode_state: "RUNNING", subtask_name: "Clip" });
+    await report({ gcode_state: "IDLE" });
+    const jobs = await waitFor(async () => {
+      const r = await j(req("/api/printers/1/jobs", { cookie: owner }));
+      return r.find((x: { name: string; result: string | null }) => x.name === "Clip" && x.result) && r;
+    });
+    expect(jobs.slice(0, 2).map((x: { name: string; result: string }) => [x.name, x.result])).toEqual([
+      ["Clip", "stopped"],
+      ["Benchy", "finished"],
+    ]);
+    expect((await req("/api/printers/1/jobs")).status).toBe(401);
+  });
+
+  it("sending a plate: the owner says the bed is clear, and the printer has to be free (PARSEC-T-17.5)", async () => {
+    const [pl] = await sql<{ id: number; slug: string }[]>`select p.id, pj.slug from plates p join projects pj on pj.id = p.project_id where p.printer_id = 1 and p.status = 'queued' order by p.id limit 1`;
+    const send = (b: unknown) => req(`/api/p/${pl.slug}/plates/${pl.id}/send`, { method: "POST", cookie: owner, json: b });
+    expect((await send({ tray: "external" })).status).toBe(400);
+    await report({ gcode_state: "RUNNING", subtask_name: "Clip" });
+    await waitFor(async () => (await j(req("/api/printers/live", { cookie: owner }))).find((p: { id: number }) => p.id === 1)?.telemetry?.state === "RUNNING");
+    const busy = await send({ bedClear: true, tray: { unit: 0, slot: 0 } });
+    expect(busy.status).toBe(409);
+    expect((await j(busy)).error).toMatch(/busy with a print/);
+    await report({ gcode_state: "IDLE" });
+  });
+
   it("pins the printer's certificate, and says so when the code is wrong or the certificate changes", async () => {
     const [pin] = await sql<{ cert_sha256: string | null }[]>`select cert_sha256 from printer_lan where printer_id = 1`;
     expect(pin.cert_sha256).toMatch(/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);

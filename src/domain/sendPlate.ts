@@ -1,0 +1,127 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { z } from "zod";
+import type { Sql } from "../db/index.ts";
+import { plate3mf } from "./assets.ts";
+import type { PlateRow } from "./service.ts";
+import type { SliceBackend } from "./slicing.ts";
+import { uploadToPrinter } from "./printerFiles.ts";
+import type { Telemetry } from "../shared/telemetry.ts";
+
+/**
+ * Send a plate to its printer and start it (PARSEC-T-17.5): slice the plate's 3MF into a printable one (Bambu Studio's
+ * CLI, the same slicer that estimates), put it on the printer over FTPS, then tell the printer to print it with the
+ * plate's filament mapped to the AMS slot (or external spool) the owner picked. Named like every Parsec plate file, so
+ * the watcher knows the job and starts and finishes the plate itself.
+ *
+ * Slicing can take minutes, longer than a web request may, so a send is a row (printer_sends) the page follows.
+ */
+
+export const SendInput = z.object({
+  // The owner says the bed is clear: Parsec can't see that, and the printer would print onto whatever is there.
+  bedClear: z.literal(true),
+  tray: z.union([z.object({ unit: z.number().int().min(0).max(255), slot: z.number().int().min(0).max(3) }), z.literal("external")]),
+  bedLeveling: z.boolean().default(true),
+  flowCali: z.boolean().default(false),
+  timelapse: z.boolean().default(false),
+});
+export type SendInput = z.infer<typeof SendInput>;
+
+const SDCARD = new Set(["00M", "03W", "01S", "01P"]);
+
+/** The printer's own start command for a file Parsec put on it. */
+export function projectFile(prefix: string, file: string, input: SendInput): Record<string, unknown> {
+  const ams = input.tray === "external" ? null : input.tray;
+  return {
+    print: {
+      command: "project_file",
+      param: "Metadata/plate_1.gcode",
+      // X1 and P1 printers read from the SD card; the rest (H2, A1, P2S) from their FTP root.
+      url: SDCARD.has(prefix) ? `file:///sdcard/${file}` : `ftp:///${file}`,
+      subtask_name: file.replace(/\.3mf$/, ""),
+      bed_type: "auto",
+      timelapse: input.timelapse,
+      bed_leveling: input.bedLeveling,
+      auto_bed_leveling: input.bedLeveling ? 1 : 0,
+      flow_cali: input.flowCali,
+      extrude_cali_flag: input.flowCali ? 1 : 0,
+      vibration_cali: true,
+      layer_inspect: true,
+      use_ams: !!ams,
+      // One filament per Parsec plate: filament 1 → the slot, as ams*4 + slot (an AMS HT has one slot and its own id).
+      ams_mapping: ams ? [ams.unit >= 128 ? ams.unit : ams.unit * 4 + ams.slot] : [],
+      ...(ams ? { ams_mapping2: [{ ams_id: ams.unit, slot_id: ams.unit >= 128 ? 0 : ams.slot }] } : {}),
+      project_id: "0",
+      profile_id: "0",
+      task_id: "0",
+      subtask_id: "0",
+    },
+  };
+}
+
+/** Why this plate can't go to this printer now, in words; null when it can. */
+export function sendRefusal(plate: Pick<PlateRow, "status">, t: Telemetry | null, input: SendInput): string | null {
+  if (plate.status !== "queued") return plate.status === "printing" ? "that plate is already printing" : "that plate is already printed";
+  if (!t) return "the printer hasn't reported yet";
+  if (t.commandsSigned) return "the printer only takes signed commands: turn on Developer Mode";
+  if (t.state && ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state)) return "the printer is busy with a print";
+  if (input.tray === "external") {
+    if (t.ams.external?.empty) return "nothing is loaded on the external spool holder";
+  } else {
+    const { unit, slot } = input.tray;
+    const tray = t.ams.units.find((u) => u.id === unit)?.trays.find((x) => x.slot === slot);
+    if (!tray) return "that AMS slot doesn't exist";
+    if (tray.empty) return "that AMS slot is empty";
+  }
+  return null;
+}
+
+export interface SendDeps {
+  sql: Sql;
+  secretKey: string;
+  backend: SliceBackend | null;
+  command: ((printerId: number, payloads: Record<string, unknown>[]) => Promise<void>) | null;
+  paths: { filesDir: string; dataDir: string; seedDir: string; bedType: string };
+}
+
+/** Start a send; returns its id at once and does the work in the background. */
+export async function startSend(deps: SendDeps, plate: PlateRow, prefix: string, userId: string, input: SendInput): Promise<number> {
+  const { sql } = deps;
+  if (!deps.backend?.exportPrintable) throw new Error("no slicer on this server: Parsec can't slice a plate to send it");
+  if (!deps.command) throw new Error("printer watching is off on this server");
+  const [row] = await sql<{ id: number }[]>`insert into printer_sends (printer_id, plate_id, user_id, status) values (${plate.printer_id}, ${plate.id}, ${userId}, 'slicing') returning id`;
+  void runSend(deps, row.id, plate, prefix, userId, input);
+  return row.id;
+}
+
+async function runSend(deps: SendDeps, id: number, plate: PlateRow, prefix: string, userId: string, input: SendInput) {
+  const { sql } = deps;
+  const status = (s: string, extra: { file?: string; error?: string } = {}) =>
+    sql`update printer_sends set status = ${s}, file = coalesce(${extra.file ?? null}, file), error = ${extra.error ?? null}, updated_at = now() where id = ${id}`;
+  let file = "";
+  try {
+    const p3 = await plate3mf(sql, plate, deps.paths);
+    file = p3.name;
+    // Sliced once per plate file: the same key, the same G-code.
+    const dir = join(deps.paths.dataDir, "printable");
+    const cached = join(dir, basename(p3.path).replace(/\.3mf$/, ".gcode.3mf"));
+    let bytes: Uint8Array;
+    if (existsSync(cached)) bytes = readFileSync(cached);
+    else {
+      bytes = await deps.backend!.exportPrintable!(p3.bytes());
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(cached, bytes);
+    }
+    await status("uploading", { file });
+    await uploadToPrinter(sql, deps.secretKey, plate.printer_id, file, bytes);
+    await status("starting");
+    const payload = projectFile(prefix, file, input);
+    await deps.command!(plate.printer_id, [payload]);
+    await sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok) values (${plate.printer_id}, ${userId}, 'send', ${`Sent plate #${String(plate.seq).padStart(4, "0")} and started it`}, ${sql.json(payload as never)}, true)`;
+    await status("sent");
+  } catch (e) {
+    const msg = (e as Error).message;
+    await status("failed", { error: msg }).catch(() => {});
+    await sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok, error) values (${plate.printer_id}, ${userId}, 'send', ${`Send plate #${String(plate.seq).padStart(4, "0")}`}, ${sql.json({ file } as never)}, false, ${msg})`.catch(() => {});
+  }
+}

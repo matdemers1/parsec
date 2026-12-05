@@ -61,6 +61,10 @@ import { requireUser, type Env } from "./auth.ts";
 import { schedule, workspace } from "../domain/workspace.ts";
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
+import { SendInput, sendRefusal, startSend } from "../domain/sendPlate.ts";
+import { downloadFromPrinter, listTimelapses, safeName } from "../domain/printerFiles.ts";
+import { backendFromEnv } from "../domain/slicing.ts";
+import { PassThrough } from "node:stream";
 import { printerEvents } from "../domain/watcher.ts";
 import { cameraBase, ownedPrinter, streamName, syncCamerasNow } from "../domain/camera.ts";
 import { boardRoutes } from "./board.ts";
@@ -446,6 +450,35 @@ function projectRoutes() {
     const dirs = projectDirs(c.get("project"));
     const f = await plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE });
     return sendFile(c, f.path, "model/3mf", f.name, "private, no-store");
+  });
+
+  /**
+   * Send a queued plate to its printer and start it (PARSEC-T-17.5): you must own the printer and say the bed is clear.
+   * Slicing, uploading and starting run in the background; follow GET /api/printers/:id/sends/:sendId.
+   */
+  r.post("/plates/:id/send", edit, async (c) => {
+    const b = SendInput.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
+    if (!p) return c.json({ error: "no such plate" }, 404);
+    const printer = await printerForCommand(sql, uid(c)!, p.printer_id);
+    if (!printer) return c.json({ error: "only the printer's owner can send plates to it" }, 403);
+    if (!printer.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
+    const why = sendRefusal(p, printer.telemetry, b.data);
+    if (why) return c.json({ error: `Not sent: ${why}.` }, 409);
+    const dirs = projectDirs(c.get("project"));
+    try {
+      const id = await startSend(
+        { sql, secretKey: config.secretKey, backend: backendFromEnv(), command: watcher?.command ?? null, paths: { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE } },
+        p,
+        printer.prefix,
+        uid(c)!,
+        b.data,
+      );
+      return c.json({ sendId: id, printerId: p.printer_id });
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 503);
+    }
   });
 
   /** Re-plan what isn't printed, printing or pinned. `dryRun` shows the change first (PARSEC-T-8.3). */
@@ -1071,6 +1104,55 @@ function accountRoutes() {
     await log(true, null);
     return c.json({ ok: true, label });
   });
+
+  /** How a send is going (PARSEC-T-17.5): slicing, uploading, starting, sent, or failed with why. Owner only. */
+  r.get("/printers/:id/sends/:sendId", requireUser, async (c) => {
+    const [s2] = await sql`
+      select ps.id, ps.status, ps.error, ps.file, ps.plate_id as "plateId", ps.created_at as "createdAt", ps.updated_at as "updatedAt"
+      from printer_sends ps join printers p on p.id = ps.printer_id
+      where ps.id = ${Number(param(c, "sendId"))} and ps.printer_id = ${Number(param(c, "id"))} and p.owner_id = ${c.get("userId")!}`;
+    return s2 ? c.json(s2) : c.json({ error: "no such send" }, 404);
+  });
+
+  /** The printer's jobs, newest first, as the watcher saw them start and end (PARSEC-T-17.5). Owner only. */
+  r.get("/printers/:id/jobs", requireUser, async (c) => {
+    const rows = await sql`
+      select j.id, j.name, j.started_at as "startedAt", j.ended_at as "endedAt", j.result, j.print_error as "printError",
+        pl.id as "plateId", pl.seq, pj.slug, pj.name as project, f.name as filament, f.hex
+      from printer_jobs j join printers p on p.id = j.printer_id
+        left join plates pl on pl.id = j.plate_id left join projects pj on pj.id = pl.project_id left join filaments f on f.code = pl.filament_code
+      where j.printer_id = ${Number(param(c, "id"))} and p.owner_id = ${c.get("userId")!}
+      order by j.started_at desc limit 30`;
+    return c.json(rows);
+  });
+
+  /** Timelapses on the printer's storage (PARSEC-T-17.5), and each one's video and thumbnail. Owner only. */
+  const ownsWatched = async (c: Context<Env>) => {
+    const p = await printerForCommand(sql, c.get("userId")!, Number(param(c, "id")));
+    return p?.watched ? p.id : null;
+  };
+  r.get("/printers/:id/timelapses", requireUser, async (c) => {
+    const id = await ownsWatched(c);
+    if (!id) return c.json({ error: "no such printer, or its live status isn't set up" }, 404);
+    try {
+      return c.json(await listTimelapses(sql, config.secretKey, id));
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 502);
+    }
+  });
+  const fromPrinter = async (c: Context<Env>, path: (name: string) => string, type: string, download: boolean) => {
+    const id = await ownsWatched(c);
+    const name = param(c, "name");
+    if (!id || !safeName(name)) return c.json({ error: "no such file" }, 404);
+    const pass = new PassThrough();
+    const done = downloadFromPrinter(sql, config.secretKey, id, path(name), pass);
+    done.then(() => pass.end(), (e) => pass.destroy(e as Error));
+    return new Response(Readable.toWeb(pass) as ReadableStream, {
+      headers: { "Content-Type": type, "Cache-Control": "private, max-age=3600", ...(download ? { "Content-Disposition": `attachment; filename="${name}"` } : {}) },
+    });
+  };
+  r.get("/printers/:id/timelapses/:name", requireUser, (c) => fromPrinter(c, (n) => `/timelapse/${n}`, "video/mp4", true));
+  r.get("/printers/:id/timelapses/:name/thumbnail", requireUser, (c) => fromPrinter(c, (n) => `/timelapse/thumbnail/${n.replace(/\.\w+$/, ".jpg")}`, "image/jpeg", false));
 
   /** The printer's command log, newest first (owner only). */
   r.get("/printers/:id/commands", requireUser, async (c) => {
