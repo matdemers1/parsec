@@ -116,16 +116,17 @@ function Steps({ base, to, card }: { base: string; to: (p: string) => string; ca
         {rows.map((r, i) => {
           const [label, t] = tone(r);
           return (
-            <li key={r.key} className="flex items-center gap-4 px-5 py-3">
+            // Name takes what's left and truncates; the bar keeps some room; the pill is never cut off.
+            <li key={r.key} className="grid grid-cols-[1.5rem_minmax(0,1fr)_2.5rem_auto] items-center gap-3 px-5 py-3 sm:grid-cols-[1.5rem_minmax(0,1fr)_minmax(2.5rem,8rem)_auto] sm:gap-4">
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-edge text-xs text-fg-secondary">{i + 1}</span>
-              <div className="w-48 min-w-0 shrink-0">
+              <div className="min-w-0">
                 <div className="truncate text-sm font-medium">{r.name}</div>
                 <div className="truncate text-xs text-fg-muted">
                   {int(r.of)} pieces · {r.sub}
                 </div>
               </div>
               <Bar value={r.done} of={r.of || 1} colour={projectColour(card.id)} className="h-1.5" />
-              <span className="w-24 shrink-0 text-right">
+              <span className="text-right">
                 <Pill tone={t} dot>
                   {label}
                 </Pill>
