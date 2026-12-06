@@ -53,7 +53,7 @@ import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraf
 import { appendChunk, CHUNK_MAX, completeUpload, listFiles, putFile, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
 import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
-import { EDIT_MIN_GAP, footprints, LayoutProblem, movePieces, saveLayout, setPinned } from "../domain/plates.ts";
+import { EDIT_MIN_GAP, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
@@ -547,6 +547,13 @@ function projectRoutes() {
     const b = z.object({ pieces: z.array(z.number().int()).min(1).max(2000), to: z.number().int().nullable() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     return c.json(await movePieces(sql, c.get("project"), Number(param(c, "id")), b.data.pieces, b.data.to, uid(c)));
+  });
+
+  /** Move a whole queued plate to another of the project's printers, next or last in its queue there (PARSEC-T-8.5). */
+  r.post("/plates/:id/printer", edit, async (c) => {
+    const b = z.object({ printerId: z.number().int(), at: z.enum(["next", "last"]).default("next") }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await movePlate(sql, c.get("project"), Number(param(c, "id")), b.data.printerId, b.data.at, uid(c)));
   });
 
   r.post("/plates/:id/pin", edit, async (c) => {

@@ -49,7 +49,7 @@ export default function Queues() {
                 <li key={p.id} className="space-y-2 px-4 py-3">
                   <PlateSummary plate={p} />
                   {p.status === "printing" && <PlatePrinting printerName={pr.name} live={pr.live && pr.live.plateId === p.id ? pr.live : null} />}
-                  <PlateActions plate={p} />
+                  <PlateActions plate={p} moveTo={printers.filter((x) => x.id !== pr.id && !x.paused).map((x) => ({ id: x.id, name: x.name }))} />
                 </li>
               ))}
               {pr.printing.length + pr.queued.length === 0 && <li className="px-4 py-3 text-sm text-muted">Nothing queued.</li>}

@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { PartThumb, Spinner } from "../components/bits.tsx";
 import { PlateEditor } from "../components/PlateEditor.tsx";
 import { PlateActions, PlatePrinting, PlateSummary } from "../components/plates.tsx";
-import { api, type Plate, type PlateLive, type ReplanResult } from "../lib/api.ts";
+import { api, type Plate, type PlateLive, type Queue, type ReplanResult } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 
@@ -26,8 +26,11 @@ export default function PlatePage() {
     mutationFn: (v: { elem: string; count: number }) => api<ReplanResult>(`${base}/plates/${id}/reprint`, { method: "POST", json: v }),
     onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
   });
+  // The project's other printers, to move a queued plate to (PARSEC-T-8.5).
+  const queues = useQuery({ queryKey: [base, "queues", 1], queryFn: () => api<{ printers: Queue[] }>(`${base}/queues?limit=1`), enabled: canEdit && q.data?.status === "queued" });
   if (!q.data) return <Spinner />;
   const p = q.data;
+  const moveTo = (queues.data?.printers ?? []).filter((x) => x.id !== p.printerId && !x.paused).map((x) => ({ id: x.id, name: x.name }));
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <Link to={to("/queues")} className="text-sm text-teal">
@@ -41,7 +44,7 @@ export default function PlatePage() {
           {p.startedAt && ` · started ${date(p.startedAt)}`}
           {p.doneAt && ` · done ${date(p.doneAt)}`}
         </div>
-        <PlateActions plate={p} big />
+        <PlateActions plate={p} big moveTo={moveTo} />
         {canEdit && p.status === "queued" && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="h-5 w-5 accent-[rgb(var(--teal))]" checked={p.pinned} disabled={pin.isPending} onChange={(e) => pin.mutate(e.target.checked)} />

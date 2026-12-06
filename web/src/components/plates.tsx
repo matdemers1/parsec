@@ -41,16 +41,54 @@ export function usePlateAction() {
   });
 }
 
-export function PlateActions({ plate, big = false }: { plate: Plate; big?: boolean }) {
+/** Move a whole queued plate to another of the project's printers (PARSEC-T-8.5). */
+function MoveToPrinter({ plate, printers, cls }: { plate: Plate; printers: { id: number; name: string }[]; cls: string }) {
+  const { base } = useProject();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const move = useMutation({
+    mutationFn: (v: { printerId: number; at: "next" | "last" }) => api<{ printer: string; seq: number }>(`${base}/plates/${plate.id}/printer`, { method: "POST", json: v }),
+    onSuccess: (r, v) => {
+      void qc.invalidateQueries();
+      toast({ text: `${plateName(plate)} moved to ${r.printer} as #${String(r.seq).padStart(4, "0")}, ${v.at === "next" ? "next in line" : "at the back of the queue"}. It's pinned there.`, tone: "good" });
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  return (
+    <select
+      className={`btn-ghost ${cls} min-w-0 max-w-[11rem] cursor-pointer`}
+      aria-label={`Move ${plateName(plate)} to another printer`}
+      value=""
+      disabled={move.isPending}
+      onChange={(e) => {
+        const [id, at] = e.target.value.split("|");
+        if (id) move.mutate({ printerId: Number(id), at: at as "next" | "last" });
+      }}
+    >
+      <option value="">{move.isPending ? "Moving…" : "Move to…"}</option>
+      {printers.map((pr) => [
+        <option key={`${pr.id}n`} value={`${pr.id}|next`}>
+          {pr.name}, print next
+        </option>,
+        <option key={`${pr.id}l`} value={`${pr.id}|last`}>
+          {pr.name}, end of queue
+        </option>,
+      ])}
+    </select>
+  );
+}
+
+export function PlateActions({ plate, big = false, moveTo = [] }: { plate: Plate; big?: boolean; moveTo?: { id: number; name: string }[] }) {
   const { canEdit, base } = useProject();
   const act = usePlateAction();
   if (!canEdit) return null;
   const cls = big ? "flex-1 text-base" : "flex-1 text-sm";
   return (
     <div className="flex flex-wrap gap-2">
-      <a className={`btn-ghost ${cls}`} href={`${base}/plates/${plate.id}/3mf`} download>
+      <a className={`btn-ghost ${cls} whitespace-nowrap`} href={`${base}/plates/${plate.id}/3mf`} download>
         ⤓ 3MF
       </a>
+      {plate.status === "queued" && moveTo.length > 0 && <MoveToPrinter plate={plate} printers={moveTo} cls={big ? "text-base" : "text-sm"} />}
       {plate.status === "queued" && (
         <button className={`btn-primary ${cls}`} disabled={act.isPending} onClick={() => act.mutate({ plate, action: "start" })}>
           Start

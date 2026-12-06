@@ -1002,6 +1002,35 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     if (other) expect((await req(`${P}/plates/${b}/move`, { method: "POST", cookie: owner, json: { pieces: [0], to: other.id } })).status).toBe(403);
   });
 
+  it("moving a whole plate to the project's other printer: laid out for that bed, next in line there, pinned (PARSEC-T-8.5)", async () => {
+    const [pr] = await sql<{ printer_id: number }[]>`select printer_id from plates where id = ${b}`;
+    const others = await sql<{ printer_id: number; bed_x: number; bed_y: number }[]>`
+      select pp.printer_id, p.bed_x, p.bed_y from project_printers pp join printers p on p.id = pp.printer_id
+      where pp.project_id = (select id from projects where slug = 'trench-run') and pp.printer_id <> ${pr.printer_id} and not pp.paused`;
+    expect(others.length).toBeGreaterThan(0);
+    const to = others[0];
+    const pieces = (await plate(b)).pieces;
+    expect((await req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: pr.printer_id } })).status).toBe(403);
+    expect((await req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: 99999 } })).status).toBe(403);
+    const r = await j(req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: to.printer_id, at: "next" } }));
+    expect(r).toMatchObject({ id: b, printerId: to.printer_id, seq: expect.any(Number) });
+    const moved = await plate(b);
+    expect(moved).toMatchObject({ pieces, pinned: true });
+    expect(moved.bed).toMatchObject({ x: to.bed_x, y: to.bed_y });
+    for (const l of moved.layout) {
+      expect(l.x).toBeGreaterThan(0);
+      expect(l.x).toBeLessThan(to.bed_x);
+      expect(l.y).toBeLessThan(to.bed_y);
+    }
+    // Next in line on that printer, and a re-plan leaves it there.
+    const [first] = await sql<{ id: number }[]>`select id from plates where project_id = (select id from projects where slug = 'trench-run') and printer_id = ${to.printer_id} and status = 'queued' order by position limit 1`;
+    expect(first.id).toBe(b);
+    // And back again, to the end of the first printer's queue.
+    expect((await req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: pr.printer_id, at: "last" } })).status).toBe(200);
+    const [last] = await sql<{ id: number }[]>`select id from plates where project_id = (select id from projects where slug = 'trench-run') and printer_id = ${pr.printer_id} and status = 'queued' order by position desc limit 1`;
+    expect(last.id).toBe(b);
+  });
+
   it("re-plan shows the change first, then keeps every pinned plate as it is", async () => {
     const pinned = (await queued()).filter((x) => x.pinned);
     expect(pinned.length).toBeGreaterThanOrEqual(2);

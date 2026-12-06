@@ -176,3 +176,51 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
     return { from: left.length ? src.id : null, to: target };
   });
 }
+
+/**
+ * Move a whole queued plate to another of the project's printers (PARSEC-T-8.5): say a small black-and-white plate
+ * is queued on the X1C while the H2S has both colours loaded. Its pieces are laid out afresh on that printer's bed,
+ * resting the way that printer takes them; if one doesn't fit, or they don't all fit on one bed, nothing changes.
+ * The plate takes the next number on that printer, goes to the front of this project's queue there (`at: "next"`) or
+ * the back, and is pinned so a re-plan leaves it where it was put.
+ */
+export async function movePlate(sql: Sql, project: Project, plateId: number, printerId: number, at: "next" | "last", userId: string | null) {
+  const p = await plateFor(sql, project, plateId);
+  if (p.printer_id === printerId) throw new Forbidden("the plate is already on that printer");
+  const [link] = await sql<{ paused: boolean }[]>`select paused from project_printers where project_id = ${project.id} and printer_id = ${printerId}`;
+  if (!link) throw new Forbidden("that printer isn't one of this project's");
+  const pr = await printerOf(sql, printerId);
+  if (link.paused) throw new Forbidden(`${pr.name} is paused for this project; resume it first`);
+  const { s, parts } = await projectModel(sql, project.id);
+  const part = new Map(parts.map((x) => [x.elem, x]));
+  const scale = Number(p.scale);
+  const pieces = p.layout.map((l) => {
+    const o = part.get(l.elem)?.fit.on[printerId];
+    if (!o) throw new Forbidden(`${part.get(l.elem)?.name || l.elem} doesn't fit the ${pr.name}`);
+    return { elem: l.elem, o };
+  });
+  const fps = await footprints(sql, project, pieces.map((x) => ({ elem: x.elem, down: x.o.down })));
+  const nest = new RasterNest(pr.bed.x, pr.bed.y, pr.exclude, { spacing: s.spacingMm, res: NEST_RES });
+  // Biggest first, as the planner packs.
+  const order = pieces.map((_, i) => i).sort((a, b) => pieces[b].o.w * pieces[b].o.d - pieces[a].o.w * pieces[a].o.d);
+  const layout: LayoutItem[] = [];
+  for (const i of order) {
+    const { elem, o } = pieces[i];
+    const fp = fps.get(`${elem}|${o.down}`)!;
+    const outline = fp.map((q) => q.map(([x, y]) => [x * scale, y * scale] as [number, number]));
+    const spot = nest.insert(`${project.id}|${elem}|${o.down}|${scale}|${JSON.stringify(outline)}`, outline);
+    if (!spot) throw new ConflictError(`plate ${p.seq}'s pieces don't all fit on one ${pr.name} bed; move some pieces to another plate first`);
+    layout.push({ elem, x: spot.x, y: spot.y, rot: spot.rot, down: o.down, h: o.h, ...extents(fp, spot.rot, scale) });
+  }
+  centreNested(layout, pr.bed, pr.exclude, s.spacingMm / 2);
+  return sql.begin(async (tx) => {
+    const [{ seq }] = await tx<{ seq: number }[]>`select coalesce(max(seq), 0)::int + 1 as seq from plates where project_id = ${project.id} and printer_id = ${printerId}`;
+    const [{ lo, hi }] = await tx<{ lo: number | null; hi: number | null }[]>`
+      select min(position)::float as lo, max(position)::float as hi from plates where project_id = ${project.id} and printer_id = ${printerId} and status = 'queued'`;
+    const position = at === "next" ? (lo ?? p.position) - 1 : (hi ?? p.position) + 1;
+    await tx`update plates set printer_id = ${printerId}, seq = ${seq}, position = ${position}, layout = ${tx.json(layout as never)}, pinned = true, edited_at = now() where id = ${p.id}`;
+    await tx`insert into events (user_id, project_id, action, plate_id, before, after) values (${userId}, ${project.id}, 'plate_printer', ${p.id},
+      ${tx.json({ printerId: p.printer_id, seq: p.seq } as never)}, ${tx.json({ printerId, seq, at } as never)})`;
+    return { id: p.id, printerId, printer: pr.name, seq };
+  });
+}
