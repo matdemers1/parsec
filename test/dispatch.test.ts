@@ -84,3 +84,55 @@ describe("cross-project dispatch (PARSEC-T-16.5)", () => {
     expect(r.slots.length).toBe(5);
   });
 });
+
+describe("hands-on hours (PARSEC-T-16.8)", async () => {
+  const { DEFAULT_HANDS_ON, HandsOnSchema, nextStart } = await import("../src/domain/handsOn.ts");
+  const ny = (iso: string) => new Date(iso).getTime();
+  const at = (ms: number) => new Date(ms).toISOString();
+
+  it("starts a plate inside the window, the next window, or the next day's", () => {
+    // Weekdays 07:00-08:00 and 18:00-23:00, weekends 09:00-23:00, New York.
+    const wk: [number, number][] = [[420, 480], [1080, 1380]];
+    const we: [number, number][] = [[540, 1380]];
+    const s = nextStart({ tz: "America/New_York", week: [we, wk, wk, wk, wk, wk, we] });
+    // Friday 4 Dec 2026, 19:00 EST (00:00Z Sat): inside the evening window.
+    expect(at(s(ny("2026-12-05T00:00:00Z")))).toBe("2026-12-05T00:00:00.000Z");
+    // Friday 12:00 EST: waits for 18:00 EST.
+    expect(at(s(ny("2026-12-04T17:00:00Z")))).toBe("2026-12-04T23:00:00.000Z");
+    // Friday 23:30 EST: Saturday starts at 09:00.
+    expect(at(s(ny("2026-12-05T04:30:00Z")))).toBe("2026-12-05T14:00:00.000Z");
+    // Sunday 23:30 EST: Monday 07:00.
+    expect(at(s(ny("2026-12-07T04:30:00Z")))).toBe("2026-12-07T12:00:00.000Z");
+  });
+
+  it("follows the clock change", () => {
+    const s = nextStart(DEFAULT_HANDS_ON);
+    // Sat 7 Mar 2026 23:30 EST; Sunday 8 Mar is the first day of EDT, so 08:00 is 12:00Z, not 13:00Z.
+    expect(at(s(ny("2026-03-08T04:30:00Z")))).toBe("2026-03-08T12:00:00.000Z");
+  });
+
+  it("skips days away, and with no hours at all doesn't wait", () => {
+    const none: [number, number][][] = Array.from({ length: 7 }, () => []);
+    expect(nextStart({ tz: "UTC", week: none })(123)).toBe(123);
+    const sundays = none.map((d, i) => (i === 0 ? [[600, 660]] : d)) as [number, number][][];
+    // Monday 1 Dec 2026 noon UTC: next Sunday, 6 Dec, 10:00.
+    expect(at(nextStart({ tz: "UTC", week: sundays })(ny("2026-11-30T12:00:00Z")))).toBe("2026-12-06T10:00:00.000Z");
+  });
+
+  it("dispatch waits for the owner before each plate", () => {
+    const s = nextStart({ tz: "UTC", week: Array.from({ length: 7 }, () => [[480, 1380]]) });
+    // Mon 30 Nov 2026 20:00 UTC: a 5 h plate starts now and ends at 01:00; the next waits until 08:00.
+    const r = run([lane(1, [plate("A", 5), plate("A", 5)])], { startAt: ny("2026-11-30T20:00:00Z"), startable: s });
+    expect(r.slots.map((x) => [at(x.start), at(x.end)])).toEqual([
+      ["2026-11-30T20:00:00.000Z", "2026-12-01T01:00:00.000Z"],
+      ["2026-12-01T08:00:00.000Z", "2026-12-01T13:00:00.000Z"],
+    ]);
+  });
+
+  it("checks what's saved", () => {
+    expect(HandsOnSchema.safeParse(DEFAULT_HANDS_ON).success).toBe(true);
+    expect(HandsOnSchema.safeParse({ ...DEFAULT_HANDS_ON, tz: "Mars/Olympus" }).success).toBe(false);
+    expect(HandsOnSchema.safeParse({ ...DEFAULT_HANDS_ON, week: DEFAULT_HANDS_ON.week.slice(1) }).success).toBe(false);
+    expect(HandsOnSchema.safeParse({ ...DEFAULT_HANDS_ON, week: DEFAULT_HANDS_ON.week.map(() => [[600, 500]]) }).success).toBe(false);
+  });
+});

@@ -58,10 +58,11 @@ import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, proje
 import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
-import { schedule, workspace } from "../domain/workspace.ts";
+import { overviewWithFinish, schedule, workspace } from "../domain/workspace.ts";
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
 import { SendInput, sendRefusal, startSend } from "../domain/sendPlate.ts";
+import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn } from "../domain/handsOn.ts";
 import { alertSettings, parseBarkUrl, saveAlertSettings, sendBark, sendWeb, vapidKeys } from "../domain/alerts.ts";
 import { downloadFromPrinter, listTimelapses, safeName } from "../domain/printerFiles.ts";
 import { backendFromEnv } from "../domain/slicing.ts";
@@ -188,7 +189,7 @@ function projectRoutes() {
 
   r.route("/", boardRoutes());
 
-  r.get("/overview", pub, async (c) => c.json(await overview(sql, pid(c))));
+  r.get("/overview", pub, async (c) => c.json(await overviewWithFinish(sql, pid(c))));
 
   r.get("/parts", pub, async (c) => {
     const { s, printers, parts } = await projectModel(sql, pid(c));
@@ -1279,6 +1280,15 @@ function accountRoutes() {
   });
 
   // ---------- API tokens (PARSEC-T-12.1): made and revoked in the browser only (routes/auth.ts keeps tokens out) ----------
+
+  // ---------- hands-on hours (PARSEC-T-16.8): when you're around to start plates; finish dates follow ----------
+  r.get("/me/hands-on", requireUser, async (c) => c.json(await handsOn(sql, c.get("userId")!)));
+  r.put("/me/hands-on", requireUser, async (c) => {
+    const b = HandsOnSchema.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await saveHandsOn(sql, c.get("userId")!, b.data as HandsOn);
+    return c.json(await handsOn(sql, c.get("userId")!));
+  });
 
   r.get("/me/tokens", requireUser, async (c) => c.json(await listTokens(sql, c.get("userId")!)));
 

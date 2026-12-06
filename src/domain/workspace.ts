@@ -1,5 +1,6 @@
 import type { Sql } from "../db/index.ts";
 import { dispatch, RUN_MIN_HOURS, type DPlate, type Lane, type Slot } from "./dispatch.ts";
+import { handsOn, nextStart } from "./handsOn.ts";
 import { listProjects, type Priority } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
 import { overview } from "./service.ts";
@@ -100,6 +101,7 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
   const printers = await userPrinters(sql, userId);
   const ids = printers.map((p) => p.id);
   const now = Date.now();
+  const startable = nextStart(await handsOn(sql, userId));
   const printing = ids.length ? await plates(sql, sql`p.printer_id = any(${ids}::int[]) and p.status = 'printing'`, sql`p.printer_id`) : [];
   const live = ids.length
     ? await sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; updated_at: Date }[]>`
@@ -155,6 +157,7 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
       maxPlates: opts.maxPlates,
       spoolGrams,
       runMinHours: RUN_MIN_HOURS,
+      startable,
     });
     const started = now_?.startedAt ? now_.startedAt.getTime() : null;
     const progress = l?.connected && l.percent !== null ? l.percent / 100 : started && finishAt ? Math.min(0.99, Math.max(0, (now - started) / (finishAt - started))) : null;
@@ -172,6 +175,48 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
 }
 
 type Timeline = Awaited<ReturnType<typeof timelines>>[number];
+
+/**
+ * Finish dates from the shared queues (PARSEC-T-16.8): each project finishes when its last plate does on the user's
+ * printers, every project's plates in dispatch order and each started only in hands-on hours. Replaces the estimate in
+ * each overview (printing hours over a busy share) where the project has plates on these printers. Being late moves a
+ * project up the queues (dispatch rule 6), which moves dates, so a change in who's late is settled with one more pass.
+ */
+async function settleFinish(sql: Sql, userId: string, h: Health) {
+  for (let pass = 0; pass < 2; pass++) {
+    const tl = await timelines(sql, userId, h, { horizonHours: 24 * 730, maxPlates: 5000 });
+    const ends = new Map<number, number>();
+    const last = (id: number, at: number) => ends.set(id, Math.max(ends.get(id) ?? 0, at));
+    for (const t of tl) {
+      if (t.printing?.finishAt) last(t.printing.projectId, Date.parse(t.printing.finishAt));
+      for (const s of t.slots) last(s.projectId, Date.parse(s.end));
+    }
+    let changed = false;
+    for (const x of h.values()) {
+      const end = ends.get(x.p.id);
+      if (end === undefined || x.done) continue;
+      x.o.eta = { ...x.o.eta, date: new Date(end).toISOString(), days: Math.max(0, (end - Date.now()) / 86400_000), handsOn: true };
+      const late = lateFor(x.p.dueDate, x.o.eta.date);
+      if (late !== x.late) changed = true;
+      x.late = late;
+    }
+    if (!changed) return;
+  }
+}
+
+/** A project's overview with its finish date from its owner's shared queues (PARSEC-T-16.8). */
+export async function overviewWithFinish(sql: Sql, projectId: number) {
+  const [owner] = await sql<{ user_id: string }[]>`select user_id from project_members where project_id = ${projectId} and role = 'owner' limit 1`;
+  if (owner) {
+    const active = (await listProjects(sql, owner.user_id)).filter((p) => p.role && !p.archivedAt);
+    if (active.some((p) => p.id === projectId)) {
+      const h = await health(sql, active);
+      await settleFinish(sql, owner.user_id, h);
+      return h.get(projectId)!.o;
+    }
+  }
+  return overview(sql, projectId);
+}
 
 /** The hands-on jobs that follow from the timelines: clear a bed, load a spool, switch material (PARSEC-T-16.5). */
 function jobs(tl: Timeline[], withinHours: number) {
@@ -205,6 +250,7 @@ export async function workspace(sql: Sql, userId: string) {
   const all = (await listProjects(sql, userId)).filter((p) => p.role);
   const active = all.filter((p) => !p.archivedAt);
   const h = await health(sql, active);
+  await settleFinish(sql, userId, h);
   const tl = await timelines(sql, userId, h, { horizonHours: 48, maxPlates: 4 });
 
   // ---------- projects ----------
@@ -347,6 +393,7 @@ function kgText(g: number) {
 export async function schedule(sql: Sql, userId: string, days = 7) {
   const active = (await listProjects(sql, userId)).filter((p) => p.role && !p.archivedAt);
   const h = await health(sql, active);
+  await settleFinish(sql, userId, h);
   const tl = await timelines(sql, userId, h, { horizonHours: days * 24, maxPlates: 400 });
   return {
     from: new Date().toISOString(),

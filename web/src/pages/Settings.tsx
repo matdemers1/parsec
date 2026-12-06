@@ -424,7 +424,7 @@ function Build() {
         {num("lookaheadPages", falcon ? "Look-ahead (booklet pages)" : "Look-ahead (steps)", 1, "How far ahead a plate may pull same-colour pieces.")}
         {num("targetPlateHours", "Target plate length (hours)", 0.5)}
         {num("spacingMm", "Gap between pieces (mm)", 0.5)}
-        {num("utilisation", "Printer busy share for the ETA", 0.05, "Used until enough plates are done to learn it.")}
+        {num("utilisation", "Printer busy share for the ETA", 0.05, "Only for printers that aren't yours: finish dates on your own printers follow your hands-on hours (Settings).")}
         <label className="block space-y-1">
           <span className="label">Packing</span>
           <select className="input" value={draft.nesting ?? "box"} onChange={(e) => setDraft({ ...draft, nesting: e.target.value as "box" | "outline" })}>

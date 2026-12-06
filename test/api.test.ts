@@ -638,9 +638,26 @@ describe("the workshop: due dates, priority, order, archive, workspace and sched
     const x1c = s.printers[0];
     expect(x1c.slots.length).toBeGreaterThan(0);
     expect(x1c.slots[0]).toMatchObject({ seq: expect.any(Number), slug: "freighter", filament: expect.any(String), hex: expect.stringMatching(/^#/), swap: expect.any(Boolean), materialChange: false, why: expect.any(String) });
-    // Back to back, and within the two days asked for (the last plate may run past the end).
-    for (let i = 1; i < x1c.slots.length; i++) expect(x1c.slots[i].start).toBe(x1c.slots[i - 1].end);
+    // Each plate starts in hands-on hours (default: every day 08:00-23:00 New York), after the one before, within the
+    // two days asked for (the last plate may run past the end).
+    const nyHour = (iso: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" }).format(new Date(iso)));
+    for (let i = 1; i < x1c.slots.length; i++) {
+      expect(x1c.slots[i].start >= x1c.slots[i - 1].end).toBe(true);
+      expect(nyHour(x1c.slots[i].start)).toBeGreaterThanOrEqual(8);
+      expect(nyHour(x1c.slots[i].start)).toBeLessThan(23);
+    }
     expect(new Date(x1c.slots.at(-1).start).getTime()).toBeLessThan(Date.now() + 2 * 86400_000);
+    // Around all day: back to back.
+    expect((await req("/api/me/hands-on", { method: "PUT", cookie: owner, json: { tz: "UTC", week: Array(7).fill([[600, 500]]) } })).status).toBe(400);
+    const allDay = await j(req("/api/me/hands-on", { method: "PUT", cookie: owner, json: { tz: "UTC", week: Array(7).fill([[0, 1440]]) } }));
+    expect(allDay.week[3]).toEqual([[0, 1440]]);
+    const s2 = await j(req("/api/schedule?days=2", { cookie: owner }));
+    for (let i = 1; i < s2.printers[0].slots.length; i++) expect(s2.printers[0].slots[i].start).toBe(s2.printers[0].slots[i - 1].end);
+    // The finish date follows: the overview's comes from the same queues.
+    const o = await j(req("/api/p/freighter/overview", { cookie: owner }));
+    expect(o.eta.handsOn).toBe(true);
+    await req("/api/me/hands-on", { method: "PUT", cookie: owner, json: { tz: "America/New_York", week: Array(7).fill([[480, 1380]]) } });
+    expect((await j(req("/api/me/hands-on", { cookie: owner }))).tz).toBe("America/New_York");
     // A plate goes on a printer, so the first job on each is to start it or clear the bed for it.
     expect(s.jobs.length).toBeGreaterThan(0);
     expect(["start", "clear", "swap", "material"]).toContain(s.jobs[0].kind);

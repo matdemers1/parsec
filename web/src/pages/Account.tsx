@@ -1,4 +1,5 @@
 import { AlertsSettings } from "../components/AlertsSettings.tsx";
+import { HandsOnSettings } from "../components/HandsOnSettings.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -22,6 +23,7 @@ export default function Account() {
     ["appearance", "Appearance"],
     ["printers", "Printers"],
     ["alerts", "Alerts"],
+    ["hands-on", "Hands-on hours"],
     ["storage", "Storage"],
     ["api", "API & Claude"],
     ...(session.isAdmin ? ([["invites", "Invites"]] as [string, string][]) : []),
@@ -50,6 +52,7 @@ export default function Account() {
             </Link>
           </section>
           <AlertsSettings />
+          <HandsOnSettings />
           <Storage />
           <ApiAccess />
           {session.isAdmin && <AdminInvite />}

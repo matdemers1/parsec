@@ -12,6 +12,7 @@
  *  6. Due dates count: a project that would finish after its due date counts as high priority.
  *  7. Reorder, don't re-plan: each project's plates keep their own order and printer; this only decides which
  *     project's next plate goes first.
+ *  8. Someone has to start each plate (PARSEC-T-16.8): with `startable`, a plate waits for the owner's hands-on hours.
  *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
@@ -54,6 +55,8 @@ export interface DispatchInput {
   maxPlates: number;
   spoolGrams: number;
   runMinHours: number;
+  /** The earliest a plate can start at or after a moment (hands-on hours); every moment when left out. */
+  startable?: (t: number) => number;
 }
 
 export type Why = "priority" | "due date" | "order" | "material run" | "loaded";
@@ -114,13 +117,15 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
       }
     }
     const plate = head(pick);
+    const start = input.startable ? input.startable(t) : t;
+    if (start >= until) break;
     pick.i++;
     const swap = filament !== null && plate.filamentCode !== filament;
     const materialChange = material !== null && pick.l.material !== material;
     if (materialChange) materialRun = 0;
     if (swap) filamentRun = 0;
-    const end = t + plate.seconds * 1000;
-    slots.push({ plate, projectId: pick.l.projectId, slug: pick.l.slug, project: pick.l.project, material: pick.l.material, start: t, end, swap, materialChange, why });
+    const end = start + plate.seconds * 1000;
+    slots.push({ plate, projectId: pick.l.projectId, slug: pick.l.slug, project: pick.l.project, material: pick.l.material, start, end, swap, materialChange, why });
     t = end;
     materialRun += plate.seconds / 3600;
     filamentRun += plate.grams;

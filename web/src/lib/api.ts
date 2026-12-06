@@ -195,7 +195,7 @@ export interface Overview {
     limited: { parts: number; pieces: number };
   };
   progress: { pieces: number; of: number; printable: number; percent: number; gramsDone: number; gramsTotal: number };
-  eta: { days: number; date: string; utilisation: number; learned: boolean; remainingPrinterHours: number };
+  eta: { days: number; date: string; utilisation: number; learned: boolean; remainingPrinterHours: number; handsOn: boolean };
   printers: { id: number; code: string; name: string; model: string; bed: Bed; exclude: Rect[]; paused: boolean; queued: Agg; printing: Agg; done: Agg }[];
   /** Filament swaps per printer id. */
   swaps: Record<string, number>;
