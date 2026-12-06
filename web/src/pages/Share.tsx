@@ -50,7 +50,10 @@ interface ShareView {
 
 const MODEL = /\.(stl|3mf|zip)$/i;
 const size = (b: number) => (b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-type Row = PickedFile & { sent: number; state: "waiting" | "sending" | "done" | "failed"; error?: string; stored?: string };
+type Row = PickedFile & { sent: number; state: "waiting" | "sending" | "done" | "failed"; error?: string; stored?: string; copies: number };
+
+/** The quick choices for how many of a file; any number up to the link's limit still goes. */
+const COPY_CHOICES = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20];
 
 const STATE: Record<PieceState, { label: string; tone: string }> = {
   printed: { label: "Printed", tone: "bg-good/15 text-good" },
@@ -99,7 +102,6 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
   const qc = useQueryClient();
   const [rows, setRows] = useState<Row[]>([]);
   const [filament, setFilament] = useState(v.defaultFilament);
-  const [copies, setCopies] = useState(1);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -110,7 +112,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
     const models = picked.filter((p) => MODEL.test(p.path)).map((p) => ({ ...p, path: p.path.split("/").pop()! }));
     if (!models.length) return setMessage({ text: "Parsec takes .stl, .3mf and .zip files.", bad: true });
     setMessage(null);
-    setRows((r) => [...r, ...models.filter((p) => !r.some((x) => x.path === p.path && x.file.size === p.file.size)).map((p) => ({ ...p, sent: 0, state: "waiting" as const }))]);
+    setRows((r) => [...r, ...models.filter((p) => !r.some((x) => x.path === p.path && x.file.size === p.file.size)).map((p) => ({ ...p, sent: 0, state: "waiting" as const, copies: 1 }))]);
   };
   const patch = (path: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.path === path ? { ...r, ...p } : r)));
 
@@ -140,11 +142,10 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
     try {
       const r = await api<{ parts: number; warnings: string[] }>(`${base}/sends`, {
         method: "POST",
-        json: { paths: [...new Set(stored.values())], filament, copies, ...(note.trim() ? { note: note.trim() } : {}) },
+        json: { paths: [...new Set(stored.values())], filament, perFile: Object.fromEntries(rows.map((r) => [stored.get(r.path)!, r.copies])), ...(note.trim() ? { note: note.trim() } : {}) },
       });
       setRows([]);
       setNote("");
-      setCopies(1);
       setMessage({ text: `Sent: ${r.parts} ${r.parts === 1 ? "part" : "parts"} added to the queue.` });
       void qc.invalidateQueries({ queryKey: ["share"] });
       onSent();
@@ -192,7 +193,22 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
           <ul className="divide-y divide-line text-sm">
             {rows.map((r) => (
               <li key={r.path} className="flex items-center justify-between gap-2 py-1.5">
-                <span className="min-w-0 truncate">{r.path}</span>
+                <span className="min-w-0 flex-1 truncate">{r.path}</span>
+                <label className="flex shrink-0 items-center gap-1 text-xs text-muted" title="How many of everything in this file">
+                  <span className="sr-only">How many of {r.path}</span>
+                  <select
+                    className="input min-h-0 w-[4.5rem] py-1 text-sm"
+                    value={r.copies}
+                    disabled={busy}
+                    onChange={(e) => patch(r.path, { copies: Number(e.target.value) })}
+                  >
+                    {[...new Set([...COPY_CHOICES.filter((n) => n <= v.maxCopies), r.copies])].sort((a, b) => a - b).map((n) => (
+                      <option key={n} value={n}>
+                        ×{n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <span className="flex shrink-0 items-center gap-2 text-xs">
                   <span className={r.state === "failed" ? "text-bad" : "text-muted"} title={r.error}>
                     {r.state === "sending" ? `${Math.round((100 * r.sent) / Math.max(1, r.file.size))}%` : r.state === "failed" ? `failed: ${r.error}` : r.state === "done" ? "uploaded" : size(r.file.size)}
@@ -207,7 +223,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
             ))}
           </ul>
           {busy && <Bar value={sent} of={total} />}
-          <div className="grid gap-3 sm:grid-cols-[1fr_7rem]">
+          <div>
             <label className="block space-y-1">
               <span className="label">Colour ({v.material})</span>
               <span className="flex items-center gap-2">
@@ -221,17 +237,13 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
                 </select>
               </span>
             </label>
-            <label className="block space-y-1">
-              <span className="label">How many</span>
-              <input className="input" type="number" min={1} max={v.maxCopies} value={copies} onChange={(e) => setCopies(Math.max(1, Math.min(v.maxCopies, Number(e.target.value) || 1)))} />
-            </label>
           </div>
           <label className="block space-y-1">
             <span className="label">Note (optional)</span>
             <input className="input" placeholder="Anything to know: what it's for, when you need it…" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
           <p className="text-xs text-muted">
-            {copies > 1 ? `${copies} of everything in ${rows.length === 1 ? "this file" : "these files"}` : "One of everything in these files"}, all in {chosen?.name ?? "the colour above"}. A 3MF with several copies of a part already in it keeps them.
+            Set how many of each file with its ×1 box: ×3 prints everything in that file three times. All in {chosen?.name ?? "the colour above"}. A 3MF with several copies of a part already in it keeps them.
           </p>
           <button className="btn-primary w-full" disabled={busy} onClick={() => void send()}>
             {busy ? "Sending…" : rows.some((r) => r.state === "failed") ? "Send again" : `Send ${rows.length} ${rows.length === 1 ? "file" : "files"}`}

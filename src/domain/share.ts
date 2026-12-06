@@ -81,7 +81,10 @@ export interface Send {
   paths: string[];
   /** A filament code in the project's material; the material's black when not given. */
   filament?: string;
+  /** Copies of everything, for a file without its own count. */
   copies?: number;
+  /** How many of each file's parts, by path: Dad needs 3 of one part and 1 of the rest. */
+  perFile?: Record<string, number>;
   note?: string;
 }
 
@@ -98,22 +101,39 @@ export async function sendFiles(sql: Sql, link: ShareLink, project: Project, sen
     const [f] = await sql`select 1 from filaments where code = ${send.filament} and material = ${project.material}`;
     if (!f) throw new Forbidden(`unknown filament: not a ${MATERIALS[project.material].name} colour code`);
   }
-  const copies = Math.max(1, Math.min(MAX_COPIES, Math.trunc(send.copies ?? 1)));
-  const d = await createDraft(sql, project, null, paths, null, { shareLinkId: link.id, note: (send.note ?? "").trim().slice(0, 500) });
-  if (d.elems.length === 0) {
-    await discardDraft(sql, project, d.id);
-    throw new Forbidden(["Parsec already has everything in these files", ...d.warnings].join("; "));
+  const clamp = (n: number | undefined) => Math.max(1, Math.min(MAX_COPIES, Math.trunc(n ?? 1)));
+  const copiesOf = (path: string) => clamp(send.perFile?.[path] ?? send.copies);
+  const note = (send.note ?? "").trim().slice(0, 500);
+  // Each file is imported on its own, so its parts take its own count and the sender sees each one's progress. All are
+  // read before any is queued: a file with nothing new stops the send without leaving the others half in.
+  const drafts: { path: string; d: Awaited<ReturnType<typeof createDraft>> }[] = [];
+  try {
+    for (const path of paths) {
+      const d = await createDraft(sql, project, null, [path], null, { shareLinkId: link.id, note });
+      drafts.push({ path, d });
+      if (d.elems.length === 0) throw new Forbidden([`Parsec already has everything in ${path.split("/").pop()}`, ...d.warnings].join("; "));
+    }
+  } catch (e) {
+    for (const { d } of drafts) await discardDraft(sql, project, d.id).catch(() => {});
+    throw e;
   }
-  // One step per send, named for the link and its first file, so the owner's board shows whose pieces they are.
-  const stem = (paths[0].split("/").pop() ?? paths[0]).replace(/\.[^.]+$/, "");
-  const section = `${link.name} · ${stem}${paths.length > 1 ? ` +${paths.length - 1}` : ""}`.slice(0, 80);
-  await sql`
-    update parts set steps = ${section}, page = (select min(page) from parts where project_id = ${project.id} and import_id = ${d.id}), qty = qty * ${copies}, filament_code = coalesce(${send.filament ?? null}, filament_code)
-    where project_id = ${project.id} and import_id = ${d.id}`;
-  if (send.filament) await sql`update parts p set colour = f.name from filaments f where p.project_id = ${project.id} and p.import_id = ${d.id} and f.code = p.filament_code`;
-  await commitDraft(sql, project, d.id, null);
-  await sql`insert into events (user_id, project_id, action, after) values (null, ${project.id}, 'drop_off', ${sql.json({ link: link.id, name: link.name, import: d.id, files: paths, copies })})`;
-  return { id: d.id, parts: d.elems.length, warnings: d.warnings };
+  let parts = 0;
+  const warnings: string[] = [];
+  for (const { path, d } of drafts) {
+    const copies = copiesOf(path);
+    // One step per file, named for the link and the file, so the owner's board shows whose pieces they are.
+    const stem = (path.split("/").pop() ?? path).replace(/\.[^.]+$/, "");
+    const section = `${link.name} · ${stem}`.slice(0, 80);
+    await sql`
+      update parts set steps = ${section}, page = (select min(page) from parts where project_id = ${project.id} and import_id = ${d.id}), qty = qty * ${copies}, filament_code = coalesce(${send.filament ?? null}, filament_code)
+      where project_id = ${project.id} and import_id = ${d.id}`;
+    if (send.filament) await sql`update parts p set colour = f.name from filaments f where p.project_id = ${project.id} and p.import_id = ${d.id} and f.code = p.filament_code`;
+    await commitDraft(sql, project, d.id, null);
+    parts += d.elems.length;
+    warnings.push(...d.warnings);
+  }
+  await sql`insert into events (user_id, project_id, action, after) values (null, ${project.id}, 'drop_off', ${sql.json({ link: link.id, name: link.name, imports: drafts.map((x) => x.d.id), files: paths, copies: Object.fromEntries(paths.map((x) => [x, copiesOf(x)])) })})`;
+  return { id: drafts[0].d.id, ids: drafts.map((x) => x.d.id), parts, warnings };
 }
 
 type PieceState = "printed" | "printing" | "queued" | "waiting";

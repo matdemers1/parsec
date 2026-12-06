@@ -71,13 +71,14 @@ export function shareRoutes() {
     c.json(await completeUpload(sql, c.get("shareProject"), c.get("link").createdBy, param(c, "id"), await via(sql, c.get("link")))),
   );
 
-  /** Put uploaded files in the queue: one filament and a number of copies for all of them, and a note. */
+  /** Put uploaded files in the queue: one filament, how many of each file (or of all of them), and a note. */
   r.post("/:token/sends", async (c) => {
     const b = z
       .object({
         paths: z.array(z.string().min(1).max(300)).min(1).max(200),
         filament: z.string().min(1).max(20).optional(),
         copies: z.number().int().min(1).max(MAX_COPIES).optional(),
+        perFile: z.record(z.string().min(1).max(300), z.number().int().min(1).max(MAX_COPIES)).optional(),
         note: z.string().max(500).optional(),
       })
       .safeParse(await body(c));

@@ -1709,6 +1709,34 @@ describe("drop-off links (PARSEC-REQ-032)", () => {
     expect((await req(`${S}/uploads`, { method: "POST", json: { name: "x.stl", size: 10 } })).status).toBe(404);
     expect(await j(req(`${P}/share-links`, { cookie: owner }))).toEqual([]);
   });
+
+  it("takes how many of each file: 3 of one part, 1 of another; a file with nothing new stops the whole send", async () => {
+    const made = await j(req(`${P}/share-links`, { method: "POST", cookie: owner, json: { name: "Dad" } }));
+    S = `/api/share/${made.url.split("/s/")[1]}`;
+    const hinge = await send("hinge.stl", writeStl(box(14, 9, 6)));
+    const clip = await send("clip.stl", writeStl(box(8, 5, 4)));
+    const old = await send("bracket.stl", bracket);
+    const pid = (await sql<{ id: number }[]>`select id from projects where slug = ${P.split("/").pop()!}`)[0].id;
+    const count = async () => (await sql<{ n: number }[]>`select count(*)::int as n from parts where project_id = ${pid}`)[0].n;
+    const before = await count();
+    // The bracket is already a part: nothing from this send goes in, the hinge included.
+    const dup = await req(`${S}/sends`, { method: "POST", json: { paths: [hinge.path, old.path], perFile: { [hinge.path]: 3 } } });
+    expect(dup.status).toBe(403);
+    expect(((await dup.json()) as { error: string }).error).toMatch(/already has everything in bracket\.stl/);
+    expect(await count()).toBe(before);
+    const r = await j(req(`${S}/sends`, { method: "POST", json: { paths: [hinge.path, clip.path], filament: "10200", perFile: { [hinge.path]: 3, [clip.path]: 1 } } }));
+    expect(r.parts).toBe(2);
+    const rows = await sql<{ name: string; qty: number; steps: string }[]>`select name, qty, steps from parts where project_id = ${pid} and name in ('hinge', 'clip') order by name`;
+    expect(rows).toEqual([
+      { name: "clip", qty: 1, steps: "Dad · clip" },
+      { name: "hinge", qty: 3, steps: "Dad · hinge" },
+    ]);
+    const v = await j(req(S));
+    expect(v.sends.map((x: { files: string[]; pieces: number }) => [x.files[0], x.pieces]).sort()).toEqual([
+      ["clip.stl", 1],
+      ["hinge.stl", 3],
+    ]);
+  });
 });
 
 describe("Bambu project 3MF import (PARSEC-T-6.4)", () => {
