@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Bar, Empty, Spinner } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
@@ -380,6 +380,11 @@ export function PrinterPage() {
   const ws = useWorkspace();
   const live = usePrintersLive();
   const sched = useSchedule(2);
+  // From Home's alert icon: straight to what the printer is reporting, once it's on the page.
+  const ready = !!ws.data && !!live.data;
+  useEffect(() => {
+    if (ready && window.location.hash === "#errors") document.getElementById("errors")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [ready, code]);
   if (!ws.data) return <Spinner />;
   const printer = ws.data.printers.find((p) => p.code === code);
   if (!printer)
@@ -474,6 +479,7 @@ export function PrinterPage() {
 
           {t && (t.ams.units.length > 0 || t.ams.external) && <AmsPanel t={t} printerId={printer.id} disabled={!!off} />}
 
+          <div id="errors" className="scroll-mt-20">
           <Panel
             title="Printer errors"
             right={
@@ -515,6 +521,7 @@ export function PrinterPage() {
               </ul>
             )}
           </Panel>
+          </div>
           {l?.watched && <RecentJobs printers={[{ id: printer.id, name: printer.name }]} limit={10} />}
           {l?.watched && <Timelapses printerId={printer.id} />}
         </div>

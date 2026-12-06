@@ -214,7 +214,11 @@ const span = (min: number) => (min >= 60 ? `${Math.floor(min / 60)}h ${String(Ma
  */
 function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: PrinterLive | undefined }) {
   const t = live?.watched && live.connected ? live.telemetry : null;
-  const st = stateOf(printer, live);
+  const base = stateOf(printer, live);
+  // What the printer is complaining about: a small icon to the printer page's errors, so the pill can just say printing.
+  const issues = t ? [...t.hms.filter((h) => h.severity !== "info"), ...(t.printError && (t.state === "FAILED" || t.state === "PAUSE") ? [t.printError] : [])] : [];
+  const serious = issues.some((h) => h.severity === "fatal" || h.severity === "serious");
+  const st = t?.state === "RUNNING" ? { ...base, tone: "good" as Tone } : base;
   const plate = printer.printing;
   const printing = active(t);
   const pct = t && printing ? t.job.percent : plate?.progress != null ? Math.round(plate.progress * 100) : null;
@@ -230,6 +234,16 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
         </Link>
         <span className="text-sm text-fg-muted">{MODEL_NAMES[printer.model] ?? printer.model.toUpperCase()}</span>
         <span className="flex-1" />
+        {issues.length > 0 && (
+          <Link
+            to={`/printers/${printer.code}#errors`}
+            title={issues.length === 1 ? (issues[0].text ?? `Error ${issues[0].code}`) : `${issues.length} printer errors`}
+            aria-label={`${printer.name}: ${issues.length === 1 ? "1 printer error" : `${issues.length} printer errors`}`}
+            className={`grid h-6 w-6 place-items-center rounded-md transition hover:bg-surface-sunken ${serious ? "text-status-bad" : "text-status-warn"}`}
+          >
+            <Icon name="alert" className="h-4 w-4" />
+          </Link>
+        )}
         <Pill tone={st.tone} dot>
           {st.label}
         </Pill>
