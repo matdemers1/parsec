@@ -53,7 +53,7 @@ import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraf
 import { appendChunk, CHUNK_MAX, completeUpload, listFiles, putFile, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
 import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
-import { EDIT_MIN_GAP, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
+import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
@@ -809,9 +809,11 @@ function projectRoutes() {
     const [f] = await sql<{ name: string }[]>`select name from filaments where code = ${b.data.code} and material = ${c.get("project").material}`;
     if (!f) return c.json({ error: `unknown filament: not a ${MATERIALS[c.get("project").material].name} colour code` }, 400);
     const r1 = b.data.elems
-      ? await sql`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and elem in ${sql(b.data.elems.length ? b.data.elems : [""])}`
-      : await sql`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and steps = ${b.data.section!}`;
-    return c.json({ changed: r1.count, ...(await replan(sql, pid(c), uid(c), `filament ${b.data.code}`)) });
+      ? await sql<{ elem: string }[]>`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and elem in ${sql(b.data.elems.length ? b.data.elems : [""])} returning elem`
+      : await sql<{ elem: string }[]>`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and steps = ${b.data.section!} returning elem`;
+    // Pinned plates (a plate moved to another printer is pinned) follow the new filament too.
+    const follow = await followFilament(sql, pid(c), r1.map((r) => r.elem));
+    return c.json({ changed: r1.length, ...follow, ...(await replan(sql, pid(c), uid(c), `filament ${b.data.code}`)) });
   });
 
   // ---------- owner: settings, printers, people ----------

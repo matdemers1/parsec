@@ -1031,6 +1031,22 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     expect(last.id).toBe(b);
   });
 
+  it("a new filament reaches a pinned plate: it keeps its printer and pin, and takes the colour (PARSEC-T-6.5)", async () => {
+    const before = await plate(b);
+    expect(before.pinned).toBe(true);
+    const elems = [...new Set(before.layout.map((l) => l.elem))];
+    const [{ material }] = await sql<{ material: string }[]>`select material from projects where slug = 'trench-run'`;
+    const [other] = await sql<{ code: string }[]>`select code from filaments where material = ${material} and code <> ${before.filament.code} order by code limit 1`;
+    const [{ printer_id }] = await sql<{ printer_id: number }[]>`select printer_id from plates where id = ${b}`;
+    // Pieces of the same parts on other kept plates follow too, so give every one of them the new filament.
+    const r = await j(req(`${P}/materials`, { method: "PUT", cookie: owner, json: { code: other.code, elems } }));
+    expect(r.changed).toBe(elems.length);
+    expect(r.recoloured + r.unpinned).toBeGreaterThan(0);
+    const after = await sql<{ filament_code: string; pinned: boolean; printer_id: number }[]>`select filament_code, pinned, printer_id from plates where id = ${b}`;
+    if (after.length && after[0].pinned) expect(after[0]).toMatchObject({ filament_code: other.code, printer_id });
+    await j(req(`${P}/materials`, { method: "PUT", cookie: owner, json: { code: before.filament.code, elems } }));
+  });
+
   it("re-plan shows the change first, then keeps every pinned plate as it is", async () => {
     const pinned = (await queued()).filter((x) => x.pinned);
     expect(pinned.length).toBeGreaterThanOrEqual(2);

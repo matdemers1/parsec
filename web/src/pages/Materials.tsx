@@ -14,9 +14,13 @@ export default function Materials() {
   const parts = useQuery({ queryKey: [base, "parts"], queryFn: () => api<{ parts: Part[] }>(`${base}/parts`) });
   const fil = useQuery({ queryKey: [base, "filaments", info?.material], queryFn: () => api<ColourReport>(`${base}/colours`).then((r) => r.filaments), staleTime: Infinity });
   const set = useMutation({
-    mutationFn: (body: { code: string; elems?: string[]; section?: string }) => api<{ changed: number; plates: number }>(`${base}/materials`, { method: "PUT", json: body }),
+    mutationFn: (body: { code: string; elems?: string[]; section?: string }) =>
+      api<{ changed: number; plates: number; recoloured: number; unpinned: number; printed: string[] }>(`${base}/materials`, { method: "PUT", json: body }),
     onSuccess: (r) => {
-      toast({ text: `${r.changed} parts changed; re-planned into ${r.plates} plates`, tone: "good" });
+      const pinned = r.recoloured ? ` ${r.recoloured} pinned plate${r.recoloured === 1 ? "" : "s"} switched too.` : "";
+      const split = r.unpinned ? ` ${r.unpinned} pinned plate${r.unpinned === 1 ? " now mixes" : "s now mix"} filaments, so ${r.unpinned === 1 ? "it was" : "they were"} unpinned and re-planned.` : "";
+      const printed = r.printed.length ? ` Already printed or printing in the old colour: ${r.printed.join(", ")}; reprint from the plate to get the new one.` : "";
+      toast({ text: `${r.changed} parts changed; re-planned into ${r.plates} plates.${pinned}${split}${printed}`, tone: "good" }, printed ? 15_000 : undefined);
       void qc.invalidateQueries();
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),

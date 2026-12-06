@@ -224,3 +224,38 @@ export async function movePlate(sql: Sql, project: Project, plateId: number, pri
     return { id: p.id, printerId, printer: pr.name, seq };
   });
 }
+
+/**
+ * After parts change filament (PARSEC-T-6.5), the queued plates a re-plan keeps (pinned, or holding a pinned part)
+ * still carry the old one, so the change looked like it did nothing: moving a plate to another printer pins it.
+ * Each such plate whose pieces now all print in one filament takes it, keeping its printer, place and pin; one that
+ * now mixes filaments is unpinned so the re-plan splits it. Also says which of the parts have pieces already printed
+ * or printing, which stay as they are.
+ */
+export async function followFilament(sql: Sql, projectId: number, elems: string[]) {
+  if (!elems.length) return { recoloured: 0, unpinned: 0, printed: [] as string[] };
+  const kept = await sql<{ id: number; filament_code: string; codes: string[]; colours: string[] }[]>`
+    select p.id, p.filament_code, array_agg(distinct pt.filament_code) as codes, array_agg(distinct pt.colour) as colours
+    from plates p join plate_items i on i.plate_id = p.id join parts pt on pt.project_id = p.project_id and pt.elem = i.elem
+    where p.project_id = ${projectId} and p.status = 'queued'
+      and (p.pinned or exists (select 1 from plate_items j join parts q on q.project_id = j.project_id and q.elem = j.elem where j.plate_id = p.id and q.pinned))
+      and exists (select 1 from plate_items k where k.plate_id = p.id and k.elem in ${sql(elems)})
+    group by p.id`;
+  let recoloured = 0, unpinned = 0;
+  for (const p of kept) {
+    if (p.codes.length === 1 && p.codes[0]) {
+      if (p.codes[0] === p.filament_code) continue;
+      await sql`update plates set filament_code = ${p.codes[0]}, lego_colours = ${p.colours} where id = ${p.id}`;
+      recoloured++;
+    } else {
+      await sql`update plates set pinned = false where id = ${p.id}`;
+      unpinned++;
+    }
+  }
+  const printed = await sql<{ name: string }[]>`
+    select distinct coalesce(nullif(pt.name, ''), pt.elem) as name from parts pt
+    where pt.project_id = ${projectId} and pt.elem in ${sql(elems)}
+      and exists (select 1 from plate_items i join plates p on p.id = i.plate_id where i.elem = pt.elem and p.project_id = ${projectId} and p.status in ('printing', 'done'))
+    order by 1`;
+  return { recoloured, unpinned, printed: printed.map((r) => r.name) };
+}
