@@ -111,9 +111,11 @@ function Properties({ card, slug, owner }: { card: WorkspaceProject; slug: strin
     </div>
   );
   return (
-    <div className="flex flex-wrap gap-x-8 gap-y-3">
+    // An even grid, so a narrower window wraps to tidy rows (2, then 4 a row) instead of leaving one fact on its own;
+    // from xl it's always one line, a long printer list wrapping inside its own cell.
+    <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4 xl:grid-cols-[repeat(7,minmax(0,auto))] xl:justify-between xl:gap-x-8">
       {prop("Status", <StatusPill project={card} />)}
-      {prop("Due", owner ? <div className="-ml-1 w-32"><DueDateInput value={card.dueDate} late={card.late} label="Due date" onChange={(v) => patch.mutate({ slug, body: { dueDate: v } })} /></div> : card.dueDate ? dayMonth(card.dueDate) : "—")}
+      {prop("Due", owner ? <div className="-ml-1 w-full max-w-32"><DueDateInput value={card.dueDate} late={card.late} label="Due date" onChange={(v) => patch.mutate({ slug, body: { dueDate: v } })} /></div> : card.dueDate ? dayMonth(card.dueDate) : "—")}
       {prop("Est. finish", <span className={card.late ? "text-status-warn" : ""}>{card.eta ? dayMonth(card.eta) : card.status === "done" ? "Done" : "—"}</span>)}
       {prop("Priority", owner ? <PrioritySelect value={card.priority} label="Priority" onChange={(v) => patch.mutate({ slug, body: { priority: v } })} /> : PRIORITY_LABEL[card.priority])}
       {prop("Material", MATERIALS.find((m) => m.id === card.material)?.name ?? card.material)}

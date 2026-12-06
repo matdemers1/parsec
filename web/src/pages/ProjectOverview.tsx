@@ -117,7 +117,7 @@ function Steps({ base, to, card }: { base: string; to: (p: string) => string; ca
           const [label, t] = tone(r);
           return (
             // Name takes what's left and truncates; the bar keeps some room; the pill is never cut off.
-            <li key={r.key} className="grid grid-cols-[1.5rem_minmax(0,1fr)_2.5rem_auto] items-center gap-3 px-5 py-3 sm:grid-cols-[1.5rem_minmax(0,1fr)_minmax(2.5rem,8rem)_auto] sm:gap-4">
+            <li key={r.key} className="grid grid-cols-[1.5rem_minmax(0,1fr)_2.5rem_auto] items-center gap-3 px-5 py-3 sm:grid-cols-[1.5rem_minmax(6.5rem,1fr)_minmax(2.5rem,8rem)_auto] sm:gap-4">
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-edge text-xs text-fg-secondary">{i + 1}</span>
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium">{r.name}</div>
