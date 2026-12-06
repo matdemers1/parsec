@@ -14,6 +14,16 @@ describe("what a printer's state means for its plate (PARSEC-T-9.2)", () => {
     expect(decide(seen("RUNNING"), seen("FINISH"), printing)).toEqual([{ kind: "done", plateId: 1 }]);
     expect(decide(seen(null, null), seen("FINISH"), queued)).toEqual([]);
   });
+  it("doesn't finish a plate on the last print's end arriving with the new job's name (2026-12-06)", () => {
+    // The owner marked the plate started; the printer picks the file up and first reports FINISH with the new name.
+    expect(decide(seen("FINISH", "parsec-X1C-0001-brown"), seen("FINISH", "parsec-X1C-0002-brown"), printing)).toEqual([]);
+    expect(decide(seen("IDLE", null), seen("FINISH"), printing)).toEqual([]);
+    expect(decide(seen("FAILED", "parsec-X1C-0001-brown"), seen("FAILED", "parsec-X1C-0002-brown"), printing)).toEqual([]);
+    // After a restart Parsec hasn't seen it run, so a finish is left to the owner.
+    expect(decide(seen(null, null), seen("FINISH"), printing)).toEqual([]);
+    // Once it's seen running, its own finish counts.
+    expect(decide(seen("RUNNING", "parsec-X1C-0002-brown"), seen("FINISH", "parsec-X1C-0002-brown"), printing)).toEqual([{ kind: "done", plateId: 1 }]);
+  });
   it("asks, never decides, when a print fails or is stopped from the printer", () => {
     expect(decide(seen("RUNNING"), seen("FAILED"), printing)).toEqual([{ kind: "ask-failed", plateId: 1 }]);
     expect(decide(seen("PAUSE"), seen("IDLE"), printing)).toEqual([{ kind: "ask-failed", plateId: 1 }]);

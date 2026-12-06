@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Empty, Spinner } from "../components/bits.tsx";
-import { PauseButton, PlateActions, PlateSummary, PrinterLive, ReplanButton } from "../components/plates.tsx";
+import { PauseButton, PlateActions, PlatePrinting, PlateSummary, PrinterLive, ReplanButton } from "../components/plates.tsx";
 import { api, type Queue } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 import { SharedQueueNote } from "./ProjectOverview.tsx";
@@ -48,7 +48,7 @@ export default function Queues() {
               {[...pr.printing, ...pr.queued].map((p) => (
                 <li key={p.id} className="space-y-2 px-4 py-3">
                   <PlateSummary plate={p} />
-                  {p.status === "printing" && <div className="chip border-good/50 text-good">● printing</div>}
+                  {p.status === "printing" && <PlatePrinting printerName={pr.name} live={pr.live && pr.live.plateId === p.id ? pr.live : null} />}
                   <PlateActions plate={p} />
                 </li>
               ))}

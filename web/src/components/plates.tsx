@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Plate, type Queue, type ReplanResult } from "../lib/api.ts";
+import { api, type Plate, type PlateLive, type Queue, type ReplanResult } from "../lib/api.ts";
 import { hours, kg, plateName } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
@@ -216,6 +216,41 @@ export function ReplanButton({ className = "btn-ghost" }: { className?: string }
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * A printing plate: which printer it's on and, when that printer is watched and its job is this plate, how far along
+ * it is. Without a report it still says where it is.
+ */
+export function PlatePrinting({ printerName, live }: { printerName: string; live: PlateLive | null }) {
+  const fresh = !!live?.connected && Date.now() - new Date(live.at).getTime() < 10 * 60_000;
+  const pct = fresh && live!.percent !== null ? Math.max(0, Math.min(100, live!.percent)) : null;
+  const what = fresh && live!.state && live!.state !== "RUNNING" ? STATE[live!.state] ?? live!.state.toLowerCase() : null;
+  return (
+    <div className="space-y-1.5 rounded-xl border border-good/40 bg-good/5 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        <span className="font-semibold text-good">● Printing</span>
+        <span className="text-muted">on {printerName}</span>
+        {what && <span className="text-xs text-muted">· {what}</span>}
+      </div>
+      {pct !== null && (
+        <>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg2" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-full rounded-full bg-good transition-[width]" style={{ width: `${pct}%` }} />
+          </div>
+          <div className="flex flex-wrap gap-x-3 text-xs text-muted tabular">
+            <span className="font-medium text-fg">{pct}%</span>
+            {live!.layers ? (
+              <span>
+                layer {live!.layer ?? 0}/{live!.layers}
+              </span>
+            ) : null}
+            {live!.remainingMin !== null && live!.remainingMin > 0 && <span>{hours(live!.remainingMin / 60)} left</span>}
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

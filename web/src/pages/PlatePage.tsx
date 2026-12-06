@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { PartThumb, Spinner } from "../components/bits.tsx";
 import { PlateEditor } from "../components/PlateEditor.tsx";
-import { PlateActions, PlateSummary } from "../components/plates.tsx";
-import { api, type Plate, type ReplanResult } from "../lib/api.ts";
+import { PlateActions, PlatePrinting, PlateSummary } from "../components/plates.tsx";
+import { api, type Plate, type PlateLive, type ReplanResult } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 
@@ -11,7 +11,12 @@ export default function PlatePage() {
   const { id } = useParams();
   const { base, to, canEdit } = useProject();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: [base, "plate", id], queryFn: () => api<Plate>(`${base}/plates/${id}`) });
+  const q = useQuery({
+    queryKey: [base, "plate", id],
+    queryFn: () => api<Plate & { live?: PlateLive | null }>(`${base}/plates/${id}`),
+    // Follow a print as it goes.
+    refetchInterval: (q) => (q.state.data?.status === "printing" ? 15_000 : false),
+  });
   const pin = useMutation({
     mutationFn: (pinned: boolean) => api(`${base}/plates/${id}/pin`, { method: "POST", json: { pinned } }),
     onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
@@ -30,6 +35,7 @@ export default function PlatePage() {
       </Link>
       <div className="card space-y-3 p-4">
         <PlateSummary plate={p} compact />
+        {p.status === "printing" && <PlatePrinting printerName={p.printerName} live={p.live ?? null} />}
         <div className="text-xs text-muted">
           {p.printerName} · {p.status}
           {p.startedAt && ` · started ${date(p.startedAt)}`}

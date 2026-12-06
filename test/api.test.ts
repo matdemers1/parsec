@@ -1312,7 +1312,8 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
 
   it("raises alerts from what the printer reports (PARSEC-T-17.6)", async () => {
     const got: { title: string; kind: string }[] = [];
-    const on = (_id: number, alerts: { title: string; kind: string }[]) => got.push(...alerts);
+    // The test before leaves a "Clip" job stopping; its alert can land after this one starts listening.
+    const on = (_id: number, alerts: { title: string; kind: string; key: string }[]) => got.push(...alerts.filter((a) => !a.key.endsWith(":Clip")));
     printerEvents.on("alerts", on);
     try {
       await report({ gcode_state: "RUNNING", subtask_name: "Gear", hms: [] });

@@ -255,8 +255,8 @@ function projectRoutes() {
         select pj.name as project, p.seq from plates p join projects pj on pj.id = p.project_id
         where p.printer_id = ${pr.id} and p.status = 'printing' and p.project_id <> ${pid(c)}`;
       // What the printer itself last said, when it's watched (PARSEC-T-9.2). The question is only for this project's plate.
-      const [st] = await sql<{ connected: boolean; state: string | null; job: string | null; percent: number | null; remaining_min: number | null; layer: number | null; layers: number | null; updated_at: Date; prompt: string | null; prompt_plate_id: number | null; seq: number | null; watched: boolean }[]>`
-        select s.connected, s.state, s.job, s.percent, s.remaining_min, s.layer, s.layers, s.updated_at, s.prompt, s.prompt_plate_id, pl.seq,
+      const [st] = await sql<{ connected: boolean; state: string | null; job: string | null; percent: number | null; remaining_min: number | null; layer: number | null; layers: number | null; updated_at: Date; prompt: string | null; prompt_plate_id: number | null; seq: number | null; watched: boolean; plate_id: number | null }[]>`
+        select s.connected, s.state, s.job, s.percent, s.remaining_min, s.layer, s.layers, s.updated_at, s.prompt, s.prompt_plate_id, pl.seq, s.plate_id,
           exists (select 1 from printer_lan l where l.printer_id = s.printer_id and l.enabled) as watched
         from printer_status s left join plates pl on pl.id = s.prompt_plate_id and pl.project_id = ${pid(c)} where s.printer_id = ${pr.id}`;
       out.push({
@@ -277,6 +277,8 @@ function projectRoutes() {
                 layer: st.layer,
                 layers: st.layers,
                 at: st.updated_at,
+                // The plate the printer's current job is, so a printing plate can show its own progress.
+                plateId: st.plate_id,
                 ask: st.prompt && st.seq !== null ? { kind: st.prompt, plateId: st.prompt_plate_id, seq: st.seq } : null,
               }
             : null,
@@ -297,8 +299,15 @@ function projectRoutes() {
     const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
     const view = plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c)));
     const scrapped = new Map((await sql<{ elem: string; scrapped: number }[]>`select elem, scrapped from plate_items where plate_id = ${p.id}`).map((r) => [r.elem, r.scrapped]));
+    // While it prints on a watched printer: how far along it is, from the printer's last report.
+    const [st] =
+      p.status === "printing"
+        ? await sql<{ connected: boolean; state: string | null; percent: number | null; remaining_min: number | null; layer: number | null; layers: number | null; updated_at: Date }[]>`
+            select connected, state, percent, remaining_min, layer, layers, updated_at from printer_status where printer_id = ${p.printer_id} and plate_id = ${p.id}`
+        : [];
     return c.json({
       ...view,
+      live: st ? { connected: st.connected, state: st.state, percent: st.percent, remainingMin: st.remaining_min, layer: st.layer, layers: st.layers, at: st.updated_at } : null,
       // Pieces being printed again (reprint): still on this plate, queued again elsewhere.
       items: view.items.map((i) => ({ ...i, reprint: scrapped.get(i.elem) ?? 0 })),
       layout: p.layout,

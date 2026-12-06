@@ -44,9 +44,12 @@ const ACTIVE = new Set(["PREPARE", "SLICING", "RUNNING", "PAUSE"]);
 /**
  * What a change in a printer's state means for its plate. Pure, so it's tested on its own.
  * - Running (or preparing, paused) one of our plates that's still queued: start it.
- * - Finished one of our plates that's printing: done. (A finish for a plate Parsec never saw start is left alone: a
- *   re-plan may have reused its number.)
- * - Failed, or back to idle mid-print (stopped from the printer): ask whether the plate failed.
+ * - Finished one of our plates that's printing: done, but only when Parsec saw that same job running first. A printer
+ *   picking up a new file reports the new job's name while its state still says FINISH (or FAILED) from the last print,
+ *   and reading that as the new plate finishing marked plates done the moment they started (2026-12-06). A finish
+ *   for a plate Parsec never saw run is left alone: a re-plan may have reused its number.
+ * - Failed, or back to idle mid-print (stopped from the printer), after Parsec saw that job running: ask whether the
+ *   plate failed.
  */
 export function decide(prev: Seen, next: Seen, plate: Pick<PlateRow, "id" | "status"> | null): Act[] {
   const out: Act[] = [];
@@ -56,9 +59,14 @@ export function decide(prev: Seen, next: Seen, plate: Pick<PlateRow, "id" | "sta
     if (plate.status === "queued") out.push({ kind: "start", plateId: plate.id });
     // The same job going again answers the question about it; a different job leaves it for the owner.
     if ((prev.state === "FAILED" || prev.state === "IDLE") && prev.job === next.job) out.push({ kind: "clear-ask" });
-  } else if (next.state === "FINISH") {
+    return out;
+  }
+  // Ends only count for the job Parsec watched run: a new job's name arriving with the last print's end isn't one.
+  const sawItRun = !!prev.state && ACTIVE.has(prev.state) && prev.job === next.job;
+  if (!sawItRun) return out;
+  if (next.state === "FINISH") {
     if (plate.status === "printing") out.push({ kind: "done", plateId: plate.id });
-  } else if (next.state === "FAILED" || (next.state === "IDLE" && prev.state && ACTIVE.has(prev.state) && prev.job === next.job)) {
+  } else if (next.state === "FAILED" || next.state === "IDLE") {
     if (plate.status === "printing") out.push({ kind: "ask-failed", plateId: plate.id });
   }
   return out;

@@ -163,6 +163,8 @@ export interface Queue {
     layer: number | null;
     layers: number | null;
     at: string;
+    /** The plate the printer's current job is, when it's one of ours. */
+    plateId: number | null;
     ask: { kind: "failed"; plateId: number; seq: number } | null;
   } | null;
 }
@@ -530,4 +532,15 @@ export interface ScheduleView {
     waiting: { id: number; seq: number; projectId: number; slug: string; project: string; filament: string; hex: string; hours: number }[];
   }[];
   jobs: ScheduleJob[];
+}
+
+/** How far a printing plate has got, from its printer's last report over the LAN. */
+export interface PlateLive {
+  connected: boolean;
+  state: string | null;
+  percent: number | null;
+  remainingMin: number | null;
+  layer: number | null;
+  layers: number | null;
+  at: string;
 }
