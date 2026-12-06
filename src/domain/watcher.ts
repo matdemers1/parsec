@@ -5,7 +5,8 @@ import mqtt, { type MqttClient } from "mqtt";
 import { decryptSecret } from "../auth/totp.ts";
 import type { Sql } from "../db/index.ts";
 import { ConflictError, plateAction, type PlateRow } from "./service.ts";
-import { jobName, mergeReport } from "./telemetry.ts";
+import { familyPrefix, jobName, mergeReport, parseTelemetry } from "./telemetry.ts";
+import { alertsFor, type AlertState } from "./alerts.ts";
 
 /**
  * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
@@ -155,6 +156,9 @@ export function isLanHost(host: string): boolean {
 
 interface LanRow {
   printer_id: number;
+  /** From printers: for alerts' wording and the error texts. */
+  printer_name: string;
+  model: string;
   host: string;
   serial: string;
   access_code: string;
@@ -174,6 +178,8 @@ interface Conn {
   /** When the report was last saved, and the state it was saved with. */
   savedAt: number;
   savedState: unknown;
+  /** What the last report meant for alerts (PARSEC-T-17.6); null until the first one, which is the baseline. */
+  alert: AlertState | null;
 }
 
 /**
@@ -229,7 +235,7 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       connectTimeout: 10_000,
       protocolVersion: 4,
     });
-    const c: Conn = { client, serial: row.serial, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined };
+    const c: Conn = { client, serial: row.serial, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null };
     client.on("connect", async () => {
       const cert = (client.stream as TLSSocket).getPeerCertificate?.();
       const fp = cert?.fingerprint256 ?? null;
@@ -268,6 +274,12 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       const snapshot = c.report;
       latestReports.set(row.printer_id, { report: snapshot, at: new Date() });
       printerEvents.emit("report", row.printer_id);
+      // Alerts (PARSEC-T-17.6): only once the full report is in, so a partial first message isn't the baseline.
+      if (snapshot.gcode_state !== undefined) {
+        const { alerts, next } = alertsFor(c.alert, parseTelemetry(snapshot, familyPrefix(row.model, row.serial)), row.printer_name);
+        c.alert = next;
+        if (alerts.length) printerEvents.emit("alerts", row.printer_id, alerts);
+      }
       const save = Date.now() - c.savedAt > SAVE_EVERY_MS || snapshot.gcode_state !== c.savedState;
       if (save) {
         c.savedAt = Date.now();
@@ -289,7 +301,7 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
 
   async function sync() {
     if (stopped) return;
-    const rows = await sql<LanRow[]>`select * from printer_lan`;
+    const rows = await sql<LanRow[]>`select l.*, p.name as printer_name, p.model from printer_lan l join printers p on p.id = l.printer_id`;
     const want = new Map(rows.filter((r) => r.enabled).map((r) => [r.printer_id, r]));
     for (const [id, c] of conns) {
       const r = want.get(id);

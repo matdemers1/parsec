@@ -50,9 +50,10 @@ export async function attachAuth(c: Context<Env>, next: Next) {
 
 /**
  * What an API token may not touch, whatever its scope: signing in and passwords, tokens themselves, invites and
- * members (who gets in), and printers' LAN access codes. Those stay in the browser.
+ * members (who gets in), printers' LAN access codes, and alert settings (the Bark URL carries a device key). Those stay
+ * in the browser.
  */
-const TOKEN_OFF_LIMITS = [/^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/lan(\/|$)/];
+const TOKEN_OFF_LIMITS = [/^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/lan(\/|$)/, /^\/api\/me\/alerts(\/|$)/];
 
 /** Keep API tokens to their scope: read tokens only read (the MCP endpoint checks each tool itself). */
 export async function tokenGuard(c: Context<Env>, next: Next) {

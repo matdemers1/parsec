@@ -1,3 +1,4 @@
+import { AlertsSettings } from "../components/AlertsSettings.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -20,6 +21,7 @@ export default function Account() {
     ["security", "Sign-in & security"],
     ["appearance", "Appearance"],
     ["printers", "Printers"],
+    ["alerts", "Alerts"],
     ["storage", "Storage"],
     ["api", "API & Claude"],
     ...(session.isAdmin ? ([["invites", "Invites"]] as [string, string][]) : []),
@@ -47,6 +49,7 @@ export default function Account() {
               Open Printers
             </Link>
           </section>
+          <AlertsSettings />
           <Storage />
           <ApiAccess />
           {session.isAdmin && <AdminInvite />}

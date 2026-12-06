@@ -62,6 +62,7 @@ import { schedule, workspace } from "../domain/workspace.ts";
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
 import { SendInput, sendRefusal, startSend } from "../domain/sendPlate.ts";
+import { alertSettings, parseBarkUrl, saveAlertSettings, sendBark, sendWeb, vapidKeys } from "../domain/alerts.ts";
 import { downloadFromPrinter, listTimelapses, safeName } from "../domain/printerFiles.ts";
 import { backendFromEnv } from "../domain/slicing.ts";
 import { PassThrough } from "node:stream";
@@ -1216,6 +1217,66 @@ function accountRoutes() {
   });
 
   r.get("/me/storage", requireUser, async (c) => c.json(await storageUsage(sql, c.get("userId")!)));
+
+  // ---------- alerts (PARSEC-T-17.6): browser only, since the Bark URL carries the device key ----------
+
+  r.get("/me/alerts", requireUser, async (c) => {
+    const userId = c.get("userId")!;
+    const s2 = await alertSettings(sql, config.secretKey, userId);
+    const b = s2.barkUrl ? parseBarkUrl(s2.barkUrl) : null;
+    const devices = await sql`select id, label, created_at as "createdAt", last_ok_at as "lastOkAt" from push_subscriptions where user_id = ${userId} order by id`;
+    // The key never comes back: only which server it's on.
+    return c.json({ bark: { set: !!s2.barkUrl, server: b?.origin ?? null, ...s2.bark }, web: s2.web, devices, vapidPublicKey: (await vapidKeys(sql, config.secretKey)).publicKey });
+  });
+
+  const Channels = z.object({ errors: z.boolean(), failed: z.boolean(), finished: z.boolean() });
+  r.put("/me/alerts", requireUser, async (c) => {
+    const b = z
+      .object({
+        barkUrl: z.union([z.null(), z.string().trim().max(500).refine((u) => parseBarkUrl(u) !== null, "paste the Bark push URL: https://your-bark-server/your-device-key")]).optional(),
+        bark: Channels.optional(),
+        web: Channels.optional(),
+      })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await saveAlertSettings(sql, config.secretKey, c.get("userId")!, b.data);
+    return c.json({ ok: true });
+  });
+
+  r.post("/me/alerts/devices", requireUser, async (c) => {
+    const b = z.object({ endpoint: z.string().url().max(2000), keys: z.object({ p256dh: z.string().min(10).max(200), auth: z.string().min(8).max(100) }), label: z.string().trim().max(80).default("") }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    if (!/^https:\/\//.test(b.data.endpoint)) return c.json({ error: "not a push service address" }, 400);
+    await sql`
+      insert into push_subscriptions (user_id, endpoint, p256dh, auth, label) values (${c.get("userId")!}, ${b.data.endpoint}, ${b.data.keys.p256dh}, ${b.data.keys.auth}, ${b.data.label})
+      on conflict (endpoint) do update set user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, label = excluded.label`;
+    return c.json({ ok: true });
+  });
+
+  r.delete("/me/alerts/devices/:id", requireUser, async (c) => {
+    await sql`delete from push_subscriptions where id = ${Number(param(c, "id"))} and user_id = ${c.get("userId")!}`;
+    return c.json({ ok: true });
+  });
+
+  /** A test alert on one channel, so you know it arrives. */
+  r.post("/me/alerts/test", requireUser, async (c) => {
+    const b = z.object({ channel: z.enum(["bark", "web"]) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const userId = c.get("userId")!;
+    const test = { kind: "errors" as const, title: "Parsec: test alert", body: "Printer errors, failed prints and finished plates will look like this.", key: `test:${Date.now()}` };
+    try {
+      if (b.data.channel === "bark") {
+        const s2 = await alertSettings(sql, config.secretKey, userId);
+        if (!s2.barkUrl) return c.json({ error: "save your Bark URL first" }, 409);
+        await sendBark(s2.barkUrl, test, `${config.baseUrl}/printers`);
+        return c.json({ ok: true });
+      }
+      const n = await sendWeb(sql, config.secretKey, config.baseUrl, userId, test, `${config.baseUrl}/printers`);
+      return n ? c.json({ ok: true, devices: n }) : c.json({ error: "no browser took it: turn on notifications on this device first" }, 409);
+    } catch (e) {
+      return c.json({ error: `Not sent: ${(e as Error).message}` }, 502);
+    }
+  });
 
   // ---------- API tokens (PARSEC-T-12.1): made and revoked in the browser only (routes/auth.ts keeps tokens out) ----------
 

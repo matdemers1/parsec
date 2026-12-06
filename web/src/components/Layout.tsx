@@ -66,7 +66,8 @@ export type IconName =
   | "up"
   | "down"
   | "left"
-  | "right";
+  | "right"
+  | "bell";
 
 /** Line icons on a 24-unit grid, drawn in the text colour. */
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
@@ -205,6 +206,7 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
     down: <path d="m6 9 6 6 6-6" />,
     left: <path d="m15 6-6 6 6 6" />,
     right: <path d="m9 6 6 6-6 6" />,
+    bell: <path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0" />,
     eye: (
       <>
         <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z" />

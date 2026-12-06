@@ -56,7 +56,11 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:${APP_PORT:-8795}:8795"
-    networks: [default, slicing]
+    networks: [default, slicing, alerts]
+    # Bark alerts (PARSEC-T-17.6) go through Caddy on nebula. Inside containers the public record points at the tailnet,
+    # so map the name to the alerts bridge's gateway, which nebula's firewall lets reach 443 (homelab-infra nftables).
+    extra_hosts:
+      - "bark.lab.d3cloud.io:172.16.41.1"
     # 1 GB since PARSEC-T-6.4: importing a Bambu project thins a 3-million-triangle sculpt in memory (~550 MB at peak).
     mem_limit: 1g
 
@@ -141,3 +145,12 @@ services:
 networks:
   slicing:
     internal: true
+  # The app's way to nebula's Caddy, for Bark alerts (PARSEC-T-17.6). A fixed bridge name, so nebula's nftables can let
+  # this bridge, and only it, reach 443.
+  alerts:
+    driver_opts:
+      com.docker.network.bridge.name: br-parsec-out
+    ipam:
+      config:
+        - subnet: 172.16.41.0/24
+          gateway: 172.16.41.1

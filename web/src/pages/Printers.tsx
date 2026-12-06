@@ -33,6 +33,10 @@ export function Printers() {
         title="Printers"
         sub={`${printers.length} ${printers.length === 1 ? "printer" : "printers"} · ${printing} printing${needs.length ? `, ${needs.length} ${needs.length === 1 ? "needs" : "need"} you` : ""}${printers.length && !unwatched.length ? " · watched live over the LAN" : ""}`}
       >
+        <Link to="/account#alerts" className="btn-ghost">
+          <Icon name="bell" className="h-4 w-4" />
+          Alerts
+        </Link>
         <a href="#manage" className="btn-ghost">
           <Icon name="printer" className="h-4 w-4" />
           Manage printers

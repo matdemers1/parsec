@@ -15,7 +15,7 @@ import { replan, seedFilaments } from "../src/domain/service.ts";
 import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
 import { runJob, SliceError, type SliceBackend } from "../src/domain/slicing.ts";
-import { lanError, startWatcher } from "../src/domain/watcher.ts";
+import { lanError, printerEvents, startWatcher } from "../src/domain/watcher.ts";
 import { cameraUpgrade, syncCameras } from "../src/domain/camera.ts";
 import { setWatcher } from "../src/routes/api.ts";
 import { createServer, request as httpRequest, type Server } from "node:http";
@@ -1291,6 +1291,43 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
     expect(busy.status).toBe(409);
     expect((await j(busy)).error).toMatch(/busy with a print/);
     await report({ gcode_state: "IDLE" });
+  });
+
+  it("raises alerts from what the printer reports (PARSEC-T-17.6)", async () => {
+    const got: { title: string; kind: string }[] = [];
+    const on = (_id: number, alerts: { title: string; kind: string }[]) => got.push(...alerts);
+    printerEvents.on("alerts", on);
+    try {
+      await report({ gcode_state: "RUNNING", subtask_name: "Gear", hms: [] });
+      await report({ gcode_state: "RUNNING", hms: [{ attr: 0x07002300, code: 0x00030001 }] });
+      await report({ gcode_state: "FINISH", hms: [] });
+      await waitFor(async () => got.some((a) => a.kind === "finished") && got);
+      expect(got.map((a) => a.kind)).toEqual(["errors", "finished"]);
+      expect(got[1].title).toBe("X1 Carbon finished Gear");
+    } finally {
+      printerEvents.off("alerts", on);
+    }
+  });
+
+  it("alert settings: the Bark URL is sealed and never comes back; browsers subscribe; tokens can't touch it (PARSEC-T-17.6)", async () => {
+    const bark = "https://bark.lab.example/AbCdEfGh12345678";
+    expect((await req("/api/me/alerts", { method: "PUT", cookie: owner, json: { barkUrl: "http://plain.example/AbCdEfGh12345678" } })).status).toBe(400);
+    expect((await req("/api/me/alerts", { method: "PUT", cookie: owner, json: { barkUrl: bark, bark: { errors: true, failed: true, finished: true } } })).status).toBe(200);
+    const got = await req("/api/me/alerts", { cookie: owner });
+    const text = await got.text();
+    expect(text).not.toContain("AbCdEfGh12345678");
+    const a = JSON.parse(text);
+    expect(a.bark).toEqual({ set: true, server: "https://bark.lab.example", errors: true, failed: true, finished: true });
+    expect(a.vapidPublicKey).toMatch(/^[A-Za-z0-9_-]{80,}$/);
+    const [row] = await sql<{ bark_url: string }[]>`select bark_url from alert_settings limit 1`;
+    expect(row.bark_url).not.toContain("AbCdEfGh12345678");
+    const sub = { endpoint: "https://push.example/abc123", keys: { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" }, label: "Mac" };
+    expect((await req("/api/me/alerts/devices", { method: "POST", cookie: owner, json: sub })).status).toBe(200);
+    const dev = (await j(req("/api/me/alerts", { cookie: owner }))).devices;
+    expect(dev).toHaveLength(1);
+    expect((await req(`/api/me/alerts/devices/${dev[0].id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
+    expect((await req("/api/me/alerts/test", { method: "POST", cookie: owner, json: { channel: "web" } })).status).toBe(409);
+    expect((await req("/api/me/alerts")).status).toBe(401);
   });
 
   it("pins the printer's certificate, and says so when the code is wrong or the certificate changes", async () => {

@@ -6,7 +6,8 @@ import { bootstrap } from "./boot.ts";
 import { sql } from "./db/index.ts";
 import { replan } from "./domain/service.ts";
 import { backendFromEnv, startSliceWorker } from "./domain/slicing.ts";
-import { startWatcher } from "./domain/watcher.ts";
+import { printerEvents, startWatcher } from "./domain/watcher.ts";
+import { notify, type Alert } from "./domain/alerts.ts";
 import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
 import { SEED_DIR, setWatcher } from "./routes/api.ts";
 import { createApp } from "./server.ts";
@@ -30,6 +31,8 @@ if (backend)
 else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are estimated from their volume");
 // Printer watching (PARSEC-T-9.2): only printers whose owner saved LAN settings; PARSEC_WATCH=off turns it off.
 if (process.env.PARSEC_WATCH !== "off") setWatcher(startWatcher(sql, config.secretKey));
+// Alerts (PARSEC-T-17.6): what the watcher sees go to each printer's owner by Bark and browser notification.
+printerEvents.on("alerts", (printerId: number, alerts: Alert[]) => void notify(sql, config.secretKey, config.baseUrl, printerId, alerts));
 // Live camera (PARSEC-T-17.3): off unless GO2RTC_URL points at the camera service.
 startCameraSync(sql, config.secretKey);
 process.on("unhandledRejection", (e) => console.error("[unhandled]", e));
