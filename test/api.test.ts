@@ -22,6 +22,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import { serialProbe } from "../src/domain/printers.ts";
 import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
+import { decodePreview } from "../src/shared/preview.ts";
 import { bambuProject, box } from "./helpers.ts";
 import { place, problems } from "../src/shared/geom.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
@@ -969,6 +970,21 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     for (const [i, l] of p.layout.entries())
       expect(transforms[i].slice(0, 11)).toEqual(itemTransform(p.scale, l.down as Down, l.rot, l.x, l.y, 0).split(" ").slice(0, 11).map(Number));
     expect(p.layout.some((l) => l.rot === 37)).toBe(true);
+  });
+
+  it("shows the plate in 3D: every piece where the layout puts it, standing on the bed (Home)", async () => {
+    const p = await plate(a);
+    const res = await req(`${P}/plates/${a}/preview.bin`, { cookie: owner });
+    expect(res.status).toBe(200);
+    const m = decodePreview(await res.arrayBuffer());
+    expect(m.triangles.length).toBeGreaterThan(0);
+    // On the bed, and spread over the layout's spots.
+    expect(m.min[2]).toBeCloseTo(0, 0);
+    const xs = p.layout.map((l: { x: number }) => l.x);
+    expect(m.min[0]).toBeLessThanOrEqual(Math.min(...xs));
+    expect(m.max[0]).toBeGreaterThanOrEqual(Math.max(...xs));
+    // Made once per layout.
+    expect((await req(`${P}/plates/${a}/preview.bin`, { cookie: owner })).status).toBe(200);
   });
 
   it("moving a piece to another plate, and one to a new plate, pins both ends", async () => {

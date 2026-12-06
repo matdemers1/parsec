@@ -4,7 +4,10 @@ import { Bar, Empty, Spinner } from "../components/bits.tsx";
 import { Icon, useProjects, type IconName } from "../components/Layout.tsx";
 import { DropOffLinks } from "./Settings.tsx";
 import { clock, dayMonth, PageHead, Panel, Pill, PriorityPill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
-import { type Attention, type ScheduleJob, type ScheduleSlot, type ScheduleView, type WorkspaceProject } from "../lib/api.ts";
+import { type Attention, type ScheduleJob, type ScheduleSlot, type ScheduleView, type WorkspacePrinter, type WorkspaceProject } from "../lib/api.ts";
+import { ModelView } from "../components/ModelView.tsx";
+import { MODEL_NAMES, usePrintersLive, type PrinterLive } from "../lib/printers.ts";
+import { active, stateOf } from "./Printers.tsx";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { hours, int } from "../lib/format.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
@@ -48,17 +51,19 @@ function attentionTitle(a: Attention) {
   return a.kind === "finishing" && a.at && a.severity === "info" ? `${a.title} at ${clock(a.at)}` : a.title;
 }
 
+/** Everything Parsec thinks could use you, folded away until you open it: most of it you know, or it can wait. */
 function NeedsAttention({ items }: { items: Attention[] }) {
+  const bad = items.filter((a) => a.severity === "bad").length;
   return (
-    <Panel
-      title={
-        <span className="flex items-center gap-2">
-          Needs attention
-          {items.length > 0 && <Pill tone="ginger">{items.length}</Pill>}
-        </span>
-      }
-      right={<span className="hidden text-xs text-fg-muted sm:block">What stops a printer first</span>}
-    >
+    <details className="card group overflow-hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-5 py-3.5 [&::-webkit-details-marker]:hidden">
+        <Icon name="chevron" className="h-3.5 w-3.5 text-fg-muted transition group-open:rotate-90" />
+        <span className="font-semibold">Needs attention</span>
+        {items.length > 0 && <Pill tone={bad ? "bad" : "muted"}>{items.length}</Pill>}
+        <span className="flex-1" />
+        <span className="hidden text-xs text-fg-muted sm:block">{items.length ? "What stops a printer first" : "Nothing right now"}</span>
+      </summary>
+      <div className="border-t border-edge">
       {items.length === 0 ? (
         <div className="flex items-center gap-3 px-5 py-4 text-sm text-fg-secondary">
           <span className={`grid h-7 w-7 place-items-center rounded-md ${TILE.good}`}>
@@ -88,36 +93,8 @@ function NeedsAttention({ items }: { items: Attention[] }) {
           ))}
         </ul>
       )}
-    </Panel>
-  );
-}
-
-function ProjectCard({ p, next }: { p: WorkspaceProject; next?: Attention }) {
-  const pc = p.progress.percent;
-  return (
-    <Link to={`/p/${p.slug}`} className="card flex h-full flex-col gap-3 p-4 transition hover:border-edge-strong">
-      <div className="flex items-start justify-between gap-2">
-        <ProjectTile id={p.id} />
-        <StatusPill project={p} />
       </div>
-      <div className="font-semibold leading-snug">{p.name}</div>
-      <div className="space-y-1.5">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-xl font-semibold tabular">{p.progress.of ? `${pc.toFixed(pc > 0 && pc < 10 ? 1 : 0)}%` : "—"}</span>
-          <span className="text-xs text-fg-muted tabular">{p.progress.of ? `${int(p.progress.pieces)} of ${int(p.progress.of)} pieces` : "No parts yet"}</span>
-        </div>
-        <Bar value={pc} of={100} colour={projectColour(p.id)} className="h-1.5" />
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {p.eta && <span className="chip">Est. {dayMonth(p.eta)}</span>}
-        {p.dueDate ? <span className={`chip ${p.late ? "border-status-warn/50 text-status-warn" : ""}`}>Due {dayMonth(p.dueDate)}</span> : p.status !== "done" && <span className="chip">No due date</span>}
-        {p.priority !== "normal" && <PriorityPill priority={p.priority} />}
-      </div>
-      <div className="mt-auto flex items-center gap-1.5 border-t border-edge pt-3 text-sm font-medium text-accent-teal">
-        <Icon name="chevron" className="h-3.5 w-3.5 shrink-0" />
-        <span className="truncate">{next ? next.title : p.status === "done" ? "Archive it from Projects" : "Open project"}</span>
-      </div>
-    </Link>
+    </details>
   );
 }
 
@@ -180,42 +157,182 @@ function Capacity({ sched, projects }: { sched: ScheduleView; projects: Workspac
   );
 }
 
+const PRIORITY_ORDER: Record<WorkspaceProject["priority"], number> = { high: 0, normal: 1, low: 2 };
+
+/** Projects in the order they matter: unfinished first, then priority, then your own ranking. */
+export function byImportance(a: WorkspaceProject, b: WorkspaceProject) {
+  return Number(a.status === "done") - Number(b.status === "done") || PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || a.rank - b.rank;
+}
+
 export function WorkspaceHome() {
   const { session } = useSession();
   const ws = useWorkspace();
   const sched = useSchedule(14);
+  const live = usePrintersLive();
   if (!ws.data) return <Spinner />;
-  const { projects, attention } = ws.data;
+  const { projects, attention, printers } = ws.data;
   const active = projects.filter((p) => p.status !== "done");
   const first = session?.user?.displayName?.split(/\s+/)[0];
-  const urgent = attention.find((a) => a.severity !== "info");
   const nextFor = (id: number) => attention.find((a) => a.projectId === id && a.kind !== "finishing");
+  const liveBy = new Map((live.data ?? []).map((l) => [l.id, l]));
+  const ranked = [...projects].sort(byImportance);
   return (
     <div className="space-y-6">
-      <PageHead
-        title={first ? `${greeting()}, ${first}` : greeting()}
-        sub={`${active.length} ${active.length === 1 ? "project" : "projects"} in progress.${urgent ? ` ${urgent.title}.` : ""}`}
-      >
+      <PageHead title={first ? `${greeting()}, ${first}` : greeting()} sub={`${active.length} ${active.length === 1 ? "project" : "projects"} in progress.`}>
         <Link className="btn-primary" to="/projects?new=1">
           <Icon name="plus" className="h-4 w-4" />
           New project
         </Link>
       </PageHead>
       {sched.data?.jobs[0] && <NextJob job={sched.data.jobs[0]} more={sched.data.jobs.length - 1} />}
-      <NeedsAttention items={attention} />
-      {projects.length === 0 ? (
-        <Empty>No projects yet. Start one from Projects.</Empty>
-      ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {projects.map((p) => (
-            <li key={p.id}>
-              <ProjectCard p={p} next={nextFor(p.id)} />
-            </li>
+      {printers.length > 0 && (
+        <div className={`grid gap-4 ${printers.length > 1 ? "lg:grid-cols-2" : ""} ${printers.length > 2 ? "2xl:grid-cols-3" : ""}`}>
+          {printers.map((pr) => (
+            <PrinterNow key={pr.id} printer={pr} live={liveBy.get(pr.id)} />
           ))}
-        </ul>
+        </div>
       )}
       {sched.data && <Capacity sched={sched.data} projects={projects} />}
+      {projects.length === 0 ? <Empty>No projects yet. Start one from Projects.</Empty> : <RankedProjects projects={ranked} nextFor={nextFor} />}
+      <NeedsAttention items={attention} />
     </div>
+  );
+}
+
+const relDay = (d: Date) => {
+  const days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400_000);
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days === -1) return "yesterday";
+  return d.toLocaleDateString(undefined, days > 1 && days < 7 ? { weekday: "long" } : { weekday: "short", day: "numeric", month: "short" });
+};
+const span = (min: number) => (min >= 60 ? `${Math.floor(min / 60)}h ${String(Math.round(min % 60)).padStart(2, "0")}m` : `${Math.max(1, Math.round(min))}m`);
+
+/**
+ * One printer on Home: what's on the bed in 3D, how far along it is, and when it'll be done. The finish comes from the
+ * printer's own report when it's watched, else from the plan.
+ */
+function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: PrinterLive | undefined }) {
+  const t = live?.watched && live.connected ? live.telemetry : null;
+  const st = stateOf(printer, live);
+  const plate = printer.printing;
+  const printing = active(t);
+  const pct = t && printing ? t.job.percent : plate?.progress != null ? Math.round(plate.progress * 100) : null;
+  const left = t && printing && t.job.remainingMin !== null ? t.job.remainingMin : null;
+  const finish = left !== null ? new Date(new Date(live!.updatedAt ?? Date.now()).getTime() + left * 60_000) : plate?.finishAt ? new Date(plate.finishAt) : null;
+  const fromPlan = left === null && !!plate?.finishAt;
+  const paused = t?.state === "PAUSE";
+  return (
+    <section className="card overflow-hidden">
+      <div className="flex items-center gap-3 px-5 pt-4">
+        <Link to={`/printers/${printer.code}`} className="text-lg font-semibold hover:underline">
+          {printer.name}
+        </Link>
+        <span className="text-sm text-fg-muted">{MODEL_NAMES[printer.model] ?? printer.model.toUpperCase()}</span>
+        <span className="flex-1" />
+        <Pill tone={st.tone} dot>
+          {st.label}
+        </Pill>
+      </div>
+      {plate ? (
+        <div className="grid gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+          <Link to={`/p/${plate.slug}/plates/${plate.id}`} aria-label={`Open ${plate.project} plate ${plate.seq}`} className="block">
+            <ModelView url={`/api/p/${plate.slug}/plates/${plate.id}/preview.bin`} colour={plate.hex} className="h-52 rounded-xl bg-surface-sunken sm:h-full sm:min-h-[220px]" />
+          </Link>
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="min-w-0">
+              <Link to={`/p/${plate.slug}/plates/${plate.id}`} className="flex items-center gap-2 font-medium hover:underline">
+                <ProjectDot id={plate.projectId} />
+                <span className="truncate">{plate.project}</span>
+              </Link>
+              <div className="mt-0.5 flex items-center gap-1.5 text-sm text-fg-secondary">
+                <span className="font-mono">#{String(plate.seq).padStart(4, "0")}</span>·
+                <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ background: plate.hex }} />
+                {plate.filament} · {plate.pieces} pcs
+              </div>
+            </div>
+            {finish && (
+              <div>
+                <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">{paused ? "Done once resumed" : plate.overdue && fromPlan ? "Was due off the bed" : "Done at"}</div>
+                <div className="text-3xl font-semibold leading-tight tabular">{clock(finish.toISOString())}</div>
+                <div className="text-sm text-fg-secondary">
+                  {relDay(finish)}
+                  {left !== null && ` · ${span(left)} left`}
+                  {fromPlan && " · from the plan"}
+                </div>
+              </div>
+            )}
+            {pct !== null && (
+              <div className="mt-auto space-y-1.5">
+                <div className="flex items-baseline justify-between text-sm tabular">
+                  <span className="font-semibold">{pct}%</span>
+                  {t && printing && t.job.layers ? (
+                    <span className="text-xs text-fg-muted">
+                      layer {t.job.layer ?? 0} of {t.job.layers}
+                    </span>
+                  ) : null}
+                </div>
+                <Bar value={pct} of={100} colour={paused ? "rgb(var(--status-warn))" : projectColour(plate.projectId)} className="h-2.5" />
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1 p-5 text-sm text-fg-muted">
+          <div>{t?.state === "FINISH" ? "Done: clear the bed for the next plate." : printing && t?.job.name ? `Printing ${t.job.name}, a job Parsec didn't send.` : "Nothing on the bed."}</div>
+          {printer.next[0] && (
+            <div>
+              Next:{" "}
+              <Link to={`/p/${printer.next[0].slug}/plates/${printer.next[0].id}`} className="text-accent-teal hover:underline">
+                {printer.next[0].project} #{printer.next[0].seq}
+              </Link>{" "}
+              · {printer.next[0].filament} · {hours(printer.next[0].hours)}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Every project, most important first: priority, then the order you ranked them in. */
+function RankedProjects({ projects, nextFor }: { projects: WorkspaceProject[]; nextFor: (id: number) => Attention | undefined }) {
+  return (
+    <Panel title="Projects" right={<Link to="/projects" className="text-sm text-accent-teal">Reorder</Link>}>
+      <ol className="divide-y divide-edge">
+        {projects.map((p, i) => {
+          const pc = p.progress.percent;
+          const next = nextFor(p.id);
+          return (
+            <li key={p.id}>
+              <Link to={`/p/${p.slug}`} className="grid grid-cols-[1.5rem_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-5 py-3 transition hover:bg-surface-sunken sm:grid-cols-[1.5rem_auto_minmax(0,1fr)_10rem_auto]">
+                <span className="text-right font-mono text-sm text-fg-muted">{i + 1}</span>
+                <ProjectTile id={p.id} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate font-medium">{p.name}</span>
+                    {p.priority !== "normal" && <PriorityPill priority={p.priority} />}
+                  </div>
+                  <div className="truncate text-xs text-fg-muted">
+                    {[p.eta && `Est. ${dayMonth(p.eta)}`, p.dueDate && `Due ${dayMonth(p.dueDate)}`, next?.title].filter(Boolean).join(" · ") || (p.status === "done" ? "Done" : "No plates queued")}
+                  </div>
+                </div>
+                <div className="col-span-3 col-start-1 space-y-1 sm:col-span-1 sm:col-start-auto">
+                  <div className="flex justify-between text-xs tabular">
+                    <span className="font-medium">{p.progress.of ? `${pc.toFixed(pc > 0 && pc < 10 ? 1 : 0)}%` : "—"}</span>
+                    <span className="text-fg-muted">{p.progress.of ? `${int(p.progress.pieces)}/${int(p.progress.of)}` : ""}</span>
+                  </div>
+                  <Bar value={pc} of={100} colour={projectColour(p.id)} className="h-1.5" />
+                </div>
+                <span className="hidden sm:block">
+                  <StatusPill project={p} />
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
+    </Panel>
   );
 }
 

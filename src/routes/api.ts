@@ -8,6 +8,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
+import { platePreview } from "../domain/platePreview.ts";
 import {
   colourReport,
   ConflictError,
@@ -461,6 +462,16 @@ function projectRoutes() {
     const dirs = projectDirs(c.get("project"));
     const f = await plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE });
     return sendFile(c, f.path, "model/3mf", f.name, "private, no-store");
+  });
+
+  /** The plate in 3D (Home's printer cards): its pieces where they sit on the bed, in the library preview format. */
+  r.get("/plates/:id/preview.bin", pub, async (c) => {
+    const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
+    if (!p) return c.json({ error: "no such plate" }, 404);
+    const dirs = projectDirs(c.get("project"));
+    const path = await platePreview(sql, p, { filesDir: dirs.files, dataDir: dirs.data });
+    if (!path) return c.json({ error: "no pieces to show" }, 404);
+    return sendFile(c, path, "application/octet-stream", undefined, "private, max-age=3600");
   });
 
   /**

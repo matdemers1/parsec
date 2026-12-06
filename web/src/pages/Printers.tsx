@@ -133,7 +133,7 @@ function NeedsYou({ printer, live }: { printer: WorkspacePrinter; live: PrinterL
 }
 
 /** The printer's state in a word, from what it reports, or from the plan when it isn't watched. */
-function stateOf(printer: WorkspacePrinter, live: PrinterLive | undefined): { label: string; tone: Tone } {
+export function stateOf(printer: WorkspacePrinter, live: PrinterLive | undefined): { label: string; tone: Tone } {
   const t = live?.telemetry;
   if (!printer.watched || !live?.watched)
     return printer.printing ? (printer.printing.overdue ? { label: "Should be done", tone: "warn" } : { label: "Printing (plan)", tone: "good" }) : printer.next.length ? { label: "Free", tone: "warn" } : { label: "Idle", tone: "muted" };
@@ -158,7 +158,7 @@ function stateOf(printer: WorkspacePrinter, live: PrinterLive | undefined): { la
   }
 }
 
-const active = (t: Telemetry | null | undefined) => !!t && ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
+export const active = (t: Telemetry | null | undefined) => !!t && ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
 
 function jobLine(t: Telemetry) {
   const j = t.job;
