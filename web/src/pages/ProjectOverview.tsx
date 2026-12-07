@@ -57,7 +57,7 @@ function Blockers({ card, to }: { card: WorkspaceProject; to: (p: string) => str
     items.push({ title: `Blocked: ${s.name}`, detail: `The next plates need ${kg(s.need)}; the shelf has ${kg(s.onHand)}. Plates in ${s.name} wait until it's there.`, action: { label: "Open the shelf", to: "/filament" } });
   if (card.status === "paused") items.push({ title: "Paused on every printer", detail: "None of its plates will print until you resume a printer for it.", action: { label: "Resume on Plates", to: to("/queues") } });
   if (card.tooBig > 0) items.push({ title: `${card.tooBig} ${card.tooBig === 1 ? "part is" : "parts are"} too big for any printer`, detail: "Split them, or mark them bought, so the project can finish.", action: { label: "Open parts", to: to("/parts") } });
-  if (card.late && card.dueDate) items.push({ title: "Finishes after it's due", detail: "It goes first on the printers until it's back on track. Raise its priority or move it up your list to be sure.", action: { label: "Projects order", to: "/projects" } });
+  if (card.late && card.dueDate) items.push({ title: "Finishes after it's due", detail: "It goes first on the printers until it's back on track. Move it up your list to keep it there.", action: { label: "Projects order", to: "/projects" } });
   if (!items.length) return null;
   return (
     <div className="space-y-3">

@@ -1,8 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type Priority } from "../lib/api.ts";
+import { api } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
-import { PRIORITY_LABEL } from "./ui.tsx";
 
 /** Change a project's portfolio fields (PARSEC-T-16.3) and refresh everything that shows them. */
 export function usePatchProject() {
@@ -40,22 +39,5 @@ export function DueDateInput({ value, late, label, onChange }: { value: string |
       }}
       className={`w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-mono text-xs hover:border-edge focus:border-accent-teal focus:outline-none ${late ? "text-status-warn" : "text-fg-secondary"}`}
     />
-  );
-}
-
-export function PrioritySelect({ value, label, onChange, className = "" }: { value: Priority; label: string; onChange: (v: Priority) => void; className?: string }) {
-  return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value as Priority)}
-      className={`rounded-md border border-edge bg-surface-sunken px-1.5 py-1 text-xs font-medium focus:border-accent-teal focus:outline-none ${value === "high" ? "text-accent-ginger" : "text-fg-secondary"} ${className}`}
-    >
-      {(["high", "normal", "low"] as Priority[]).map((x) => (
-        <option key={x} value={x}>
-          {PRIORITY_LABEL[x]}
-        </option>
-      ))}
-    </select>
   );
 }

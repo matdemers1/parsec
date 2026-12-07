@@ -5,21 +5,16 @@ import { dispatch, type DPlate, type Lane } from "../src/domain/dispatch.ts";
 
 let id = 0;
 const plate = (filamentCode: string, hours = 2, opts: Partial<DPlate> = {}): DPlate => ({ id: ++id, seq: id, filamentCode, filament: filamentCode, hex: "#888888", seconds: hours * 3600, grams: hours * 50, pieces: 1, short: false, ...opts });
-const lane = (projectId: number, plates: DPlate[], opts: Partial<Lane> = {}): Lane => ({ projectId, slug: `p${projectId}`, project: `P${projectId}`, priority: "normal", late: false, rank: projectId, material: "pla-basic", plates, ...opts });
+const lane = (projectId: number, plates: DPlate[], opts: Partial<Lane> = {}): Lane => ({ projectId, slug: `p${projectId}`, project: `P${projectId}`, late: false, rank: projectId, material: "pla-basic", plates, ...opts });
 const run = (lanes: Lane[], opts: Partial<Parameters<typeof dispatch>[0]> = {}) =>
   dispatch({ startAt: 0, loadedFilament: null, loadedMaterial: null, lanes, horizonHours: 1000, maxPlates: 100, spoolGrams: 1000, runMinHours: 24, ...opts });
 const order = (r: ReturnType<typeof run>) => r.slots.map((s) => `${s.projectId}:${s.plate.filamentCode}`);
 
 describe("cross-project dispatch (PARSEC-T-16.5)", () => {
-  it("takes the higher priority first, then the owner's order", () => {
-    const r = run([lane(1, [plate("A"), plate("A")]), lane(2, [plate("B")], { priority: "high" }), lane(3, [plate("C")], { priority: "low" })]);
+  it("takes projects in the owner's list order", () => {
+    const r = run([lane(1, [plate("A"), plate("A")], { rank: 2 }), lane(2, [plate("B")], { rank: 1 }), lane(3, [plate("C")], { rank: 3 })]);
     expect(order(r)).toEqual(["2:B", "1:A", "1:A", "3:C"]);
-    expect(r.slots[0].why).toBe("priority");
-  });
-
-  it("within a level, the project listed first goes first", () => {
-    const r = run([lane(2, [plate("B")], { rank: 1 }), lane(1, [plate("A")], { rank: 2 })]);
-    expect(order(r)).toEqual(["2:B", "1:A"]);
+    expect(r.slots[0].why).toBe("order");
   });
 
   it("keeps each project's own order", () => {
@@ -48,8 +43,8 @@ describe("cross-project dispatch (PARSEC-T-16.5)", () => {
     expect(r.slots[0].why).toBe("loaded");
   });
 
-  it("never lets a lower priority jump the queue for the loaded filament", () => {
-    const r = run([lane(1, [plate("Beige")], { priority: "high" }), lane(2, [plate("Silver")])], { loadedFilament: "Silver", loadedMaterial: "pla-basic" });
+  it("never lets an on-time project jump a late one for the loaded filament", () => {
+    const r = run([lane(1, [plate("Beige")], { late: true }), lane(2, [plate("Silver")])], { loadedFilament: "Silver", loadedMaterial: "pla-basic" });
     expect(order(r)).toEqual(["1:Beige", "2:Silver"]);
   });
 
@@ -60,7 +55,7 @@ describe("cross-project dispatch (PARSEC-T-16.5)", () => {
     expect(r.waiting.map((w) => w.plate.id)).toEqual([brown.id]);
   });
 
-  it("treats a project that will miss its due date as high priority", () => {
+  it("puts a project that will miss its due date ahead of the list", () => {
     const r = run([lane(1, [plate("A")]), lane(2, [plate("B")], { late: true, rank: 9 })]);
     expect(order(r)).toEqual(["2:B", "1:A"]);
     expect(r.slots[0].why).toBe("due date");

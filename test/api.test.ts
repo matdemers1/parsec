@@ -567,7 +567,7 @@ describe("projects, sharing and printers as data (P-5: PARSEC-REQ-019..021)", ()
   });
 });
 
-describe("the workshop: due dates, priority, order, archive, workspace and schedule (PARSEC-T-16.3)", () => {
+describe("the workshop: due dates, order, archive, workspace and schedule (PARSEC-T-16.3)", () => {
   let owner = "";
   let trench = 0;
   const P = "/api/p/trench-run";
@@ -576,12 +576,14 @@ describe("the workshop: due dates, priority, order, archive, workspace and sched
     trench = (await j(req("/api/projects", { cookie: owner }))).find((p: { slug: string }) => p.slug === "trench-run").id;
   });
 
-  it("a project takes a due date and a priority, and checks them", async () => {
-    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: "2026-12-20", priority: "high" } })).status).toBe(200);
-    expect(await j(req(`${P}/project`, { cookie: owner }))).toMatchObject({ dueDate: "2026-12-20", priority: "high", archivedAt: null });
+  it("a project takes a due date, and checks it", async () => {
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: "2026-12-20" } })).status).toBe(200);
+    const got = await j(req(`${P}/project`, { cookie: owner }));
+    expect(got).toMatchObject({ dueDate: "2026-12-20", archivedAt: null });
+    // No high/normal/low any more: the list order is the priority.
+    expect(got).not.toHaveProperty("priority");
     expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: "20 Dec" } })).status).toBe(400);
     expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: "2026-02-31" } })).status).toBe(400);
-    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { priority: "urgent" } })).status).toBe(400);
     expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { dueDate: null } })).status).toBe(200);
     expect((await j(req(`${P}/project`, { cookie: owner }))).dueDate).toBe(null);
   });
@@ -599,8 +601,8 @@ describe("the workshop: due dates, priority, order, archive, workspace and sched
     expect((await req("/api/workspace")).status).toBe(401);
     const w = await j(req("/api/workspace", { cookie: owner }));
     const byslug = new Map(w.projects.map((p: { slug: string }) => [p.slug, p]));
-    expect(byslug.get("freighter")).toMatchObject({ kind: "falcon", priority: "normal", tooBig: expect.any(Number) });
-    expect(byslug.get("trench-run")).toMatchObject({ status: "waiting", priority: "high", eta: null });
+    expect(byslug.get("freighter")).toMatchObject({ kind: "falcon", tooBig: expect.any(Number) });
+    expect(byslug.get("trench-run")).toMatchObject({ status: "waiting", eta: null });
     expect(w.printers.map((p: { code: string }) => p.code)).toEqual(["x1c", "h2s"]);
     // The freighter has queued plates, so each printer has a next plate (or is printing).
     for (const pr of w.printers) expect(pr.printing !== null || pr.next.length > 0).toBe(true);
@@ -665,19 +667,19 @@ describe("the workshop: due dates, priority, order, archive, workspace and sched
     expect(s.projects.map((p: { slug: string }) => p.slug)).toContain("freighter");
   });
 
-  it("a high-priority project goes ahead on the shared printer", async () => {
+  it("a project moved to the top of the list still lets one with plates print", async () => {
     const plain = await j(req("/api/schedule?days=2", { cookie: owner }));
     expect(plain.printers[0].slots[0].slug).toBe("freighter");
-    // Give the empty Trench run project nothing to print: the freighter still goes first.
-    await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { priority: "high" } });
+    // The empty Trench run project at the top has nothing to print: the freighter still goes first.
+    await req("/api/projects/order", { method: "PUT", cookie: owner, json: { ids: [trench, 1] } });
     const again = await j(req("/api/schedule?days=2", { cookie: owner }));
     expect(again.printers[0].slots[0].slug).toBe("freighter");
-    await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { priority: "normal" } });
+    await req("/api/projects/order", { method: "PUT", cookie: owner, json: { ids: [1, trench] } });
   });
 
-  it("a new project can start with a due date and priority, and goes to the bottom of the list", async () => {
-    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Gift box", dueDate: "2026-12-24", priority: "low" } }));
-    expect(await j(req(`/api/p/${p.slug}/project`, { cookie: owner }))).toMatchObject({ dueDate: "2026-12-24", priority: "low" });
+  it("a new project can start with a due date, and goes to the bottom of the list", async () => {
+    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Gift box", dueDate: "2026-12-24" } }));
+    expect(await j(req(`/api/p/${p.slug}/project`, { cookie: owner }))).toMatchObject({ dueDate: "2026-12-24" });
     const mine = (await j(req("/api/projects", { cookie: owner }))).filter((x: { role: string | null }) => x.role);
     expect(mine.at(-1).slug).toBe(p.slug);
   });

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Bar, Empty, Spinner } from "../components/bits.tsx";
 import { Icon, useProjects, type IconName } from "../components/Layout.tsx";
 import { DropOffLinks } from "./Settings.tsx";
-import { clock, dayMonth, PageHead, Panel, Pill, PriorityPill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
+import { clock, dayMonth, PageHead, Panel, Pill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
 import { type Attention, type ScheduleJob, type ScheduleSlot, type ScheduleView, type WorkspacePrinter, type WorkspaceProject } from "../lib/api.ts";
 import { ModelView } from "../components/ModelView.tsx";
 import { MODEL_NAMES, usePrintersLive, type PrinterLive } from "../lib/printers.ts";
@@ -157,11 +157,9 @@ function Capacity({ sched, projects }: { sched: ScheduleView; projects: Workspac
   );
 }
 
-const PRIORITY_ORDER: Record<WorkspaceProject["priority"], number> = { high: 0, normal: 1, low: 2 };
-
-/** Projects in the order they matter: unfinished first, then priority, then your own ranking. */
+/** Projects in the order they matter: unfinished first, then your own ranking (which is the priority). */
 export function byImportance(a: WorkspaceProject, b: WorkspaceProject) {
-  return Number(a.status === "done") - Number(b.status === "done") || PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || a.rank - b.rank;
+  return Number(a.status === "done") - Number(b.status === "done") || a.rank - b.rank;
 }
 
 export function WorkspaceHome() {
@@ -309,7 +307,7 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
   );
 }
 
-/** Every project, most important first: priority, then the order you ranked them in. */
+/** Every project, most important first: the order you ranked them in. */
 function RankedProjects({ projects, nextFor }: { projects: WorkspaceProject[]; nextFor: (id: number) => Attention | undefined }) {
   return (
     <Panel title="Projects" right={<Link to="/projects" className="text-sm text-accent-teal">Reorder</Link>}>
@@ -325,7 +323,6 @@ function RankedProjects({ projects, nextFor }: { projects: WorkspaceProject[]; n
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-medium">{p.name}</span>
-                    {p.priority !== "normal" && <PriorityPill priority={p.priority} />}
                   </div>
                   <div className="truncate text-xs text-fg-muted">
                     {[p.eta && `Est. ${dayMonth(p.eta)}`, p.dueDate && `Due ${dayMonth(p.dueDate)}`, next?.title].filter(Boolean).join(" · ") || (p.status === "done" ? "Done" : "No plates queued")}
@@ -386,7 +383,6 @@ function NextJob({ job, more }: { job: ScheduleJob; more: number }) {
 // ---------- Schedule (PARSEC-T-16.5) ----------
 
 const WHY: Record<ScheduleSlot["why"], string> = {
-  priority: "higher priority",
   "due date": "would miss its due date",
   order: "next in your project order",
   "material run": "keeps the printer on the same material",
@@ -544,7 +540,6 @@ export function Schedule() {
             <button key={p.id} onClick={() => toggle(p.id)} aria-pressed={!hidden.has(p.id)} className={`flex items-center gap-1.5 rounded-full border px-3 py-1 ${hidden.has(p.id) ? "border-edge text-fg-muted line-through" : "border-edge bg-surface-raised text-fg"}`}>
               <ProjectDot id={p.id} />
               {p.name}
-              {p.priority !== "normal" && <span className="text-xs text-fg-muted">{p.priority}</span>}
               {p.late && <span className="text-xs text-status-warn">late</span>}
             </button>
           ))}

@@ -26,15 +26,11 @@ export interface Project {
   /** What it prints in (PARSEC-T-13.1). */
   material: Material;
   settings: Settings;
-  /** Portfolio fields (PARSEC-T-16.3): an optional due date (YYYY-MM-DD), priority, list order, archived when finished. */
+  /** Portfolio fields (PARSEC-T-16.3): an optional due date (YYYY-MM-DD), list order (its priority: 1 goes first), archived when finished. */
   dueDate: string | null;
-  priority: Priority;
   rank: number;
   archivedAt: Date | null;
 }
-
-export type Priority = "low" | "normal" | "high";
-export const PRIORITIES: Priority[] = ["low", "normal", "high"];
 
 interface ProjectRow {
   id: number;
@@ -45,12 +41,11 @@ interface ProjectRow {
   material: Material;
   settings: Record<string, unknown>;
   due_date: string | null;
-  priority: Priority;
   rank: number;
   archived_at: Date | null;
 }
 
-const COLS = "id, slug, name, kind, public, material, settings, to_char(due_date, 'YYYY-MM-DD') as due_date, priority, rank, archived_at";
+const COLS = "id, slug, name, kind, public, material, settings, to_char(due_date, 'YYYY-MM-DD') as due_date, rank, archived_at";
 
 const fromRow = (r: ProjectRow): Project => ({
   id: r.id,
@@ -61,7 +56,6 @@ const fromRow = (r: ProjectRow): Project => ({
   material: r.material,
   settings: withDefaults(r.settings),
   dueDate: r.due_date,
-  priority: r.priority,
   rank: r.rank,
   archivedAt: r.archived_at,
 });
@@ -93,10 +87,10 @@ export async function roleIn(sql: Sql, projectId: number, userId: string | undef
 /** Projects a user belongs to, plus every public one, for the switcher. */
 export async function listProjects(sql: Sql, userId: string | undefined) {
   return sql<
-    { id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[]; dueDate: string | null; priority: Priority; rank: number; archivedAt: Date | null }[]
+    { id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[]; dueDate: string | null; rank: number; archivedAt: Date | null }[]
   >`
     select p.id, p.slug, p.name, p.kind, p.public, p.material, m.role,
-      to_char(p.due_date, 'YYYY-MM-DD') as "dueDate", p.priority, p.rank, p.archived_at as "archivedAt",
+      to_char(p.due_date, 'YYYY-MM-DD') as "dueDate", p.rank, p.archived_at as "archivedAt",
       (select count(*)::int from parts where project_id = p.id and import_id is null) as parts,
       (select coalesce(sum(qty), 0)::int from parts where project_id = p.id and import_id is null) as pieces,
       -- Model libraries it uses, for its members only (PARSEC-REQ-030).
@@ -121,7 +115,7 @@ export const GENERIC_LOOKAHEAD = 3;
 export async function createProject(
   sql: Sql,
   userId: string,
-  input: { name: string; public?: boolean; printerIds?: number[]; material?: Material; dueDate?: string | null; priority?: Priority },
+  input: { name: string; public?: boolean; printerIds?: number[]; material?: Material; dueDate?: string | null },
 ): Promise<Project> {
   return sql.begin(async (tx) => {
     const [u] = await tx<{ can_create_projects: boolean }[]>`select can_create_projects from users where id = ${userId}`;
@@ -131,9 +125,9 @@ export async function createProject(
     for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
     // A new project goes to the bottom of the list (PARSEC-T-16.3).
     const [p] = await tx<ProjectRow[]>`
-      insert into projects (slug, name, public, material, settings, due_date, priority, rank)
+      insert into projects (slug, name, public, material, settings, due_date, rank)
       values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${input.material ?? DEFAULT_MATERIAL}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD, colourRuns: true } as never)},
-        ${input.dueDate ?? null}, ${input.priority ?? "normal"}, (select coalesce(max(rank), 0) + 1 from projects))
+        ${input.dueDate ?? null}, (select coalesce(max(rank), 0) + 1 from projects))
       returning ${tx.unsafe(COLS)}`;
     await tx`insert into project_members (project_id, user_id, role) values (${p.id}, ${userId}, 'owner')`;
     await createStages(tx as unknown as Sql, p.id);
@@ -149,17 +143,16 @@ export async function createProject(
   });
 }
 
-export async function updateProject(sql: Sql, projectId: number, patch: { name?: string; public?: boolean; dueDate?: string | null; priority?: Priority; archived?: boolean }) {
+export async function updateProject(sql: Sql, projectId: number, patch: { name?: string; public?: boolean; dueDate?: string | null; archived?: boolean }) {
   if (patch.name !== undefined) await sql`update projects set name = ${patch.name.trim()} where id = ${projectId}`;
   if (patch.public !== undefined) await sql`update projects set public = ${patch.public} where id = ${projectId}`;
   if (patch.dueDate !== undefined) await sql`update projects set due_date = ${patch.dueDate} where id = ${projectId}`;
-  if (patch.priority !== undefined) await sql`update projects set priority = ${patch.priority} where id = ${projectId}`;
   if (patch.archived !== undefined) await sql`update projects set archived_at = ${patch.archived ? sql`now()` : null} where id = ${projectId}`;
 }
 
 /**
- * The order the user lists their projects in (PARSEC-T-16.3); the Schedule mixes plates onto shared printers in this
- * order. Only projects they own move; the rest keep their places after them.
+ * The order the user lists their projects in (PARSEC-T-16.3), which is their priority: the Schedule mixes plates onto
+ * shared printers in this order. Only projects they own move; the rest keep their places after them.
  */
 export async function orderProjects(sql: Sql, userId: string, ids: number[]) {
   return sql.begin(async (tx) => {

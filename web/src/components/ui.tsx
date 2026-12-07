@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import type { Priority, ProjectStatus, WorkspaceProject } from "../lib/api.ts";
+import type { ProjectStatus, WorkspaceProject } from "../lib/api.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 
 /*
- * Small pieces of the rebrand's look (PARSEC-T-16.4), shared by the workshop pages: page headings, status and priority
+ * Small pieces of the rebrand's look (PARSEC-T-16.4), shared by the workshop pages: page headings, status
  * pills, project tiles, segmented choices. Colours come from the design tokens in index.css.
  */
 
@@ -59,11 +59,6 @@ export function StatusPill({ project }: { project: Pick<WorkspaceProject, "statu
       {s.label}
     </Pill>
   );
-}
-
-export const PRIORITY_LABEL: Record<Priority, string> = { high: "High", normal: "Normal", low: "Low" };
-export function PriorityPill({ priority }: { priority: Priority }) {
-  return <Pill tone={priority === "high" ? "ginger" : "muted"}>{PRIORITY_LABEL[priority]}</Pill>;
 }
 
 export function ProjectTile({ id, size = "h-8 w-8", dot = "h-2 w-2" }: { id: number; size?: string; dot?: string }) {

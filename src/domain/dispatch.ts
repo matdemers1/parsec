@@ -3,21 +3,19 @@
  * on 5 Dec 2026:
  *
  *  1. One queue per printer: the next plate can come from any project that prints on it and isn't paused there.
- *  2. Priority first (high, normal, low); within a level, the owner's project order decides.
+ *  2. The owner's project order is the priority (7 Dec 2026: no more high/normal/low): the top project goes first.
  *  3. Batch by material: once on PLA (or PETG), stay on it for a run (RUN_MIN_HOURS of printing) before switching,
  *     so a printer doesn't swing between PLA and PETG every few plates.
- *  4. Prefer what's loaded: within the same priority level and material, a plate in the filament already on the
- *     printer goes first, up to about a spool of it (spoolGrams), so equal-priority projects share swaps.
+ *  4. Prefer what's loaded: within the same material, a plate in the filament already on the printer goes first,
+ *     up to about a spool of it (spoolGrams), so projects share swaps.
  *  5. Skip blocked plates: a plate whose filament is short waits; the printer takes the next one.
- *  6. Due dates count: a project that would finish after its due date counts as high priority.
+ *  6. Due dates count: a project that would finish after its due date goes ahead of the rest of the list.
  *  7. Reorder, don't re-plan: each project's plates keep their own order and printer; this only decides which
  *     project's next plate goes first.
  *  8. Someone has to start each plate (PARSEC-T-16.8): with `startable`, a plate waits for the owner's hands-on hours.
  *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
-
-export type Priority = "low" | "normal" | "high";
 
 export interface DPlate {
   id: number;
@@ -36,9 +34,9 @@ export interface Lane {
   projectId: number;
   slug: string;
   project: string;
-  priority: Priority;
   /** Would finish after its due date (rule 6). */
   late: boolean;
+  /** Its place in the owner's project list (rule 2): lower goes first. */
   rank: number;
   material: string;
   /** The project's own queue on this printer, in its order. */
@@ -59,7 +57,7 @@ export interface DispatchInput {
   startable?: (t: number) => number;
 }
 
-export type Why = "priority" | "due date" | "order" | "material run" | "loaded";
+export type Why = "due date" | "order" | "material run" | "loaded";
 
 export interface Slot {
   plate: DPlate;
@@ -77,10 +75,9 @@ export interface Slot {
 }
 
 export const RUN_MIN_HOURS = 24;
-export const PRIORITY_RANK: Record<Priority, number> = { high: 0, normal: 1, low: 2 };
 
 export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plate: DPlate; projectId: number; slug: string; project: string }[] } {
-  const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.late ? 0 : PRIORITY_RANK[l.priority] }));
+  const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.late ? 0 : 1 }));
   const head = (h: (typeof lanes)[number]) => {
     while (h.i < h.l.plates.length && h.l.plates[h.i].short) h.i++;
     return h.l.plates[h.i];
@@ -98,7 +95,7 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     const level = Math.min(...cands.map((h) => h.eff));
     const tier = cands.filter((h) => h.eff === level).sort((a, b) => a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
     let pick = tier[0];
-    let why: Why = tier.length < cands.length ? (pick.l.late && PRIORITY_RANK[pick.l.priority] > 0 ? "due date" : "priority") : "order";
+    let why: Why = tier.length < cands.length ? "due date" : "order";
     // Rule 3: stay on the current material for a run before switching.
     if (material && pick.l.material !== material && materialRun < input.runMinHours) {
       const same = tier.find((h) => h.l.material === material);

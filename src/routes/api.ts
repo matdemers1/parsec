@@ -39,7 +39,6 @@ import {
   NotFound,
   orderProjects,
   pendingInvites,
-  PRIORITIES,
   projectDirs,
   redeemInvite,
   revokeInvite,
@@ -183,7 +182,6 @@ function projectRoutes() {
       printers: await projectPrinters(sql, p.id),
       libraries,
       dueDate: p.dueDate,
-      priority: p.priority,
       archivedAt: p.archivedAt,
     });
   });
@@ -845,7 +843,6 @@ function projectRoutes() {
         material: materialField.optional(),
         // Portfolio fields (PARSEC-T-16.3).
         dueDate: dueDateField.nullable().optional(),
-        priority: z.enum(PRIORITIES).optional(),
         archived: z.boolean().optional(),
       })
       .safeParse(await body(c));
@@ -964,7 +961,6 @@ function accountRoutes() {
         printerIds: z.array(z.number().int()).max(20).optional(),
         material: materialField.optional(),
         dueDate: dueDateField.nullable().optional(),
-        priority: z.enum(PRIORITIES).optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);

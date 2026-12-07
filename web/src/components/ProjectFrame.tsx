@@ -6,12 +6,12 @@ import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { useSession } from "../lib/session.tsx";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { Icon } from "./Layout.tsx";
-import { DueDateInput, PrioritySelect, usePatchProject } from "./projectFields.tsx";
-import { dayMonth, PRIORITY_LABEL, StatusPill } from "./ui.tsx";
+import { DueDateInput, usePatchProject } from "./projectFields.tsx";
+import { dayMonth, StatusPill } from "./ui.tsx";
 
 /**
  * One project's pages: its header, its properties, its tabs, then the page (PARSEC-T-16.2, T-16.6). Members see the
- * portfolio properties (status, due, finish, priority…) from the workspace; visitors to a public project see the name.
+ * portfolio properties (status, due, finish, place in the list…) from the workspace; visitors to a public project see the name.
  */
 export function ProjectFrame() {
   const { info, to, falcon, canEdit, isOwner, missing } = useProject();
@@ -20,6 +20,10 @@ export function ProjectFrame() {
   const ws = useWorkspace(signedIn && member);
   const sched = useSchedule(7, signedIn && member);
   const card = ws.data?.projects.find((p) => p.id === info?.id);
+  // Its place in the owner's ranked list (the Projects page order), which is its priority.
+  const owned = ws.data?.projects.filter((p) => p.role === "owner") ?? [];
+  const at = owned.findIndex((p) => p.id === info?.id);
+  const place = at >= 0 ? { n: at + 1, of: owned.length } : null;
   const nextPlate = info ? sched.data?.printers.flatMap((pr) => pr.slots.filter((s) => s.projectId === info.id).slice(0, 1)).sort((a, b) => a.start.localeCompare(b.start))[0] : undefined;
   const tabs: { to: string; label: string; end?: boolean }[] = [
     { to: to("/"), label: "Overview", end: true },
@@ -86,7 +90,7 @@ export function ProjectFrame() {
               )}
             </div>
           </div>
-          {card && info && <Properties card={card} slug={info.slug} owner={isOwner} />}
+          {card && info && <Properties card={card} slug={info.slug} owner={isOwner} place={place} />}
           <nav className="-mb-px flex gap-5 overflow-x-auto" aria-label="Project pages">
             {tabs.map((t) => (
               <NavLink key={t.label} to={t.to} end={t.end} className={({ isActive }) => `shrink-0 border-b-2 pb-2.5 text-sm ${isActive ? "border-accent-teal font-medium text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}>
@@ -102,7 +106,7 @@ export function ProjectFrame() {
   );
 }
 
-function Properties({ card, slug, owner }: { card: WorkspaceProject; slug: string; owner: boolean }) {
+function Properties({ card, slug, owner, place }: { card: WorkspaceProject; slug: string; owner: boolean; place: { n: number; of: number } | null }) {
   const patch = usePatchProject();
   const prop = (label: string, value: React.ReactNode) => (
     <div className="min-w-0 space-y-1">
@@ -117,7 +121,16 @@ function Properties({ card, slug, owner }: { card: WorkspaceProject; slug: strin
       {prop("Status", <StatusPill project={card} />)}
       {prop("Due", owner ? <div className="-ml-1 w-full max-w-32"><DueDateInput value={card.dueDate} late={card.late} label="Due date" onChange={(v) => patch.mutate({ slug, body: { dueDate: v } })} /></div> : card.dueDate ? dayMonth(card.dueDate) : "—")}
       {prop("Est. finish", <span className={card.late ? "text-status-warn" : ""}>{card.eta ? dayMonth(card.eta) : card.status === "done" ? "Done" : "—"}</span>)}
-      {prop("Priority", owner ? <PrioritySelect value={card.priority} label="Priority" onChange={(v) => patch.mutate({ slug, body: { priority: v } })} /> : PRIORITY_LABEL[card.priority])}
+      {prop(
+        "Priority",
+        owner && place ? (
+          <Link to="/projects" className="hover:underline" title="Drag it up or down on Projects: the top project prints first">
+            {place.n} of {place.of}
+          </Link>
+        ) : (
+          "Set by the owner"
+        ),
+      )}
       {prop("Material", MATERIALS.find((m) => m.id === card.material)?.name ?? card.material)}
       {prop(
         "Printers",

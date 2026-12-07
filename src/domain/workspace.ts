@@ -1,7 +1,7 @@
 import type { Sql } from "../db/index.ts";
 import { dispatch, RUN_MIN_HOURS, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
-import { listProjects, type Priority } from "./projects.ts";
+import { listProjects } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
 import { overview } from "./service.ts";
 import { projectStock } from "./shelf.ts";
@@ -140,7 +140,6 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
         projectId: x.p.id,
         slug: x.p.slug,
         project: x.p.name,
-        priority: x.p.priority as Priority,
         late: x.late,
         rank: x.p.rank,
         material: x.p.material,
@@ -274,7 +273,6 @@ export async function workspace(sql: Sql, userId: string) {
       public: p.public,
       material: p.material,
       role: p.role,
-      priority: p.priority as Priority,
       rank: p.rank,
       dueDate: p.dueDate,
       status,
@@ -398,7 +396,7 @@ export async function schedule(sql: Sql, userId: string, days = 7) {
   return {
     from: new Date().toISOString(),
     days,
-    projects: [...h.values()].map(({ p, late }) => ({ id: p.id, slug: p.slug, name: p.name, priority: p.priority, rank: p.rank, material: p.material, late })),
+    projects: [...h.values()].map(({ p, late }) => ({ id: p.id, slug: p.slug, name: p.name, rank: p.rank, material: p.material, late })),
     printers: tl.map((t) => ({
       id: t.printer.id,
       code: t.printer.code,

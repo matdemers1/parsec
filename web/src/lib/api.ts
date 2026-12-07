@@ -68,7 +68,6 @@ export interface ProjectInfo {
   libraries: { slug: string; name: string }[];
   /** Portfolio fields (PARSEC-T-16.3). */
   dueDate: string | null;
-  priority: Priority;
   archivedAt: string | null;
 }
 
@@ -85,7 +84,6 @@ export interface ProjectListItem {
   /** Model libraries it uses (members only). */
   libraries: string[];
   dueDate: string | null;
-  priority: Priority;
   rank: number;
   archivedAt: string | null;
 }
@@ -422,7 +420,6 @@ export type StagedOverview = Overview & { stages: StageSummary[]; steps: number 
 
 // ---------- the workshop (PARSEC-T-16.3) ----------
 
-export type Priority = "low" | "normal" | "high";
 export type ProjectStatus = "waiting" | "done" | "paused" | "blocked" | "at_risk" | "on_track";
 
 export interface WorkspaceProject {
@@ -433,7 +430,7 @@ export interface WorkspaceProject {
   public: boolean;
   material: Material;
   role: Role | null;
-  priority: Priority;
+  /** Its place in the owner's list, which is its priority: lower prints first. */
   rank: number;
   dueDate: string | null;
   status: ProjectStatus;
@@ -502,7 +499,7 @@ export interface ScheduleSlot extends PlateBrief {
   materialChange: boolean;
   material: Material;
   /** Why it goes here (PARSEC-T-16.5 rules). */
-  why: "priority" | "due date" | "order" | "material run" | "loaded";
+  why: "due date" | "order" | "material run" | "loaded";
 }
 
 export interface ScheduleJob {
@@ -519,7 +516,7 @@ export interface ScheduleJob {
 export interface ScheduleView {
   from: string;
   days: number;
-  projects: { id: number; slug: string; name: string; priority: Priority; rank: number; material: Material; late: boolean }[];
+  projects: { id: number; slug: string; name: string; rank: number; material: Material; late: boolean }[];
   printers: {
     id: number;
     code: string;

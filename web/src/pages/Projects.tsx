@@ -6,34 +6,35 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Bar, Spinner } from "../components/bits.tsx";
 import { Icon, useProjects } from "../components/Layout.tsx";
-import { dayMonth, PageHead, Panel, PRIORITY_LABEL, ProjectDot, Segmented, StatusPill } from "../components/ui.tsx";
-import { api, MATERIALS, type Material, type MyPrinter, type Priority, type WorkspaceProject } from "../lib/api.ts";
+import { dayMonth, PageHead, Panel, ProjectDot, Segmented, StatusPill } from "../components/ui.tsx";
+import { api, MATERIALS, type Material, type MyPrinter, type WorkspaceProject } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { useWorkspace } from "../lib/workspace.ts";
-import { DueDateInput, PrioritySelect, usePatchProject } from "../components/projectFields.tsx";
+import { DueDateInput, usePatchProject } from "../components/projectFields.tsx";
 
 /**
- * Every project in one list, in priority order (PARSEC-T-16.4): drag to reorder (the Schedule mixes plates in this
- * order), set priority and due dates in place, archive finished ones, start new ones.
+ * Every project in one ranked list (PARSEC-T-16.4): the order is the priority, so drag a project up to print it sooner
+ * (the Schedule mixes plates onto shared printers in this order). Set due dates in place, archive finished ones, start
+ * new ones. High/normal/low priority went on 7 Dec 2026: the owner wanted to rack and stack instead.
  */
 
 type Tab = "active" | "archived" | "shared";
 
 const usePatch = usePatchProject;
 
-// Grid columns: grip, project, status, progress, due, finish, priority, archive.
-const COLS = "grid grid-cols-[18px_minmax(160px,1fr)_140px_110px_116px_64px_86px_28px] items-center gap-3";
+// Grid columns: grip, place, project, status, progress, due, finish, archive.
+const COLS = "grid grid-cols-[18px_20px_minmax(160px,1fr)_140px_110px_116px_64px_28px] items-center gap-3";
 // With the New project panel open: progress as a number, no finish column.
-const COLS_COMPACT = "grid grid-cols-[18px_minmax(160px,1fr)_140px_48px_116px_86px_28px] items-center gap-3";
+const COLS_COMPACT = "grid grid-cols-[18px_20px_minmax(160px,1fr)_140px_48px_116px_28px] items-center gap-3";
 
 function DueDate({ p, onChange }: { p: WorkspaceProject; onChange: (v: string | null) => void }) {
   return <DueDateInput value={p.dueDate} late={p.late} label={`Due date for ${p.name}`} onChange={onChange} />;
 }
 
-function Row({ p, owner, compact }: { p: WorkspaceProject; owner: boolean; compact: boolean }) {
+function Row({ p, n, owner, compact }: { p: WorkspaceProject; n: number; owner: boolean; compact: boolean }) {
   const patch = usePatch();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: p.id, disabled: !owner });
   const pc = p.progress.percent;
@@ -46,6 +47,9 @@ function Row({ p, owner, compact }: { p: WorkspaceProject; owner: boolean; compa
       <button className={`text-fg-muted ${owner ? "cursor-grab touch-none hover:text-fg" : "invisible"}`} aria-label={`Move ${p.name}`} {...attributes} {...listeners}>
         <Icon name="grip" className="h-4 w-4" />
       </button>
+      <span className="text-right font-mono text-sm text-fg-muted" aria-label={`Number ${n}`}>
+        {n}
+      </span>
       <Link to={`/p/${p.slug}`} className="min-w-0 hover:underline">
         <div className="flex items-center gap-2">
           <ProjectDot id={p.id} />
@@ -70,13 +74,6 @@ function Row({ p, owner, compact }: { p: WorkspaceProject; owner: boolean; compa
         )}
       </div>
       {!compact && <div className="font-mono text-xs text-fg-secondary">{p.eta ? dayMonth(p.eta) : "—"}</div>}
-      <div>
-        {owner ? (
-          <PrioritySelect className="w-full" value={p.priority} label={`Priority for ${p.name}`} onChange={(v) => patch.mutate({ slug: p.slug, body: { priority: v } })} />
-        ) : (
-          <span className="text-xs text-fg-secondary">{PRIORITY_LABEL[p.priority]}</span>
-        )}
-      </div>
       <div>
         {owner && (
           <button className="grid h-7 w-7 place-items-center rounded-md text-fg-muted hover:bg-surface-sunken hover:text-fg" title="Archive: put it away, keeping its files and history" aria-label={`Archive ${p.name}`} onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
@@ -116,21 +113,23 @@ function ActiveList({ projects, compact }: { projects: WorkspaceProject[]; compa
         <div className={compact ? "min-w-[700px]" : "min-w-[840px]"}>
           <div className={`${compact ? COLS_COMPACT : COLS} border-b border-edge bg-surface-sunken px-4 py-2 text-xs font-medium text-fg-muted`}>
             <span />
+            <span className="text-right">#</span>
             <span>Project</span>
             <span>Status</span>
             <span>{compact ? "Done" : "Progress"}</span>
             <span>Due</span>
             {!compact && <span>Finish</span>}
-            <span>Priority</span>
             <span />
           </div>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
             <SortableContext items={order} strategy={verticalListSortingStrategy}>
               <ul>
-                {order.map((id) => {
-                  const p = byId.get(id);
-                  return p ? <Row key={id} p={p} owner={p.role === "owner"} compact={compact} /> : null;
-                })}
+                {order
+                  .filter((id) => byId.has(id))
+                  .map((id, i) => {
+                    const p = byId.get(id)!;
+                    return <Row key={id} p={p} n={i + 1} owner={p.role === "owner"} compact={compact} />;
+                  })}
               </ul>
             </SortableContext>
           </DndContext>
@@ -183,11 +182,10 @@ function NewProject({ onClose }: { onClose: () => void }) {
   const [material, setMaterial] = useState<Material>("pla-basic");
   const [picked, setPicked] = useState<number[] | null>(null);
   const [due, setDue] = useState("");
-  const [priority, setPriority] = useState<Priority>("normal");
   const [visibility, setVisibility] = useState<"private" | "public">("private");
   const ids = picked ?? (printers.data ?? []).map((p) => p.id);
   const create = useMutation({
-    mutationFn: () => api<{ slug: string }>("/api/projects", { method: "POST", json: { name, public: visibility === "public", printerIds: ids, material, priority, dueDate: due || null } }),
+    mutationFn: () => api<{ slug: string }>("/api/projects", { method: "POST", json: { name, public: visibility === "public", printerIds: ids, material, dueDate: due || null } }),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["projects"] });
       void qc.invalidateQueries({ queryKey: ["workspace"] });
@@ -255,20 +253,6 @@ function NewProject({ onClose }: { onClose: () => void }) {
           <input type="date" className="input font-mono text-sm" value={due} onChange={(e) => setDue(e.target.value)} />
         </label>
         <div>
-          <span className={label}>Priority</span>
-          <Segmented
-            label="Priority"
-            options={[
-              { id: "low", label: "Low" },
-              { id: "normal", label: "Normal" },
-              { id: "high", label: "High" },
-            ]}
-            value={priority}
-            onChange={setPriority}
-          />
-          <p className="mt-1.5 text-xs text-fg-muted">High goes ahead of other projects on the printers.</p>
-        </div>
-        <div>
           <span className={label}>Who can see it</span>
           <Segmented
             label="Who can see it"
@@ -288,7 +272,7 @@ function NewProject({ onClose }: { onClose: () => void }) {
             Create project
           </button>
         </div>
-        <p className="text-xs text-fg-muted">Next: import its files, or share a drop-off link so someone can send them.</p>
+        <p className="text-xs text-fg-muted">It starts at the bottom of your list: drag it up to print it sooner. Next: import its files, or share a drop-off link so someone can send them.</p>
       </form>
     </Panel>
   );
@@ -314,7 +298,7 @@ export default function Projects() {
   ];
   return (
     <div className="space-y-5">
-      <PageHead title="Projects" sub={`${owned.length} active${archived.length ? ` · ${archived.length} archived` : ""}. Drag to set priority: the Schedule mixes plates onto your printers in this order.`}>
+      <PageHead title="Projects" sub={`${owned.length} active${archived.length ? ` · ${archived.length} archived` : ""}. Drag to rank them: the top project prints first, and the Schedule mixes plates onto your printers in this order.`}>
         {session?.canCreateProjects && !showNew && (
           <button className="btn-primary" onClick={() => setNew(true)}>
             <Icon name="plus" className="h-4 w-4" />
