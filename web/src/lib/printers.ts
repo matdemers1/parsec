@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import type { PrinterLive } from "../../../src/shared/telemetry.ts";
+import type { AmsTray, PrinterLive } from "../../../src/shared/telemetry.ts";
 import { api } from "./api.ts";
 
 export type { AmsTray, AmsUnit, PrinterIssue, PrinterLive, Telemetry, Temp } from "../../../src/shared/telemetry.ts";
@@ -25,6 +25,16 @@ export function usePrintersLive(enabled = true) {
   }, [qc, enabled]);
   return q;
 }
+
+/**
+ * Roughly what's left on a spool, in grams: the printer's percent of the spool's full weight, both from its tag, to the
+ * nearest 10 g. A spool without a tag says neither; one whose tag gives no weight is taken as Bambu's 1 kg.
+ */
+export function gramsLeft(tray: Pick<AmsTray, "empty" | "remain" | "weight">): number | null {
+  if (tray.empty || tray.remain === null) return null;
+  return Math.round(((tray.remain / 100) * (tray.weight ?? 1000)) / 10) * 10;
+}
+export const gramsText = (g: number) => (g >= 1000 ? `~${(g / 1000).toFixed(1)} kg` : `~${g} g`);
 
 /** A report older than this, on a printer that's meant to be connected, is suspicious. */
 export const STALE_MS = 3 * 60_000;

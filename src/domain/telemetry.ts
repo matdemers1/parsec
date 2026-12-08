@@ -108,6 +108,7 @@ function tray(t: Obj, slot: number, active: boolean, present?: boolean): AmsTray
   const type = str(t.tray_type);
   const c = colour(t.tray_color);
   const remain = num(t.remain);
+  const weight = num(t.tray_weight);
   return {
     slot,
     // The AMS says which slots hold a spool (tray_exist_bits); without that, an empty slot reports only blanks. A spool
@@ -117,6 +118,7 @@ function tray(t: Obj, slot: number, active: boolean, present?: boolean): AmsTray
     brand: str(t.tray_sub_brands),
     colour: c,
     remain: remain !== null && remain >= 0 ? remain : null,
+    weight: weight !== null && weight > 0 ? weight : null,
     active,
   };
 }
@@ -216,7 +218,7 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
         const slot = num(t.id) ?? 0;
         const present = exist !== null && id < 128 ? ((exist >> BigInt(id * 4 + slot)) & 1n) === 1n : undefined;
         const tr = tray(t, slot, trayNow !== null && trayNow < 254 && (id >= 128 ? trayNow === id : Math.floor(trayNow / 4) === id && trayNow % 4 === slot), present);
-        return tr.empty ? { ...tr, colour: null, remain: null } : tr;
+        return tr.empty ? { ...tr, colour: null, remain: null, weight: null } : tr;
       }),
     };
   });

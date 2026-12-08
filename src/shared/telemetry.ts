@@ -22,6 +22,8 @@ export interface AmsTray {
   colour: string | null;
   /** Percent left, from the spool's tag; null when the printer can't tell (a spool without a tag). */
   remain: number | null;
+  /** The spool's filament when full, in grams, from its tag (1000 on a Bambu 1 kg spool); null when it doesn't say. */
+  weight: number | null;
   active: boolean;
 }
 

@@ -44,7 +44,7 @@ const x1c = {
         humidity: "4",
         temp: "24.1",
         tray: [
-          { id: "0", tray_type: "PLA", tray_sub_brands: "PLA Basic", tray_color: "161616FF", remain: 64 },
+          { id: "0", tray_type: "PLA", tray_sub_brands: "PLA Basic", tray_color: "161616FF", remain: 64, tray_weight: "1000" },
           { id: "1", tray_type: "PLA", tray_sub_brands: "PLA Basic", tray_color: "FFFFFFFF", remain: 31 },
           { id: "2", tray_type: "PLA", tray_sub_brands: "", tray_color: "C0392BFF", remain: -1 },
           { id: "3" },
@@ -100,8 +100,8 @@ describe("reading an X1C report", () => {
     expect(t.ams.active).toEqual({ unit: 0, slot: 0 });
     const [u] = t.ams.units;
     expect(u).toMatchObject({ id: 0, name: "AMS", humidityLevel: 4, humidity: null, temp: 24.1 });
-    expect(u.trays[0]).toEqual({ slot: 0, empty: false, type: "PLA", brand: "PLA Basic", colour: "#161616", remain: 64, active: true });
-    expect(u.trays[2]).toMatchObject({ colour: "#C0392B", remain: null, brand: null, active: false });
+    expect(u.trays[0]).toEqual({ slot: 0, empty: false, type: "PLA", brand: "PLA Basic", colour: "#161616", remain: 64, weight: 1000, active: true });
+    expect(u.trays[2]).toMatchObject({ colour: "#C0392B", remain: null, weight: null, brand: null, active: false });
     expect(u.trays[3].empty).toBe(true);
     expect(t.ams.external?.empty).toBe(true);
   });

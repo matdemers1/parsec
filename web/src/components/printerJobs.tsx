@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
-import { usePrintersLive, type AmsTray, type PrinterLive, type Telemetry } from "../lib/printers.ts";
+import { gramsLeft, gramsText, usePrintersLive, type AmsTray, type PrinterLive, type Telemetry } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
 import { Switch } from "./printerControls.tsx";
@@ -140,7 +140,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
                   {loaded.map((l, i) => (
                     <option key={i} value={i}>
                       {l.label}: {l.t.brand ?? l.t.type ?? "untagged spool"}
-                      {l.t.remain !== null ? ` · ${l.t.remain}% left` : ""}
+                      {l.t.remain !== null ? ` · ${l.t.remain}% left (${gramsText(gramsLeft(l.t)!)})` : ""}
                     </option>
                   ))}
                 </select>

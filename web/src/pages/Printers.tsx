@@ -8,7 +8,7 @@ import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintB
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
 import type { ScheduleSlot, WorkspacePrinter } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
-import { MODEL_NAMES, STALE_MS, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry, type Temp } from "../lib/printers.ts";
+import { gramsLeft, gramsText, MODEL_NAMES, STALE_MS, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry, type Temp } from "../lib/printers.ts";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { PrinterManager } from "./Account.tsx";
@@ -202,7 +202,7 @@ function Spool({ tray, size = "h-6 w-14" }: { tray: AmsTray; size?: string }) {
     <span
       className={`block rounded-md ${size} ${tray.empty ? "border border-dashed border-edge-strong" : "border border-fg/25"} ${tray.active ? "ring-2 ring-accent-teal ring-offset-2 ring-offset-surface-raised" : ""}`}
       style={tray.empty || !tray.colour ? undefined : { background: tray.colour }}
-      title={tray.empty ? "Empty" : [tray.brand ?? tray.type, tray.remain !== null ? `${tray.remain}% left` : null].filter(Boolean).join(" · ")}
+      title={tray.empty ? "Empty" : [tray.brand ?? tray.type, tray.remain !== null ? `${tray.remain}% left` : null, gramsLeft(tray) !== null ? `${gramsText(gramsLeft(tray)!)} of filament` : null].filter(Boolean).join(" · ")}
     />
   );
 }
@@ -223,6 +223,7 @@ function AmsStrip({ t }: { t: Telemetry }) {
                 <Spool tray={tr} />
                 <div className="truncate text-[11px] text-fg-secondary">{tr.empty ? "Empty" : (tr.type ?? "Loaded")}</div>
                 <div className="font-mono text-[11px] text-fg-muted">{tr.empty ? "" : tr.remain !== null ? `${tr.remain}%` : "—"}</div>
+                {gramsLeft(tr) !== null && <div className="font-mono text-[11px] text-fg-secondary">{gramsText(gramsLeft(tr)!)}</div>}
               </div>
             ))}
             {t.ams.external && (
@@ -632,7 +633,9 @@ function Slot({ tray, action }: { tray: AmsTray; action?: React.ReactNode }) {
         (tray.remain !== null ? (
           <>
             <Bar value={tray.remain} of={100} colour={tray.remain < 20 ? "rgb(var(--status-warn))" : "rgb(var(--text-secondary))"} className="h-1" />
-            <div className={`font-mono text-[11px] ${tray.remain < 20 ? "text-status-warn" : "text-fg-muted"}`}>{tray.remain}% left</div>
+            <div className={`font-mono text-[11px] ${tray.remain < 20 ? "text-status-warn" : "text-fg-muted"}`}>
+              {tray.remain}% left · {gramsText(gramsLeft(tray)!)}
+            </div>
           </>
         ) : (
           <div className="text-[11px] text-fg-muted">Amount unknown</div>
