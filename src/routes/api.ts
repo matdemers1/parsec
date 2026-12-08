@@ -81,6 +81,11 @@ import { kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } fro
 import { markStep, NeedsConfirm } from "../domain/steps.ts";
 import { MATERIAL_IDS, MATERIALS, parseMaterial } from "../domain/materials.ts";
 import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
+import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
+
+/** Site permissions on top of signing in (PARSEC-P-18). */
+const runPrinters = requirePermission(sql, "printers.manage");
+const makeTokens = requirePermission(sql, "tokens.create");
 
 /** Where imported models came from (PARSEC-T-12.2). */
 export const importSource = z.object({
@@ -1065,7 +1070,7 @@ function accountRoutes() {
   const big = bodyLimit({ maxSize: 200 * 1024 * 1024, onError: (c) => c.json({ error: "file too large" }, 413) });
 
   /** Add a common print: the raw file as the body, named by ?name= (.3mf, .stl or .zip), optional ?title=. */
-  r.post("/common/items", requireUser, big, async (c) => {
+  r.post("/common/items", runPrinters, big, async (c) => {
     const name = c.req.query("name");
     if (!modelFile(name)) return c.json({ error: "name a .3mf, .stl or .zip file (?name=bin.3mf)" }, 400);
     const id = await addItem(sql, c.get("userId")!, name!, new Uint8Array(await c.req.arrayBuffer()), c.req.query("title") ?? undefined);
@@ -1073,7 +1078,7 @@ function accountRoutes() {
   });
 
   /** Another file for a common print (a lid for the bin). */
-  r.post("/common/items/:id/files", requireUser, big, async (c) => {
+  r.post("/common/items/:id/files", runPrinters, big, async (c) => {
     const name = c.req.query("name");
     if (!modelFile(name)) return c.json({ error: "name a .3mf, .stl or .zip file (?name=lid.3mf)" }, 400);
     const id = Number(param(c, "id"));
@@ -1081,27 +1086,27 @@ function accountRoutes() {
     return c.json((await listItems(sql, c.get("userId")!)).find((i) => i.id === id));
   });
 
-  r.patch("/common/items/:id", requireUser, async (c) => {
+  r.patch("/common/items/:id", runPrinters, async (c) => {
     const b = z.object({ title: z.string().min(1).max(120) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     await renameItem(sql, c.get("userId")!, Number(param(c, "id")), b.data.title);
     return c.json({ ok: true });
   });
 
-  r.delete("/common/items/:id", requireUser, async (c) => {
+  r.delete("/common/items/:id", runPrinters, async (c) => {
     await removeItem(sql, c.get("userId")!, Number(param(c, "id")));
     return c.json({ ok: true });
   });
 
   /** Print a common print next on a printer, in a filament: to the front of that printer's queue. */
-  r.post("/common/print", requireUser, async (c) => {
+  r.post("/common/print", runPrinters, async (c) => {
     const b = z.object({ itemId: z.number().int(), printerId: z.number().int(), filamentCode: z.string().min(1).max(20), count: z.number().int().min(1).max(10).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     return c.json(await printFirst(sql, c.get("userId")!, b.data));
   });
 
   /** Take a queued common-print plate back off. */
-  r.delete("/common/plates/:id", requireUser, async (c) => {
+  r.delete("/common/plates/:id", runPrinters, async (c) => {
     await cancelPlate(sql, c.get("userId")!, Number(param(c, "id")));
     return c.json({ ok: true });
   });
@@ -1119,7 +1124,7 @@ function accountRoutes() {
   });
 
   /** Set the shelf up from confirmed starting counts (an empty list starts it empty). */
-  r.post("/shelf/start", requireUser, async (c) => {
+  r.post("/shelf/start", runPrinters, async (c) => {
     const b = z.object({ counts: z.array(z.object({ code: filamentCode, grams: z.number().min(0).max(1_000_000) })).max(200) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     for (const x of b.data.counts) if (!(await knownFilament(x.code))) return c.json({ error: `unknown filament ${x.code}` }, 400);
@@ -1127,7 +1132,7 @@ function accountRoutes() {
     return c.json({ ok: true });
   });
 
-  r.post("/shelf/spools", requireUser, async (c) => {
+  r.post("/shelf/spools", runPrinters, async (c) => {
     const b = z
       .object({ code: filamentCode, grams: z.number().positive().max(10_000).default(1000), count: z.number().int().min(1).max(50).default(1), note: z.string().trim().max(200).optional() })
       .safeParse(await body(c));
@@ -1136,7 +1141,7 @@ function accountRoutes() {
     return c.json({ ids: await addSpools(sql, c.get("userId")!, b.data) });
   });
 
-  r.patch("/shelf/spools/:id", requireUser, async (c) => {
+  r.patch("/shelf/spools/:id", runPrinters, async (c) => {
     const b = z
       .object({ grams: z.number().min(0).max(10_000).optional(), status: z.enum(["sealed", "open", "empty"]).optional(), note: z.string().trim().max(200).optional() })
       .safeParse(await body(c));
@@ -1145,19 +1150,19 @@ function accountRoutes() {
     return c.json({ ok: true });
   });
 
-  r.delete("/shelf/spools/:id", requireUser, async (c) => {
+  r.delete("/shelf/spools/:id", runPrinters, async (c) => {
     await removeSpool(sql, c.get("userId")!, Number(param(c, "id")));
     return c.json({ ok: true });
   });
 
   /** A scanned box (PARSEC-T-14.2): a barcode Parsec knows adds its spool; an unknown one comes back to be named. */
-  r.post("/shelf/scan", requireUser, async (c) => {
+  r.post("/shelf/scan", runPrinters, async (c) => {
     const b = z.object({ text: z.string().max(500) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     return c.json(await scanBarcode(sql, c.get("userId")!, b.data.text));
   });
 
-  r.post("/shelf/barcodes", requireUser, async (c) => {
+  r.post("/shelf/barcodes", runPrinters, async (c) => {
     const b = z
       .object({ text: z.string().min(1).max(500), format: z.string().max(40).optional(), code: filamentCode, grams: z.number().positive().max(10_000) })
       .safeParse(await body(c));
@@ -1166,7 +1171,7 @@ function accountRoutes() {
     return c.json(await learnBarcode(sql, c.get("userId")!, b.data));
   });
 
-  r.delete("/shelf/barcodes", requireUser, async (c) => {
+  r.delete("/shelf/barcodes", runPrinters, async (c) => {
     const b = z.object({ text: z.string().min(1).max(500) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     await forgetBarcode(sql, c.get("userId")!, b.data.text);
@@ -1258,7 +1263,7 @@ function accountRoutes() {
    * temperatures, fans, homing and moving, the AMS, AI detection, clearing an error. Refused with the reason when the
    * printer's state doesn't allow it. Every command, sent or not, goes in the printer's command log.
    */
-  r.post("/printers/:id/command", requireUser, async (c) => {
+  r.post("/printers/:id/command", runPrinters, async (c) => {
     const b = Command.safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const userId = c.get("userId")!;
@@ -1352,20 +1357,20 @@ function accountRoutes() {
     return r2 ? c.json(r2) : c.json({ error: "no such printer" }, 404);
   });
 
-  r.post("/printers", requireUser, async (c) => {
+  r.post("/printers", runPrinters, async (c) => {
     const b = z.object({ model: z.string().min(1).max(40), name: z.string().trim().max(60).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     return c.json(await addPrinter(sql, SEED_DIR, c.get("userId")!, b.data));
   });
 
-  r.patch("/printers/:id", requireUser, async (c) => {
+  r.patch("/printers/:id", runPrinters, async (c) => {
     const b = z.object({ name: z.string().trim().min(1).max(60) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     await renamePrinter(sql, c.get("userId")!, Number(param(c, "id")), b.data.name);
     return c.json({ ok: true });
   });
 
-  r.delete("/printers/:id", requireUser, async (c) => {
+  r.delete("/printers/:id", runPrinters, async (c) => {
     await removePrinter(sql, c.get("userId")!, Number(param(c, "id")));
     return c.json({ ok: true });
   });
@@ -1373,7 +1378,7 @@ function accountRoutes() {
   /** Watching a printer over the LAN (PARSEC-T-9.2): its address, serial and status. The access code never comes back. */
   r.get("/printers/:id/lan", requireUser, async (c) => c.json(await printerLan(sql, c.get("userId")!, Number(param(c, "id")))));
 
-  r.put("/printers/:id/lan", requireUser, async (c) => {
+  r.put("/printers/:id/lan", runPrinters, async (c) => {
     const b = z
       .object({
         host: z.string().trim().min(1).max(253),
@@ -1390,7 +1395,7 @@ function accountRoutes() {
     return c.json(await printerLan(sql, c.get("userId")!, Number(param(c, "id"))));
   });
 
-  r.delete("/printers/:id/lan", requireUser, async (c) => {
+  r.delete("/printers/:id/lan", runPrinters, async (c) => {
     await deletePrinterLan(sql, c.get("userId")!, Number(param(c, "id")));
     await watcher?.sync();
     void syncCamerasNow();
@@ -1472,7 +1477,7 @@ function accountRoutes() {
 
   r.get("/me/tokens", requireUser, async (c) => c.json(await listTokens(sql, c.get("userId")!)));
 
-  r.post("/me/tokens", requireUser, async (c) => {
+  r.post("/me/tokens", makeTokens, async (c) => {
     const b = z.object({ name: z.string().trim().min(1).max(60), scope: z.enum(["read", "write"]), days: z.number().int().min(1).max(3650).nullable().optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     try {
@@ -1488,9 +1493,7 @@ function accountRoutes() {
   });
 
   /** Admin: an invite that lets someone create their own projects (PARSEC-REQ-020). */
-  r.post("/invites", requireUser, async (c) => {
-    const [u] = await sql<{ is_admin: boolean }[]>`select is_admin from users where id = ${c.get("userId")!}`;
-    if (!u?.is_admin) return c.json({ error: "only the admin can invite people to create projects" }, 403);
+  r.post("/invites", requirePermission(sql, "admin.users"), async (c) => {
     const b = z.object({ note: z.string().max(200).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const inv = await createInvite(sql, c.get("userId")!, { canCreateProjects: true, note: b.data.note });
@@ -1522,7 +1525,7 @@ export function apiRoutes() {
   r.onError((e, c) => {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
     if (e instanceof NotFound) return c.json({ error: e.message }, 404);
-    if (e instanceof Forbidden) return c.json({ error: e.message }, 403);
+    if (e instanceof Forbidden || e instanceof PermissionDenied) return c.json({ error: e.message }, 403);
     if (e instanceof ShelfError) return c.json({ error: e.message }, 400);
     console.error("[api]", e);
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 500);

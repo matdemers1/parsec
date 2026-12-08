@@ -6,7 +6,8 @@ import { Forbidden, NotFound, type Project } from "../domain/projects.ts";
 import { findShareLink, MAX_COPIES, sendFiles, SHARE_ACCEPTED, shareStatus, via, type ShareLink } from "../domain/share.ts";
 import { appendChunk, CHUNK_MAX, completeUpload, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
 import { bad, body, param } from "./access.ts";
-import type { Env } from "./auth.ts";
+import { clientIp, type Env } from "./auth.ts";
+import { checkHumanPass, humanMessage, issueHumanPass, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
 
 /**
  * A drop-off link's own API (PARSEC-REQ-032), no account needed: /api/share/<token>. The token is the whole
@@ -37,10 +38,29 @@ export function shareRoutes() {
   r.use("/:token/*", linked);
   r.use("/:token", linked);
 
-  r.get("/:token", async (c) => c.json({ ...(await shareStatus(sql, c.get("link"), c.get("shareProject"))), chunk: CHUNK_MAX }));
+  r.get("/:token", async (c) => c.json({ ...(await shareStatus(sql, c.get("link"), c.get("shareProject"))), chunk: CHUNK_MAX, turnstileSiteKey: turnstileKeys()?.siteKey ?? null }));
+
+  /**
+   * The human check (PARSEC-P-18): a solved Turnstile token buys a signed pass for this link, sent back as the
+   * X-Parsec-Human header on uploads and sends, so a visit is checked once rather than per file.
+   */
+  r.post("/:token/human", async (c) => {
+    const b = z.object({ human: z.string().max(2048) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const check = await verifyHuman(b.data.human, clientIp(c), "dropoff");
+    if (!check.ok) return c.json({ error: humanMessage[check.reason] }, check.reason === "not_set_up" ? 503 : check.reason === "unreachable" ? 502 : 400);
+    const { pass, expiresAt } = issueHumanPass(c.get("link").id);
+    return c.json({ pass, expiresAt });
+  });
+
+  /** Starting an upload and sending to the queue need the pass; the chunks of an upload already started don't. */
+  const human = async (c: Context<ShareEnv>, next: Next) => {
+    if (!checkHumanPass(c.req.header("x-parsec-human"), c.get("link").id)) return c.json({ error: "finish the human check first", human: true }, 403);
+    await next();
+  };
 
   /** Start or resume an upload, as the project's own uploads do, charged to the link's maker. */
-  r.post("/:token/uploads", async (c) => {
+  r.post("/:token/uploads", human, async (c) => {
     const b = z.object({ name: z.string().min(1).max(300), size: z.number().int().positive().max(2 * 2 ** 30), sha256: z.string().regex(/^[0-9a-f]{64}$/i).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const name = b.data.name.split(/[\\/]/).pop() ?? "";
@@ -72,7 +92,7 @@ export function shareRoutes() {
   );
 
   /** Put uploaded files in the queue: one filament, how many of each file (or of all of them), and a note. */
-  r.post("/:token/sends", async (c) => {
+  r.post("/:token/sends", human, async (c) => {
     const b = z
       .object({
         paths: z.array(z.string().min(1).max(300)).min(1).max(200),

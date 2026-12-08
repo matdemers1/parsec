@@ -50,8 +50,9 @@ describe("migration 003 (PARSEC-REQ-019, PARSEC-REQ-021)", () => {
     expect(p).toMatchObject({ id: 1, slug: "freighter", kind: "falcon", public: true });
     expect(p.settings).toEqual({ scale: 2.5, targetPlateHours: 12 });
     expect(await sql`select project_id, user_id, role from project_members`).toEqual([{ project_id: 1, user_id: OWNER, role: "owner" }]);
-    const [u] = await sql`select is_admin, can_create_projects from users`;
-    expect(u).toEqual({ is_admin: true, can_create_projects: true });
+    // Migration 040 turned the two flags into a role.
+    const [u] = await sql`select role, status from users`;
+    expect(u).toEqual({ role: "admin", status: "active" });
   });
   it("turns the two beds into the owner's printers, in queue order, keeping a renamed bed", async () => {
     const printers = await projectPrinters(sql, 1);

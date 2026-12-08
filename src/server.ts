@@ -8,6 +8,7 @@ import { sql } from "./db/index.ts";
 import type { OidcClient } from "./auth/oidc.ts";
 import { apiRoutes, fileRoutes } from "./routes/api.ts";
 import { attachAuth, authRoutes, oidcRoutes, sameOrigin, tokenGuard, type Env } from "./routes/auth.ts";
+import { adminRoutes } from "./routes/admin.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { shareRoutes } from "./routes/share.ts";
 
@@ -23,7 +24,9 @@ export function createApp(oidc: () => OidcClient | null) {
         styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
         fontSrc: ["'self'", "https://fonts.gstatic.com"],
         // WebAssembly compiles for the barcode reader on iPhone/iPad Safari (PARSEC-T-14.2); JavaScript eval stays off.
-        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
+        // Cloudflare Turnstile on the sign-up and drop-off forms (PARSEC-P-18): its script, and the iframe it draws.
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'", "https://challenges.cloudflare.com"],
+        frameSrc: ["https://challenges.cloudflare.com"],
         connectSrc: ["'self'"],
         // The camera's live view plays from a MediaSource object URL (PARSEC-T-17.3).
         mediaSrc: ["'self'", "blob:"],
@@ -43,6 +46,7 @@ export function createApp(oidc: () => OidcClient | null) {
   app.route("/api/auth", authRoutes(oidc));
   app.route("/auth/oidc", oidcRoutes(oidc));
   app.route("/api/share", shareRoutes());
+  app.route("/api/admin", adminRoutes());
   app.route("/api", apiRoutes());
   app.route("/files", fileRoutes());
   app.route("/mcp", mcpRoutes((req) => app.fetch(req)));

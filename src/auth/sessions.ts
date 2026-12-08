@@ -51,7 +51,8 @@ export interface ResolvedSession {
 /** Resolve a token to a live session, or null. Expired and revoked both mean null. */
 export async function resolve(sql: Sql, token: string): Promise<ResolvedSession | null> {
   const [s] = await sql<{ id: string; user_id: string; method: AuthMethod; revoked_at: Date | null; expires_at: Date; last_seen_at: Date }[]>`
-    select id, user_id, method, revoked_at, expires_at, last_seen_at from sessions where token_hash = ${hashToken(token)}`;
+    select s.id, s.user_id, s.method, s.revoked_at, s.expires_at, s.last_seen_at from sessions s join users u on u.id = s.user_id
+    where s.token_hash = ${hashToken(token)} and u.status = 'active'`;
   if (!s || s.revoked_at !== null || s.expires_at.getTime() <= Date.now()) return null;
   if (Date.now() - s.last_seen_at.getTime() > SLIDING_REFRESH_MS) {
     await sql`update sessions set last_seen_at = now(), expires_at = ${new Date(Date.now() + SESSION_TTL_MS)} where id = ${s.id}`;

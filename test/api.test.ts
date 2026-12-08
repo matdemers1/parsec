@@ -35,8 +35,16 @@ const EMAIL = "owner@parsec.test";
 const PASSWORD = "integration-test-password";
 const ORIGIN = { Origin: "http://localhost:5183" };
 
+/** A drop-off link's human pass (PARSEC-P-18), sent on its share calls once a test has one. */
+let HUMAN = "";
+
 async function req(path: string, init: RequestInit & { cookie?: string; json?: unknown } = {}) {
-  const headers: Record<string, string> = { ...ORIGIN, ...(init.cookie ? { Cookie: init.cookie } : {}), ...(init.json !== undefined ? { "Content-Type": "application/json" } : {}) };
+  const headers: Record<string, string> = {
+    ...ORIGIN,
+    ...(init.cookie ? { Cookie: init.cookie } : {}),
+    ...(init.json !== undefined ? { "Content-Type": "application/json" } : {}),
+    ...(HUMAN && path.startsWith("/api/share/") ? { "X-Parsec-Human": HUMAN } : {}),
+  };
   return app.request(path, { ...init, headers, body: init.json !== undefined ? JSON.stringify(init.json) : init.body });
 }
 
@@ -99,9 +107,9 @@ describe("logged out (PARSEC-REQ-016, PARSEC-REQ-005)", () => {
       expect((await req(path)).status, path).toBe(401);
     }
   });
-  it("can't sign up without an invite", async () => {
+  it("can't sign up without the human check, or with a made-up invite", async () => {
     expect((await req("/api/auth/signup", { method: "POST", json: { email: "x@y.z", password: "a-long-enough-password" } })).status).toBe(400);
-    expect((await req("/api/auth/signup", { method: "POST", json: { invite: "not-a-real-invite-token", email: "x@y.z", password: "a-long-enough-password" } })).status).toBe(404);
+    expect((await req("/api/auth/signup", { method: "POST", json: { invite: "not-a-real-invite-token", email: "x@y.z", password: "a-long-enough-password", human: "t" } })).status).toBe(404);
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from users`;
     expect(n).toBe(1);
   });
@@ -381,7 +389,7 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
     expect((await req("/api/shelf/scan", { method: "POST", cookie, json: { text: "   " } })).status).toBe(400);
     // The page may compile the WebAssembly barcode reader (iPhone Safari has no BarcodeDetector), and still not eval.
     const csp = (await req("/healthz")).headers.get("content-security-policy")!;
-    expect(csp).toMatch(/script-src 'self' 'wasm-unsafe-eval'(;|$)/);
+    expect(csp).toMatch(/script-src 'self' 'wasm-unsafe-eval'( https:\/\/challenges\.cloudflare\.com)?(;|$)/);
     expect((await req("/api/shelf/barcodes", { method: "DELETE", cookie, json: { text: "012345678905" } })).status).toBe(200);
     expect((await j(req("/api/shelf/scan", { method: "POST", cookie, json: { text: "012345678905" } }))).known).toBeNull();
   });
@@ -477,11 +485,11 @@ describe("projects, sharing and printers as data (P-5: PARSEC-REQ-019..021)", ()
     const inv = await j(req(`/api/p/${slug}/invites`, { method: "POST", cookie: owner, json: { role: "view", note: "for Sam" } }));
     const token = new URL(inv.url).pathname.split("/").pop()!;
     expect(await j(req(`/api/invites/${token}`))).toMatchObject({ projectName: "Trench run", role: "view", canCreateProjects: false });
-    const res = await req("/api/auth/signup", { method: "POST", json: { invite: token, ...FRIEND } });
+    const res = await req("/api/auth/signup", { method: "POST", json: { invite: token, ...FRIEND, human: "t" } });
     expect(res.status).toBe(200);
     friend = (res.headers.get("set-cookie") ?? "").split(";")[0];
     // Single use.
-    expect((await req("/api/auth/signup", { method: "POST", json: { invite: token, email: "other@parsec.test", password: "another-password-12" } })).status).toBe(404);
+    expect((await req("/api/auth/signup", { method: "POST", json: { invite: token, email: "other@parsec.test", password: "another-password-12", human: "t" } })).status).toBe(404);
     const list = await j(req("/api/projects", { cookie: friend }));
     expect(list.map((p: { slug: string; role: string | null }) => [p.slug, p.role])).toEqual([
       ["trench-run", "view"],
@@ -1726,6 +1734,8 @@ describe("drop-off links (PARSEC-REQ-032)", () => {
     const made = await j(req(`${P}/share-links`, { method: "POST", cookie: owner, json: { name: "Dad" } }));
     expect(made.url).toMatch(/^http:\/\/localhost:5183\/s\/[A-Za-z0-9_-]{32}$/);
     S = `/api/share/${made.url.split("/s/")[1]}`;
+    HUMAN = "";
+    HUMAN = (await j(req(`${S}/human`, { method: "POST", json: { human: "t" } }))).pass;
     const links = await j(req(`${P}/share-links`, { cookie: owner }));
     expect(links).toMatchObject([{ name: "Dad", url: made.url, sends: 0 }]);
     const v = await j(req(S));
@@ -1786,6 +1796,8 @@ describe("drop-off links (PARSEC-REQ-032)", () => {
   it("takes how many of each file: 3 of one part, 1 of another; a file with nothing new stops the whole send", async () => {
     const made = await j(req(`${P}/share-links`, { method: "POST", cookie: owner, json: { name: "Dad" } }));
     S = `/api/share/${made.url.split("/s/")[1]}`;
+    HUMAN = "";
+    HUMAN = (await j(req(`${S}/human`, { method: "POST", json: { human: "t" } }))).pass;
     const hinge = await send("hinge.stl", writeStl(box(14, 9, 6)));
     const clip = await send("clip.stl", writeStl(box(8, 5, 4)));
     const old = await send("bracket.stl", bracket);

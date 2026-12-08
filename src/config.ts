@@ -11,6 +11,7 @@ export const config = {
   port: Number(process.env.PORT ?? 8795),
   baseUrl,
   secure: baseUrl.startsWith("https://"),
+  production: process.env.NODE_ENV === "production",
   /** KEK for TOTP secrets: 32 random bytes, base64. */
   secretKey: req("PARSEC_SECRET_KEY", process.env.NODE_ENV === "production" ? undefined : "ZGV2LW9ubHktc2VjcmV0LWtleS1ub3QtZm9yLXByb2Q="),
   pepper: req("AUTH_PEPPER", process.env.NODE_ENV === "production" ? undefined : "dev-only-pepper"),
@@ -26,6 +27,11 @@ export const config = {
   scadUrl: process.env.SCAD_URL ?? "http://127.0.0.1:8797",
   /** The project the site's root shows. */
   defaultProject: process.env.DEFAULT_PROJECT ?? "freighter",
+  /** Cloudflare Turnstile for sign-up requests and drop-off links (PARSEC-P-18). Outside production, Cloudflare's always-pass test keys. */
+  turnstile: {
+    siteKey: process.env.TURNSTILE_SITE_KEY || (process.env.NODE_ENV === "production" ? undefined : "1x00000000000000000000AA"),
+    secret: process.env.TURNSTILE_SECRET_KEY || (process.env.NODE_ENV === "production" ? undefined : "1x0000000000000000000000000000000AA"),
+  },
   d3auth: {
     issuer: process.env.D3AUTH_ISSUER || undefined,
     clientId: process.env.D3AUTH_CLIENT_ID || undefined,

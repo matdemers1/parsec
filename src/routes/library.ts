@@ -5,6 +5,7 @@ import { Zip, ZipPassThrough } from "fflate";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql } from "../db/index.ts";
+import { can, siteRole } from "../auth/rbac.ts";
 import { MATERIAL_IDS, MATERIALS, parseMaterial, type Material } from "../domain/materials.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
@@ -110,6 +111,12 @@ const fileView = (f: FileRow) => ({
 export function libraryRoutes() {
   const r = new Hono<Env>();
   const lib = (c: Context<Env>) => libraryFor(sql, c.get("userId"), param(c, "lib"));
+  // A site Viewer browses libraries but changes nothing in them (PARSEC-P-18).
+  r.use("/libraries/*", async (c, next) => {
+    if (["GET", "HEAD"].includes(c.req.method)) return next();
+    if (!can(await siteRole(sql, c.get("userId")), "projects.edit")) return c.json({ error: "your account is view only; ask an admin" }, 403);
+    await next();
+  });
 
   /** Bambu filament colours with their material (PARSEC-T-13.1); `?material=petg-hf` (or `PETG HF`) for one material. */
   r.get("/filaments", async (c) => {

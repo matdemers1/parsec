@@ -47,8 +47,8 @@ export async function revokeToken(sql: Sql, userId: string, id: number): Promise
 export async function resolveToken(sql: Sql, token: string): Promise<{ id: number; userId: string; scope: Scope } | null> {
   if (!token.startsWith(TOKEN_PREFIX) || token.length > 100) return null;
   const [t] = await sql<{ id: number; user_id: string; scope: Scope; last_used_at: Date | null }[]>`
-    select id, user_id, scope, last_used_at from api_tokens
-    where token_hash = ${hashToken(token)} and revoked_at is null and (expires_at is null or expires_at > now())`;
+    select t.id, t.user_id, t.scope, t.last_used_at from api_tokens t join users u on u.id = t.user_id
+    where t.token_hash = ${hashToken(token)} and t.revoked_at is null and (t.expires_at is null or t.expires_at > now()) and u.status = 'active'`;
   if (!t) return null;
   if (!t.last_used_at || Date.now() - t.last_used_at.getTime() > 60_000) await sql`update api_tokens set last_used_at = now() where id = ${t.id}`;
   return { id: t.id, userId: t.user_id, scope: t.scope };

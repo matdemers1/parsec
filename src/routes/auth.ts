@@ -9,6 +9,10 @@ import * as login from "../auth/login.ts";
 import { verifyPassword } from "../auth/passwords.ts";
 import { OidcError, resolveIdentity, TX_COOKIE, type OidcClient } from "../auth/oidc.ts";
 import * as sessions from "../auth/sessions.ts";
+import * as throttle from "../auth/throttle.ts";
+import { audit, can, permissionsOf, type SiteRole } from "../auth/rbac.ts";
+import { humanMessage, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
+import { notifyAdmins, pendingCount, siteSettings } from "../domain/admin.ts";
 import { resolveToken, type Scope } from "../auth/tokens.ts";
 import { findInvite, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 
@@ -50,10 +54,10 @@ export async function attachAuth(c: Context<Env>, next: Next) {
 
 /**
  * What an API token may not touch, whatever its scope: signing in and passwords, tokens themselves, invites and
- * members (who gets in), printers' LAN access codes, and alert settings (the Bark URL carries a device key). Those stay
+ * members (who gets in), the admin panel, printers' LAN access codes, and alert settings (the Bark URL carries a device key). Those stay
  * in the browser.
  */
-const TOKEN_OFF_LIMITS = [/^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/lan(\/|$)/, /^\/api\/me\/alerts(\/|$)/];
+const TOKEN_OFF_LIMITS = [/^\/api\/admin(\/|$)/, /^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/lan(\/|$)/, /^\/api\/me\/alerts(\/|$)/];
 
 /** Keep API tokens to their scope: read tokens only read (the MCP endpoint checks each tool itself). */
 export async function tokenGuard(c: Context<Env>, next: Next) {
@@ -85,7 +89,16 @@ export async function sameOrigin(c: Context, next: Next) {
 }
 
 const LoginBody = z.object({ email: z.string().min(1).max(320), password: z.string().min(1).max(1024), totpCode: z.string().max(16).optional() });
-const SignUpBody = z.object({ invite: z.string().min(10).max(100), email: z.string().min(3).max(320), password: z.string().min(12).max(1024), displayName: z.string().max(80).optional() });
+const SignUpBody = z.object({
+  invite: z.string().min(10).max(100).optional(),
+  email: z.string().min(3).max(320),
+  password: z.string().min(12).max(1024),
+  displayName: z.string().max(80).optional(),
+  /** What a request without an invite says about itself, for the admin who reads it. */
+  note: z.string().max(500).optional(),
+  /** The Turnstile widget's answer (PARSEC-P-18). */
+  human: z.string().max(2048).optional(),
+});
 
 export function authRoutes(oidc: () => OidcClient | null) {
   const r = new Hono<Env>();
@@ -105,32 +118,60 @@ export function authRoutes(oidc: () => OidcClient | null) {
         return c.json({ error: "invalid credentials" }, 401);
       case "totp_required":
         return c.json({ status: "totp_required" });
+      case "pending":
+        return c.json({ error: "your account is waiting for an admin to let you in; try again once they have", status: "pending" }, 403);
+      case "disabled":
+        return c.json({ error: "this account has been turned off; ask an admin", status: "disabled" }, 403);
       case "session":
         sessions.writeSessionCookie(c, outcome.token, config.secure);
         return c.json({ status: "signed_in" });
     }
   });
 
-  /** The only way to make an account: from an invite link (PARSEC-REQ-020). Two-factor is offered right after. */
+  /**
+   * Make an account (PARSEC-REQ-020, PARSEC-P-18). With an invite link it works at once. Without one it's a request: the
+   * account waits, unable to sign in, until an admin approves it. Both pass Turnstile first. A request answers the same
+   * whether or not the email already has an account, so the form can't be used to find out who has one.
+   */
   r.post("/signup", async (c) => {
     const parsed = SignUpBody.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: "an invite, an email and a password of at least 12 characters are required" }, 400);
-    if (!(await findInvite(sql, parsed.data.invite))) return c.json({ error: "this invite link has been used or has expired" }, 404);
+    if (!parsed.success) return c.json({ error: "an email and a password of at least 12 characters are required" }, 400);
+    const { invite, human, ...input } = parsed.data;
+    const ip = clientIp(c);
+    if (invite && !(await findInvite(sql, invite))) return c.json({ error: "this invite link has been used or has expired" }, 404);
+    if (!invite && (await siteSettings(sql)).signupMode === "closed") return c.json({ error: "Parsec isn't taking requests for accounts right now; ask someone for an invite link" }, 403);
+    // Throttled like sign-in, by address: each attempt costs a password hash.
+    const tkeys = { account: `signup:${ip}`, ip: `signup:${ip}` };
+    const gate = await throttle.check(sql, tkeys);
+    if (!gate.allowed) return c.json({ error: "too many tries; wait a few minutes" }, 429);
+    const check = await verifyHuman(human, ip, "signup");
+    if (!check.ok) return c.json({ error: humanMessage[check.reason] }, check.reason === "not_set_up" ? 503 : check.reason === "unreachable" ? 502 : 400);
+    await throttle.recordFailure(sql, tkeys); // every sign-up counts against the address, so it can't be scripted past the widget
     let userId: string;
     try {
-      userId = await login.signUp(deps, parsed.data);
+      userId = await login.signUp(deps, { ...input, pending: !invite });
     } catch (e) {
-      if (e instanceof login.SignUpError) return c.json({ error: e.message }, 400);
+      if (e instanceof login.SignUpError) {
+        if (!invite && e.message.startsWith("there's already")) return c.json({ status: "pending" }, 202);
+        return c.json({ error: e.message }, 400);
+      }
       throw e;
     }
+    if (!invite) {
+      await audit(sql, { actorId: userId, ip, action: "signup.requested", targetUserId: userId, detail: { email: input.email.trim().toLowerCase() } });
+      const who = input.displayName?.trim() || input.email.trim().toLowerCase();
+      void notifyAdmins(sql, config.secretKey, config.baseUrl, { title: "Someone wants a Parsec account", body: `${who}${input.note ? `: ${input.note.slice(0, 120)}` : ""}`, key: `signup:${userId}` }, "/admin");
+      return c.json({ status: "pending" }, 202);
+    }
     try {
-      await redeemInvite(sql, parsed.data.invite, userId);
+      await redeemInvite(sql, invite, userId);
     } catch (e) {
       // Raced with another use of the same link: the account stays, without the access.
       if (e instanceof NotFound) return c.json({ error: e.message }, 404);
       throw e;
     }
-    const s = await sessions.issue(sql, userId, "password", { ip: clientIp(c), userAgent: c.req.header("user-agent") });
+    await audit(sql, { actorId: userId, ip, action: "signup.invited", targetUserId: userId, detail: { email: input.email.trim().toLowerCase() } });
+    const s = await sessions.issue(sql, userId, "password", { ip, userAgent: c.req.header("user-agent") });
     sessions.writeSessionCookie(c, s.token, config.secure);
     return c.json({ status: "signed_in" });
   });
@@ -145,9 +186,12 @@ export function authRoutes(oidc: () => OidcClient | null) {
   /** Who am I. The app calls this on load. */
   r.get("/session", async (c) => {
     const userId = c.get("userId");
-    if (!userId) return c.json({ authenticated: false, oidcAvailable: oidc() !== null });
-    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; is_admin: boolean; can_create_projects: boolean }[]>`
-      select u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.is_admin, u.can_create_projects,
+    if (!userId) {
+      const site = await siteSettings(sql);
+      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, turnstileSiteKey: turnstileKeys()?.siteKey ?? null });
+    }
+    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; role: SiteRole }[]>`
+      select u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.role,
         (select count(*)::int from identities i where i.user_id = u.id) as linked
       from users u left join credentials c on c.user_id = u.id where u.id = ${userId}`;
     return c.json({
@@ -156,8 +200,12 @@ export function authRoutes(oidc: () => OidcClient | null) {
       hasPassword: u.has_password === true,
       totpEnrolled: u.totp !== null,
       d3AuthLinked: u.linked > 0,
-      isAdmin: u.is_admin,
-      canCreateProjects: u.can_create_projects,
+      role: u.role,
+      permissions: permissionsOf(u.role),
+      isAdmin: u.role === "admin",
+      canCreateProjects: can(u.role, "projects.create"),
+      // Requests waiting on an admin, for the badge in the sidebar.
+      ...(can(u.role, "admin.users") ? { pendingRequests: await pendingCount(sql) } : {}),
       oidcAvailable: oidc() !== null,
     });
   });
@@ -174,6 +222,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const s = await sessions.issue(sql, userId, "password", { ip: clientIp(c), userAgent: c.req.header("user-agent") });
     sessions.writeSessionCookie(c, s.token, config.secure);
     await sql`insert into events (user_id, action) values (${userId}, 'password_changed')`;
+    await audit(sql, { actorId: userId, ip: clientIp(c), action: "user.password_changed", targetUserId: userId });
     return c.body(null, 204);
   });
 
@@ -187,6 +236,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
     if (!body.success) return c.json({ error: "a code is required" }, 400);
     if (!(await login.confirmTotpEnrolment(deps, c.get("userId")!, body.data.code))) return c.json({ error: "that code did not match" }, 400);
     await sql`insert into events (user_id, action) values (${c.get("userId")!}, 'totp_enrolled')`;
+    await audit(sql, { actorId: c.get("userId")!, ip: clientIp(c), action: "user.totp_enrolled", targetUserId: c.get("userId")! });
     return c.body(null, 204);
   });
 
@@ -219,6 +269,9 @@ export function oidcRoutes(oidc: () => OidcClient | null) {
     try {
       const completed = await client.completeSignIn(new URL(c.req.url.replace(/^https?:\/\/[^/]+/, ""), config.baseUrl), tx, c.req.query("state") ?? "");
       const userId = await resolveIdentity(sql, completed);
+      const [acct] = await sql<{ status: string }[]>`select status from users where id = ${userId}`;
+      if (acct?.status !== "active")
+        return c.redirect(`/signin?${new URLSearchParams({ error: acct?.status === "pending" ? "your account is waiting for an admin to let you in" : "this account has been turned off; ask an admin" })}`);
       let to = "/";
       if (completed.invite) {
         const inv = await redeemInvite(sql, completed.invite, userId).catch((e) => {

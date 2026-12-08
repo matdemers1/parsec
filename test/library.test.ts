@@ -184,7 +184,7 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     }
     expect((await req("/api/libraries/vault/files/1/preview.bin")).status).toBe(401);
     // The owner makes a project, invites the friend, and attaches the library.
-    await sql`update users set can_create_projects = true where email = 'owner@vault.test'`;
+    await sql`update users set role = 'maker' where email = 'owner@vault.test'`;
     const p = await j(req("/api/projects", "owner", { method: "POST", json: { name: "Storage wall" } }));
     const [friend] = await sql<{ id: string }[]>`select id from users where email = 'friend@vault.test'`;
     await sql`insert into project_members (project_id, user_id, role) values (${p.id}, ${friend.id}, 'edit')`;
