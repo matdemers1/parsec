@@ -504,7 +504,7 @@ export interface ScheduleSlot extends PlateBrief {
   materialChange: boolean;
   material: Material;
   /** Why it goes here (PARSEC-T-16.5 rules). */
-  why: "due date" | "order" | "material run" | "loaded";
+  why: "due date" | "order" | "loaded";
 }
 
 export interface ScheduleJob {

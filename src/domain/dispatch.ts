@@ -4,8 +4,8 @@
  *
  *  1. One queue per printer: the next plate can come from any project that prints on it and isn't paused there.
  *  2. The owner's project order is the priority (7 Dec 2026: no more high/normal/low): the top project goes first.
- *  3. Batch by material: once on PLA (or PETG), stay on it for a run (RUN_MIN_HOURS of printing) before switching,
- *     so a printer doesn't swing between PLA and PETG every few plates.
+ *  3. (Dropped 8 Dec 2026: "stay on a material for a 24 h run". The owner's order decides when a printer changes
+ *     material; the spools left over are finished with run-out prints or put away, not by holding the list back.)
  *  4. Prefer what's loaded: within the same material, a plate in the filament already on the printer goes first,
  *     up to about a spool of it (spoolGrams), so projects share swaps.
  *  5. Skip blocked plates: a plate whose filament is short waits; the printer takes the next one.
@@ -52,12 +52,11 @@ export interface DispatchInput {
   horizonHours: number;
   maxPlates: number;
   spoolGrams: number;
-  runMinHours: number;
   /** The earliest a plate can start at or after a moment (hands-on hours); every moment when left out. */
   startable?: (t: number) => number;
 }
 
-export type Why = "due date" | "order" | "material run" | "loaded";
+export type Why = "due date" | "order" | "loaded";
 
 export interface Slot {
   plate: DPlate;
@@ -74,8 +73,6 @@ export interface Slot {
   why: Why;
 }
 
-export const RUN_MIN_HOURS = 24;
-
 export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plate: DPlate; projectId: number; slug: string; project: string }[] } {
   const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.late ? 0 : 1 }));
   const head = (h: (typeof lanes)[number]) => {
@@ -86,7 +83,6 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
   let t = input.startAt;
   let filament = input.loadedFilament;
   let material = input.loadedMaterial;
-  let materialRun = 0; // hours on the current material
   let filamentRun = 0; // grams of the current filament
   const until = input.startAt + input.horizonHours * 3600_000;
   while (slots.length < input.maxPlates && t < until) {
@@ -96,14 +92,6 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     const tier = cands.filter((h) => h.eff === level).sort((a, b) => a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
     let pick = tier[0];
     let why: Why = tier.length < cands.length ? "due date" : "order";
-    // Rule 3: stay on the current material for a run before switching.
-    if (material && pick.l.material !== material && materialRun < input.runMinHours) {
-      const same = tier.find((h) => h.l.material === material);
-      if (same) {
-        pick = same;
-        why = "material run";
-      }
-    }
     // Rule 4: prefer the filament already loaded, up to about a spool of it.
     const next = head(pick);
     if (filament && next.filamentCode !== filament && filamentRun < input.spoolGrams) {
@@ -119,12 +107,10 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     pick.i++;
     const swap = filament !== null && plate.filamentCode !== filament;
     const materialChange = material !== null && pick.l.material !== material;
-    if (materialChange) materialRun = 0;
     if (swap) filamentRun = 0;
     const end = start + plate.seconds * 1000;
     slots.push({ plate, projectId: pick.l.projectId, slug: pick.l.slug, project: pick.l.project, material: pick.l.material, start, end, swap, materialChange, why });
     t = end;
-    materialRun += plate.seconds / 3600;
     filamentRun += plate.grams;
     filament = plate.filamentCode;
     material = pick.l.material;

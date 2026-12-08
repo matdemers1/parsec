@@ -385,7 +385,6 @@ function NextJob({ job, more }: { job: ScheduleJob; more: number }) {
 const WHY: Record<ScheduleSlot["why"], string> = {
   "due date": "would miss its due date",
   order: "next in your project order",
-  "material run": "keeps the printer on the same material",
   loaded: "uses the filament already loaded",
 };
 

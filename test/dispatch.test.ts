@@ -7,7 +7,7 @@ let id = 0;
 const plate = (filamentCode: string, hours = 2, opts: Partial<DPlate> = {}): DPlate => ({ id: ++id, seq: id, filamentCode, filament: filamentCode, hex: "#888888", seconds: hours * 3600, grams: hours * 50, pieces: 1, short: false, ...opts });
 const lane = (projectId: number, plates: DPlate[], opts: Partial<Lane> = {}): Lane => ({ projectId, slug: `p${projectId}`, project: `P${projectId}`, late: false, rank: projectId, material: "pla-basic", plates, ...opts });
 const run = (lanes: Lane[], opts: Partial<Parameters<typeof dispatch>[0]> = {}) =>
-  dispatch({ startAt: 0, loadedFilament: null, loadedMaterial: null, lanes, horizonHours: 1000, maxPlates: 100, spoolGrams: 1000, runMinHours: 24, ...opts });
+  dispatch({ startAt: 0, loadedFilament: null, loadedMaterial: null, lanes, horizonHours: 1000, maxPlates: 100, spoolGrams: 1000, ...opts });
 const order = (r: ReturnType<typeof run>) => r.slots.map((s) => `${s.projectId}:${s.plate.filamentCode}`);
 
 describe("cross-project dispatch (PARSEC-T-16.5)", () => {
@@ -22,16 +22,14 @@ describe("cross-project dispatch (PARSEC-T-16.5)", () => {
     expect(order(r)).toEqual(["1:A", "1:B", "1:A"]);
   });
 
-  it("stays on the loaded material for a run before switching", () => {
-    // Project 1 (PETG) is listed first, but the printer has PLA on and project 2 has PLA plates.
+  it("changes material when the list says so, with no run held on the loaded one (8 Dec 2026)", () => {
+    // Project 1 (PETG, Dad's risers) is listed first; the printer has PLA on and project 2 has PLA plates in the loaded colour.
     const petg = lane(1, [plate("P1", 2), plate("P1", 2)], { material: "petg-hf" });
     const pla = lane(2, Array.from({ length: 20 }, () => plate("A", 2)));
     const r = run([petg, pla], { loadedMaterial: "pla-basic", loadedFilament: "A" });
-    // 12 PLA plates make the 24 h run, then PETG gets its turn.
-    expect(order(r).slice(0, 12).every((s) => s === "2:A")).toBe(true);
-    expect(order(r)[12]).toBe("1:P1");
-    expect(r.slots[12].materialChange).toBe(true);
-    expect(r.slots[0].why).toBe("material run");
+    expect(order(r).slice(0, 3)).toEqual(["1:P1", "1:P1", "2:A"]);
+    expect(r.slots[0].materialChange).toBe(true);
+    expect(r.slots[0].why).toBe("order");
   });
 
   it("prefers the filament already loaded, up to about a spool, then goes back to order", () => {

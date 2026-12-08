@@ -1,5 +1,5 @@
 import type { Sql } from "../db/index.ts";
-import { dispatch, RUN_MIN_HOURS, type DPlate, type Lane, type Slot } from "./dispatch.ts";
+import { dispatch, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
 import { listProjects } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
@@ -155,7 +155,6 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
       horizonHours: opts.horizonHours,
       maxPlates: opts.maxPlates,
       spoolGrams,
-      runMinHours: RUN_MIN_HOURS,
       startable,
     });
     const started = now_?.startedAt ? now_.startedAt.getTime() : null;
