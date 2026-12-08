@@ -233,6 +233,7 @@ function projectRoutes() {
         fitScale: p.fitScale,
         fitNote: p.fitNote,
         noBrim: p.noBrim,
+        supports: p.supports,
         holeMm: p.holeMm,
         printers: p.fit.printers.map((id) => code.get(id)!),
         needsSplit: p.fit.needsSplit,
@@ -303,6 +304,7 @@ function projectRoutes() {
     const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
     const view = plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c)));
     const scrapped = new Map((await sql<{ elem: string; scrapped: number }[]>`select elem, scrapped from plate_items where plate_id = ${p.id}`).map((r) => [r.elem, r.scrapped]));
+    const withSupports = new Set((await sql<{ elem: string }[]>`select elem from parts where project_id = ${pid(c)} and supports and elem in ${sql([...new Set(p.layout.map((l) => l.elem)), ""])}`).map((r) => r.elem));
     // While it prints on a watched printer: how far along it is, from the printer's last report.
     const [st] =
       p.status === "printing"
@@ -313,7 +315,7 @@ function projectRoutes() {
       ...view,
       live: st ? { connected: st.connected, state: st.state, percent: st.percent, remainingMin: st.remaining_min, layer: st.layer, layers: st.layers, at: st.updated_at } : null,
       // Pieces being printed again (reprint): still on this plate, queued again elsewhere.
-      items: view.items.map((i) => ({ ...i, reprint: scrapped.get(i.elem) ?? 0 })),
+      items: view.items.map((i) => ({ ...i, reprint: scrapped.get(i.elem) ?? 0, supports: withSupports.has(i.elem) })),
       layout: p.layout,
       bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z },
       exclude: pr.exclude,
@@ -586,14 +588,24 @@ function projectRoutes() {
         noBrim: z.boolean().optional(),
         // Millimetres added to the part's holes at print size; the outside stays as it is.
         holeMm: z.number().min(-1).max(1).optional(),
+        // Bambu's tree supports on this part, placed by the slicer where it overhangs.
+        supports: z.boolean().optional(),
       })
-      .refine((v) => v.preset !== undefined || v.fitScale !== undefined || v.fitNote !== undefined || v.noBrim !== undefined || v.holeMm !== undefined)
+      .refine((v) => v.preset !== undefined || v.fitScale !== undefined || v.fitNote !== undefined || v.noBrim !== undefined || v.holeMm !== undefined || v.supports !== undefined)
       .safeParse(await body(c));
-    if (!b.success) return c.json({ error: "send preset (strength, standard or null), fitScale (three multipliers 0.5–1.5, or null), noBrim (true or false), or holeMm (-1 to 1)" }, 400);
-    const { preset, fitScale, fitNote, noBrim, holeMm } = b.data;
+    if (!b.success) return c.json({ error: "send preset (strength, standard or null), fitScale (three multipliers 0.5–1.5, or null), noBrim (true or false), holeMm (-1 to 1) or supports (true or false)" }, 400);
+    const { preset, fitScale, fitNote, noBrim, holeMm, supports } = b.data;
     const elem = param(c, "elem");
     const [part] = await sql<{ fit_scale: number[] | null }[]>`select fit_scale from parts where project_id = ${pid(c)} and elem = ${elem}`;
     if (!part) return c.json({ error: "no such part" }, 404);
+    if (supports !== undefined) {
+      // Supports change what the plate's file prints, not where pieces sit: no re-plan, so queued plates (and the one
+      // you're looking at) stay. The part's numbers are sliced again at the next re-plan, supports included.
+      await sql`update parts set supports = ${supports} where project_id = ${pid(c)} and elem = ${elem}`;
+      if (c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
+      await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'part_supports', ${sql.json({ elem, supports })})`;
+      if (preset === undefined && fitScale === undefined && fitNote === undefined && noBrim === undefined && holeMm === undefined) return c.json({ ok: true, supports });
+    }
     if (preset !== undefined) await sql`update parts set preset_override = ${preset} where project_id = ${pid(c)} and elem = ${elem}`;
     if (noBrim !== undefined || holeMm !== undefined) {
       if (noBrim !== undefined) await sql`update parts set no_brim = ${noBrim} where project_id = ${pid(c)} and elem = ${elem}`;

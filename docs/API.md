@@ -54,6 +54,7 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 | `POST plates/:id/start` · `done` · `failed` | Check a plate off (the same undo window as the app) |
 | `POST plates/:id/reprint` `{elem, count}` | Print `count` of a started plate's `elem` again (unusable pieces); they stay on the plate and the re-plan queues them with the part's current fit. `count: 0` takes it back |
 | `PUT project/printers` | (owner) `{ printerIds, paused? }`: the project's printers in order, and which sit it out. A paused printer keeps its printed and printing plates; queued ones re-plan onto the others, and parts only it takes come back as `waiting`. A printer that has printed here can be paused, not removed |
+| `PATCH parts/:elem` | `{ preset?, fitScale?, fitNote?, noBrim?, holeMm?, supports? }`. `supports: true` prints that part with Bambu's tree supports (auto: the slicer places them under overhangs; Parsec doesn't judge overhangs itself). Supports and the brim change only the plate files, never the plan, so queued plates stay; a generic part's numbers are sliced again at the next re-plan. `GET plates/:id` gives each item's `supports` |
 | `PATCH project` | (owner) `{ name?, public?, material? }`. A new material takes every part to the same colour in it (by name, else the nearest), re-slices and re-plans; printed plates stay as they were. The Falcon stays PLA Basic |
 
 A finished plate takes its grams off its owner's shelf: open spools of its filament first (least left first), then sealed

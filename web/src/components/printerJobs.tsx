@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
-import type { AmsTray, PrinterLive } from "../lib/printers.ts";
+import { usePrintersLive, type AmsTray, type PrinterLive } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
 import { Switch } from "./printerControls.tsx";
@@ -22,6 +22,8 @@ export interface SendablePlate {
   hex: string;
   pieces: number;
   hours: number;
+  /** Parts on it printed with supports, when known. */
+  supports?: string[];
 }
 
 type Tray = { unit: number; slot: number } | "external";
@@ -99,7 +101,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
           <div className="min-w-0">
             <div className="truncate font-medium">{plate.project}</div>
             <div className="text-xs text-fg-muted">
-              {plate.filament} · {plate.pieces} pieces · {hours(plate.hours)}
+              {plate.filament} · {plate.pieces} {plate.pieces === 1 ? "piece" : "pieces"} · {hours(plate.hours)}
             </div>
           </div>
         </div>
@@ -111,6 +113,12 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
                 <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--accent-teal))]" checked={bedClear} onChange={(e) => setBedClear(e.target.checked)} />
                 <span>The bed is clear and the plate is in place</span>
               </label>
+              {plate.supports && (
+                <div className="flex items-center gap-2 text-sm text-fg-secondary">
+                  <Icon name="check" className="h-4 w-4" />
+                  {plate.supports.length ? `Supports on for ${plate.supports.join(", ")}` : "No supports"}
+                </div>
+              )}
               <div className={`flex items-center gap-2 text-sm ${idle ? "text-fg-secondary" : "text-status-bad"}`}>
                 <Icon name={idle ? "check" : "alert"} className="h-4 w-4" />
                 {idle ? `${printer.name} is free` : `${printer.name} is busy with a print`}
@@ -313,5 +321,55 @@ export function Timelapses({ printerId }: { printerId: number }) {
         </ul>
       )}
     </Panel>
+  );
+}
+
+const BUSY = ["RUNNING", "PAUSE", "PREPARE", "SLICING"];
+
+/**
+ * The plate page's way to print it: Parsec slices the plate, uploads it to its printer over the network and starts
+ * it. Says plainly why not when it can't (live status off, not connected, busy, someone else's printer).
+ */
+export function PlateSendPanel({ plate, printer }: { plate: SendablePlate; printer: { id: number; code: string; name: string } }) {
+  const live = usePrintersLive();
+  const [open, setOpen] = useState(false);
+  if (!live.data) return null;
+  const mine = live.data.find((l) => l.id === printer.id);
+  const why = !mine
+    ? `Only ${printer.name}'s owner can send plates to it.`
+    : !mine.watched
+      ? `Live status is off for ${printer.name}: add its IP and access code under Printers to send from here.`
+      : !mine.connected
+        ? `${printer.name} isn't connected right now.`
+        : !mine.telemetry
+          ? `Waiting for ${printer.name}'s first report.`
+          : mine.telemetry.commandsSigned
+            ? `Turn on Developer Mode on ${printer.name} to send from here.`
+            : BUSY.includes(mine.telemetry.state ?? "")
+              ? `${printer.name} is busy with a print. Send this when it's done.`
+              : null;
+  return (
+    <div className={`flex flex-wrap items-center gap-3 rounded-xl border p-3 ${why ? "border-edge bg-surface-sunken" : "border-accent-teal/50 bg-accent-teal/10"}`}>
+      <Icon name="play" className={`h-5 w-5 shrink-0 ${why ? "text-fg-muted" : "text-accent-teal"}`} />
+      <div className="min-w-0 flex-1 basis-56">
+        <div className="text-sm font-semibold">Print it on {printer.name}</div>
+        <div className="text-xs text-fg-muted">
+          {why ?? "Parsec slices this plate, uploads it over your network and starts it. You pick the spool and check the bed first."}
+          {why && !mine?.watched && mine && (
+            <>
+              {" "}
+              <Link to={`/printers/${printer.code}`} className="text-accent-teal">
+                Open {printer.name}
+              </Link>
+            </>
+          )}
+        </div>
+      </div>
+      <button className="btn-primary px-4 text-base" disabled={!!why} onClick={() => setOpen(true)}>
+        <Icon name="play" className="h-4 w-4" />
+        Send to {printer.name}
+      </button>
+      {open && mine && <SendPlateDialog printer={printer} live={mine} plate={plate} onClose={() => setOpen(false)} />}
+    </div>
   );
 }

@@ -78,7 +78,8 @@ function MoveToPrinter({ plate, printers, cls }: { plate: Plate; printers: { id:
   );
 }
 
-export function PlateActions({ plate, big = false, moveTo = [] }: { plate: Plate; big?: boolean; moveTo?: { id: number; name: string }[] }) {
+/** `byHand`: the page also offers Send, so Start reads as what it is: you started it at the printer yourself. */
+export function PlateActions({ plate, big = false, moveTo = [], byHand = false }: { plate: Plate; big?: boolean; moveTo?: { id: number; name: string }[]; byHand?: boolean }) {
   const { canEdit, base } = useProject();
   const act = usePlateAction();
   if (!canEdit) return null;
@@ -90,8 +91,13 @@ export function PlateActions({ plate, big = false, moveTo = [] }: { plate: Plate
       </a>
       {plate.status === "queued" && moveTo.length > 0 && <MoveToPrinter plate={plate} printers={moveTo} cls={big ? "text-base" : "text-sm"} />}
       {plate.status === "queued" && (
-        <button className={`btn-primary ${cls}`} disabled={act.isPending} onClick={() => act.mutate({ plate, action: "start" })}>
-          Start
+        <button
+          className={`${byHand ? "btn-ghost" : "btn-primary"} ${cls}`}
+          disabled={act.isPending}
+          title={byHand ? "You started it on the printer yourself (from Bambu Studio, Handy or an SD card): mark it printing" : undefined}
+          onClick={() => act.mutate({ plate, action: "start" })}
+        >
+          {byHand ? "Started it myself" : "Start"}
         </button>
       )}
       {plate.status === "printing" && (

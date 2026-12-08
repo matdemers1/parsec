@@ -104,6 +104,14 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
+  const sup = useMutation({
+    mutationFn: (supports: boolean) => api(`${base}/parts/${p.elem}`, { method: "PATCH", json: { supports } }),
+    onSuccess: (_r, supports) => {
+      toast({ text: `${p.elem} prints ${supports ? "with Bambu's tree supports where it overhangs" : "without supports"}`, tone: "good" });
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
   const fit = useMutation({
     mutationFn: (json: { fitScale?: [number, number, number] | null; fitNote?: string; holeMm?: number }) => api<{ plates?: number }>(`${base}/parts/${p.elem}`, { method: "PATCH", json }),
     onSuccess: (r) => {
@@ -150,6 +158,11 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
               No brim
             </span>
           )}
+          {p.supports && (
+            <span className="chip" title="Printed with Bambu's tree supports, placed by the slicer wherever it overhangs">
+              Supports
+            </span>
+          )}
           {p.needsSplit ? (
             <span className="chip border-bad/50 text-bad">needs split</span>
           ) : (
@@ -172,6 +185,9 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
             </button>
             <button className="text-muted" disabled={brim.isPending} onClick={() => brim.mutate(!p.noBrim)}>
               {p.noBrim ? "Use auto brim" : "No brim"}
+            </button>
+            <button className="text-muted" disabled={sup.isPending} onClick={() => sup.mutate(!p.supports)}>
+              {p.supports ? "No supports" : "Supports"}
             </button>
             <a className="text-muted" href={`${files}/stl/${p.elem}.stl`}>
               STL

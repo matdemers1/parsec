@@ -263,6 +263,21 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(await brim()).toBe(false);
   });
 
+  it("a part's supports can be turned on from its plate without re-planning, and the plate says so", async () => {
+    const plates = async () => (await sql<{ id: number; layout: unknown }[]>`select id, layout from plates order by id`).map((p) => JSON.stringify(p));
+    const before = await plates();
+    const [pl] = await sql<{ id: number }[]>`select p.id from plates p join plate_items i on i.plate_id = p.id where i.elem = '4121715' and p.status = 'queued' limit 1`;
+    const onPlate = async () => ((await j(req(`/api/plates/${pl.id}`))).items as { elem: string; supports: boolean }[]).find((i) => i.elem === "4121715")!.supports;
+    expect(await onPlate()).toBe(false);
+    expect(await j(req("/api/parts/4121715", { method: "PATCH", cookie, json: { supports: true } }))).toMatchObject({ ok: true, supports: true });
+    expect(await onPlate()).toBe(true);
+    expect(((await j(req("/api/parts"))).parts as { elem: string; supports: boolean }[]).find((p) => p.elem === "4121715")!.supports).toBe(true);
+    expect(await plates()).toEqual(before);
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { supports: "yes" } })).status).toBe(400);
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { supports: false } })).status).toBe(200);
+    expect(await onPlate()).toBe(false);
+  });
+
   it("a part's holes can be made bigger without re-planning, and the 3MF carries it for that part only", async () => {
     const hole = async () => ((await j(req("/api/parts"))).parts as { elem: string; holeMm: number }[]).find((p) => p.elem === "4211865")!.holeMm;
     const plates = async () => (await sql<{ id: number; layout: unknown }[]>`select id, layout from plates order by id`).map((p) => JSON.stringify(p));

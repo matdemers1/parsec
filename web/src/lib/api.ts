@@ -116,8 +116,8 @@ export interface Plate {
   failCount: number;
   startedAt: string | null;
   doneAt: string | null;
-  /** `reprint`: pieces being printed again (plate page only). */
-  items: { elem: string; count: number; reprint?: number }[];
+  /** `reprint`: pieces being printed again; `supports`: printed with Bambu's tree supports (plate page only). */
+  items: { elem: string; count: number; reprint?: number; supports?: boolean }[];
   layout?: { elem: string; x: number; y: number; w: number; d: number; h: number; rot: number; down: string }[];
   bed?: Bed;
   exclude?: Rect[];
@@ -231,6 +231,8 @@ export interface Part {
   fitNote: string;
   /** Printed with no brim, rather than Bambu's auto brim. */
   noBrim: boolean;
+  /** Printed with Bambu's tree supports. */
+  supports: boolean;
   /** Millimetres added to its holes at print size (Bambu's hole compensation); 0 is none. */
   holeMm: number;
   /** Codes of the project's printers that take it. */
