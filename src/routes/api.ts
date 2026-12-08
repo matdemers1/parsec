@@ -1161,9 +1161,11 @@ function accountRoutes() {
     });
   });
 
+  const frames = new Map<number, { bytes: Uint8Array; at: number }>();
+  const FRAME_KEEP_MS = 5 * 60_000;
   /**
-   * The camera (PARSEC-T-17.3), owner only. A still frame for the Printers cards, and an MJPEG stream for browsers
-   * that can't play the WebSocket live view. Both come from go2rtc, which reads the printer only while asked.
+   * The camera (PARSEC-T-17.3), owner only: an MJPEG stream for browsers that can't play the WebSocket live view.
+   * From go2rtc, which reads the printer only while asked.
    */
   const camera = async (c: Context<Env>, path: (name: string) => string, type: string) => {
     const base = cameraBase();
@@ -1174,7 +1176,27 @@ function accountRoutes() {
     if (!res?.ok || !res.body) return c.json({ error: "the printer's camera didn't answer: check LAN Only Liveview is on at the printer" }, 502);
     return new Response(res.body, { headers: { "Content-Type": res.headers.get("content-type") ?? type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
   };
-  r.get("/printers/:id/camera/frame.jpg", requireUser, (c) => camera(c, (n) => `/api/frame.jpeg?src=${n}`, "image/jpeg"));
+  /**
+   * A still, kept per printer for FRAME_KEEP_MS so opening or reloading Printers doesn't wake every camera: the printer
+   * is asked again only when the kept frame is older, or `?fresh=1` says so (the refresh button). `X-Frame-At` says
+   * when it was taken.
+   */
+  r.get("/printers/:id/camera/frame.jpg", requireUser, async (c) => {
+    const base = cameraBase();
+    if (!base) return c.json({ error: "the camera service isn't running" }, 503);
+    const id = await ownedPrinter(sql, c.get("userId")!, Number(param(c, "id")));
+    if (!id) return c.json({ error: "no such printer, or its live status isn't set up" }, 404);
+    let f = frames.get(id);
+    if (!f || c.req.query("fresh") === "1" || Date.now() - f.at > FRAME_KEEP_MS) {
+      const res = await fetch(`${base}/api/frame.jpeg?src=${streamName(id)}`, { signal: c.req.raw.signal }).catch(() => null);
+      const bytes = res?.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+      if (bytes?.length) frames.set(id, (f = { bytes, at: Date.now() }));
+      else if (!f) return c.json({ error: "the printer's camera didn't answer: check LAN Only Liveview is on at the printer" }, 502);
+    }
+    return new Response(f.bytes, {
+      headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-At": new Date(f.at).toISOString() },
+    });
+  });
   r.get("/printers/:id/camera/stream.mjpeg", requireUser, (c) => camera(c, (n) => `/api/stream.mjpeg?src=${n}-mjpeg`, "multipart/x-mixed-replace"));
 
   /**

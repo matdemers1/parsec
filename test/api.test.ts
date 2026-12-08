@@ -1292,6 +1292,14 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
       expect(frame.status).toBe(200);
       expect(frame.headers.get("content-type")).toBe("image/jpeg");
       expect(frame.headers.get("cache-control")).toBe("no-store");
+      // The frame is kept: asking again doesn't wake the camera; Refresh (?fresh=1) does.
+      const frames = () => calls.filter((c) => c.endsWith("/api/frame.jpeg")).length;
+      const asked = frames();
+      const again = await req("/api/printers/1/camera/frame.jpg", { cookie: owner });
+      expect(frames()).toBe(asked);
+      expect(again.headers.get("x-frame-at")).toBe(frame.headers.get("x-frame-at"));
+      await req("/api/printers/1/camera/frame.jpg?fresh=1", { cookie: owner });
+      expect(frames()).toBe(asked + 1);
       expect((await req("/api/printers/1/camera/frame.jpg")).status).toBe(401);
       expect((await req("/api/printers/2/camera/frame.jpg", { cookie: owner })).status).toBe(404); // no LAN settings
       // The live view's WebSocket: refused without a session, or from another site.

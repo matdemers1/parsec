@@ -253,11 +253,14 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
   const plate = printer.printing;
   return (
     <section className="card overflow-hidden">
-      {live?.watched && (
-        <Link to={`/printers/${printer.code}`} className="block" aria-label={`Open ${printer.name}`}>
-          {t?.camera.liveview === false ? <CameraOff /> : <CameraStill printerId={printer.id} label={`${printer.name} camera`} />}
-        </Link>
-      )}
+      {live?.watched &&
+        (t?.camera.liveview === false ? (
+          <Link to={`/printers/${printer.code}`} className="block" aria-label={`Open ${printer.name}`}>
+            <CameraOff />
+          </Link>
+        ) : (
+          <CameraStill printerId={printer.id} label={`${printer.name} camera`} link={`/printers/${printer.code}`} />
+        ))}
       <div className="space-y-4 p-5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Link to={`/printers/${printer.code}`} className="text-lg font-semibold hover:underline">
@@ -386,6 +389,14 @@ export function PrinterPage() {
   useEffect(() => {
     if (ready && window.location.hash === "#errors") document.getElementById("errors")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [ready, code]);
+  // The live view runs only while asked for: it stops on Stop, on another printer, and when the tab goes to the background.
+  const [watching, setWatching] = useState(false);
+  useEffect(() => setWatching(false), [code]);
+  useEffect(() => {
+    const hide = () => document.visibilityState === "hidden" && setWatching(false);
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, []);
   if (!ws.data) return <Spinner />;
   const printer = ws.data.printers.find((p) => p.code === code);
   if (!printer)
@@ -437,7 +448,21 @@ export function PrinterPage() {
         <div className="min-w-0 space-y-5">
           {l?.watched && (
             <section className="card overflow-hidden">
-              {t?.camera.liveview === false ? <CameraOff /> : <LiveCamera printerId={printer.id} />}
+              {t?.camera.liveview === false ? (
+                <CameraOff />
+              ) : watching ? (
+                <LiveCamera
+                  printerId={printer.id}
+                  overlay={
+                    <button className="absolute bottom-3 right-12 flex h-8 items-center gap-1.5 rounded-lg bg-black/60 px-2.5 text-xs text-white hover:bg-black/80" onClick={() => setWatching(false)}>
+                      <Icon name="eye" className="h-3.5 w-3.5" />
+                      Stop watching
+                    </button>
+                  }
+                />
+              ) : (
+                <CameraStill printerId={printer.id} label={`${printer.name} camera`} onLive={() => setWatching(true)} />
+              )}
               <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-xs text-fg-muted">
                 <span className="flex-1">Main camera · only you can see it</span>
                 {t?.camera.timelapse !== null && t?.camera.timelapse !== undefined && <span>Timelapse {t.camera.timelapse ? "on" : "off"}</span>}

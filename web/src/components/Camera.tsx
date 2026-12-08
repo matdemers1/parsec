@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { Icon } from "./Layout.tsx";
 
 /**
  * A printer's camera (PARSEC-T-17.3). The live view plays the printer's own H.264 as fragmented MP4 over a WebSocket
  * (go2rtc's MSE protocol), so nothing is re-encoded; browsers without Media Source Extensions get MJPEG instead.
- * The still is a frame grabbed every few seconds, for the Printers cards.
+ * Pages start on a snapshot; the live view runs only while someone asks to watch.
  */
 
 type MSCtor = typeof MediaSource;
@@ -145,48 +146,68 @@ export function LiveCamera({ printerId, overlay }: { printerId: number; overlay?
   );
 }
 
-/** A still from the camera, refreshed every few seconds while the page is in view. */
-export function CameraStill({ printerId, everyMs = 8000, label }: { printerId: number; everyMs?: number; label?: string }) {
-  const [src, setSrc] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+/**
+ * A snapshot from the camera, taken once when shown, not refreshed on its own: watching every printer's camera all the
+ * time loads them over Wi-Fi for nothing. The server keeps each printer's last frame for a few minutes, so reloading
+ * the page doesn't ask the printers again; Refresh does. `link` makes the picture open the printer; `onLive` adds
+ * Watch live.
+ */
+export function CameraStill({ printerId, label, link, onLive }: { printerId: number; label?: string; link?: string; onLive?: () => void }) {
+  const [shot, setShot] = useState<{ url: string; at: string | null } | null>(null);
+  const [state, setState] = useState<"loading" | "ok" | "failed">("loading");
+  const [fresh, setFresh] = useState(0);
   useEffect(() => {
     let stop = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const load = () => {
-      if (stop) return;
-      if (document.visibilityState !== "visible") {
-        timer = setTimeout(load, everyMs);
-        return;
-      }
-      // Load off screen, then swap, so the old frame stays up while the next one comes.
-      const next = `/api/printers/${printerId}/camera/frame.jpg?t=${Date.now()}`;
-      const img = new Image();
-      img.onload = () => {
-        if (stop) return;
-        setSrc(next);
-        setFailed(false);
-        timer = setTimeout(load, everyMs);
-      };
-      img.onerror = () => {
-        if (stop) return;
-        setFailed(true);
-        timer = setTimeout(load, everyMs * 3);
-      };
-      img.src = next;
-    };
-    load();
+    setState("loading");
+    fetch(`/api/printers/${printerId}/camera/frame.jpg${fresh ? `?fresh=1&n=${fresh}` : ""}`, { cache: "no-store" })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        const url = URL.createObjectURL(await r.blob());
+        if (stop) return URL.revokeObjectURL(url);
+        setShot({ url, at: r.headers.get("X-Frame-At") });
+        setState("ok");
+      })
+      .catch(() => !stop && setState("failed"));
     return () => {
       stop = true;
-      clearTimeout(timer);
     };
-  }, [printerId, everyMs]);
+  }, [printerId, fresh]);
+  // Each snapshot's object URL goes when the next replaces it, or the camera leaves the page.
+  useEffect(() => () => void (shot && URL.revokeObjectURL(shot.url)), [shot]);
+  const at = shot?.at ? new Date(shot.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : null;
+  const picture = (
+    <>
+      {shot && <img src={shot.url} alt={label ?? "Camera"} className="h-full w-full object-contain" />}
+      {!shot && <div className="absolute inset-0 grid place-items-center text-sm text-white/60">{state === "failed" ? "Camera unavailable" : "Taking a snapshot…"}</div>}
+    </>
+  );
+  const btn = "flex h-8 items-center gap-1.5 rounded-lg bg-black/60 px-2.5 text-xs text-white hover:bg-black/80 disabled:opacity-60";
   return (
     <div className="relative aspect-video w-full overflow-hidden bg-black">
-      {src && <img src={src} alt={label ?? "Camera"} className="h-full w-full object-contain" />}
-      {!src && <div className="absolute inset-0 grid place-items-center text-sm text-white/60">{failed ? "Camera unavailable" : "Loading the camera…"}</div>}
-      {src && (
-        <span className="absolute left-3 top-3 rounded-md bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">{failed ? "LAST FRAME" : "CAMERA"}</span>
+      {link ? (
+        <Link to={link} className="block h-full w-full" aria-label={label ? `Open ${label}` : "Open the printer"}>
+          {picture}
+        </Link>
+      ) : (
+        picture
       )}
+      {shot && (
+        <span className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
+          {state === "failed" ? "LAST SNAPSHOT" : "SNAPSHOT"}
+          {at && <span className="font-normal text-white/70"> · {at}</span>}
+        </span>
+      )}
+      <div className="absolute bottom-3 right-3 flex gap-1.5">
+        <button className={btn} disabled={state === "loading"} onClick={() => setFresh((n) => n + 1)} title="Take a new snapshot">
+          {state === "loading" && shot ? "Taking…" : "Refresh"}
+        </button>
+        {onLive && (
+          <button className={btn} onClick={onLive}>
+            <Icon name="play" className="h-3.5 w-3.5" />
+            Watch live
+          </button>
+        )}
+      </div>
     </div>
   );
 }
