@@ -32,6 +32,8 @@ export interface Project {
   archivedAt: Date | null;
   /** Still in the guided New project flow: hidden from lists and visitors until it's created (PARSEC-T-6.7). */
   setup: boolean;
+  /** The owner's hidden run-out prints for a material (PARSEC-T-14.3). */
+  runout: boolean;
 }
 
 interface ProjectRow {
@@ -46,9 +48,10 @@ interface ProjectRow {
   rank: number;
   archived_at: Date | null;
   setup: boolean;
+  runout: boolean;
 }
 
-const COLS = "id, slug, name, kind, public, material, settings, to_char(due_date, 'YYYY-MM-DD') as due_date, rank, archived_at, setup";
+const COLS = "id, slug, name, kind, public, material, settings, to_char(due_date, 'YYYY-MM-DD') as due_date, rank, archived_at, setup, runout";
 
 const fromRow = (r: ProjectRow): Project => ({
   id: r.id,
@@ -62,6 +65,7 @@ const fromRow = (r: ProjectRow): Project => ({
   rank: r.rank,
   archivedAt: r.archived_at,
   setup: r.setup,
+  runout: r.runout,
 });
 
 export class NotFound extends Error {}
@@ -89,18 +93,18 @@ export async function roleIn(sql: Sql, projectId: number, userId: string | undef
 }
 
 /** Projects a user belongs to, plus every public one, for the switcher. */
-export async function listProjects(sql: Sql, userId: string | undefined) {
+export async function listProjects(sql: Sql, userId: string | undefined, opts: { runout?: boolean } = {}) {
   return sql<
-    { id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[]; dueDate: string | null; rank: number; archivedAt: Date | null }[]
+    { id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[]; dueDate: string | null; rank: number; archivedAt: Date | null; runout: boolean }[]
   >`
-    select p.id, p.slug, p.name, p.kind, p.public, p.material, m.role,
+    select p.id, p.slug, p.name, p.kind, p.public, p.material, m.role, p.runout,
       to_char(p.due_date, 'YYYY-MM-DD') as "dueDate", p.rank, p.archived_at as "archivedAt",
       (select count(*)::int from parts where project_id = p.id and import_id is null) as parts,
       (select coalesce(sum(qty), 0)::int from parts where project_id = p.id and import_id is null) as pieces,
       -- Model libraries it uses, for its members only (PARSEC-REQ-030).
       case when m.role is null then '{}'::text[] else array(select l.slug from project_libraries pl join libraries l on l.id = pl.library_id where pl.project_id = p.id) end as libraries
     from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
-    where (m.role is not null or p.public) and not p.setup
+    where (m.role is not null or p.public) and not p.setup and (${opts.runout ?? false} or not p.runout)
     order by (m.role is null), (p.archived_at is not null), p.rank, p.id`;
 }
 
@@ -186,7 +190,7 @@ export async function orderProjects(sql: Sql, userId: string, ids: number[]) {
     if (bad.length) throw new Forbidden(`you don't own project ${bad.join(", ")}`);
     let rank = 1;
     for (const id of ids) await tx`update projects set rank = ${rank++} where id = ${id}`;
-    const rest = await tx<{ id: number }[]>`select id from projects where id = any(${[...owned]}::int[]) and not (id = any(${ids}::int[])) order by rank, id`;
+    const rest = await tx<{ id: number }[]>`select id from projects where id = any(${[...owned]}::int[]) and not (id = any(${ids}::int[])) and not runout order by rank, id`;
     for (const r of rest) await tx`update projects set rank = ${rank++} where id = ${r.id}`;
   });
 }

@@ -13,6 +13,8 @@
  *  7. Reorder, don't re-plan: each project's plates keep their own order and printer; this only decides which
  *     project's next plate goes first.
  *  8. Someone has to start each plate (PARSEC-T-16.8): with `startable`, a plate waits for the owner's hands-on hours.
+ *  9. Run-out prints first (PARSEC-T-14.3, 8 Dec 2026): a plate the owner asked for to finish a low spool goes before
+ *     everything else on its printer, due dates included; it's there to empty the spool before it comes out.
  *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
@@ -38,6 +40,8 @@ export interface Lane {
   late: boolean;
   /** Its place in the owner's project list (rule 2): lower goes first. */
   rank: number;
+  /** Run-out prints (rule 9): ahead of every other lane. */
+  first?: boolean;
   material: string;
   /** The project's own queue on this printer, in its order. */
   plates: DPlate[];
@@ -56,7 +60,7 @@ export interface DispatchInput {
   startable?: (t: number) => number;
 }
 
-export type Why = "due date" | "order" | "loaded";
+export type Why = "due date" | "order" | "loaded" | "run-out";
 
 export interface Slot {
   plate: DPlate;
@@ -74,7 +78,7 @@ export interface Slot {
 }
 
 export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plate: DPlate; projectId: number; slug: string; project: string }[] } {
-  const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.late ? 0 : 1 }));
+  const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.first ? -1 : l.late ? 0 : 1 }));
   const head = (h: (typeof lanes)[number]) => {
     while (h.i < h.l.plates.length && h.l.plates[h.i].short) h.i++;
     return h.l.plates[h.i];
@@ -91,10 +95,10 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     const level = Math.min(...cands.map((h) => h.eff));
     const tier = cands.filter((h) => h.eff === level).sort((a, b) => a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
     let pick = tier[0];
-    let why: Why = tier.length < cands.length ? "due date" : "order";
+    let why: Why = pick.l.first ? "run-out" : tier.length < cands.length ? "due date" : "order";
     // Rule 4: prefer the filament already loaded, up to about a spool of it.
     const next = head(pick);
-    if (filament && next.filamentCode !== filament && filamentRun < input.spoolGrams) {
+    if (!pick.l.first && filament && next.filamentCode !== filament && filamentRun < input.spoolGrams) {
       const loaded = tier.find((h) => h.l.material === pick.l.material && head(h).filamentCode === filament);
       if (loaded) {
         pick = loaded;

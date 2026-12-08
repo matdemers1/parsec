@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Bar, Empty, FilamentTag, Spinner, Swatch } from "../components/bits.tsx";
 import { PageHead, Segmented } from "../components/ui.tsx";
 import { Scanner, type Read } from "../components/Scanner.tsx";
+import { RunoutPrints } from "../components/runout.tsx";
 import { api, type KnownBarcode, type Shelf as ShelfData, type Spool, type SpoolStatus } from "../lib/api.ts";
 import { date, kg } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
@@ -49,6 +50,7 @@ export default function Shelf() {
       {!s.started && <StartShelf shelf={s} />}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-5">
+          <RunoutPrints />
           <ScanPanel barcodes={s.barcodes} />
           <AddSpools />
           {s.filaments.length === 0 ? (

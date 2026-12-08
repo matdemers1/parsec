@@ -142,8 +142,10 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
         project: x.p.name,
         late: x.late,
         rank: x.p.rank,
+        first: x.p.runout,
         material: x.p.material,
-        plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: short.has(q.filamentCode) })),
+        // A run-out plate finishes the spool that's in the AMS, whatever the shelf says.
+        plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: !x.p.runout && short.has(q.filamentCode) })),
       });
     }
     const spoolGrams = Math.max(1000, ...[...h.values()].map((x) => x.o.settings.spoolGrams ?? 1000));
@@ -206,7 +208,7 @@ async function settleFinish(sql: Sql, userId: string, h: Health) {
 export async function overviewWithFinish(sql: Sql, projectId: number) {
   const [owner] = await sql<{ user_id: string }[]>`select user_id from project_members where project_id = ${projectId} and role = 'owner' limit 1`;
   if (owner) {
-    const active = (await listProjects(sql, owner.user_id)).filter((p) => p.role && !p.archivedAt);
+    const active = (await listProjects(sql, owner.user_id, { runout: true })).filter((p) => p.role && !p.archivedAt);
     if (active.some((p) => p.id === projectId)) {
       const h = await health(sql, active);
       await settleFinish(sql, owner.user_id, h);
@@ -245,7 +247,7 @@ function jobs(tl: Timeline[], withinHours: number) {
 }
 
 export async function workspace(sql: Sql, userId: string) {
-  const all = (await listProjects(sql, userId)).filter((p) => p.role);
+  const all = (await listProjects(sql, userId, { runout: true })).filter((p) => p.role);
   const active = all.filter((p) => !p.archivedAt);
   const h = await health(sql, active);
   await settleFinish(sql, userId, h);
@@ -255,6 +257,8 @@ export async function workspace(sql: Sql, userId: string) {
   const cards = [];
   const shortByCode = new Map<string, { code: string; name: string; hex: string; need: number; onHand: number; projects: { id: number; slug: string; name: string }[] }>();
   for (const { p, o, short, late, done } of h.values()) {
+    // Run-out prints are on the printers' queues, not a project of their own (PARSEC-T-14.3).
+    if (p.runout) continue;
     for (const s of short) {
       const e = shortByCode.get(s.code) ?? { code: s.code, name: s.name, hex: s.hex, need: 0, onHand: s.onHand, projects: [] };
       // Everything claimed up to the lowest blocked project on the list: what the shelf has to cover.
@@ -376,7 +380,7 @@ export async function workspace(sql: Sql, userId: string) {
   const kindRank: Attention["kind"][] = ["ask", "short", "idle", "paused", "late", "finishing", "too_big", "empty"];
   attention.sort((a, b) => rank[a.severity] - rank[b.severity] || kindRank.indexOf(a.kind) - kindRank.indexOf(b.kind));
 
-  return { projects: cards, archived: all.filter((p) => p.archivedAt).map((p) => ({ id: p.id, slug: p.slug, name: p.name, archivedAt: p.archivedAt })), printers: printerCards, attention };
+  return { projects: cards, archived: all.filter((p) => p.archivedAt && !p.runout).map((p) => ({ id: p.id, slug: p.slug, name: p.name, archivedAt: p.archivedAt })), printers: printerCards, attention };
 }
 
 function kgText(g: number) {
@@ -389,14 +393,14 @@ function kgText(g: number) {
  * and the hands-on jobs for the next day.
  */
 export async function schedule(sql: Sql, userId: string, days = 7) {
-  const active = (await listProjects(sql, userId)).filter((p) => p.role && !p.archivedAt);
+  const active = (await listProjects(sql, userId, { runout: true })).filter((p) => p.role && !p.archivedAt);
   const h = await health(sql, active);
   await settleFinish(sql, userId, h);
   const tl = await timelines(sql, userId, h, { horizonHours: days * 24, maxPlates: 400 });
   return {
     from: new Date().toISOString(),
     days,
-    projects: [...h.values()].map(({ p, late }) => ({ id: p.id, slug: p.slug, name: p.name, rank: p.rank, material: p.material, late })),
+    projects: [...h.values()].map(({ p, late }) => ({ id: p.id, slug: p.slug, name: p.name, rank: p.rank, material: p.material, late, runout: p.runout })),
     printers: tl.map((t) => ({
       id: t.printer.id,
       code: t.printer.code,

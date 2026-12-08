@@ -386,6 +386,7 @@ const WHY: Record<ScheduleSlot["why"], string> = {
   "due date": "would miss its due date",
   order: "next in your project order",
   loaded: "uses the filament already loaded",
+  "run-out": "finishes a low spool before it comes out",
 };
 
 function Marker({ kind }: { kind: "swap" | "material" }) {

@@ -72,6 +72,15 @@ describe("cross-project dispatch (PARSEC-T-16.5)", () => {
     expect(r.slots[3].end - r.slots[0].start).toBe(7 * 3600_000);
   });
 
+  it("puts run-out prints ahead of everything on the printer, late projects included (8 Dec 2026)", () => {
+    const late = lane(1, [plate("P1")], { material: "petg-hf", late: true, rank: 1 });
+    const runout = lane(9, [plate("Grey", 1)], { first: true, rank: 0 });
+    const r = run([late, runout], { loadedMaterial: "pla-basic", loadedFilament: "Grey" });
+    expect(order(r)).toEqual(["9:Grey", "1:P1"]);
+    expect(r.slots[0].why).toBe("run-out");
+    expect(r.slots[1].materialChange).toBe(true);
+  });
+
   it("stops at the horizon", () => {
     const r = run([lane(1, Array.from({ length: 50 }, () => plate("A", 10)))], { horizonHours: 48 });
     expect(r.slots.length).toBe(5);

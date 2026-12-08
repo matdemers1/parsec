@@ -504,7 +504,7 @@ export interface ScheduleSlot extends PlateBrief {
   materialChange: boolean;
   material: Material;
   /** Why it goes here (PARSEC-T-16.5 rules). */
-  why: "due date" | "order" | "loaded";
+  why: "due date" | "order" | "loaded" | "run-out";
 }
 
 export interface ScheduleJob {
@@ -521,7 +521,7 @@ export interface ScheduleJob {
 export interface ScheduleView {
   from: string;
   days: number;
-  projects: { id: number; slug: string; name: string; rank: number; material: Material; late: boolean }[];
+  projects: { id: number; slug: string; name: string; rank: number; material: Material; late: boolean; runout?: boolean }[];
   printers: {
     id: number;
     code: string;
@@ -588,4 +588,59 @@ export interface SetupProject {
   name: string;
   createdAt: string;
   imports: number;
+}
+
+// ---------- run-out prints (PARSEC-T-14.3) ----------
+
+export interface RunoutEstimate {
+  grams: number;
+  hours: number;
+  sliced: boolean;
+  printers: number[];
+}
+
+export interface RunoutItem {
+  id: number;
+  title: string;
+  file: string;
+  createdAt: string;
+  pieces: number;
+  est: Partial<Record<Material, RunoutEstimate>>;
+}
+
+export interface LowSpool {
+  printerId: number;
+  printer: string;
+  where: string;
+  unit: number | null;
+  slot: number | null;
+  percent: number;
+  grams: number;
+  material: Material;
+  filamentCode: string;
+  filament: string;
+  hex: string;
+  comingOut: string | null;
+}
+
+export interface RunoutPlate {
+  id: number;
+  slug: string;
+  seq: number;
+  printerId: number;
+  printer: string;
+  status: "queued" | "printing";
+  filamentCode: string;
+  filament: string;
+  hex: string;
+  grams: number;
+  hours: number;
+  names: string[];
+}
+
+export interface RunoutView {
+  threshold: number;
+  items: RunoutItem[];
+  low: LowSpool[];
+  plates: RunoutPlate[];
 }

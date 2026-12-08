@@ -58,6 +58,7 @@ import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
+import { addItem, cancelPlate, listItems, LOW_PERCENT, lowSpools, printFirst, removeItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
@@ -1051,6 +1052,41 @@ function accountRoutes() {
 
   const filamentCode = z.string().regex(/^\d{5}$/);
   const knownFilament = async (code: string) => (await sql`select 1 from filaments where code = ${code}`).length > 0;
+
+  // ---------- run-out prints (PARSEC-T-14.3) ----------
+
+  /** The list of models for finishing low spools, the low spools in the AMS units, and run-out plates queued. */
+  r.get("/runout", requireUser, async (c) => {
+    const me = c.get("userId")!;
+    return c.json({ threshold: LOW_PERCENT, items: await listItems(sql, me), low: await lowSpools(sql, me), plates: await runoutPlates(sql, me) });
+  });
+
+  /** Add a model to the list: the raw file as the body, named by ?name= (.3mf, .stl or .zip). */
+  r.post("/runout/items", requireUser, bodyLimit({ maxSize: 200 * 1024 * 1024, onError: (c) => c.json({ error: "file too large" }, 413) }), async (c) => {
+    const name = c.req.query("name");
+    if (!name || !/\.(3mf|stl|zip)$/i.test(name)) return c.json({ error: "name a .3mf, .stl or .zip file (?name=bin.3mf)" }, 400);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    const id = await addItem(sql, c.get("userId")!, name, bytes, c.req.query("title") ?? undefined);
+    return c.json((await listItems(sql, c.get("userId")!)).find((i) => i.id === id));
+  });
+
+  r.delete("/runout/items/:id", requireUser, async (c) => {
+    await removeItem(sql, c.get("userId")!, Number(param(c, "id")));
+    return c.json({ ok: true });
+  });
+
+  /** Print a model from the list first on a printer, in a low spool's filament. */
+  r.post("/runout/print", requireUser, async (c) => {
+    const b = z.object({ itemId: z.number().int(), printerId: z.number().int(), filamentCode: z.string().min(1).max(20), count: z.number().int().min(1).max(10).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await printFirst(sql, c.get("userId")!, b.data));
+  });
+
+  /** Take a queued run-out plate back off. */
+  r.delete("/runout/plates/:id", requireUser, async (c) => {
+    await cancelPlate(sql, c.get("userId")!, Number(param(c, "id")));
+    return c.json({ ok: true });
+  });
 
   r.get("/shelf", requireUser, async (c) => {
     const me = c.get("userId")!;
