@@ -1,3 +1,4 @@
+import { Turnstile } from "../components/Turnstile.tsx";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type DragEvent } from "react";
 import { useParams } from "react-router-dom";
@@ -46,6 +47,32 @@ interface ShareView {
   maxCopies: number;
   chunk: number;
   sends: ShareSend[];
+  /** Draw the human check with this key (PARSEC-P-18); null if Turnstile isn't set up, and sending will say so. */
+  turnstileSiteKey: string | null;
+}
+
+/** The link's human pass, kept for the tab so a reload doesn't ask again. */
+function usePass(base: string): [string | null, (p: string | null, expiresAt?: string) => void] {
+  const key = `parsec.human:${base}`;
+  const read = () => {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(key) ?? "null") as { pass: string; expiresAt: string } | null;
+      return v && new Date(v.expiresAt).getTime() > Date.now() + 60_000 ? v.pass : null;
+    } catch {
+      return null;
+    }
+  };
+  const [pass, setPassState] = useState<string | null>(read);
+  const set = (p: string | null, expiresAt?: string) => {
+    setPassState(p);
+    try {
+      if (p) sessionStorage.setItem(key, JSON.stringify({ pass: p, expiresAt }));
+      else sessionStorage.removeItem(key);
+    } catch {
+      // private mode: kept for this page only
+    }
+  };
+  return [pass, set];
 }
 
 const MODEL = /\.(stl|3mf|zip)$/i;
@@ -107,6 +134,25 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
   const [over, setOver] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
   const files = useRef<HTMLInputElement>(null);
+  const [pass, setPass] = usePass(base);
+  const [checking, setChecking] = useState(false);
+  const [tries, setTries] = useState(0);
+
+  /** Turnstile solved: trade the answer for this link's pass. */
+  async function human(token: string | null) {
+    if (!token) return;
+    setChecking(true);
+    try {
+      const r = await api<{ pass: string; expiresAt: string }>(`${base}/human`, { method: "POST", json: { human: token } });
+      setPass(r.pass, r.expiresAt);
+    } catch (e) {
+      setMessage({ text: (e as Error).message, bad: true });
+      setTries((t) => t + 1);
+    } finally {
+      setChecking(false);
+    }
+  }
+  const passHeader = pass ? { "X-Parsec-Human": pass } : undefined;
 
   const add = (picked: PickedFile[]) => {
     const models = picked.filter((p) => MODEL.test(p.path)).map((p) => ({ ...p, path: p.path.split("/").pop()! }));
@@ -126,7 +172,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
         for (let r = queue.shift(); r; r = queue.shift()) {
           patch(r.path, { state: "sending", error: undefined });
           try {
-            const res = await uploadFile(base, r, (sent) => patch(r!.path, { sent }));
+            const res = await uploadFile(base, r, (sent) => patch(r!.path, { sent }), undefined, passHeader);
             patch(r.path, { state: "done", stored: res.path, sent: r.file.size });
             stored.set(r.path, res.path);
           } catch (e) {
@@ -137,11 +183,14 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
     );
     if (stored.size < rows.length) {
       setBusy(false);
+      // The pass ran out mid-visit: ask again.
+      if (rows.some((r) => r.error?.includes("human check"))) setPass(null);
       return setMessage({ text: "Some files didn't upload. Press Send again to retry them.", bad: true });
     }
     try {
       const r = await api<{ parts: number; warnings: string[] }>(`${base}/sends`, {
         method: "POST",
+        headers: passHeader,
         json: { paths: [...new Set(stored.values())], filament, perFile: Object.fromEntries(rows.map((r) => [stored.get(r.path)!, r.copies])), ...(note.trim() ? { note: note.trim() } : {}) },
       });
       setRows([]);
@@ -150,6 +199,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
       void qc.invalidateQueries({ queryKey: ["share"] });
       onSent();
     } catch (e) {
+      if ((e as Error).message.includes("human check")) setPass(null);
       setMessage({ text: (e as Error).message, bad: true });
     } finally {
       setBusy(false);
@@ -245,7 +295,16 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
           <p className="text-xs text-muted">
             Set how many of each file with its ×1 box: ×3 prints everything in that file three times. All in {chosen?.name ?? "the colour above"}. A 3MF with several copies of a part already in it keeps them.
           </p>
-          <button className="btn-primary w-full" disabled={busy} onClick={() => void send()}>
+          {!pass &&
+            (v.turnstileSiteKey ? (
+              <div className="space-y-1">
+                <span className="label">One quick check that you're a person</span>
+                <Turnstile siteKey={v.turnstileSiteKey} action="dropoff" onToken={(t) => void human(t)} resetKey={tries} />
+              </div>
+            ) : (
+              <p className="text-sm text-muted">This link can't take files until its owner finishes setting up the human check.</p>
+            ))}
+          <button className="btn-primary w-full" disabled={busy || !pass || checking} onClick={() => void send()}>
             {busy ? "Sending…" : rows.some((r) => r.state === "failed") ? "Send again" : `Send ${rows.length} ${rows.length === 1 ? "file" : "files"}`}
           </button>
         </>

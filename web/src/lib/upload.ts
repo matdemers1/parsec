@@ -21,9 +21,20 @@ async function sha256(file: File): Promise<string | undefined> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export async function uploadFile(base: string, f: PickedFile, onProgress: (sent: number) => void, signal?: AbortSignal): Promise<{ path: string; duplicate: boolean }> {
+export async function uploadFile(
+  base: string,
+  f: PickedFile,
+  onProgress: (sent: number) => void,
+  signal?: AbortSignal,
+  /** Extra headers on starting the upload: a drop-off link's human pass (PARSEC-P-18). */
+  headers?: Record<string, string>,
+): Promise<{ path: string; duplicate: boolean }> {
   const hash = await sha256(f.file);
-  const s = await api<{ id?: string; received?: number; duplicate?: { path: string }; chunk: number }>(`${base}/uploads`, { method: "POST", json: { name: f.path, size: f.file.size, ...(hash ? { sha256: hash } : {}) } });
+  const s = await api<{ id?: string; received?: number; duplicate?: { path: string }; chunk: number }>(`${base}/uploads`, {
+    method: "POST",
+    json: { name: f.path, size: f.file.size, ...(hash ? { sha256: hash } : {}) },
+    headers,
+  });
   if (s.duplicate) {
     onProgress(f.file.size);
     return { path: s.duplicate.path, duplicate: true };

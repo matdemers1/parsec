@@ -254,6 +254,49 @@ export interface Session {
   isAdmin?: boolean;
   canCreateProjects?: boolean;
   oidcAvailable: boolean;
+  /** Site role and what it allows (PARSEC-P-18). */
+  role?: SiteRole;
+  permissions?: Permission[];
+  /** Sign-up requests waiting, for admins. */
+  pendingRequests?: number;
+  /** Signed out: whether anyone may ask for an account, and the Turnstile key to draw the check with. */
+  signupMode?: "approval" | "closed";
+  turnstileSiteKey?: string | null;
+}
+
+export type SiteRole = "admin" | "maker" | "member" | "viewer";
+export type Permission = "admin.users" | "admin.settings" | "admin.audit" | "projects.create" | "projects.edit" | "printers.manage" | "tokens.create";
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  displayName: string;
+  role: SiteRole;
+  status: "pending" | "active" | "disabled";
+  signupNote: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  disabledAt: string | null;
+  projects: number;
+  printers: number;
+  tokens: number;
+  totp: boolean;
+  hasPassword: boolean;
+  d3Auth: boolean;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  action: string;
+  detail: Record<string, unknown>;
+  ip: string | null;
+  actor: string | null;
+  actorId: string | null;
+  target: string | null;
+  targetId: string | null;
 }
 
 export interface LibraryPrinter {

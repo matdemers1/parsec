@@ -27,6 +27,8 @@ import Share from "./pages/Share.tsx";
 import Shelf from "./pages/Shelf.tsx";
 import Common from "./pages/Common.tsx";
 import SignIn from "./pages/SignIn.tsx";
+import SignUp from "./pages/SignUp.tsx";
+import Admin from "./pages/Admin.tsx";
 import Stock from "./pages/Stock.tsx";
 import Timeline from "./pages/Timeline.tsx";
 import { DropOffs, Schedule, WorkspaceHome } from "./pages/Workspace.tsx";
@@ -65,6 +67,7 @@ createRoot(document.getElementById("root")!).render(
         <BrowserRouter>
           <Routes>
             <Route path="/signin" element={<SignIn />} />
+            <Route path="/signup" element={<SignUp />} />
             <Route path="/invite/:token" element={<Invite />} />
             <Route path="/s/:token" element={<Share />} />
             {LEGACY.map((p) => (
@@ -84,6 +87,8 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/printers/:code" element={<PrinterPage />} />
               <Route path="/dropoffs" element={<DropOffs />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/admin" element={<Admin />} />
+              <Route path="/admin/:tab" element={<Admin />} />
               <Route path="/filament" element={<Shelf />} />
               <Route path="/common" element={<Common />} />
               <Route path="/library" element={<LibraryIndex />} />

@@ -279,14 +279,19 @@ function ThemeSwitch({ rail }: { rail: boolean }) {
 type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
 
 /** The workshop's pages, the same on every screen (PARSEC-T-16.2). */
-function workspaceNav(hasLibrary: boolean): NavItem[] {
+function workspaceNav(hasLibrary: boolean, runsPrinters = true): NavItem[] {
   return [
     { to: "/", label: "Home", icon: "home", end: true },
     { to: "/projects", label: "Projects", icon: "projects" },
     { to: "/schedule", label: "Schedule", icon: "schedule" },
-    { to: "/printers", label: "Printers", icon: "printer" },
-    { to: "/filament", label: "Filament", icon: "filament" },
-    { to: "/common", label: "Common prints", icon: "repeat" },
+    // Printers, the shelf and common prints are for roles that run printers (PARSEC-P-18).
+    ...(runsPrinters
+      ? ([
+          { to: "/printers", label: "Printers", icon: "printer" },
+          { to: "/filament", label: "Filament", icon: "filament" },
+          { to: "/common", label: "Common prints", icon: "repeat" },
+        ] as NavItem[])
+      : []),
     ...(hasLibrary ? [{ to: "/library", label: "Library", icon: "library" as const }] : []),
     { to: "/dropoffs", label: "Drop-offs", icon: "inbox" },
   ];
@@ -307,6 +312,7 @@ function readRail() {
  */
 function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: () => void; drawer?: boolean; onClose?: () => void }) {
   const signOut = useSignOut();
+  const { session, can } = useSession();
   const { slug } = useProject();
   const libs = useQuery({
     queryKey: ["libraries"],
@@ -340,7 +346,7 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
       </div>
       <nav className="-mx-1 flex-1 space-y-4 overflow-y-auto px-1" aria-label="Pages">
         <div className="space-y-0.5">
-          {workspaceNav((libs.data?.length ?? 0) > 0).map((n) => (
+          {workspaceNav((libs.data?.length ?? 0) > 0, can("printers.manage")).map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end} title={rail ? n.label : undefined} aria-label={rail ? n.label : undefined} className={({ isActive }) => `group ${row(isActive)}`}>
               {({ isActive }) => (
                 <>
@@ -376,6 +382,20 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
       </nav>
       <div className="space-y-1 border-t border-edge pt-2">
         <ThemeSwitch rail={rail} />
+        {can("admin.users") && (
+          <NavLink to="/admin" title={rail ? "Admin" : undefined} aria-label={rail ? "Admin" : undefined} className={({ isActive }) => `relative ${row(isActive)}`}>
+            <Icon name="lock" className="h-[18px] w-[18px]" />
+            {!rail && <span className="flex-1">Admin</span>}
+            {(session?.pendingRequests ?? 0) > 0 && (
+              <span
+                className={`grid min-w-[20px] place-items-center rounded-full bg-accent-ginger px-1.5 text-[11px] font-semibold leading-5 text-surface-canvas ${rail ? "absolute right-1 top-0.5 min-w-[16px] px-1 leading-4" : ""}`}
+                aria-label={`${session!.pendingRequests} sign-up requests waiting`}
+              >
+                {session!.pendingRequests}
+              </span>
+            )}
+          </NavLink>
+        )}
         <NavLink to="/account" title={rail ? "Settings" : undefined} aria-label={rail ? "Settings" : undefined} className={({ isActive }) => row(isActive)}>
           <Icon name="settings" className="h-[18px] w-[18px]" />
           {!rail && "Settings"}
@@ -395,6 +415,7 @@ type Jump = { label: string; hint: string; to: string; colour?: string };
 function JumpTo() {
   const nav = useNavigate();
   const projects = (useProjects().data ?? []).filter((p) => p.role && !p.archivedAt);
+  const { can } = useSession();
   const libs = useQuery({
     queryKey: ["libraries"],
     queryFn: () => api<unknown[]>("/api/libraries"),
@@ -415,7 +436,11 @@ function JumpTo() {
     return () => document.removeEventListener("keydown", key);
   }, []);
   const items = useMemo(() => {
-    const pages: Jump[] = [...workspaceNav((libs.data?.length ?? 0) > 0), { to: "/account", label: "Settings", icon: "settings" as const }].map((n) => ({ label: n.label, hint: "Page", to: n.to }));
+    const pages: Jump[] = [
+      ...workspaceNav((libs.data?.length ?? 0) > 0, can("printers.manage")),
+      { to: "/account", label: "Settings", icon: "settings" as const },
+      ...(can("admin.users") ? [{ to: "/admin", label: "Admin", icon: "lock" as const }] : []),
+    ].map((n) => ({ label: n.label, hint: "Page", to: n.to }));
     const tabs: [string, string][] = [
       ["Plates", "/queues"],
       ["Parts", "/parts"],
@@ -440,7 +465,7 @@ function JumpTo() {
     const s = q.trim().toLowerCase();
     const all = [...proj, ...pages];
     return (s ? all.filter((x) => x.label.toLowerCase().includes(s)) : all.filter((x) => x.hint)).slice(0, 9);
-  }, [q, projects, libs.data]);
+  }, [q, projects, libs.data, can]);
   useEffect(() => setSel(0), [q]);
   const go = (to: string) => {
     nav(to);

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Logo } from "../components/Layout.tsx";
+import { Turnstile } from "../components/Turnstile.tsx";
 import { api, ApiError, type InviteInfo } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
@@ -19,6 +20,8 @@ export default function Invite() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [human, setHuman] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
   const accept = useMutation({
     mutationFn: () => api<{ slug: string | null }>(`/api/invites/${token}/accept`, { method: "POST" }),
     onSuccess: async (r) => {
@@ -33,12 +36,13 @@ export default function Invite() {
     setBusy(true);
     setError("");
     try {
-      await api("/api/auth/signup", { method: "POST", json: { invite: token, email, password, displayName: name } });
+      await api("/api/auth/signup", { method: "POST", json: { invite: token, email, password, displayName: name, human } });
       await qc.invalidateQueries();
       // Straight to two-factor: GL-001 wants password + TOTP.
       nav("/account#security");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong");
+      setTries((t) => t + 1); // a Turnstile answer works once
     } finally {
       setBusy(false);
     }
@@ -95,7 +99,8 @@ export default function Invite() {
                     <span className="label">Password (12+ characters)</span>
                     <input className="input" type="password" autoComplete="new-password" minLength={12} required value={password} onChange={(e) => setPassword(e.target.value)} />
                   </label>
-                  <button className="btn-primary w-full" disabled={busy}>
+                  {session?.turnstileSiteKey && <Turnstile siteKey={session.turnstileSiteKey} action="signup" onToken={setHuman} resetKey={tries} />}
+                  <button className="btn-primary w-full" disabled={busy || !human}>
                     {busy ? "Creating…" : "Create account"}
                   </button>
                   <p className="text-xs text-muted">Next you'll set up an authenticator app for two-factor sign-in.</p>

@@ -10,10 +10,14 @@ Make one on **Account → API and Claude**. It is shown once; Parsec keeps only 
 Authorization: Bearer pst_…
 ```
 
-- **A token is you**, through your project roles: it sees what you see and changes what you can change.
+- **A token is you**, through your site role and project roles: it sees what you see and changes what you can change.
+  Site roles (PARSEC-P-18): **Admin** (everything), **Maker** (own projects, printers, shelf, common prints, tokens),
+  **Member** (works in projects they're invited to, tokens), **Viewer** (read-only everywhere, no tokens). A route your
+  role doesn't allow is a `403`. Turning an account off revokes its tokens for good.
 - **Read only** tokens can only `GET`. **Read and change** tokens can do everything below.
 - **Never, whatever the scope:** signing in, passwords and two-factor (`/api/auth/*`), tokens (`/api/me/tokens`), invites and
-  members (`…/invites`, `…/members`), and printers' LAN access codes (`/api/printers/:id/lan`). Those stay in the browser.
+  members (`…/invites`, `…/members`), the admin panel (`/api/admin/*`), and printers' LAN access codes (`/api/printers/:id/lan`).
+  Those stay in the browser.
 - A bad, expired or revoked token is a `401` at once. Revoke from the same page.
 
 Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project you can't see is a `404`, not a `403`.
@@ -173,3 +177,25 @@ Parsec never downloads from MakerWorld itself, and nobody signs in as you. Give 
 public page for the title, designer and license; you download the 3MF (one click, signed in); Claude uploads it with
 `upload_command`, starts the import with the page as its `source`, and shows you the review (parts, time, filament) before
 it commits anything.
+
+## Accounts and the admin panel (PARSEC-P-18)
+
+Browser only. `POST /api/auth/signup` takes `{ email, password, displayName?, note?, human }`, where `human` is a Cloudflare
+Turnstile answer. With `invite` it makes an active account at once. Without one it answers `202 { status: "pending" }`
+whether or not the email already has an account, and a new account waits for an admin. A pending or turned-off account's
+right password gets a `403` with `status: "pending" | "disabled"`.
+
+| | |
+|---|---|
+| `GET /api/admin/users?status=` | Everyone (requests first): role, status, request note, last seen, projects, printers, tokens, 2FA |
+| `POST /api/admin/users/:id/approve` | `{ role? }`: let a request in (the site's default role unless given; never admin) |
+| `POST /api/admin/users/:id/decline` | Delete a request |
+| `PATCH /api/admin/users/:id` | `{ role?, disabled? }`. Not your own account; Parsec always keeps one active admin |
+| `POST /api/admin/users/:id/sign-out` | End every session |
+| `GET`/`PUT /api/admin/settings` | `{ signupMode: "approval" \| "closed", defaultRole }`; `turnstile` says whether the human check is set up |
+| `GET /api/admin/roles` | Each role's permissions |
+| `GET /api/admin/audit?before=&limit=&user=` | The audit log, newest first: `{ entries, more }` |
+
+Drop-off links ask for the human check once per visit: `POST /api/share/:token/human { human }` returns a `pass` (4 hours,
+that link only) for the `X-Parsec-Human` header on `POST …/uploads` and `POST …/sends`.
+

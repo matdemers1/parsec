@@ -26,7 +26,7 @@ export default function Account() {
     ["hands-on", "Hands-on hours"],
     ["storage", "Storage"],
     ["api", "API & Claude"],
-    ...(session.isAdmin ? ([["invites", "Invites"]] as [string, string][]) : []),
+    ...(session.isAdmin ? ([["admin", "Admin"]] as [string, string][]) : []),
   ];
   return (
     <div className="space-y-6">
@@ -55,7 +55,17 @@ export default function Account() {
           <HandsOnSettings />
           <Storage />
           <ApiAccess />
-          {session.isAdmin && <AdminInvite />}
+          {session.isAdmin && (
+            <section id="admin" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-base font-semibold">Admin</h2>
+                <p className="text-sm text-muted">People, roles, sign-up requests, invite links and the audit log are in the admin panel.</p>
+              </div>
+              <Link className="btn-ghost" to="/admin">
+                Open Admin
+              </Link>
+            </section>
+          )}
         </div>
       </div>
     </div>
@@ -100,6 +110,14 @@ function Appearance() {
   );
 }
 
+export const ROLE_NAMES = { admin: "Admin", maker: "Maker", member: "Member", viewer: "Viewer" } as const;
+export const ROLE_BLURBS = {
+  admin: "Everything, including people and settings.",
+  maker: "Runs their own printers and projects.",
+  member: "Works in projects they're invited to.",
+  viewer: "Looks, never changes anything.",
+} as const;
+
 function Security() {
   const { session } = useSession();
   const qc = useQueryClient();
@@ -110,6 +128,11 @@ function Security() {
   return (
     <section id="security" className="card scroll-mt-20 space-y-3 p-4">
       <h2 className="text-base font-semibold">Sign-in</h2>
+      {s.role && (
+        <p className="text-sm">
+          Your role: <b>{ROLE_NAMES[s.role]}</b> <span className="text-muted">· {ROLE_BLURBS[s.role]}</span>
+        </p>
+      )}
       {s.hasPassword && (
         <>
           <div className="text-sm">
@@ -348,6 +371,8 @@ function ApiAccess() {
     onSuccess: () => (toast({ text: "Token revoked", tone: "good" }), qc.invalidateQueries({ queryKey: ["tokens"] })),
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
+  const { can } = useSession();
+  const allowed = can("tokens.create");
   const origin = window.location.origin;
   const mcp = `claude mcp add --transport http parsec ${origin}/mcp --header "Authorization: Bearer ${fresh?.token ?? "$PARSEC_TOKEN"}"`;
   return (
@@ -370,10 +395,11 @@ function ApiAccess() {
           <option value="90">90 days</option>
           <option value="365">A year</option>
         </select>
-        <button className="btn-primary min-h-[36px] py-1" disabled={!name.trim() || make.isPending} onClick={() => make.mutate()}>
+        <button className="btn-primary min-h-[36px] py-1" disabled={!allowed || !name.trim() || make.isPending} onClick={() => make.mutate()}>
           Make token
         </button>
       </div>
+      {!allowed && <p className="text-xs text-muted">Your role can't make tokens. Ask an admin if you need one.</p>}
       {fresh && (
         <div className="space-y-2 rounded-xl border border-warn/50 bg-warn/5 p-3 text-sm">
           <p>
@@ -412,7 +438,8 @@ function ApiAccess() {
   );
 }
 
-function AdminInvite() {
+/** An invite to start projects of one's own: a Maker, in at once (PARSEC-REQ-020). Lives in the admin panel. */
+export function AdminInvite() {
   const toast = useToast();
   const [note, setNote] = useState("");
   const [link, setLink] = useState<string | null>(null);
@@ -423,7 +450,8 @@ function AdminInvite() {
   });
   return (
     <section id="invites" className="card scroll-mt-20 space-y-3 p-4">
-      <h2 className="text-base font-semibold">Invite someone to make their own projects</h2>
+      <h2 className="text-base font-semibold">Invite someone as a Maker</h2>
+      <p className="text-sm text-muted">The link skips the request queue: they're in as soon as they sign up, able to start projects and add printers.</p>
       <p className="text-sm text-muted">
         To share one project, make the link from that project's{" "}
         <Link className="text-teal" to="/projects">

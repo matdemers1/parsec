@@ -88,7 +88,18 @@ export default function SignIn() {
               Sign in with D3 Auth
             </button>
           )}
-          <p className="text-center text-xs text-fg-muted">New here? Accounts come from an invite link.</p>
+          <p className="text-center text-xs text-fg-muted">
+            {session?.signupMode === "closed" ? (
+              "New here? Accounts come from an invite link."
+            ) : (
+              <>
+                New here?{" "}
+                <Link to="/signup" className="text-accent-teal">
+                  Ask for an account
+                </Link>
+              </>
+            )}
+          </p>
           {def.data?.public && (
             <p className="text-center text-xs lg:hidden">
               <Link to={`/p/${def.data.slug}`} className="text-accent-teal">
