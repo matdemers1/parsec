@@ -2,6 +2,7 @@ import type { Sql } from "../db/index.ts";
 import type { PrinterLive } from "../shared/telemetry.ts";
 import { familyPrefix, parseTelemetry } from "./telemetry.ts";
 import { latestReports } from "./watcher.ts";
+import { reachablePrinters, type PrinterAccess } from "./sharing.ts";
 
 interface Row {
   id: number;
@@ -14,6 +15,8 @@ interface Row {
   error: string | null;
   report: Record<string, unknown> | null;
   report_at: Date | null;
+  access: PrinterAccess;
+  owner: string;
 }
 
 /**
@@ -22,10 +25,14 @@ interface Row {
  */
 export async function printersLive(sql: Sql, userId: string, onlyId?: number): Promise<PrinterLive[]> {
   const rows = await sql<Row[]>`
-    select p.id, p.code, p.name, p.model, l.serial, l.enabled, s.connected, s.error, s.report, s.report_at
+    select p.id, p.code, p.name, p.model, l.serial, l.enabled, s.connected, s.error, s.report, s.report_at,
+      case when p.owner_id = ${userId} then 'owner' when me.role = 'viewer' then 'watch' else sh.access end as access,
+      coalesce(nullif(o.display_name, ''), o.email) as owner
     from printers p left join printer_lan l on l.printer_id = p.id left join printer_status s on s.printer_id = p.id
-    where p.owner_id = ${userId} ${onlyId === undefined ? sql`` : sql`and p.id = ${onlyId}`}
-    order by p.id`;
+    join users o on o.id = p.owner_id join users me on me.id = ${userId}
+    left join printer_shares sh on sh.printer_id = p.id and sh.user_id = ${userId}
+    where p.id in ${reachablePrinters(sql, userId)} ${onlyId === undefined ? sql`` : sql`and p.id = ${onlyId}`}
+    order by (p.owner_id = ${userId}) desc, p.id`;
   return rows.map((r) => {
     const watched = !!r.enabled;
     const mem = latestReports.get(r.id);
@@ -41,6 +48,9 @@ export async function printersLive(sql: Sql, userId: string, onlyId?: number): P
       error: watched ? r.error : null,
       updatedAt: watched && at ? at.toISOString() : null,
       telemetry: report ? parseTelemetry(report, familyPrefix(r.model, r.serial)) : null,
+      // Shared printers (PARSEC-P-19): your access, and whose it is.
+      access: r.access,
+      owner: r.owner,
     };
   });
 }
@@ -48,7 +58,7 @@ export async function printersLive(sql: Sql, userId: string, onlyId?: number): P
 /** The raw merged report, for checking what a printer actually sends (owner only). */
 export async function printerReport(sql: Sql, userId: string, id: number) {
   const [r] = await sql<{ report: Record<string, unknown> | null; report_at: Date | null }[]>`
-    select s.report, s.report_at from printers p left join printer_status s on s.printer_id = p.id where p.id = ${id} and p.owner_id = ${userId}`;
+    select s.report, s.report_at from printers p left join printer_status s on s.printer_id = p.id where p.id = ${id} and p.id in ${reachablePrinters(sql, userId, "control")}`;
   if (!r) return null;
   const mem = latestReports.get(id);
   return { at: (mem?.at ?? r.report_at)?.toISOString() ?? null, report: mem?.report ?? r.report };
@@ -58,7 +68,7 @@ export async function printerReport(sql: Sql, userId: string, id: number) {
 export async function printerForCommand(sql: Sql, userId: string, id: number) {
   const [r] = await sql<{ id: number; model: string; serial: string | null; enabled: boolean | null; report: Record<string, unknown> | null }[]>`
     select p.id, p.model, l.serial, l.enabled, s.report from printers p left join printer_lan l on l.printer_id = p.id left join printer_status s on s.printer_id = p.id
-    where p.id = ${id} and p.owner_id = ${userId}`;
+    where p.id = ${id} and p.id in ${reachablePrinters(sql, userId, "control")}`;
   if (!r) return null;
   const report = latestReports.get(id)?.report ?? r.report ?? {};
   const prefix = familyPrefix(r.model, r.serial);

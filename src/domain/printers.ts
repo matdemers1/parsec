@@ -6,6 +6,7 @@ import { encryptSecret } from "../auth/totp.ts";
 import { Forbidden, NotFound } from "./projects.ts";
 import { isLanHost } from "./watcher.ts";
 import { printerFromRow, type Bed, type PrinterProfile, type Rect } from "./settings.ts";
+import { reachablePrinters, type PrinterAccess } from "./sharing.ts";
 
 /**
  * Printers as data (PARSEC-REQ-021). seed/printer-library.json is every Bambu printer Bambu Studio ships a 0.4
@@ -30,12 +31,24 @@ export function printerLibrary(seedDir: string): LibraryPrinter[] {
   return library;
 }
 
-export async function userPrinters(sql: Sql, userId: string): Promise<(PrinterProfile & { projects: string[] })[]> {
-  const rows = await sql<(Parameters<typeof printerFromRow>[0] & { projects: string[] })[]>`
-    select p.*, coalesce(array_agg(pr.name || case when pp.paused then ' (paused)' else '' end order by pr.id) filter (where pr.id is not null and not pr.runout), '{}') as projects
-    from printers p left join project_printers pp on pp.printer_id = p.id left join projects pr on pr.id = pp.project_id
-    where p.owner_id = ${userId} group by p.id order by p.id`;
-  return rows.map((r) => ({ ...printerFromRow(r), projects: r.projects }));
+/**
+ * Your printers, then those shared with you (PARSEC-P-19), with `access` and whose they are. `projects` lists only
+ * projects you can see (on a printer shared with you: yours; on yours: every project it prints for).
+ */
+export async function userPrinters(sql: Sql, userId: string): Promise<(PrinterProfile & { projects: string[]; access: PrinterAccess; ownerId: string; owner: string; shares: number })[]> {
+  const rows = await sql<(Parameters<typeof printerFromRow>[0] & { projects: string[]; access: PrinterAccess; owner_id: string; owner: string; shares: number })[]>`
+    select p.*,
+      case when p.owner_id = ${userId} then 'owner' when me.role = 'viewer' then 'watch' else sh.access end as access,
+      coalesce(nullif(o.display_name, ''), o.email) as owner,
+      (select count(*)::int from printer_shares x where x.printer_id = p.id) as shares,
+      coalesce(array_agg(pr.name || case when pp.paused then ' (paused)' else '' end order by pr.id)
+        filter (where pr.id is not null and not pr.runout and (p.owner_id = ${userId} or exists (select 1 from project_members m where m.project_id = pr.id and m.user_id = ${userId}))), '{}') as projects
+    from printers p join users o on o.id = p.owner_id join users me on me.id = ${userId}
+    left join printer_shares sh on sh.printer_id = p.id and sh.user_id = ${userId}
+    left join project_printers pp on pp.printer_id = p.id left join projects pr on pr.id = pp.project_id
+    where p.id in ${reachablePrinters(sql, userId)}
+    group by p.id, o.id, me.id, sh.access order by (p.owner_id = ${userId}) desc, p.id`;
+  return rows.map((r) => ({ ...printerFromRow(r), projects: r.projects, access: r.access, ownerId: r.owner_id, owner: r.owner, shares: r.shares }));
 }
 
 /** Add a printer from the library. The code defaults to the model key, numbered if the user already has one. */

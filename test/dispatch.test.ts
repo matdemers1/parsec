@@ -17,6 +17,11 @@ describe("cross-project dispatch (PARSEC-T-16.5)", () => {
     expect(r.slots[0].why).toBe("order");
   });
 
+  it("puts guests' projects after all of the owner's, late or not (rule 10, PARSEC-P-19)", () => {
+    const r = run([lane(1, [plate("A")], { rank: 1, guest: true, late: true }), lane(2, [plate("B")], { rank: 5 }), lane(3, [plate("C")], { rank: 2, guest: true })]);
+    expect(order(r)).toEqual(["2:B", "1:A", "3:C"]);
+  });
+
   it("keeps each project's own order", () => {
     const r = run([lane(1, [plate("A"), plate("B"), plate("A")])]);
     expect(order(r)).toEqual(["1:A", "1:B", "1:A"]);

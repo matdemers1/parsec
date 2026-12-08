@@ -61,8 +61,8 @@ import type { Slice } from "../domain/estimate.ts";
 import { addFile, addItem, amsSpools, cancelPlate, listItems, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
-import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
-import { requireUser, type Env } from "./auth.ts";
+import { bad, body, edit, editOrHost, owner, param, pid, pub, uid } from "./access.ts";
+import { requireUser, type Env, clientIp } from "./auth.ts";
 import { overviewWithFinish, schedule, workspace } from "../domain/workspace.ts";
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
@@ -82,6 +82,8 @@ import { markStep, NeedsConfirm } from "../domain/steps.ts";
 import { MATERIAL_IDS, MATERIALS, parseMaterial } from "../domain/materials.ts";
 import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
+import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS, reachablePrinters, reaches, setPrinterShare } from "../domain/sharing.ts";
+import { can, siteRole } from "../auth/rbac.ts";
 
 /** Site permissions on top of signing in (PARSEC-P-18). */
 const runPrinters = requirePermission(sql, "printers.manage");
@@ -431,7 +433,7 @@ function projectRoutes() {
 
   r.post("/slicing/retry", edit, async (c) => c.json({ requeued: await retryFailed(sql, pid(c)) }));
 
-  r.post("/plates/:id/:action{start|done|failed}", edit, async (c) => {
+  r.post("/plates/:id/:action{start|done|failed}", editOrHost, async (c) => {
     const result = await plateAction(sql, pid(c), Number(param(c, "id")), param(c, "action") as PlateAction, uid(c));
     // Answered by hand: the watcher's "did it fail?" for this plate is settled.
     await sql`update printer_status set prompt = null, prompt_plate_id = null where prompt_plate_id = ${result.plate.id}`;
@@ -489,13 +491,13 @@ function projectRoutes() {
    * Send a queued plate to its printer and start it (PARSEC-T-17.5): you must own the printer and say the bed is clear.
    * Slicing, uploading and starting run in the background; follow GET /api/printers/:id/sends/:sendId.
    */
-  r.post("/plates/:id/send", edit, async (c) => {
+  r.post("/plates/:id/send", editOrHost, async (c) => {
     const b = SendInput.safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
     if (!p) return c.json({ error: "no such plate" }, 404);
     const printer = await printerForCommand(sql, uid(c)!, p.printer_id);
-    if (!printer) return c.json({ error: "only the printer's owner can send plates to it" }, 403);
+    if (!printer) return c.json({ error: "only the printer's owner, or someone it's shared with at Control, can send plates to it" }, 403);
     if (!printer.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
     const why = sendRefusal(p, printer.telemetry, b.data);
     if (why) return c.json({ error: `Not sent: ${why}.` }, 409);
@@ -972,6 +974,16 @@ function projectRoutes() {
     return c.json({ ok: true });
   });
 
+  /** Add someone who already has an account, by their exact email (PARSEC-P-19). Or change their role. */
+  r.post("/members", owner, async (c) => {
+    const b = z.object({ email: z.string().trim().min(3).max(320), role: z.enum(["owner", "edit", "view"]) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const p = c.get("project");
+    const m = await addProjectMember(sql, { actorId: uid(c)!, ip: clientIp(c), secretKey: config.secretKey, baseUrl: config.baseUrl }, p, b.data.email, b.data.role);
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'member_role', ${sql.json({ user: m.id, role: m.role })})`;
+    return c.json(m);
+  });
+
   /** An invite link to this project. The token is shown once, here. */
   r.post("/invites", owner, async (c) => {
     const b = z.object({ role: z.enum(["edit", "view"]), note: z.string().max(200).optional() }).safeParse(await body(c));
@@ -1263,7 +1275,8 @@ function accountRoutes() {
    * temperatures, fans, homing and moving, the AMS, AI detection, clearing an error. Refused with the reason when the
    * printer's state doesn't allow it. Every command, sent or not, goes in the printer's command log.
    */
-  r.post("/printers/:id/command", runPrinters, async (c) => {
+  // Owners and anyone it's shared with at Control (PARSEC-P-19); printerForCommand checks.
+  r.post("/printers/:id/command", requireUser, async (c) => {
     const b = Command.safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const userId = c.get("userId")!;
@@ -1297,7 +1310,7 @@ function accountRoutes() {
     const [s2] = await sql`
       select ps.id, ps.status, ps.error, ps.file, ps.plate_id as "plateId", ps.created_at as "createdAt", ps.updated_at as "updatedAt"
       from printer_sends ps join printers p on p.id = ps.printer_id
-      where ps.id = ${Number(param(c, "sendId"))} and ps.printer_id = ${Number(param(c, "id"))} and p.owner_id = ${c.get("userId")!}`;
+      where ps.id = ${Number(param(c, "sendId"))} and ps.printer_id = ${Number(param(c, "id"))} and p.id in ${reachablePrinters(sql, c.get("userId")!)}`;
     return s2 ? c.json(s2) : c.json({ error: "no such send" }, 404);
   });
 
@@ -1308,15 +1321,18 @@ function accountRoutes() {
         pl.id as "plateId", pl.seq, pj.slug, pj.name as project, f.name as filament, f.hex
       from printer_jobs j join printers p on p.id = j.printer_id
         left join plates pl on pl.id = j.plate_id left join projects pj on pj.id = pl.project_id left join filaments f on f.code = pl.filament_code
-      where j.printer_id = ${Number(param(c, "id"))} and p.owner_id = ${c.get("userId")!}
+      where j.printer_id = ${Number(param(c, "id"))} and p.id in ${reachablePrinters(sql, c.get("userId")!)}
       order by j.started_at desc limit 30`;
     return c.json(rows);
   });
 
   /** Timelapses on the printer's storage (PARSEC-T-17.5), and each one's video and thumbnail. Owner only. */
+  /** The printer, if you may watch it (yours or shared with you) and its live status is set up. */
   const ownsWatched = async (c: Context<Env>) => {
-    const p = await printerForCommand(sql, c.get("userId")!, Number(param(c, "id")));
-    return p?.watched ? p.id : null;
+    const id = Number(param(c, "id"));
+    if (!reaches(await printerAccess(sql, c.get("userId"), id), "watch")) return null;
+    const [l] = await sql`select 1 from printer_lan where printer_id = ${id} and enabled`;
+    return l ? id : null;
   };
   r.get("/printers/:id/timelapses", requireUser, async (c) => {
     const id = await ownsWatched(c);
@@ -1346,7 +1362,7 @@ function accountRoutes() {
     const rows = await sql`
       select pc.id, pc.at, pc.kind, pc.label, pc.ok, pc.error, coalesce(nullif(u.display_name, ''), u.email) as who
       from printer_commands pc join printers p on p.id = pc.printer_id left join users u on u.id = pc.user_id
-      where pc.printer_id = ${Number(param(c, "id"))} and p.owner_id = ${c.get("userId")!}
+      where pc.printer_id = ${Number(param(c, "id"))} and p.id in ${reachablePrinters(sql, c.get("userId")!)}
       order by pc.at desc limit 50`;
     return c.json(rows);
   });
@@ -1376,6 +1392,27 @@ function accountRoutes() {
   });
 
   /** Watching a printer over the LAN (PARSEC-T-9.2): its address, serial and status. The access code never comes back. */
+  /** Who a printer of yours is shared with (PARSEC-P-19). */
+  r.get("/printers/:id/shares", runPrinters, async (c) => c.json({ shares: await printerShares(sql, c.get("userId")!, Number(param(c, "id"))) }));
+
+  /** Share it with someone who has an account (`email`), change their level, or stop (`access: null`, by `userId`). */
+  r.put("/printers/:id/shares", runPrinters, async (c) => {
+    const b = z
+      .object({ email: z.string().trim().min(3).max(320).optional(), userId: z.string().uuid().optional(), access: z.enum(PRINTER_LEVELS).nullable() })
+      .refine((x) => x.email || x.userId, "an email or a userId")
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const id = Number(param(c, "id"));
+    const r = await setPrinterShare(sql, { actorId: c.get("userId")!, ip: clientIp(c), secretKey: config.secretKey, baseUrl: config.baseUrl }, id, b.data, b.data.access);
+    return c.json({ ...r, shares: await printerShares(sql, c.get("userId")!, id) });
+  });
+
+  /** People to share with: those you already share something with; an admin's `?q=` searches everyone. */
+  r.get("/people", requireUser, async (c) => {
+    const userId = c.get("userId")!;
+    return c.json(await people(sql, userId, { q: c.req.query("q"), everyone: can(await siteRole(sql, userId), "admin.users") }));
+  });
+
   r.get("/printers/:id/lan", requireUser, async (c) => c.json(await printerLan(sql, c.get("userId")!, Number(param(c, "id")))));
 
   r.put("/printers/:id/lan", runPrinters, async (c) => {

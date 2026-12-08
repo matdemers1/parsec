@@ -16,7 +16,7 @@ import { notifyAdmins, pendingCount, siteSettings } from "../domain/admin.ts";
 import { resolveToken, type Scope } from "../auth/tokens.ts";
 import { findInvite, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 
-export type Env = { Variables: { userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null } };
+export type Env = { Variables: { userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null; host?: boolean } };
 
 const deps: login.AuthDeps = { sql, secretKey: config.secretKey, pepper: config.pepper };
 
@@ -54,10 +54,10 @@ export async function attachAuth(c: Context<Env>, next: Next) {
 
 /**
  * What an API token may not touch, whatever its scope: signing in and passwords, tokens themselves, invites and
- * members (who gets in), the admin panel, printers' LAN access codes, and alert settings (the Bark URL carries a device key). Those stay
+ * members and printer shares (who gets in), the admin panel, printers' LAN access codes, and alert settings (the Bark URL carries a device key). Those stay
  * in the browser.
  */
-const TOKEN_OFF_LIMITS = [/^\/api\/admin(\/|$)/, /^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/lan(\/|$)/, /^\/api\/me\/alerts(\/|$)/];
+const TOKEN_OFF_LIMITS = [/^\/api\/admin(\/|$)/, /^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/(lan|shares)(\/|$)/, /^\/api\/people(\/|$)/, /^\/api\/me\/alerts(\/|$)/];
 
 /** Keep API tokens to their scope: read tokens only read (the MCP endpoint checks each tool itself). */
 export async function tokenGuard(c: Context<Env>, next: Next) {

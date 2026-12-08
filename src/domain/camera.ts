@@ -4,6 +4,7 @@ import { decryptSecret } from "../auth/totp.ts";
 import { cookieName, resolve } from "../auth/sessions.ts";
 import { config } from "../config.ts";
 import type { Sql } from "../db/index.ts";
+import { reachablePrinters } from "./sharing.ts";
 
 /**
  * Live camera (PARSEC-T-17.3). go2rtc runs beside the app (the `camera` service) and reads each watched printer's
@@ -99,7 +100,8 @@ export function startCameraSync(sql: Sql, secretKey: string, everyMs = 60_000) {
 
 /** The printer's id when this user owns it and its camera is set up; null otherwise. */
 export async function ownedPrinter(sql: Sql, userId: string, id: number): Promise<number | null> {
-  const [r] = await sql<{ id: number }[]>`select p.id from printers p join printer_lan l on l.printer_id = p.id where p.id = ${id} and p.owner_id = ${userId} and l.enabled`;
+  // Anyone the printer is shared with may watch it (PARSEC-P-19).
+  const [r] = await sql<{ id: number }[]>`select p.id from printers p join printer_lan l on l.printer_id = p.id where p.id = ${id} and p.id in ${reachablePrinters(sql, userId)} and l.enabled`;
   return r?.id ?? null;
 }
 

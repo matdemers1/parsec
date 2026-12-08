@@ -7,6 +7,7 @@ import { DEFAULT_MATERIAL, type Material } from "./materials.ts";
 import { DEFAULT_SETTINGS, withDefaults, type Settings } from "./settings.ts";
 import { createStages } from "./steps.ts";
 import { can, type SiteRole } from "../auth/rbac.ts";
+import { reachablePrinters } from "./sharing.ts";
 
 /**
  * Projects, who can see and change them, and where their files live (PARSEC-REQ-019, PARSEC-REQ-020).
@@ -98,7 +99,7 @@ export async function roleIn(sql: Sql, projectId: number, userId: string | undef
 }
 
 /** Projects a user belongs to, plus every public one, for the switcher. */
-export async function listProjects(sql: Sql, userId: string | undefined, opts: { runout?: boolean } = {}) {
+export async function listProjects(sql: Sql, userId: string | undefined, opts: { runout?: boolean; ids?: number[] } = {}) {
   return sql<
     { id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[]; dueDate: string | null; rank: number; archivedAt: Date | null; runout: boolean }[]
   >`
@@ -110,7 +111,7 @@ export async function listProjects(sql: Sql, userId: string | undefined, opts: {
       -- Model libraries it uses, for its members only (PARSEC-REQ-030).
       case when m.role is null then '{}'::text[] else array(select l.slug from project_libraries pl join libraries l on l.id = pl.library_id where pl.project_id = p.id) end as libraries
     from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
-    where (m.role is not null or p.public) and not p.setup and (${opts.runout ?? false} or not p.runout)
+    where ${opts.ids ? sql`p.id = any(${opts.ids}::int[])` : sql`(m.role is not null or p.public)`} and not p.setup and (${opts.runout ?? false} or not p.runout)
     order by (m.role is null), (p.archived_at is not null), p.rank, p.id`;
 }
 
@@ -148,7 +149,7 @@ export async function createProject(
     const ids = input.printerIds ?? (await tx<{ id: number }[]>`select id from printers where owner_id = ${userId} order by id`).map((r) => r.id);
     let pos = 0;
     for (const id of ids) {
-      const [mine] = await tx`select 1 from printers where id = ${id} and owner_id = ${userId}`;
+      const [mine] = await tx`select 1 from printers where id = ${id} and id in ${reachablePrinters(tx as unknown as Sql, userId, "use")}`;
       if (!mine) throw new Forbidden(`printer ${id} isn't yours`);
       await tx`insert into project_printers (project_id, printer_id, position) values (${p.id}, ${id}, ${pos++})`;
     }
@@ -209,9 +210,9 @@ export async function setProjectPrinters(sql: Sql, projectId: number, userId: st
   return sql.begin(async (tx) => {
     for (const id of printerIds) {
       const [ok] = await tx`
-        select 1 from printers where id = ${id} and (owner_id = ${userId}
+        select 1 from printers where id = ${id} and (id in ${reachablePrinters(tx as unknown as Sql, userId, "use")}
           or exists (select 1 from project_printers where project_id = ${projectId} and printer_id = ${id}))`;
-      if (!ok) throw new Forbidden(`printer ${id} isn't yours`);
+      if (!ok) throw new Forbidden(`printer ${id} isn't yours, or isn't shared with you to print on`);
     }
     const dropped = await tx<{ code: string }[]>`
       select distinct pr.code from plates p join printers pr on pr.id = p.printer_id

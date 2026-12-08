@@ -214,7 +214,8 @@ const gramsLeft = (t: AmsTray) => Math.round(((t.remain ?? 0) / 100) * (t.weight
 
 /** Every spool in the owner's AMS units (and external holders) Parsec can name, low ones first, and whether each is about to come out. */
 export async function amsSpools(sql: Sql, userId: string): Promise<AmsSpool[]> {
-  const live = (await printersLive(sql, userId)).filter((p) => p.telemetry?.ams);
+  // Your own printers' spools: a printer shared with you is its owner's to load (PARSEC-P-19).
+  const live = (await printersLive(sql, userId)).filter((p) => p.access === "owner" && p.telemetry?.ams);
   if (!live.length) return [];
   const sch = await schedule(sql, userId, 2);
   const common = new Set(sch.projects.filter((p) => p.runout).map((p) => p.id));

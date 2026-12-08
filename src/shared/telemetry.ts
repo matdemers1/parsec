@@ -100,4 +100,8 @@ export interface PrinterLive {
   /** When the printer last reported. */
   updatedAt: string | null;
   telemetry: Telemetry | null;
+  /** Yours ('owner'), or shared with you at this level (PARSEC-P-19). */
+  access: "owner" | "control" | "use" | "watch";
+  /** Whose printer it is. */
+  owner: string;
 }

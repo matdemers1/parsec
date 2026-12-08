@@ -101,7 +101,25 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
   const printers = await userPrinters(sql, userId);
   const ids = printers.map((p) => p.id);
   const now = Date.now();
-  const startable = nextStart(await handsOn(sql, userId));
+  // Plates start in the hands-on hours of whoever owns the printer (PARSEC-T-16.8, P-19).
+  const startableBy = new Map<string, (t: number) => number>();
+  for (const owner of new Set(printers.map((p) => p.ownerId))) startableBy.set(owner, nextStart(await handsOn(sql, owner)));
+  // Every printer's queue is the same for everyone who sees it (PARSEC-P-19): add the other active projects on these
+  // printers, ones this user isn't in (theirs on a shared printer, or a guest's on one of theirs).
+  const otherIds = ids.length
+    ? (
+        await sql<{ id: number }[]>`
+          select distinct pj.id from project_printers pp join projects pj on pj.id = pp.project_id
+          where pp.printer_id = any(${ids}::int[]) and pj.archived_at is null and not pj.setup and not (pj.id = any(${[...h.keys()]}::int[]))`
+      ).map((r) => r.id)
+    : [];
+  const all: Health = otherIds.length ? new Map([...h, ...(await health(sql, await listProjects(sql, userId, { runout: true, ids: otherIds })))]) : h;
+  const owners = new Set(
+    (await sql<{ project_id: number; user_id: string }[]>`select project_id, user_id from project_members where role = 'owner' and project_id = any(${[...all.keys()]}::int[])`).map(
+      (r) => `${r.project_id}:${r.user_id}`,
+    ),
+  );
+  const ownedBy = (projectId: number, userId: string) => owners.has(`${projectId}:${userId}`);
   const printing = ids.length ? await plates(sql, sql`p.printer_id = any(${ids}::int[]) and p.status = 'printing'`, sql`p.printer_id`) : [];
   const live = ids.length
     ? await sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; updated_at: Date }[]>`
@@ -109,8 +127,8 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
         where s.printer_id = any(${ids}::int[]) and exists (select 1 from printer_lan l where l.printer_id = s.printer_id and l.enabled)`
     : [];
   const liveBy = new Map(live.map((l) => [l.printer_id, l]));
-  const material = new Map([...h.values()].map((x) => [x.p.id, x.p.material as string]));
-  const shortCodes = new Map([...h.values()].map((x) => [x.p.id, new Set(x.short.map((s) => s.code))]));
+  const material = new Map([...all.values()].map((x) => [x.p.id, x.p.material as string]));
+  const shortCodes = new Map([...all.values()].map((x) => [x.p.id, new Set(x.short.map((s) => s.code))]));
   const out = [];
   for (const pr of printers) {
     const now_ = printing.find((p) => p.printerId === pr.id) ?? null;
@@ -127,19 +145,22 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
     // Every active project's queue on this printer, unless it's paused here.
     const queued = await plates(
       sql,
-      sql`p.printer_id = ${pr.id} and p.status = 'queued' and pj.id = any(${[...h.keys()]}::int[])
+      sql`p.printer_id = ${pr.id} and p.status = 'queued' and pj.id = any(${[...all.keys()]}::int[])
         and not exists (select 1 from project_printers pp where pp.project_id = p.project_id and pp.printer_id = ${pr.id} and pp.paused)`,
       sql`p.project_id, p.position`,
     );
     const lanes: Lane[] = [];
-    for (const x of h.values()) {
+    for (const x of all.values()) {
       const mine = queued.filter((q) => q.projectId === x.p.id);
       if (!mine.length) continue;
       const short = shortCodes.get(x.p.id)!;
+      // A project this user can't see shows as someone's, not by name; the printer's owner sees its guests' (P-19).
+      const hidden = !x.p.role && !x.p.public && pr.access !== "owner";
       lanes.push({
         projectId: x.p.id,
-        slug: x.p.slug,
-        project: x.p.name,
+        slug: hidden ? "" : x.p.slug,
+        project: hidden ? "Someone else's project" : x.p.name,
+        guest: !ownedBy(x.p.id, pr.ownerId),
         late: x.late,
         rank: x.p.rank,
         first: x.p.runout,
@@ -148,7 +169,7 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
         plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: !x.p.runout && short.has(q.filamentCode) })),
       });
     }
-    const spoolGrams = Math.max(1000, ...[...h.values()].map((x) => x.o.settings.spoolGrams ?? 1000));
+    const spoolGrams = Math.max(1000, ...[...all.values()].map((x) => x.o.settings.spoolGrams ?? 1000));
     const d = dispatch({
       startAt,
       loadedFilament: last?.filament_code ?? null,
@@ -157,14 +178,14 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
       horizonHours: opts.horizonHours,
       maxPlates: opts.maxPlates,
       spoolGrams,
-      startable,
+      startable: startableBy.get(pr.ownerId),
     });
     const started = now_?.startedAt ? now_.startedAt.getTime() : null;
     const progress = l?.connected && l.percent !== null ? l.percent / 100 : started && finishAt ? Math.min(0.99, Math.max(0, (now - started) / (finishAt - started))) : null;
     out.push({
       printer: pr,
       live: l ?? null,
-      printing: now_ ? { ...brief(now_), startedAt: now_.startedAt, finishAt: finishAt ? new Date(finishAt).toISOString() : null, progress, overdue } : null,
+      printing: now_ ? { ...brief(now_), ...(all.has(now_.projectId) && (all.get(now_.projectId)!.p.role || all.get(now_.projectId)!.p.public || pr.access === "owner") ? {} : { slug: "", project: "Someone else's project" }), startedAt: now_.startedAt, finishAt: finishAt ? new Date(finishAt).toISOString() : null, progress, overdue } : null,
       freeAt: new Date(startAt).toISOString(),
       slots: d.slots.map(slotView),
       waiting: d.waiting.map((w) => ({ id: w.plate.id, seq: w.plate.seq, projectId: w.projectId, slug: w.slug, project: w.project, filament: w.plate.filament, hex: w.plate.hex, hours: w.plate.seconds / 3600 })),
@@ -223,6 +244,8 @@ function jobs(tl: Timeline[], withinHours: number) {
   const until = Date.now() + withinHours * 3600_000;
   const out: { at: string; printerId: number; printer: string; kind: "start" | "clear" | "swap" | "material"; title: string; detail: string; overdue: boolean; plate: { id: number; slug: string } | null }[] = [];
   for (const t of tl) {
+    // The hands-on work on a shared printer is its owner's (PARSEC-P-19).
+    if (t.printer.access !== "owner") continue;
     const name = t.printer.name;
     let first = true;
     for (const s of t.slots) {

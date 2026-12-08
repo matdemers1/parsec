@@ -15,6 +15,8 @@
  *  8. Someone has to start each plate (PARSEC-T-16.8): with `startable`, a plate waits for the owner's hands-on hours.
  *  9. Common prints first (PARSEC-T-14.3, 8 Dec 2026): a plate the owner asked for next (often to finish a low spool) goes before
  *     everything else on its printer, due dates included.
+ * 10. A shared printer is its owner's first (PARSEC-P-19, 8 Dec 2026): projects of people it's shared with ("guests")
+ *     queue after every project of the owner's, late or not; among themselves rules 2-6 apply.
  *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
@@ -42,6 +44,8 @@ export interface Lane {
   rank: number;
   /** Run-out prints (rule 9): ahead of every other lane. */
   first?: boolean;
+  /** A project of someone the printer is shared with (rule 10): after all of the owner's. */
+  guest?: boolean;
   material: string;
   /** The project's own queue on this printer, in its order. */
   plates: DPlate[];
@@ -78,7 +82,7 @@ export interface Slot {
 }
 
 export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plate: DPlate; projectId: number; slug: string; project: string }[] } {
-  const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.first ? -1 : l.late ? 0 : 1 }));
+  const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.first ? -1 : (l.guest ? 2 : 0) + (l.late ? 0 : 1) }));
   const head = (h: (typeof lanes)[number]) => {
     while (h.i < h.l.plates.length && h.l.plates[h.i].short) h.i++;
     return h.l.plates[h.i];
