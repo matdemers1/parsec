@@ -278,16 +278,25 @@ function ThemeSwitch({ rail }: { rail: boolean }) {
 
 type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
 
+/** Whether to show Printers: to roles that run them, and to anyone a printer is shared with (PARSEC-P-19). */
+function useSeesPrinters() {
+  const { can, session } = useSession();
+  const runs = can("printers.manage");
+  const q = useQuery({ queryKey: ["printers"], queryFn: () => api<unknown[]>("/api/printers"), staleTime: 5 * 60_000, enabled: !!session?.user && !runs });
+  return runs || (q.data?.length ?? 0) > 0;
+}
+
 /** The workshop's pages, the same on every screen (PARSEC-T-16.2). */
-function workspaceNav(hasLibrary: boolean, runsPrinters = true): NavItem[] {
+function workspaceNav(hasLibrary: boolean, runsPrinters = true, seesPrinters = runsPrinters): NavItem[] {
   return [
     { to: "/", label: "Home", icon: "home", end: true },
     { to: "/projects", label: "Projects", icon: "projects" },
     { to: "/schedule", label: "Schedule", icon: "schedule" },
     // Printers, the shelf and common prints are for roles that run printers (PARSEC-P-18).
+    // Someone a printer is shared with sees Printers too (PARSEC-P-19).
+    ...(seesPrinters ? ([{ to: "/printers", label: "Printers", icon: "printer" }] as NavItem[]) : []),
     ...(runsPrinters
       ? ([
-          { to: "/printers", label: "Printers", icon: "printer" },
           { to: "/filament", label: "Filament", icon: "filament" },
           { to: "/common", label: "Common prints", icon: "repeat" },
         ] as NavItem[])
@@ -314,6 +323,7 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
   const signOut = useSignOut();
   const { session, can } = useSession();
   const { slug } = useProject();
+  const seesPrinters = useSeesPrinters();
   const libs = useQuery({
     queryKey: ["libraries"],
     queryFn: () => api<unknown[]>("/api/libraries"),
@@ -346,7 +356,7 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
       </div>
       <nav className="-mx-1 flex-1 space-y-4 overflow-y-auto px-1" aria-label="Pages">
         <div className="space-y-0.5">
-          {workspaceNav((libs.data?.length ?? 0) > 0, can("printers.manage")).map((n) => (
+          {workspaceNav((libs.data?.length ?? 0) > 0, can("printers.manage"), seesPrinters).map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end} title={rail ? n.label : undefined} aria-label={rail ? n.label : undefined} className={({ isActive }) => `group ${row(isActive)}`}>
               {({ isActive }) => (
                 <>
@@ -416,6 +426,7 @@ function JumpTo() {
   const nav = useNavigate();
   const projects = (useProjects().data ?? []).filter((p) => p.role && !p.archivedAt);
   const { can } = useSession();
+  const seesPrinters = useSeesPrinters();
   const libs = useQuery({
     queryKey: ["libraries"],
     queryFn: () => api<unknown[]>("/api/libraries"),
@@ -437,7 +448,7 @@ function JumpTo() {
   }, []);
   const items = useMemo(() => {
     const pages: Jump[] = [
-      ...workspaceNav((libs.data?.length ?? 0) > 0, can("printers.manage")),
+      ...workspaceNav((libs.data?.length ?? 0) > 0, can("printers.manage"), seesPrinters),
       { to: "/account", label: "Settings", icon: "settings" as const },
       ...(can("admin.users") ? [{ to: "/admin", label: "Admin", icon: "lock" as const }] : []),
     ].map((n) => ({ label: n.label, hint: "Page", to: n.to }));
@@ -465,7 +476,7 @@ function JumpTo() {
     const s = q.trim().toLowerCase();
     const all = [...proj, ...pages];
     return (s ? all.filter((x) => x.label.toLowerCase().includes(s)) : all.filter((x) => x.hint)).slice(0, 9);
-  }, [q, projects, libs.data, can]);
+  }, [q, projects, libs.data, can, seesPrinters]);
   useEffect(() => setSel(0), [q]);
   const go = (to: string) => {
     nav(to);

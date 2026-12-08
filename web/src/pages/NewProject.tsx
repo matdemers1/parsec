@@ -117,7 +117,10 @@ export function NewProjectStart() {
   const [picked, setPicked] = useState<number[] | null>(null);
   const [due, setDue] = useState("");
   const [visibility, setVisibility] = useState<"private" | "public">("private");
-  const ids = picked ?? (printers.data ?? []).map((p) => p.id);
+  // Yours, and ones shared with you to print on (PARSEC-P-19); yours are picked to start with.
+  const usable = (printers.data ?? []).filter((p) => p.access !== "watch");
+  const ids =
+    picked ?? usable.filter((p) => p.access === "owner").map((p) => p.id);
   const create = useMutation({
     mutationFn: () =>
       api<{ slug: string }>("/api/projects", {
@@ -184,7 +187,7 @@ export function NewProjectStart() {
           </div>
           <div>
             <span className={label}>Prints on</span>
-            {printers.data?.length === 0 ? (
+            {printers.data && usable.length === 0 ? (
               <p className="text-sm text-fg-muted">
                 No printers yet:{" "}
                 <Link className="text-accent-teal" to="/printers">
@@ -194,7 +197,7 @@ export function NewProjectStart() {
               </p>
             ) : (
               <div className="flex flex-wrap gap-2">
-                {(printers.data ?? []).map((p) => {
+                {usable.map((p) => {
                   const on = ids.includes(p.id);
                   return (
                     <button
@@ -215,6 +218,11 @@ export function NewProjectStart() {
                         />
                       )}
                       {p.name}
+                      {p.access !== "owner" && (
+                        <span className="text-xs font-normal text-fg-muted">
+                          {p.owner}'s
+                        </span>
+                      )}
                     </button>
                   );
                 })}

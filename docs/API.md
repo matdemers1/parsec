@@ -199,3 +199,24 @@ right password gets a `403` with `status: "pending" | "disabled"`.
 Drop-off links ask for the human check once per visit: `POST /api/share/:token/human { human }` returns a `pass` (4 hours,
 that link only) for the `X-Parsec-Human` header on `POST …/uploads` and `POST …/sends`.
 
+
+## Sharing projects and printers (PARSEC-P-19)
+
+Browser only (a token gets `403`). People are found by their exact email; nobody can browse who has an account.
+
+| | |
+|---|---|
+| `POST /api/p/:slug/members` | Owner: `{ email, role: "owner" \| "edit" \| "view" }` adds someone with an active account, or changes their role. `404` when nobody has that email (make an invite link instead) |
+| `GET /api/people?q=` | Quick picks: people you share a project or printer with. An admin's `q` searches every active account |
+| `GET /api/printers/:id/shares` | Your printer's shares: `{ shares: [{ id, email, displayName, access, since, projects }] }` |
+| `PUT /api/printers/:id/shares` | `{ email \| userId, access: "watch" \| "use" \| "control" \| null }`. `null` stops sharing. Answers `{ shares, replanned }` |
+
+Levels: **Watch** sees live status and the camera; **Use** adds the printer to their own projects; **Control** adds pause,
+stop, temperatures and sending plates. A site Viewer only ever watches. The access code, LAN settings and alerts stay the
+owner's. `GET /api/printers` and `/api/printers/live` list shared printers too, with `access` and `owner`.
+
+A guest's projects queue after all of the owner's on a shared printer (dispatch rule 10). Everyone who sees a printer sees
+the same queue; a project you can't see shows as "Someone else's project" with no slug. The printer's owner can open a
+guest's project that prints on it and start, send or mark its plates on their own printer, but change nothing else.
+Stopping a share, or going down to Watch, pauses the printer on that person's projects that have printed on it, takes it
+off the rest, and re-plans them.

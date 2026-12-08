@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
-import { gramsLeft, gramsText, usePrintersLive, type AmsTray, type PrinterLive, type Telemetry } from "../lib/printers.ts";
+import { gramsLeft, gramsText, printerRef, usePrintersLive, type AmsTray, type PrinterLive, type Telemetry } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
 import { Switch } from "./printerControls.tsx";
@@ -352,7 +352,9 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
   const mine = live.data.find((l) => l.id === printer.id);
   const why = !mine
     ? `Only ${printer.name}'s owner can send plates to it.`
-    : !mine.watched
+    : mine.access === "watch" || mine.access === "use"
+      ? `${mine.owner} starts plates on ${printer.name}; it's shared with you to ${mine.access === "use" ? "print on" : "watch"}.`
+      : !mine.watched
       ? `Live status is off for ${printer.name}: add its IP and access code under Printers to send from here.`
       : !mine.connected
         ? `${printer.name} isn't connected right now.`
@@ -387,7 +389,7 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
           {why && !mine?.watched && mine && (
             <>
               {" "}
-              <Link to={`/printers/${printer.code}`} className="text-accent-teal">
+              <Link to={`/printers/${printerRef({ ...printer, access: mine.access })}`} className="text-accent-teal">
                 Open {printer.name}
               </Link>
             </>

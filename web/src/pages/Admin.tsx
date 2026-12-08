@@ -1,3 +1,4 @@
+import { ACCESS_INFO } from "../components/sharing.tsx";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -466,6 +467,37 @@ const describe = (e: AuditEntry): ReactNode => {
       ].filter(Boolean);
       return bits.join(", ") || "saved sign-up settings";
     }
+    case "project.member_added":
+      return (
+        <>
+          added {who} to <b className="font-medium text-fg">{d.project as string}</b> ({d.role as string})
+        </>
+      );
+    case "project.member_role":
+      return (
+        <>
+          made {who} {d.role as string} in <b className="font-medium text-fg">{d.project as string}</b> <span className="text-fg-muted">(was {d.from as string})</span>
+        </>
+      );
+    case "printer.shared":
+      return (
+        <>
+          shared <b className="font-medium text-fg">{d.printer as string}</b> with {who} ({ACCESS_INFO[d.access as "watch"]?.name ?? d.access})
+        </>
+      );
+    case "printer.share_changed":
+      return (
+        <>
+          changed {who}'s access to <b className="font-medium text-fg">{d.printer as string}</b> to {ACCESS_INFO[d.access as "watch"]?.name ?? d.access}{" "}
+          <span className="text-fg-muted">(was {ACCESS_INFO[d.from as "watch"]?.name ?? d.from})</span>
+        </>
+      );
+    case "printer.unshared":
+      return (
+        <>
+          stopped sharing <b className="font-medium text-fg">{d.printer as string}</b> with {who}
+        </>
+      );
     default:
       return e.action;
   }

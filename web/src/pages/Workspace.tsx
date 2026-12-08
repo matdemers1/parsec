@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Bar, Empty, Spinner } from "../components/bits.tsx";
+import { Bar, Empty, PlateLink, Spinner } from "../components/bits.tsx";
 import { Icon, useProjects, type IconName } from "../components/Layout.tsx";
 import { DropOffLinks } from "./Settings.tsx";
 import { clock, dayMonth, PageHead, Panel, Pill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
@@ -227,14 +227,14 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
   return (
     <section className="card overflow-hidden">
       <div className="flex items-center gap-3 px-5 pt-4">
-        <Link to={`/printers/${printer.code}`} className="text-lg font-semibold hover:underline">
+        <Link to={`/printers/${printer.ref}`} className="text-lg font-semibold hover:underline">
           {printer.name}
         </Link>
         <span className="text-sm text-fg-muted">{MODEL_NAMES[printer.model] ?? printer.model.toUpperCase()}</span>
         <span className="flex-1" />
         {issues.length > 0 && (
           <Link
-            to={`/printers/${printer.code}#errors`}
+            to={`/printers/${printer.ref}#errors`}
             title={issues.length === 1 ? (issues[0].text ?? `Error ${issues[0].code}`) : `${issues.length} printer errors`}
             aria-label={`${printer.name}: ${issues.length === 1 ? "1 printer error" : `${issues.length} printer errors`}`}
             className={`grid h-6 w-6 place-items-center rounded-md transition hover:bg-surface-sunken ${serious ? "text-status-bad" : "text-status-warn"}`}
@@ -248,15 +248,19 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
       </div>
       {plate ? (
         <div className="grid gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-          <Link to={`/p/${plate.slug}/plates/${plate.id}`} aria-label={`Open ${plate.project} plate ${plate.seq}`} className="block">
-            <ModelView url={`/api/p/${plate.slug}/plates/${plate.id}/preview.bin`} colour={plate.hex} className="h-52 rounded-xl bg-surface-sunken sm:h-full sm:min-h-[220px]" />
-          </Link>
+          <PlateLink plate={plate} aria-label={`Open ${plate.project} plate ${plate.seq}`} className="block">
+            {plate.slug ? (
+              <ModelView url={`/api/p/${plate.slug}/plates/${plate.id}/preview.bin`} colour={plate.hex} className="h-52 rounded-xl bg-surface-sunken sm:h-full sm:min-h-[220px]" />
+            ) : (
+              <div className="h-52 rounded-xl bg-surface-sunken sm:h-full sm:min-h-[220px]" style={{ boxShadow: `inset 0 -6px 0 ${plate.hex}` }} />
+            )}
+          </PlateLink>
           <div className="flex min-w-0 flex-col gap-3">
             <div className="min-w-0">
-              <Link to={`/p/${plate.slug}/plates/${plate.id}`} className="flex items-center gap-2 font-medium hover:underline">
+              <PlateLink plate={plate} className="flex items-center gap-2 font-medium hover:underline">
                 <ProjectDot id={plate.projectId} />
                 <span className="truncate">{plate.project}</span>
-              </Link>
+              </PlateLink>
               <div className="mt-0.5 flex items-center gap-1.5 text-sm text-fg-secondary">
                 <span className="font-mono">#{String(plate.seq).padStart(4, "0")}</span>·
                 <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ background: plate.hex }} />
@@ -295,9 +299,9 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
           {printer.next[0] && (
             <div>
               Next:{" "}
-              <Link to={`/p/${printer.next[0].slug}/plates/${printer.next[0].id}`} className="text-accent-teal hover:underline">
+              <PlateLink plate={printer.next[0]} className="text-accent-teal hover:underline">
                 {printer.next[0].project} #{printer.next[0].seq}
-              </Link>{" "}
+              </PlateLink>{" "}
               · {printer.next[0].filament} · {hours(printer.next[0].hours)}
             </div>
           )}
@@ -454,8 +458,8 @@ function Timeline({ sched, days, hidden }: { sched: ScheduleView; days: number; 
                   return (
                     <div key={s.id} className="absolute top-5 h-[68px]" style={{ left: `${x(t0)}%`, width: `${w}%`, opacity: hidden.has(s.projectId) ? 0.25 : 1 }}>
                       {s.materialChange ? <Marker kind="material" /> : s.swap ? <Marker kind="swap" /> : null}
-                      <Link
-                        to={`/p/${s.slug}/plates/${s.id}`}
+                      <PlateLink
+                        plate={s}
                         className="absolute inset-y-0 left-px right-px overflow-hidden rounded-md border px-2 py-1.5 text-xs hover:brightness-110"
                         style={{ background: projectTint(s.projectId, 0.16), borderColor: projectTint(s.projectId, 0.45), boxShadow: `inset 3px 0 0 ${projectColour(s.projectId)}` }}
                         title={`${s.project} #${s.seq} · ${s.filament} · ${hours(s.hours)} · ${new Date(s.start).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}\nHere because it ${WHY[s.why]}`}
@@ -468,7 +472,7 @@ function Timeline({ sched, days, hidden }: { sched: ScheduleView; days: number; 
                             <div className="truncate font-mono text-[11px] text-fg-muted">{hours(s.hours)}</div>
                           </>
                         )}
-                      </Link>
+                      </PlateLink>
                     </div>
                   );
                 })}

@@ -31,7 +31,7 @@ async function signIn(email: string, password = PASSWORD) {
 }
 /** An active account with a site role. */
 async function person(email: string, role: "admin" | "maker" | "member" | "viewer") {
-  const id = await signUp({ sql, pepper: config.pepper }, { email, password: PASSWORD });
+  const id = await signUp({ sql, pepper: config.pepper, secretKey: config.secretKey }, { email, password: PASSWORD });
   await sql`update users set role = ${role}, status = 'active' where id = ${id}`;
   return { id, email, cookie: await signIn(email) };
 }

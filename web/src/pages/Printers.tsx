@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Bar, Empty, Spinner } from "../components/bits.tsx";
+import { Bar, Empty, PlateLink, Spinner } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
 import { Icon } from "../components/Layout.tsx";
 import { RecentJobs, SendPlateDialog, Timelapses, type SendablePlate } from "../components/printerJobs.tsx";
@@ -12,19 +12,22 @@ import { gramsLeft, gramsText, MODEL_NAMES, STALE_MS, usePrintersLive, type AmsT
 import { projectColour } from "../lib/projectColour.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { PrinterManager } from "./Account.tsx";
+import { ACCESS_INFO, YOUR_ACCESS } from "../components/sharing.tsx";
+import { useSession } from "../lib/session.tsx";
 
 /**
  * The printers (PARSEC-T-16.7, T-17.2): each one as it reports over the LAN, with what's printing, temperatures, fans,
  * the AMS and anything that needs you; printers without live status show the plan. One printer's page has the rest.
  */
 export function Printers() {
+  const { can } = useSession();
   const ws = useWorkspace();
   const live = usePrintersLive();
   const sched = useSchedule(2);
   if (!ws.data) return <Spinner />;
   const printers = ws.data.printers;
   const liveBy = new Map((live.data ?? []).map((p) => [p.id, p]));
-  const unwatched = printers.filter((p) => !p.watched);
+  const unwatched = printers.filter((p) => !p.watched && p.access === "owner");
   const needs = printers.map((p) => ({ p, l: liveBy.get(p.id) })).filter(({ l }) => l?.telemetry && problems(l.telemetry).length > 0);
   const printing = printers.filter((p) => liveBy.get(p.id)?.telemetry?.state === "RUNNING" || (!p.watched && p.printing)).length;
   return (
@@ -37,10 +40,12 @@ export function Printers() {
           <Icon name="bell" className="h-4 w-4" />
           Alerts
         </Link>
-        <a href="#manage" className="btn-ghost">
-          <Icon name="printer" className="h-4 w-4" />
-          Manage printers
-        </a>
+        {can("printers.manage") && (
+          <a href="#manage" className="btn-ghost">
+            <Icon name="printer" className="h-4 w-4" />
+            Manage printers
+          </a>
+        )}
       </PageHead>
       {needs.map(({ p, l }) => (
         <NeedsYou key={p.id} printer={p} live={l!} />
@@ -71,9 +76,11 @@ export function Printers() {
         </ul>
       )}
       {printers.some((p) => p.watched) && <RecentJobs printers={printers.filter((p) => p.watched).map((p) => ({ id: p.id, name: p.name }))} />}
-      <div id="manage" className="scroll-mt-20">
-        <PrinterManager />
-      </div>
+      {can("printers.manage") && (
+        <div id="manage" className="scroll-mt-20">
+          <PrinterManager />
+        </div>
+      )}
     </div>
   );
 }
@@ -125,7 +132,7 @@ function NeedsYou({ printer, live }: { printer: WorkspacePrinter; live: PrinterL
           <Icon name="external" className="h-3.5 w-3.5" />
         </a>
       )}
-      <Link className="btn-primary min-h-[32px] px-3 text-xs" to={`/printers/${printer.code}`}>
+      <Link className="btn-primary min-h-[32px] px-3 text-xs" to={`/printers/${printer.ref}`}>
         Open {printer.name}
       </Link>
     </section>
@@ -255,15 +262,15 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
     <section className="card overflow-hidden">
       {live?.watched &&
         (t?.camera.liveview === false ? (
-          <Link to={`/printers/${printer.code}`} className="block" aria-label={`Open ${printer.name}`}>
+          <Link to={`/printers/${printer.ref}`} className="block" aria-label={`Open ${printer.name}`}>
             <CameraOff />
           </Link>
         ) : (
-          <CameraStill printerId={printer.id} label={`${printer.name} camera`} link={`/printers/${printer.code}`} />
+          <CameraStill printerId={printer.id} label={`${printer.name} camera`} link={`/printers/${printer.ref}`} />
         ))}
       <div className="space-y-4 p-5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Link to={`/printers/${printer.code}`} className="text-lg font-semibold hover:underline">
+          <Link to={`/printers/${printer.ref}`} className="text-lg font-semibold hover:underline">
             {printer.name}
           </Link>
           <span className="text-sm text-fg-muted">{MODEL_NAMES[printer.model] ?? printer.model.toUpperCase()}</span>
@@ -278,18 +285,19 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
             {st.label}
           </Pill>
         </div>
+        {printer.owner && <Shared printer={printer} />}
         {live && <Stale live={live} />}
 
         {(plate || active(t)) && (
           <div className="space-y-2">
             <div className="flex items-center gap-2 text-sm">
               {plate ? (
-                <Link to={`/p/${plate.slug}/plates/${plate.id}`} className="flex min-w-0 items-center gap-2 font-medium hover:underline">
+                <PlateLink plate={plate} className="flex min-w-0 items-center gap-2 font-medium hover:underline">
                   <ProjectDot id={plate.projectId} />
                   <span className="truncate">
                     {plate.project} · #{String(plate.seq).padStart(4, "0")}
                   </span>
-                </Link>
+                </PlateLink>
               ) : (
                 <span className="truncate font-medium">{t?.job.name ?? "A job Parsec didn't send"}</span>
               )}
@@ -353,9 +361,9 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
               {printer.next.map((n, i) => (
                 <li key={n.id} className="flex items-center gap-2 text-sm">
                   <ProjectDot id={n.projectId} />
-                  <Link to={`/p/${n.slug}/plates/${n.id}`} className="min-w-0 flex-1 truncate hover:underline">
+                  <PlateLink plate={n} className="min-w-0 flex-1 truncate hover:underline">
                     {n.project} #{n.seq}
-                  </Link>
+                  </PlateLink>
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: n.hex }} />
                   <span className="w-24 truncate text-xs text-fg-secondary">{n.filament}</span>
                   <span className="w-14 text-right font-mono text-xs text-fg-muted">{hours(n.hours)}</span>
@@ -367,7 +375,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
           {waiting ? <div className="text-xs text-status-warn">{waiting} waiting on filament</div> : null}
         </div>
         <div className="flex justify-end">
-          <Link to={`/printers/${printer.code}`} className="flex items-center gap-1 text-sm font-medium text-accent-teal">
+          <Link to={`/printers/${printer.ref}`} className="flex items-center gap-1 text-sm font-medium text-accent-teal">
             Open {printer.name}
             <Icon name="chevron" className="h-3.5 w-3.5" />
           </Link>
@@ -378,6 +386,18 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
 }
 
 // ---------- One printer ----------
+
+/** Whose a shared printer is and what you can do with it (PARSEC-P-19). */
+function Shared({ printer }: { printer: WorkspacePrinter }) {
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+      <Pill tone="muted">{ACCESS_INFO[printer.access].name}</Pill>
+      <span>
+        Shared by {printer.owner}: {YOUR_ACCESS[printer.access]}.
+      </span>
+    </p>
+  );
+}
 
 export function PrinterPage() {
   const { code } = useParams();
@@ -398,7 +418,7 @@ export function PrinterPage() {
     return () => document.removeEventListener("visibilitychange", hide);
   }, []);
   if (!ws.data) return <Spinner />;
-  const printer = ws.data.printers.find((p) => p.code === code);
+  const printer = ws.data.printers.find((p) => p.ref === code);
   if (!printer)
     return (
       <Empty>
@@ -438,10 +458,21 @@ export function PrinterPage() {
         </div>
         <PrintButtons printer={printer} live={l} plate={plate ? { id: plate.id, slug: plate.slug, seq: plate.seq, pieces: plate.pieces } : null} />
       </div>
+      {printer.owner && <Shared printer={printer} />}
       {l && <Stale live={l} />}
       {!l?.watched && (
         <div className="rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3 text-sm">
-          Live status is off for {printer.name}, so this shows the plan. <Link to="/printers#manage" className="font-medium text-accent-teal underline">Set it up</Link> with its IP and access code (LAN Only and Developer Mode on the printer).
+          Live status is off for {printer.name}, so this shows the plan.{" "}
+          {printer.access === "owner" ? (
+            <>
+              <Link to="/printers#manage" className="font-medium text-accent-teal underline">
+                Set it up
+              </Link>{" "}
+              with its IP and access code (LAN Only and Developer Mode on the printer).
+            </>
+          ) : (
+            `${printer.owner} can turn it on.`
+          )}
         </div>
       )}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -464,12 +495,12 @@ export function PrinterPage() {
                 <CameraStill printerId={printer.id} label={`${printer.name} camera`} onLive={() => setWatching(true)} />
               )}
               <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-xs text-fg-muted">
-                <span className="flex-1">Main camera · only you can see it</span>
+                <span className="flex-1">Main camera · {printer.access === "owner" ? "only you, and people you share it with, can see it" : `${printer.owner}'s, shared with you`}</span>
                 {t?.camera.timelapse !== null && t?.camera.timelapse !== undefined && <span>Timelapse {t.camera.timelapse ? "on" : "off"}</span>}
               </div>
             </section>
           )}
-          <Panel title="Current job" right={plate && <Link to={`/p/${plate.slug}/plates/${plate.id}`} className="btn-ghost min-h-[30px] px-3 text-xs">Open plate</Link>}>
+          <Panel title="Current job" right={plate?.slug && <PlateLink plate={plate} className="btn-ghost min-h-[30px] px-3 text-xs">Open plate</PlateLink>}>
             <div className="space-y-4 px-5 py-4">
               {plate || active(t) ? (
                 <>
@@ -565,9 +596,9 @@ export function PrinterPage() {
                 {tl.slots.slice(0, 5).map((s, i) => (
                   <li key={s.id} className="flex items-center gap-2.5 px-5 py-2.5 text-sm">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: s.hex }} />
-                    <Link to={`/p/${s.slug}/plates/${s.id}`} className="min-w-0 flex-1 truncate hover:underline">
+                    <PlateLink plate={s} className="min-w-0 flex-1 truncate hover:underline">
                       {s.project} #{s.seq} · {s.filament}
-                    </Link>
+                    </PlateLink>
                     <span className="font-mono text-xs text-fg-muted">{hours(s.hours)}</span>
                     <SendButton printer={printer} live={l} plate={sendable(s)} primary={i === 0} />
                   </li>

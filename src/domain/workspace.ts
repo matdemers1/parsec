@@ -197,6 +197,9 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
 
 type Timeline = Awaited<ReturnType<typeof timelines>>[number];
 
+/** A printer's place in /printers/<ref>: its code, and for one shared with you its id too, as codes are only unique per owner. */
+const printerRef = (p: { id: number; code: string; access: string }) => (p.access === "owner" ? p.code : `${p.code}-${p.id}`);
+
 /**
  * Finish dates from the shared queues (PARSEC-T-16.8): each project finishes when its last plate does on the user's
  * printers, every project's plates in dispatch order and each started only in hands-on hours. Replaces the estimate in
@@ -318,6 +321,9 @@ export async function workspace(sql: Sql, userId: string) {
   const printerCards = tl.map((t) => ({
     id: t.printer.id,
     code: t.printer.code,
+    ref: printerRef(t.printer),
+    access: t.printer.access,
+    owner: t.printer.access === "owner" ? null : t.printer.owner,
     name: t.printer.name,
     model: t.printer.model,
     bed: t.printer.bed,
@@ -427,6 +433,8 @@ export async function schedule(sql: Sql, userId: string, days = 7) {
     printers: tl.map((t) => ({
       id: t.printer.id,
       code: t.printer.code,
+      ref: printerRef(t.printer),
+      access: t.printer.access,
       name: t.printer.name,
       watched: !!t.live,
       printing: t.printing,

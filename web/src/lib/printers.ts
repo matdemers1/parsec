@@ -41,3 +41,6 @@ export const STALE_MS = 3 * 60_000;
 
 /** Printer library keys as Bambu names them. */
 export const MODEL_NAMES: Record<string, string> = { a1: "A1", "a1-mini": "A1 mini", a2l: "A2L", h2c: "H2C", h2d: "H2D", "h2d-pro": "H2D Pro", h2s: "H2S", h3c: "H3C", p1p: "P1P", p1s: "P1S", p2s: "P2S", x1: "X1", x1c: "X1 Carbon", x1e: "X1E", x2d: "X2D" };
+
+/** A printer's place in /printers/<ref>: its code, and for one shared with you its id too, as codes are only unique per owner (PARSEC-P-19). */
+export const printerRef = (p: { id: number; code: string; access: string }) => (p.access === "owner" ? p.code : `${p.code}-${p.id}`);

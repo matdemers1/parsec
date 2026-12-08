@@ -310,6 +310,24 @@ export interface LibraryPrinter {
 
 export interface MyPrinter extends PrinterProfile {
   projects: string[];
+  access: PrinterAccess;
+  ownerId: string;
+  owner: string;
+  /** How many people it's shared with. */
+  shares: number;
+}
+
+export interface Person {
+  id: string;
+  email: string;
+  displayName: string;
+}
+
+export interface PrinterShare extends Person {
+  access: Exclude<PrinterAccess, "owner">;
+  since: string;
+  /** Their projects on it. */
+  projects: string[];
 }
 
 export interface Member {
@@ -506,9 +524,16 @@ export interface PlateBrief {
   hours: number;
 }
 
+export type PrinterAccess = "owner" | "control" | "use" | "watch";
+
 export interface WorkspacePrinter {
   id: number;
   code: string;
+  /** Its place in /printers/<ref> (PARSEC-P-19). */
+  ref: string;
+  access: PrinterAccess;
+  /** Whose it is, when it's shared with you. */
+  owner: string | null;
   name: string;
   model: string;
   bed: Bed;
@@ -568,6 +593,8 @@ export interface ScheduleView {
   printers: {
     id: number;
     code: string;
+    ref: string;
+    access: PrinterAccess;
     name: string;
     watched: boolean;
     printing: WorkspacePrinter["printing"];

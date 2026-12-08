@@ -9,6 +9,7 @@ import { useSession } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
 import { PageHead } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
+import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
 
 /**
  * Settings: you, across projects (PARSEC-REQ-020, PARSEC-REQ-021): how you sign in, how Parsec looks, your storage,
@@ -217,7 +218,10 @@ export function PrinterManager() {
   const lib = useQuery({ queryKey: ["printer-library"], queryFn: () => api<LibraryPrinter[]>("/api/printer-library"), staleTime: Infinity });
   const [model, setModel] = useState("");
   const [watching, setWatching] = useState<number | null>(null);
+  const [sharing, setSharing] = useState<number | null>(null);
   const refresh = () => void qc.invalidateQueries();
+  const own = (mine.data ?? []).filter((p) => p.access === "owner");
+  const shared = (mine.data ?? []).filter((p) => p.access !== "owner");
   const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
   const add = useMutation({
     mutationFn: () => api<MyPrinter>("/api/printers", { method: "POST", json: { model } }),
@@ -236,11 +240,11 @@ export function PrinterManager() {
       <h2 className="text-base font-semibold">Manage printers</h2>
       {!mine.data ? (
         <Spinner />
-      ) : mine.data.length === 0 ? (
-        <p className="text-sm text-muted">None yet.</p>
+      ) : own.length === 0 ? (
+        <p className="text-sm text-muted">None of your own yet.</p>
       ) : (
         <ul className="space-y-2">
-          {mine.data.map((p) => (
+          {own.map((p) => (
             <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-bg2 px-3 py-2 text-sm">
               <span className="min-w-0 flex-1">
                 <b>{p.name}</b> <span className="font-mono text-xs text-muted">{p.code.toUpperCase()}</span>
@@ -260,15 +264,37 @@ export function PrinterManager() {
               <button className="text-xs text-teal" onClick={() => setWatching(watching === p.id ? null : p.id)} aria-expanded={watching === p.id}>
                 Watch over LAN
               </button>
+              <button className="text-xs text-teal" onClick={() => setSharing(sharing === p.id ? null : p.id)} aria-expanded={sharing === p.id}>
+                {p.shares ? `Shared with ${p.shares}` : "Share"}
+              </button>
               {p.projects.length === 0 && (
                 <button className="text-xs text-bad" onClick={() => confirm(`Remove ${p.name}?`) && remove.mutate(p.id)}>
                   Remove
                 </button>
               )}
               {watching === p.id && <LanSettings printerId={p.id} name={p.name} />}
+              {sharing === p.id && <PrinterSharePanel printerId={p.id} name={p.name} />}
             </li>
           ))}
         </ul>
+      )}
+      {shared.length > 0 && (
+        <div className="space-y-2">
+          <div className="label">Shared with you</div>
+          <ul className="space-y-2">
+            {shared.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-bg2 px-3 py-2 text-sm">
+                <span className="min-w-0 flex-1">
+                  <b>{p.name}</b> <span className="text-xs text-muted">{p.owner}'s</span>
+                  <span className="block text-xs text-muted">
+                    {ACCESS_INFO[p.access].name}: {YOUR_ACCESS[p.access]}
+                    {p.projects.length > 0 && ` · ${p.projects.join(", ")}`}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <div className="flex flex-col gap-2 sm:flex-row">
         <select className="input min-w-0 flex-1" aria-label="Printer model" value={model} onChange={(e) => setModel(e.target.value)}>

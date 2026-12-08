@@ -1,0 +1,185 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useState } from "react";
+import { api, type Person, type PrinterAccess, type PrinterShare } from "../lib/api.ts";
+import { useSession } from "../lib/session.tsx";
+import { useToast } from "../lib/toast.tsx";
+
+/** Sharing with people who have an account (PARSEC-P-19). */
+
+type Level = Exclude<PrinterAccess, "owner">;
+
+export const ACCESS_INFO: Record<PrinterAccess, { name: string; blurb: string }> = {
+  owner: { name: "Yours", blurb: "everything" },
+  watch: { name: "Watch", blurb: "live status and the camera" },
+  use: { name: "Use", blurb: "Watch, plus putting it on their own projects so their plates queue on it, after all of yours" },
+  control: { name: "Control", blurb: "Use, plus pause, stop, temperatures and sending plates" },
+};
+
+/** What a level lets you do, said to the person it's shared with. */
+export const YOUR_ACCESS: Record<PrinterAccess, string> = {
+  owner: "it's yours",
+  watch: "you can see its live status and camera",
+  use: "you can put it on your projects; your plates queue after theirs",
+  control: "you can print on it and run it: pause, stop, temperatures and sending plates",
+};
+
+/** Someone's name as the lists show it. */
+export const personName = (p: { displayName: string; email: string }) => p.displayName || p.email;
+
+/**
+ * An email box with quick picks: people you already share something with, and for an admin, anyone whose name or
+ * email matches. Nobody else can browse the list of accounts.
+ */
+export function EmailPicker({ value, onChange, exclude = [], label = "Their email" }: { value: string; onChange: (v: string) => void; exclude?: string[]; label?: string }) {
+  const { can } = useSession();
+  const everyone = can("admin.users");
+  const q = value.trim();
+  const people = useQuery({
+    queryKey: ["people", everyone && q.length >= 2 ? q : ""],
+    queryFn: () => api<Person[]>(`/api/people${everyone && q.length >= 2 ? `?q=${encodeURIComponent(q)}` : ""}`),
+    staleTime: 30_000,
+  });
+  const listId = useId();
+  const skip = new Set(exclude.map((e) => e.toLowerCase()));
+  const picks = (people.data ?? []).filter((p) => !skip.has(p.email.toLowerCase()));
+  return (
+    <>
+      <input
+        className="input min-w-0 flex-1"
+        type="email"
+        inputMode="email"
+        autoComplete="off"
+        aria-label={label}
+        placeholder={everyone ? "Their email, or search by name" : "Their email (they need a Parsec account)"}
+        list={listId}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <datalist id={listId}>
+        {picks.map((p) => (
+          <option key={p.id} value={p.email}>
+            {p.displayName || undefined}
+          </option>
+        ))}
+      </datalist>
+    </>
+  );
+}
+
+/** Quick picks as buttons, for phones where a datalist is easy to miss. */
+export function QuickPicks({ onPick, exclude = [] }: { onPick: (email: string) => void; exclude?: string[] }) {
+  const people = useQuery({ queryKey: ["people", ""], queryFn: () => api<Person[]>("/api/people"), staleTime: 30_000 });
+  const skip = new Set(exclude.map((e) => e.toLowerCase()));
+  const picks = (people.data ?? []).filter((p) => !skip.has(p.email.toLowerCase())).slice(0, 6);
+  if (!picks.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted">People you share with:</span>
+      {picks.map((p) => (
+        <button key={p.id} type="button" className="rounded-full border border-line px-2.5 py-1 hover:bg-surface-sunken" onClick={() => onPick(p.email)}>
+          {personName(p)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Who one of your printers is shared with, at which level, and sharing it with someone else. */
+export function PrinterSharePanel({ printerId, name }: { printerId: number; name: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const key = ["printers", printerId, "shares"];
+  const q = useQuery({ queryKey: key, queryFn: () => api<{ shares: PrinterShare[] }>(`/api/printers/${printerId}/shares`) });
+  const [email, setEmail] = useState("");
+  const [level, setLevel] = useState<Level>("watch");
+  const done = (r: { shares: PrinterShare[]; replanned: string[] }) => {
+    qc.setQueryData(key, { shares: r.shares });
+    void qc.invalidateQueries({ queryKey: ["printers"] });
+    void qc.invalidateQueries({ queryKey: ["people"] });
+    if (r.replanned.length) toast({ text: `Re-planned ${r.replanned.join(", ")} without ${name}.`, tone: "good" });
+  };
+  const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
+  const share = useMutation({
+    mutationFn: () => api<{ shares: PrinterShare[]; replanned: string[] }>(`/api/printers/${printerId}/shares`, { method: "PUT", json: { email: email.trim(), access: level } }),
+    onSuccess: (r) => {
+      done(r);
+      toast({ text: `Shared ${name} with ${email.trim()}.`, tone: "good" });
+      setEmail("");
+    },
+    onError,
+  });
+  const change = useMutation({
+    mutationFn: ({ userId, access }: { userId: string; access: Level | null }) =>
+      api<{ shares: PrinterShare[]; replanned: string[] }>(`/api/printers/${printerId}/shares`, { method: "PUT", json: { userId, access } }),
+    onSuccess: done,
+    onError,
+  });
+  const shares = q.data?.shares ?? [];
+  return (
+    <div className="mt-1 basis-full space-y-3 rounded-xl border border-line bg-surface p-3">
+      {shares.length > 0 && (
+        <ul className="divide-y divide-line">
+          {shares.map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center gap-2 py-2">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{personName(s)}</span>
+                <span className="block truncate text-xs text-muted">
+                  {s.displayName && `${s.email} · `}
+                  {s.projects.length ? `prints ${s.projects.join(", ")} on it` : "no projects on it"}
+                </span>
+              </span>
+              <select
+                className="input !w-28 shrink-0 py-1 text-sm"
+                aria-label={`Access for ${s.email}`}
+                value={s.access}
+                onChange={(e) => {
+                  const next = e.target.value as Level;
+                  if (next === "watch" && s.projects.length && !confirm(`Watch only: ${s.projects.join(", ")} stop printing on ${name}. Their plates move to their other printers.`)) return;
+                  change.mutate({ userId: s.id, access: next });
+                }}
+              >
+                {(["watch", "use", "control"] as const).map((l) => (
+                  <option key={l} value={l}>
+                    {ACCESS_INFO[l].name}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="text-xs text-bad"
+                onClick={() =>
+                  confirm(`Stop sharing ${name} with ${s.email}?${s.projects.length ? ` ${s.projects.join(", ")} stop printing on it.` : ""}`) && change.mutate({ userId: s.id, access: null })
+                }
+              >
+                Stop
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="label">Share {name}</div>
+      <form
+        className="flex flex-col gap-2 sm:flex-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (email.trim()) share.mutate();
+        }}
+      >
+        <EmailPicker value={email} onChange={setEmail} exclude={shares.map((s) => s.email)} />
+        <select className="input sm:!w-32" aria-label="Access" value={level} onChange={(e) => setLevel(e.target.value as Level)}>
+          {(["watch", "use", "control"] as const).map((l) => (
+            <option key={l} value={l}>
+              {ACCESS_INFO[l].name}
+            </option>
+          ))}
+        </select>
+        <button className="btn-primary" disabled={!email.trim() || share.isPending}>
+          Share
+        </button>
+      </form>
+      <QuickPicks onPick={setEmail} exclude={shares.map((s) => s.email)} />
+      <p className="text-xs text-muted">
+        {ACCESS_INFO[level].name}: {ACCESS_INFO[level].blurb}. Its access code, LAN settings and alerts stay yours.
+      </p>
+    </div>
+  );
+}

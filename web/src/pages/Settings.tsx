@@ -8,6 +8,7 @@ import { ago, date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
+import { EmailPicker, QuickPicks } from "../components/sharing.tsx";
 import { SourceLine, type ModelSource } from "./ImportReview.tsx";
 
 /** A project's settings, for its owners: the project, its printers, its people, and the planner. */
@@ -133,8 +134,10 @@ function PrintersCard() {
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  // Your printers, plus any already on the project that belong to someone else.
-  const options = [...(mine.data ?? []), ...info!.printers.filter((p) => !(mine.data ?? []).some((m) => m.id === p.id))];
+  // Your printers and ones shared with you to print on (PARSEC-P-19), plus any already on the project that belong to someone else.
+  const usable = (mine.data ?? []).filter((p) => p.access !== "watch");
+  const options = [...usable, ...info!.printers.filter((p) => !usable.some((m) => m.id === p.id))];
+  const sharedBy = (id: number) => usable.find((m) => m.id === id && m.access !== "owner")?.owner;
   return (
     <section className="card space-y-3 p-4">
       <h2 className="text-base font-semibold">Printers</h2>
@@ -154,6 +157,7 @@ function PrintersCard() {
                   <b>{p.name}</b> <span className="font-mono text-xs text-muted">{p.code.toUpperCase()}</span>
                   <span className="block text-xs text-muted tabular">
                     {p.bed.x}×{p.bed.y}×{p.bed.z} mm{paused && " · paused here"}
+                    {sharedBy(p.id) && ` · ${sharedBy(p.id)}'s: plates here go after their own projects`}
                   </span>
                 </span>
               </label>
@@ -230,7 +234,21 @@ function People() {
     onError,
   });
   const revoke = useMutation({ mutationFn: (id: string) => api(`${base}/invites/${id}`, { method: "DELETE" }), onSuccess: refresh, onError });
+  // Someone who already has an account, by their exact email (PARSEC-P-19).
+  const [email, setEmail] = useState("");
+  const [addRole, setAddRole] = useState<"view" | "edit">("edit");
+  const add = useMutation({
+    mutationFn: () => api<{ email: string }>(`${base}/members`, { method: "POST", json: { email: email.trim(), role: addRole } }),
+    onSuccess: (m) => {
+      toast({ text: `Added ${m.email}. They'll find it in their projects.`, tone: "good" });
+      setEmail("");
+      refresh();
+      void qc.invalidateQueries({ queryKey: ["people"] });
+    },
+    onError,
+  });
   if (!q.data) return <Spinner />;
+  const memberEmails = q.data.members.map((m) => m.email);
   return (
     <section className="card space-y-4 p-4">
       <h2 className="text-base font-semibold">People</h2>
@@ -255,8 +273,31 @@ function People() {
           </li>
         ))}
       </ul>
+      <form
+        className="space-y-2 rounded-xl bg-bg2 p-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (email.trim()) add.mutate();
+        }}
+      >
+        <div className="label">Add someone with an account</div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <EmailPicker value={email} onChange={setEmail} exclude={memberEmails} />
+          <select className="input sm:!w-40" aria-label="Their role" value={addRole} onChange={(e) => setAddRole(e.target.value as "view" | "edit")}>
+            <option value="view">can view</option>
+            <option value="edit">can edit</option>
+          </select>
+          <button className="btn-primary" disabled={!email.trim() || add.isPending}>
+            Add
+          </button>
+        </div>
+        <QuickPicks onPick={setEmail} exclude={memberEmails} />
+        <p className="text-xs text-muted">
+          {addRole}: {ROLE_HELP[addRole]}. Type their exact email; nobody can browse who has an account. No account yet? Make them an invite link below.
+        </p>
+      </form>
       <div className="space-y-2 rounded-xl bg-bg2 p-3">
-        <div className="label">Invite someone</div>
+        <div className="label">Invite someone new</div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <select className="input sm:!w-40" aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as "view" | "edit")}>
             <option value="view">can view</option>

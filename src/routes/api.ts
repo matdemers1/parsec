@@ -1316,12 +1316,18 @@ function accountRoutes() {
 
   /** The printer's jobs, newest first, as the watcher saw them start and end (PARSEC-T-17.5). Owner only. */
   r.get("/printers/:id/jobs", requireUser, async (c) => {
+    const userId = c.get("userId")!;
+    const see = sql`(p.owner_id = ${userId} or pj.public or exists (select 1 from project_members m where m.project_id = pj.id and m.user_id = ${userId}))`;
     const rows = await sql`
       select j.id, j.name, j.started_at as "startedAt", j.ended_at as "endedAt", j.result, j.print_error as "printError",
-        pl.id as "plateId", pl.seq, pj.slug, pj.name as project, f.name as filament, f.hex
+        pl.id as "plateId", pl.seq,
+        -- Someone else's project on a shared printer isn't named (PARSEC-P-19).
+        case when ${see} then pj.slug else '' end as slug,
+        case when pj.id is null or ${see} then pj.name else 'Someone else''s project' end as project,
+        f.name as filament, f.hex
       from printer_jobs j join printers p on p.id = j.printer_id
         left join plates pl on pl.id = j.plate_id left join projects pj on pj.id = pl.project_id left join filaments f on f.code = pl.filament_code
-      where j.printer_id = ${Number(param(c, "id"))} and p.id in ${reachablePrinters(sql, c.get("userId")!)}
+      where j.printer_id = ${Number(param(c, "id"))} and p.id in ${reachablePrinters(sql, userId)}
       order by j.started_at desc limit 30`;
     return c.json(rows);
   });

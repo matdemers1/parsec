@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { inkOn } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 
@@ -45,4 +46,22 @@ export function Empty({ children }: { children: ReactNode }) {
 
 export function Spinner() {
   return <div className="py-16 text-center text-sm text-muted">Loading…</div>;
+}
+
+/**
+ * A link to a plate's page. A plate of someone else's project on a shared printer has no slug (PARSEC-P-19): it shows
+ * as text, as there's no page of it to open.
+ */
+export function PlateLink({ plate, className, children, ...rest }: { plate: { slug: string; id: number }; className?: string; children: ReactNode; "aria-label"?: string; style?: CSSProperties; title?: string }) {
+  if (!plate.slug)
+    return (
+      <span className={className?.replace(/hover:underline|btn-ghost[^ ]*/g, "")} style={rest.style} title={rest.title}>
+        {children}
+      </span>
+    );
+  return (
+    <Link to={`/p/${plate.slug}/plates/${plate.id}`} className={className} {...rest}>
+      {children}
+    </Link>
+  );
 }
