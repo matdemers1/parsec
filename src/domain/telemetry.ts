@@ -231,6 +231,7 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
 
   const rtsp = str(get(p, "ipcam", "rtsp_url"));
   const tl = str(get(p, "ipcam", "timelapse"));
+  const rec = str(get(p, "ipcam", "ipcam_record"));
   const x = isObj(p.xcam) ? p.xcam : {};
   const bool = (v: unknown) => (typeof v === "boolean" ? v : null);
   const ota = modules.find((m) => m.name === "ota");
@@ -257,7 +258,7 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
     ams: { units, external, active },
     hms,
     printError: printErrorIssue(num(p.print_error) ?? 0, prefix),
-    camera: { liveview: rtsp === null ? null : rtsp !== "disable", timelapse: tl === null ? null : tl === "enable" },
+    camera: { liveview: rtsp === null ? null : rtsp !== "disable", timelapse: tl === null ? null : tl === "enable", recording: rec === null ? null : rec === "enable" },
     detection: { spaghetti: bool(x.spaghetti_detector), firstLayer: bool(x.first_layer_inspector), buildPlate: bool(x.buildplate_marker_detector), pausesPrint: bool(x.print_halt), sensitivity: str(x.halt_print_sensitivity) },
     firmware: str(ota?.sw_ver),
     // `fun` is a hex bit field of what the firmware does; 0x20000000 means MQTT commands must be signed, which is how

@@ -17,6 +17,12 @@ describe("printer commands (PARSEC-T-17.4)", () => {
     expect(Command.safeParse({ kind: "stop" }).success).toBe(false);
     expect(Command.safeParse({ kind: "stop", confirm: true }).success).toBe(true);
   });
+  it("camera recording goes as the printer's own ipcam_record_set, and only to a printer that reports it", () => {
+    expect(buildCommand({ kind: "recording", on: false }, "00M", {})).toEqual({ label: "Camera recording off", payloads: [{ camera: { command: "ipcam_record_set", control: "disable" } }] });
+    expect(buildCommand({ kind: "recording", on: true }, "00M", {}).payloads[0]).toEqual({ camera: { command: "ipcam_record_set", control: "enable" } });
+    expect(refusal({ kind: "recording", on: false }, parseTelemetry({ gcode_state: "RUNNING", ipcam: { ipcam_record: "enable" } }, "00M"), "00M")).toBeNull();
+    expect(refusal({ kind: "recording", on: false }, parseTelemetry({ gcode_state: "IDLE" }, "093"), "093")).toMatch(/doesn't say/);
+  });
   it("the light switches both chamber lights on an H2, one on an X1", () => {
     expect(buildCommand({ kind: "light", on: true }, "093", {}).payloads.map((p) => (p.system as { led_node: string }).led_node)).toEqual(["chamber_light", "chamber_light2"]);
     expect(buildCommand({ kind: "light", on: false }, "00M", {}).payloads).toHaveLength(1);

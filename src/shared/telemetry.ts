@@ -72,7 +72,8 @@ export interface Telemetry {
   hms: PrinterIssue[];
   /** The print's own error, when it stopped for one. */
   printError: PrinterIssue | null;
-  camera: { liveview: boolean | null; timelapse: boolean | null };
+  /** `recording`: the printer saves its camera feed to the SD card all the time (fills it; X1 and others). */
+  camera: { liveview: boolean | null; timelapse: boolean | null; recording: boolean | null };
   detection: { spaghetti: boolean | null; firstLayer: boolean | null; buildPlate: boolean | null; pausesPrint: boolean | null; sensitivity: string | null };
   firmware: string | null;
   /** The printer wants signed commands, so Parsec can't control it (Developer Mode is off). null: it didn't say. */

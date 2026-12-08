@@ -34,7 +34,7 @@ const x1c = {
     { node: "chamber_light", mode: "on" },
     { node: "work_light", mode: "off" },
   ],
-  ipcam: { rtsp_url: "disable", timelapse: "enable" },
+  ipcam: { rtsp_url: "disable", timelapse: "enable", ipcam_record: "enable" },
   xcam: { spaghetti_detector: true, first_layer_inspector: true, buildplate_marker_detector: false, print_halt: true, halt_print_sensitivity: "medium" },
   ams: {
     tray_now: "0",
@@ -92,7 +92,7 @@ describe("reading an X1C report", () => {
     expect(t.doorOpen).toBe(true);
     expect(t.wifiDbm).toBe(-45);
     expect(t.nozzle).toEqual({ diameter: 0.4, label: "0.4 mm hardened steel" });
-    expect(t.camera).toEqual({ liveview: false, timelapse: true });
+    expect(t.camera).toEqual({ liveview: false, timelapse: true, recording: true });
     expect(t.detection).toEqual({ spaghetti: true, firstLayer: true, buildPlate: false, pausesPrint: true, sensitivity: "medium" });
     expect(t.firmware).toBe("01.08.02.00");
   });

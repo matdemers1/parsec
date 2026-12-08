@@ -16,7 +16,7 @@ export type Cmd =
   | { kind: "pause" | "resume" | "home" | "unload" | "clearError" }
   | { kind: "stop"; confirm: true }
   | { kind: "speed"; level: 1 | 2 | 3 | 4 }
-  | { kind: "light"; on: boolean }
+  | { kind: "light" | "recording"; on: boolean }
   | { kind: "temp"; heater: "nozzle" | "bed" | "chamber"; target: number }
   | { kind: "fan"; fan: "part" | "aux" | "chamber"; percent: number }
   | { kind: "move"; axis: "x" | "y" | "z"; mm: number }
@@ -332,7 +332,7 @@ export function DetectionPanel({ printerId, t, disabled }: { printerId: number; 
     );
   const sens = (t.detection.sensitivity ?? "medium") as "low" | "medium" | "high";
   return (
-    <Panel title="Lights and AI detection">
+    <Panel title="Lights, camera and AI detection">
       <ul className="space-y-3 px-5 py-4">
         {row("Chamber light", t.lights.chamber, (on) => cmd.mutate({ kind: "light", on }))}
         {row("Spaghetti detection", t.detection.spaghetti, (on) => cmd.mutate({ kind: "detection", module: "spaghetti", on, sensitivity: sens }), t.detection.pausesPrint ? "Pauses the print when it sees a mess" : undefined)}
@@ -351,6 +351,12 @@ export function DetectionPanel({ printerId, t, disabled }: { printerId: number; 
               <option value="high">High</option>
             </select>
           </li>
+        )}
+        {row(
+          "Camera recording",
+          t.camera.recording,
+          (on) => cmd.mutate({ kind: "recording", on }),
+          t.camera.recording ? "Saves the camera feed to the SD card all the time. It fills the card and can stall sends" : "The camera feed isn't saved. Timelapses are separate",
         )}
         {row("First layer inspection", t.detection.firstLayer, (on) => cmd.mutate({ kind: "detection", module: "firstLayer", on }))}
         {row("Build plate check", t.detection.buildPlate, (on) => cmd.mutate({ kind: "detection", module: "buildPlate", on }))}

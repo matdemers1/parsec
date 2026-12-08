@@ -24,6 +24,8 @@ export const Command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("unload") }),
   z.object({ kind: z.literal("detection"), module: z.enum(["spaghetti", "firstLayer", "buildPlate"]), on: z.boolean(), sensitivity: z.enum(["low", "medium", "high"]).optional() }),
   z.object({ kind: z.literal("clearError") }),
+  // Camera recording: the printer keeps its camera feed on the SD card, which fills it and slows every send.
+  z.object({ kind: z.literal("recording"), on: z.boolean() }),
 ]);
 export type Command = z.infer<typeof Command>;
 
@@ -64,6 +66,8 @@ export function refusal(cmd: Command, t: Telemetry | null, prefix: string): stri
       return state === "RUNNING" || state === "PREPARE" ? "not while it's printing: pause first" : null;
     case "clearError":
       return t.printError || t.hms.length ? null : "there's no error to clear";
+    case "recording":
+      return t.camera.recording === null ? "this printer doesn't say whether it records its camera" : null;
     default:
       return null;
   }
@@ -129,6 +133,8 @@ export function buildCommand(cmd: Command, prefix: string, report: Record<string
         payloads: [{ xcam: { command: "xcam_control_set", module_name: module, control: cmd.on, enable: cmd.on, print_halt: true, ...(cmd.sensitivity ? { halt_print_sensitivity: cmd.sensitivity } : {}) } }],
       };
     }
+    case "recording":
+      return { label: `Camera recording ${cmd.on ? "on" : "off"}`, payloads: [{ camera: { command: "ipcam_record_set", control: cmd.on ? "enable" : "disable" } }] };
     case "clearError":
       return { label: "Cleared the printer's error", payloads: [{ print: { command: "clean_print_error", subtask_id: String(report.subtask_id ?? ""), print_error: Number(report.print_error ?? 0) } }] };
   }
