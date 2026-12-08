@@ -114,4 +114,31 @@ describe("uploading to a printer's storage (PARSEC-T-17.5)", () => {
       Object.assign(ftpTarget, { host: null, port: 990 });
     }
   }, 30_000);
+
+  it("says the card is the problem when the printer takes the password and then goes quiet", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "parsec-ftp-"));
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=00M09A350100123", "-days", "1", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio: "ignore" });
+    // R2D2 on 2026-12-08: 220, 200, 331, then nothing after PASS while vsftpd waits on the SD card.
+    const control = tls.createServer({ key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) }, (s) => {
+      s.on("error", () => {});
+      s.write("220 (vsFTPd 3.0.5)\r\n");
+      s.on("data", (b) => {
+        for (const line of b.toString().split("\r\n").filter(Boolean)) {
+          const [cmd] = line.split(" ");
+          if (cmd === "USER") s.write("331 Please specify the password.\r\n");
+          else if (cmd !== "PASS") s.write("200 ok\r\n");
+        }
+      });
+    });
+    await new Promise<void>((res) => control.listen(0, "127.0.0.1", res));
+    Object.assign(ftpTarget, { host: "127.0.0.1", port: (control.address() as { port: number }).port });
+    const key = Buffer.alloc(32, 1).toString("base64");
+    const sql = (async () => [{ host: "x1c.local", access_code: encryptSecret("12345678", key) }]) as never;
+    try {
+      await expect(uploadToPrinter(sql, key, 1, "plate.3mf", new Uint8Array(10), 500)).rejects.toThrow(/SD card/);
+    } finally {
+      control.close();
+      Object.assign(ftpTarget, { host: null, port: 990 });
+    }
+  }, 30_000);
 });

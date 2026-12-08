@@ -29,6 +29,14 @@ export async function withPrinterFtp<T>(sql: Sql, secretKey: string, printerId: 
     .catch(() => {})
     .then(async () => {
       const c = new Client(idleMs);
+      // The last command sent, to tell a dead link from a printer whose card hangs: vsftpd opens the card when it signs
+      // you in, so a printer that takes the password and then goes quiet is stuck on its SD card, not the network.
+      let last = "";
+      c.ftp.verbose = true;
+      c.ftp.log = (m: string) => {
+        // basic-ftp sends QUIT as it gives up; what counts is what it was waiting on before that.
+        if (m.startsWith("> ") && !m.startsWith("> QUIT")) last = m.slice(2).split(" ")[0];
+      };
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const work = (async () => {
@@ -44,6 +52,11 @@ export async function withPrinterFtp<T>(sql: Sql, secretKey: string, printerId: 
         return await Promise.race([work, limit]);
       } catch (e) {
         const m = (e as Error).message;
+        if (last === "PASS" && /timeout/i.test(m))
+          throw new Error(
+            "the printer took the access code, then its storage stopped answering (it opens the SD card at sign-in): the card is likely full, failing or busy. Turn off camera recording if it's on, restart the printer, and if it keeps happening format the card on the printer",
+            { cause: e },
+          );
         if (/data socket/i.test(m)) throw new Error(`the printer stopped taking data partway through (${m}); it may be busy writing to its storage, so try again`, { cause: e });
         if (/ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|timeout/i.test(m)) throw new Error(`couldn't reach the printer's storage on port 990 (${m}); is the printer on, and can Parsec's server reach it?`, { cause: e });
         if (/530|login/i.test(m)) throw new Error("the printer refused the access code for its storage", { cause: e });
