@@ -77,6 +77,11 @@ export interface Telemetry {
   firmware: string | null;
   /** The printer wants signed commands, so Parsec can't control it (Developer Mode is off). null: it didn't say. */
   commandsSigned: boolean | null;
+  /**
+   * The printer's storage card, which a print sent over the network is written to before it starts: ok, none (no card
+   * in it), abnormal (the printer can't use it) or readonly. null: it didn't say.
+   */
+  storage: "ok" | "none" | "abnormal" | "readonly" | null;
 }
 
 export interface PrinterLive {

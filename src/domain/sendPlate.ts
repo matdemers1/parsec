@@ -59,12 +59,22 @@ export function projectFile(prefix: string, file: string, input: SendInput): Rec
   };
 }
 
+/** What's wrong with the printer's storage card for a send, in words; null when it's fine or unknown. */
+export function storageWords(storage: Telemetry["storage"]): string | null {
+  if (storage === "none") return "the printer has no storage card in it, and a print sent over the network is saved there first: put one in and try again";
+  if (storage === "abnormal") return "the printer can't use its storage card: format it on the printer, or try another card";
+  if (storage === "readonly") return "the printer's storage card is read-only: check its lock switch, or format it on the printer";
+  return null;
+}
+
 /** Why this plate can't go to this printer now, in words; null when it can. */
 export function sendRefusal(plate: Pick<PlateRow, "status">, t: Telemetry | null, input: SendInput): string | null {
   if (plate.status !== "queued") return plate.status === "printing" ? "that plate is already printing" : "that plate is already printed";
   if (!t) return "the printer hasn't reported yet";
   if (t.commandsSigned) return "the printer only takes signed commands: turn on Developer Mode";
   if (t.state && ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state)) return "the printer is busy with a print";
+  const card = storageWords(t.storage);
+  if (card) return card;
   if (input.tray === "external") {
     if (t.ams.external?.empty) return "nothing is loaded on the external spool holder";
   } else {

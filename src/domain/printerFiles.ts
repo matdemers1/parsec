@@ -47,6 +47,7 @@ export async function withPrinterFtp<T>(sql: Sql, secretKey: string, printerId: 
         if (/data socket/i.test(m)) throw new Error(`the printer stopped taking data partway through (${m}); it may be busy writing to its storage, so try again`, { cause: e });
         if (/ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|timeout/i.test(m)) throw new Error(`couldn't reach the printer's storage on port 990 (${m}); is the printer on, and can Parsec's server reach it?`, { cause: e });
         if (/530|login/i.test(m)) throw new Error("the printer refused the access code for its storage", { cause: e });
+        if (/^55[23]\b/.test(m)) throw new Error(`the printer couldn't save the file (${m}): its storage card is missing, full or read-only. Check the card in the printer`, { cause: e });
         throw e;
       } finally {
         clearTimeout(timer);

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
-import { usePrintersLive, type AmsTray, type PrinterLive } from "../lib/printers.ts";
+import { usePrintersLive, type AmsTray, type PrinterLive, type Telemetry } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
 import { Switch } from "./printerControls.tsx";
@@ -77,6 +77,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
     return () => document.removeEventListener("keydown", esc);
   }, [onClose, busy]);
   const idle = !["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
+  const card = cardProblem(t.storage, printer.name);
   const chosen = loaded[pick];
   const go = async () => {
     setBusy(true);
@@ -117,6 +118,12 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
                 <div className="flex items-center gap-2 text-sm text-fg-secondary">
                   <Icon name="check" className="h-4 w-4" />
                   {plate.supports.length ? `Supports on for ${plate.supports.join(", ")}` : "No supports"}
+                </div>
+              )}
+              {card && (
+                <div className="flex items-start gap-2 text-sm text-status-bad">
+                  <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0" />
+                  {card}
                 </div>
               )}
               <div className={`flex items-center gap-2 text-sm ${idle ? "text-fg-secondary" : "text-status-bad"}`}>
@@ -169,7 +176,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
               <button className="btn-ghost" onClick={onClose}>
                 Cancel
               </button>
-              <button className="btn-primary" disabled={!bedClear || !idle || !chosen || busy} onClick={() => void go()}>
+              <button className="btn-primary" disabled={!bedClear || !idle || !!card || !chosen || busy} onClick={() => void go()}>
                 <Icon name="play" className="h-4 w-4" />
                 Send and start
               </button>
@@ -326,6 +333,14 @@ export function Timelapses({ printerId }: { printerId: number }) {
 
 const BUSY = ["RUNNING", "PAUSE", "PREPARE", "SLICING"];
 
+/** A print sent over the network is saved on the printer's storage card first: what's wrong with it, or null. */
+export function cardProblem(storage: Telemetry["storage"] | undefined, name: string): string | null {
+  if (storage === "none") return `${name} has no storage card in it. A print sent over the network is saved there first, so put one in.`;
+  if (storage === "abnormal") return `${name} can't use its storage card. Format it on the printer, or try another card.`;
+  if (storage === "readonly") return `${name}'s storage card is read-only. Check its lock switch, or format it on the printer.`;
+  return null;
+}
+
 /**
  * The plate page's way to print it: Parsec slices the plate, uploads it to its printer over the network and starts
  * it. Says plainly why not when it can't (live status off, not connected, busy, someone else's printer).
@@ -345,7 +360,9 @@ export function PlateSendPanel({ plate, printer }: { plate: SendablePlate; print
           ? `Waiting for ${printer.name}'s first report.`
           : mine.telemetry.commandsSigned
             ? `Turn on Developer Mode on ${printer.name} to send from here.`
-            : BUSY.includes(mine.telemetry.state ?? "")
+            : cardProblem(mine.telemetry.storage, printer.name)
+              ? cardProblem(mine.telemetry.storage, printer.name)
+              : BUSY.includes(mine.telemetry.state ?? "")
               ? `${printer.name} is busy with a print. Send this when it's done.`
               : null;
   return (

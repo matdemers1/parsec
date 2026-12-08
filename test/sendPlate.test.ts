@@ -35,6 +35,20 @@ describe("sending a plate to a printer (PARSEC-T-17.5)", () => {
     expect(sendRefusal({ status: "queued" }, idle, input({ tray: "external" }))).toMatch(/external spool/);
     expect(sendRefusal({ status: "queued" }, null, input())).toMatch(/hasn't reported/);
   });
+  it("reads the storage card the way Bambu Studio does, and won't send to a printer without one", () => {
+    // Real reports, 2026-12-07: the X1C with its card in, the H2S with none (its FTP root lists empty; uploads get 553).
+    const x1c = parseTelemetry({ gcode_state: "FINISH", home_flag: -1067072089, sdcard: true }, "00M");
+    const h2s = parseTelemetry({ gcode_state: "FINISH", home_flag: -1066969968, sdcard: false }, "093");
+    expect(x1c.storage).toBe("ok");
+    expect(h2s.storage).toBe("none");
+    expect(parseTelemetry({ home_flag: 0x300 }, "00M").storage).toBe("readonly");
+    expect(parseTelemetry({ home_flag: 0x200 }, "00M").storage).toBe("abnormal");
+    expect(parseTelemetry({ sdcard: false }, "01P").storage).toBe("none");
+    expect(parseTelemetry({}, "01P").storage).toBeNull();
+    expect(sendRefusal({ status: "queued" }, { ...idle, storage: "none" }, input())).toMatch(/no storage card/);
+    expect(sendRefusal({ status: "queued" }, { ...idle, storage: "readonly" }, input())).toMatch(/read-only/);
+    expect(sendRefusal({ status: "queued" }, { ...idle, storage: null }, input())).toBeNull();
+  });
 });
 
 describe("timelapse dates (PARSEC-T-17.5)", () => {
