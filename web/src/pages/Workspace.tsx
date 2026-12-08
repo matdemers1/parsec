@@ -177,7 +177,7 @@ export function WorkspaceHome() {
   return (
     <div className="space-y-6">
       <PageHead title={first ? `${greeting()}, ${first}` : greeting()} sub={`${active.length} ${active.length === 1 ? "project" : "projects"} in progress.`}>
-        <Link className="btn-primary" to="/projects?new=1">
+        <Link className="btn-primary" to="/projects/new">
           <Icon name="plus" className="h-4 w-4" />
           New project
         </Link>

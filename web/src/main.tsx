@@ -19,6 +19,7 @@ import Library, { LibraryIndex } from "./pages/Library.tsx";
 import Materials from "./pages/Materials.tsx";
 import Parts from "./pages/Parts.tsx";
 import PlatePage from "./pages/PlatePage.tsx";
+import ProjectSetup, { NewProjectStart } from "./pages/NewProject.tsx";
 import Projects from "./pages/Projects.tsx";
 import Queues from "./pages/Queues.tsx";
 import Settings from "./pages/Settings.tsx";
@@ -74,6 +75,9 @@ createRoot(document.getElementById("root")!).render(
                 {projectPages}
               </Route>
               <Route path="/projects" element={<Projects />} />
+              <Route path="/projects/new" element={<NewProjectStart />} />
+              {/* The guided New project flow (PARSEC-T-6.7): beside the project frame, which a draft has no use for. */}
+              <Route path="/p/:slug/setup" element={<ProjectSetup />} />
               <Route path="/schedule" element={<Schedule />} />
               <Route path="/printers" element={<Printers />} />
               <Route path="/printers/:code" element={<PrinterPage />} />

@@ -69,6 +69,8 @@ export interface ProjectInfo {
   /** Portfolio fields (PARSEC-T-16.3). */
   dueDate: string | null;
   archivedAt: string | null;
+  /** Still in the guided New project flow (PARSEC-T-6.7). */
+  setup: boolean;
 }
 
 export interface ProjectListItem {
@@ -540,4 +542,47 @@ export interface PlateLive {
   layer: number | null;
   layers: number | null;
   at: string;
+}
+
+// ---------- the guided New project flow (PARSEC-T-6.7) ----------
+
+export interface LayoutItem {
+  elem: string;
+  x: number;
+  y: number;
+  w: number;
+  d: number;
+  h: number;
+  rot: number;
+  down: string;
+}
+
+/** The plates an import would make if it were committed now: GET /api/p/<slug>/imports/<id>/plan. */
+export interface ImportPlan {
+  scale: number;
+  spacing: number;
+  /** Parts still slicing: grams and hours firm up as they finish. */
+  slicing: number;
+  printers: { id: number; code: string; name: string; bed: { x: number; y: number; z: number }; exclude: { x: number; y: number; w: number; h: number }[]; paused: boolean }[];
+  plates: {
+    printerId: number;
+    filament: Filament;
+    preset: "strength" | "standard";
+    grams: number;
+    hours: number;
+    pieces: number;
+    items: { elem: string; name: string; count: number; section: string }[];
+    layout: LayoutItem[];
+  }[];
+  footprints: Record<string, [number, number][][]>;
+  needsSplit: { elem: string; name: string; qty: number }[];
+  waiting: { elem: string; name: string; qty: number }[];
+}
+
+export interface SetupProject {
+  id: number;
+  slug: string;
+  name: string;
+  createdAt: string;
+  imports: number;
 }

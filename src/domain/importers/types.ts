@@ -20,6 +20,8 @@ export interface ImportedPart {
   section: string;
   /** Bambu filament code, if the source says. */
   filament?: string;
+  /** The colour the source gave it (#RRGGBB), kept so filaments can be set per file colour (PARSEC-T-6.7). */
+  sourceColour?: string;
   preset?: Preset;
   /** The side it prints on, when the source says (a Bambu project's piece as laid on its plate). */
   down?: Down;

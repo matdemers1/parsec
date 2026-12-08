@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import tls from "node:tls";
@@ -24,6 +24,7 @@ import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
 import { decodePreview } from "../src/shared/preview.ts";
 import { bambuProject, box } from "./helpers.ts";
+import { projectDirs } from "../src/domain/projects.ts";
 import { place, problems } from "../src/shared/geom.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
 
@@ -1843,5 +1844,73 @@ describe("Bambu project 3MF import (PARSEC-T-6.4)", () => {
     expect(res.status).toBe(200);
     const z = unzipSync(new Uint8Array(await res.arrayBuffer()));
     expect(strFromU8(z["Metadata/model_settings.config"])).toMatch(/subtype="negative_part"/);
+  });
+});
+
+describe("the guided New project flow (PARSEC-T-6.7)", () => {
+  let owner = "";
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+  });
+
+  it("keeps a project hidden while it's set up, previews its plates, sets filaments per file colour, then creates it", async () => {
+    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Wizard deer", public: true, setup: true } }));
+    const P = `/api/p/${p.slug}`;
+    // Hidden: not listed, not on the workshop, not public, but resumable.
+    expect((await j(req("/api/projects", { cookie: owner }))).some((x: { slug: string }) => x.slug === p.slug)).toBe(false);
+    expect((await j(req("/api/workspace", { cookie: owner }))).projects.some((x: { slug: string }) => x.slug === p.slug)).toBe(false);
+    expect((await req(`${P}/project`)).status).toBe(404);
+    expect(await j(req(`${P}/project`, { cookie: owner }))).toMatchObject({ setup: true });
+    expect((await j(req("/api/projects/setup", { cookie: owner }))).map((x: { slug: string }) => x.slug)).toContain(p.slug);
+
+    const up = await j(req(`${P}/source-files?name=deer.3mf`, { method: "POST", cookie: owner, body: bambuProject() }));
+    const d = await j(req(`${P}/imports`, { method: "POST", cookie: owner, json: { paths: [up.path] } }));
+    const draft = await j(req(`${P}/imports/${d.id}`, { cookie: owner }));
+    const colours = [...new Set(draft.parts.map((x: { sourceColour: string | null }) => x.sourceColour))];
+    expect(colours.length).toBe(2);
+    expect(colours.every((c) => /^#[0-9A-F]{6}$/.test(c as string))).toBe(true);
+
+    // The plates it would make, before anything is planned for real.
+    const plan = await j(req(`${P}/imports/${d.id}/plan`, { cookie: owner }));
+    expect(plan.plates.length).toBeGreaterThan(0);
+    expect(plan.printers.length).toBeGreaterThan(0);
+    const pieces = plan.plates.reduce((a: number, x: { pieces: number }) => a + x.pieces, 0);
+    expect(pieces).toBe(draft.parts.reduce((a: number, x: { qty: number }) => a + x.qty, 0));
+    expect(plan.plates[0]).toMatchObject({ filament: { code: expect.any(String), hex: expect.stringMatching(/^#/) }, items: expect.any(Array), layout: expect.any(Array) });
+    expect(plan.plates[0].items[0].section).toMatch(/plate/i);
+    expect(Object.keys(plan.footprints).length).toBeGreaterThan(0);
+    // Nothing was written: no plates, still a draft.
+    expect((await sql`select 1 from plates where project_id = ${p.id}`).length).toBe(0);
+    expect((await j(req(`${P}/imports/${d.id}`, { cookie: owner }))).status).toBe("draft");
+
+    // One file colour to Red: every piece of that colour follows, and the preview with it.
+    const first = draft.parts.filter((x: { sourceColour: string }) => x.sourceColour === colours[0]).map((x: { elem: string }) => x.elem);
+    expect((await req(`${P}/materials`, { method: "PUT", cookie: owner, json: { code: "10200", elems: first } })).status).toBe(200);
+    const again = await j(req(`${P}/imports/${d.id}/plan`, { cookie: owner }));
+    const red = again.plates.filter((x: { filament: { code: string } }) => x.filament.code === "10200");
+    expect(red.flatMap((x: { items: { elem: string }[] }) => x.items.map((i) => i.elem))).toEqual(expect.arrayContaining(first));
+
+    // Create it: committed, planned, listed at the bottom.
+    expect((await req(`${P}/setup/finish`, { method: "POST", cookie: owner, json: { importId: d.id } })).status).toBe(200);
+    expect((await j(req(`${P}/project`, { cookie: owner }))).setup).toBe(false);
+    expect((await sql`select 1 from plates where project_id = ${p.id}`).length).toBeGreaterThan(0);
+    const mine = (await j(req("/api/projects", { cookie: owner }))).filter((x: { role: string | null; archivedAt: string | null }) => x.role && !x.archivedAt);
+    expect(mine.at(-1).slug).toBe(p.slug);
+    expect((await req(`${P}/project`)).status).toBe(200);
+    // A created project can't be thrown away through the flow, nor finished twice.
+    expect((await req(`${P}/setup`, { method: "DELETE", cookie: owner })).status).toBe(403);
+    expect((await req(`${P}/setup/finish`, { method: "POST", cookie: owner, json: {} })).status).toBe(409);
+  });
+
+  it("cancelling deletes the project and its uploads", async () => {
+    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Never mind", setup: true } }));
+    const P = `/api/p/${p.slug}`;
+    await j(req(`${P}/source-files?name=deer.3mf`, { method: "POST", cookie: owner, body: bambuProject() }));
+    const dir = projectDirs({ id: p.id, kind: "generic" }).files;
+    expect(existsSync(dir)).toBe(true);
+    expect((await req(`${P}/setup`, { method: "DELETE" })).status).toBe(401);
+    expect((await req(`${P}/setup`, { method: "DELETE", cookie: owner })).status).toBe(200);
+    expect((await req(`${P}/project`, { cookie: owner })).status).toBe(404);
+    expect(existsSync(dir)).toBe(false);
   });
 });

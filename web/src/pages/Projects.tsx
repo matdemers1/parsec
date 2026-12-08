@@ -2,12 +2,14 @@ import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, us
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useState, type DragEvent } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Bar, Spinner } from "../components/bits.tsx";
 import { Icon, useProjects } from "../components/Layout.tsx";
-import { dayMonth, PageHead, Panel, ProjectDot, Segmented, StatusPill } from "../components/ui.tsx";
-import { api, MATERIALS, type Material, type MyPrinter, type WorkspaceProject } from "../lib/api.ts";
+import { dayMonth, PageHead, Panel, ProjectDot, StatusPill } from "../components/ui.tsx";
+import { api, MATERIALS, type SetupProject, type WorkspaceProject } from "../lib/api.ts";
+import { holdFiles } from "../lib/newProject.ts";
+import { filesFromDrop } from "../lib/upload.ts";
 import { int } from "../lib/format.ts";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSession } from "../lib/session.tsx";
@@ -27,14 +29,12 @@ const usePatch = usePatchProject;
 
 // Grid columns: grip, place, project, status, progress, due, finish, archive.
 const COLS = "grid grid-cols-[18px_20px_minmax(160px,1fr)_140px_110px_116px_64px_28px] items-center gap-3";
-// With the New project panel open: progress as a number, no finish column.
-const COLS_COMPACT = "grid grid-cols-[18px_20px_minmax(160px,1fr)_140px_48px_116px_28px] items-center gap-3";
 
 function DueDate({ p, onChange }: { p: WorkspaceProject; onChange: (v: string | null) => void }) {
   return <DueDateInput value={p.dueDate} late={p.late} label={`Due date for ${p.name}`} onChange={onChange} />;
 }
 
-function Row({ p, n, owner, compact }: { p: WorkspaceProject; n: number; owner: boolean; compact: boolean }) {
+function Row({ p, n, owner }: { p: WorkspaceProject; n: number; owner: boolean }) {
   const patch = usePatch();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: p.id, disabled: !owner });
   const pc = p.progress.percent;
@@ -42,7 +42,7 @@ function Row({ p, n, owner, compact }: { p: WorkspaceProject; n: number; owner: 
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`${compact ? COLS_COMPACT : COLS} border-b border-edge px-4 py-3 text-sm last:border-b-0 ${isDragging ? "relative z-10 bg-surface-sunken shadow-lg" : "bg-surface-raised"}`}
+      className={`${COLS} border-b border-edge px-4 py-3 text-sm last:border-b-0 ${isDragging ? "relative z-10 bg-surface-sunken shadow-lg" : "bg-surface-raised"}`}
     >
       <button className={`text-fg-muted ${owner ? "cursor-grab touch-none hover:text-fg" : "invisible"}`} aria-label={`Move ${p.name}`} {...attributes} {...listeners}>
         <Icon name="grip" className="h-4 w-4" />
@@ -63,7 +63,7 @@ function Row({ p, n, owner, compact }: { p: WorkspaceProject; n: number; owner: 
         <StatusPill project={p} />
       </div>
       <div className="flex items-center gap-2">
-        {!compact && <Bar value={pc} of={100} colour={projectColour(p.id)} className="h-1.5" />}
+        <Bar value={pc} of={100} colour={projectColour(p.id)} className="h-1.5" />
         <span className="w-12 shrink-0 text-right font-mono text-xs text-fg-secondary">{p.progress.of ? `${pc.toFixed(pc > 0 && pc < 10 ? 1 : 0)}%` : "—"}</span>
       </div>
       <div>
@@ -73,7 +73,7 @@ function Row({ p, n, owner, compact }: { p: WorkspaceProject; n: number; owner: 
           <span className="font-mono text-xs text-fg-secondary">{p.dueDate ? dayMonth(p.dueDate) : "—"}</span>
         )}
       </div>
-      {!compact && <div className="font-mono text-xs text-fg-secondary">{p.eta ? dayMonth(p.eta) : "—"}</div>}
+      <div className="font-mono text-xs text-fg-secondary">{p.eta ? dayMonth(p.eta) : "—"}</div>
       <div>
         {owner && (
           <button className="grid h-7 w-7 place-items-center rounded-md text-fg-muted hover:bg-surface-sunken hover:text-fg" title="Archive: put it away, keeping its files and history" aria-label={`Archive ${p.name}`} onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
@@ -85,7 +85,7 @@ function Row({ p, n, owner, compact }: { p: WorkspaceProject; n: number; owner: 
   );
 }
 
-function ActiveList({ projects, compact }: { projects: WorkspaceProject[]; compact: boolean }) {
+function ActiveList({ projects }: { projects: WorkspaceProject[] }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [order, setOrder] = useState(projects.map((p) => p.id));
@@ -110,15 +110,15 @@ function ActiveList({ projects, compact }: { projects: WorkspaceProject[]; compa
   return (
     <Panel>
       <div className="overflow-x-auto">
-        <div className={compact ? "min-w-[700px]" : "min-w-[840px]"}>
-          <div className={`${compact ? COLS_COMPACT : COLS} border-b border-edge bg-surface-sunken px-4 py-2 text-xs font-medium text-fg-muted`}>
+        <div className="min-w-[840px]">
+          <div className={`${COLS} border-b border-edge bg-surface-sunken px-4 py-2 text-xs font-medium text-fg-muted`}>
             <span />
             <span className="text-right">#</span>
             <span>Project</span>
             <span>Status</span>
-            <span>{compact ? "Done" : "Progress"}</span>
+            <span>Progress</span>
             <span>Due</span>
-            {!compact && <span>Finish</span>}
+            <span>Finish</span>
             <span />
           </div>
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
@@ -128,7 +128,7 @@ function ActiveList({ projects, compact }: { projects: WorkspaceProject[]; compa
                   .filter((id) => byId.has(id))
                   .map((id, i) => {
                     const p = byId.get(id)!;
-                    return <Row key={id} p={p} n={i + 1} owner={p.role === "owner"} compact={compact} />;
+                    return <Row key={id} p={p} n={i + 1} owner={p.role === "owner"} />;
                   })}
               </ul>
             </SortableContext>
@@ -173,107 +173,33 @@ function ArchivedList() {
   );
 }
 
-function NewProject({ onClose }: { onClose: () => void }) {
-  const nav = useNavigate();
+/** Projects still in the guided New project flow (PARSEC-T-6.7): carry on, or throw away. */
+function BeingSetUp() {
   const qc = useQueryClient();
   const toast = useToast();
-  const printers = useQuery({ queryKey: ["printers"], queryFn: () => api<MyPrinter[]>("/api/printers") });
-  const [name, setName] = useState("");
-  const [material, setMaterial] = useState<Material>("pla-basic");
-  const [picked, setPicked] = useState<number[] | null>(null);
-  const [due, setDue] = useState("");
-  const [visibility, setVisibility] = useState<"private" | "public">("private");
-  const ids = picked ?? (printers.data ?? []).map((p) => p.id);
-  const create = useMutation({
-    mutationFn: () => api<{ slug: string }>("/api/projects", { method: "POST", json: { name, public: visibility === "public", printerIds: ids, material, dueDate: due || null } }),
-    onSuccess: (r) => {
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["workspace"] });
-      nav(`/p/${r.slug}/import`);
-    },
+  const list = useQuery({ queryKey: ["projects-setup"], queryFn: () => api<SetupProject[]>("/api/projects/setup") });
+  const drop = useMutation({
+    mutationFn: (slug: string) => api(`/api/p/${slug}/setup`, { method: "DELETE" }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["projects-setup"] }),
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  const label = "mb-1.5 block text-xs font-medium text-fg-muted";
+  if (!list.data?.length) return null;
   return (
-    <Panel
-      title="New project"
-      right={
-        <button className="grid h-7 w-7 place-items-center rounded-md text-fg-muted hover:bg-surface-sunken hover:text-fg" onClick={onClose} aria-label="Close">
-          <Icon name="close" className="h-4 w-4" />
-        </button>
-      }
-    >
-      <form
-        className="space-y-4 p-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (name.trim()) create.mutate();
-        }}
-      >
-        <label className="block">
-          <span className={label}>Name</span>
-          <input className="input" placeholder="e.g. Trench run board" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} autoFocus />
-        </label>
-        <div>
-          <span className={label}>Material</span>
-          <Segmented label="Material" options={MATERIALS.map((m) => ({ id: m.id, label: m.name }))} value={material} onChange={setMaterial} />
-        </div>
-        <div>
-          <span className={label}>Prints on</span>
-          {printers.data?.length === 0 ? (
-            <p className="text-sm text-fg-muted">
-              No printers yet:{" "}
-              <Link className="text-accent-teal" to="/printers">
-                add one
-              </Link>{" "}
-              first, or add them to the project later.
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {(printers.data ?? []).map((p) => {
-                const on = ids.includes(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => setPicked(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])}
-                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm font-medium ${on ? "border-accent-teal bg-accent-teal/10 text-fg" : "border-edge text-fg-muted hover:text-fg"}`}
-                  >
-                    {on && <Icon name="check" className="h-3.5 w-3.5 text-accent-teal" />}
-                    {p.name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        <label className="block">
-          <span className={label}>Due date (optional)</span>
-          <input type="date" className="input font-mono text-sm" value={due} onChange={(e) => setDue(e.target.value)} />
-        </label>
-        <div>
-          <span className={label}>Who can see it</span>
-          <Segmented
-            label="Who can see it"
-            options={[
-              { id: "private", label: "Only members" },
-              { id: "public", label: "Public progress page" },
-            ]}
-            value={visibility}
-            onChange={setVisibility}
-          />
-        </div>
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn-primary" disabled={!name.trim() || create.isPending}>
-            Create project
-          </button>
-        </div>
-        <p className="text-xs text-fg-muted">It starts at the bottom of your list: drag it up to print it sooner. Next: import its files, or share a drop-off link so someone can send them.</p>
-      </form>
+    <Panel title="Still being set up">
+      <ul className="divide-y divide-edge">
+        {list.data.map((p) => (
+          <li key={p.id} className="flex items-center gap-3 px-5 py-3 text-sm">
+            <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+            <span className="text-xs text-fg-muted">{p.imports ? "file read" : "no file yet"} · started {dayMonth(p.createdAt)}</span>
+            <Link className="btn-ghost min-h-[30px] px-3 text-xs" to={`/p/${p.slug}/setup`}>
+              Continue
+            </Link>
+            <button className="grid h-7 w-7 place-items-center rounded-md text-fg-muted hover:bg-surface-sunken hover:text-fg" aria-label={`Cancel ${p.name}`} title="Cancel: delete it and its upload" onClick={() => confirm(`Cancel ${p.name}? It and its upload are deleted.`) && drop.mutate(p.slug)}>
+              <Icon name="close" className="h-4 w-4" />
+            </button>
+          </li>
+        ))}
+      </ul>
     </Panel>
   );
 }
@@ -282,10 +208,14 @@ export default function Projects() {
   const { session } = useSession();
   const ws = useWorkspace();
   const all = useProjects();
-  const [params, setParams] = useSearchParams();
+  const nav = useNavigate();
+  const toast = useToast();
+  const [params] = useSearchParams();
   const [tab, setTab] = useState<Tab>("active");
-  const showNew = params.has("new");
-  const setNew = (on: boolean) => setParams(on ? { new: "1" } : {}, { replace: true });
+  const [over, setOver] = useState(false);
+  const canCreate = !!session?.canCreateProjects;
+  // Old links (?new=1) open the guided flow.
+  if (params.has("new")) return <Navigate to="/projects/new" replace />;
   if (!ws.data || !all.data) return <Spinner />;
   const mine = ws.data.projects;
   const owned = mine.filter((p) => p.role === "owner");
@@ -296,16 +226,45 @@ export default function Projects() {
     { id: "archived", label: "Archived", n: archived.length },
     ...(shared.length ? [{ id: "shared" as const, label: "Shared with you", n: shared.length }] : []),
   ];
+  // A 3MF (or STLs) dropped anywhere on the page starts a new project with it (PARSEC-T-6.7).
+  const fileDrag = (e: DragEvent) => canCreate && [...e.dataTransfer.types].includes("Files");
+  const onDrop = async (e: DragEvent) => {
+    if (!fileDrag(e)) return;
+    e.preventDefault();
+    setOver(false);
+    const files = await filesFromDrop(e.dataTransfer);
+    if (!files.length) return toast({ text: "Drop a .3mf, .stl or .zip to start a project with it", tone: "bad" });
+    holdFiles(files);
+    nav("/projects/new");
+  };
   return (
-    <div className="space-y-5">
+    <div
+      className="relative space-y-5"
+      onDragOver={(e) => {
+        if (!fileDrag(e)) return;
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(false)}
+      onDrop={onDrop}
+    >
+      {over && (
+        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-xl border-2 border-dashed border-accent-teal bg-surface-canvas/85">
+          <div className="text-center">
+            <Icon name="import" className="mx-auto h-8 w-8 text-accent-teal" />
+            <div className="mt-2 font-semibold">Drop to start a new project with it</div>
+          </div>
+        </div>
+      )}
       <PageHead title="Projects" sub={`${owned.length} active${archived.length ? ` · ${archived.length} archived` : ""}. Drag to rank them: the top project prints first, and the Schedule mixes plates onto your printers in this order.`}>
-        {session?.canCreateProjects && !showNew && (
-          <button className="btn-primary" onClick={() => setNew(true)}>
+        {canCreate && (
+          <Link className="btn-primary" to="/projects/new">
             <Icon name="plus" className="h-4 w-4" />
             New project
-          </button>
+          </Link>
         )}
       </PageHead>
+      {canCreate && <BeingSetUp />}
       <div className="flex gap-1.5" role="tablist">
         {tabs.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium ${tab === t.id ? "border-edge bg-surface-raised text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}>
@@ -314,11 +273,12 @@ export default function Projects() {
           </button>
         ))}
       </div>
-      <div className={`grid items-start gap-5 ${showNew ? "lg:grid-cols-[minmax(0,1fr)_320px]" : ""}`}>
-        <div className="min-w-0">{tab === "active" ? <ActiveList projects={owned} compact={showNew} /> : tab === "shared" ? <ActiveList projects={shared} compact={showNew} /> : <ArchivedList />}</div>
-        {showNew && <NewProject onClose={() => setNew(false)} />}
-      </div>
-      {!session?.canCreateProjects && <p className="text-sm text-fg-muted">Starting your own project needs an invite from the admin.</p>}
+      <div className="min-w-0">{tab === "active" ? <ActiveList projects={owned} /> : tab === "shared" ? <ActiveList projects={shared} /> : <ArchivedList />}</div>
+      {canCreate ? (
+        <p className="text-sm text-fg-muted">Tip: drop a Bambu Studio 3MF anywhere on this page to start a project with it.</p>
+      ) : (
+        <p className="text-sm text-fg-muted">Starting your own project needs an invite from the admin.</p>
+      )}
     </div>
   );
 }

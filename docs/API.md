@@ -24,6 +24,7 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 |---|---|
 | `GET /api/projects` | Projects you can see: `slug`, `name`, `kind`, `public`, `material`, `role` |
 | `POST /api/projects` | `{ name, public?, printerIds?, material? }` → `{ id, slug, name, material }`. Gets all your printers unless you list ids. `material` is `"pla-basic"` (default) or `"petg-hf"` (names `"PLA Basic"`/`"PETG HF"` work too) |
+| `GET /api/projects/setup` | Projects you're still setting up in the guided New project flow (made with `setup: true` on `POST /api/projects`): hidden from lists and visitors until `POST /api/p/<slug>/setup/finish` `{ importId? }` commits the import and creates it; `DELETE /api/p/<slug>/setup` throws one away with its uploads |
 | `GET /api/printers` | Your printers: `id`, `code`, `model`, `bed` |
 | `GET /api/printers/live` | Each printer as it last reported (PARSEC-T-17.2): `connected`, `updatedAt`, `telemetry` (state, stage, job, temperatures, fans, speed, lights, door, AMS, HMS errors). `/api/printers/live/stream` is the same as server-sent events |
 | `POST /api/printers/:id/command` | Control a printer you own (PARSEC-T-17.4), with a **Read and change** token too (owner's choice, 2026-12-05): `{ kind: "pause" \| "resume" \| "home" \| "unload" \| "clearError" }`, `{ kind: "stop", confirm: true }`, `{ kind: "speed", level: 1-4 }`, `{ kind: "light", on }`, `{ kind: "temp", heater: "nozzle" \| "bed" \| "chamber", target }`, `{ kind: "fan", fan: "part" \| "aux" \| "chamber", percent }`, `{ kind: "move", axis, mm }`, `{ kind: "load", unit, slot }`, `{ kind: "detection", module, on, sensitivity? }`. `409` with the reason when the printer's state doesn't allow it. Every command is logged: `GET /api/printers/:id/commands` |
@@ -113,6 +114,8 @@ From Bambu Studio 2.09's `filaments_color_codes.json`. There is no PETG HF Light
    latch.stl,Latch,8,Hardware,PETG HF Orange,Standard
    ```
 
+   `GET imports/:id/plan` shows the plates it would make if committed now (per printer, with layouts and piece outlines), without saving anything;
+   each part also carries `sourceColour`, the colour the file gave it, so `PUT materials` `{ code, elems }` can set a whole file colour at once.
 4. **Commit** with `POST imports/:id/commit`: the parts join the project and the plates are re-planned. Or
    `POST imports/:id/discard`.
 

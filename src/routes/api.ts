@@ -14,6 +14,7 @@ import {
   ConflictError,
   overview,
   plateAction,
+  previewImportPlan,
   printedByElem,
   projectModel,
   replan,
@@ -32,7 +33,9 @@ import {
   createInvite,
   createProject,
   defaultProject,
+  deleteSetupProject,
   findInvite,
+  finishSetup,
   Forbidden,
   listProjects,
   members,
@@ -44,6 +47,7 @@ import {
   revokeInvite,
   setMemberRole,
   setProjectPrinters,
+  setupProjects,
   storageUsage,
   updateProject,
 } from "../domain/projects.ts";
@@ -183,6 +187,7 @@ function projectRoutes() {
       libraries,
       dueDate: p.dueDate,
       archivedAt: p.archivedAt,
+      setup: p.setup,
     });
   });
 
@@ -765,7 +770,44 @@ function projectRoutes() {
         hours: p.est.seconds / 3600,
         estSource: p.est.source,
         slicing: jobs.get(p.elem) ?? "none",
+        // The colour the file gave it, for setting filaments per file colour (PARSEC-T-6.7).
+        sourceColour: (rows[i].source_colour as string | null) ?? null,
       })),
+    });
+  });
+
+  /**
+   * The plates this import would make if it were committed now (PARSEC-T-6.7), per printer, each with its layout and
+   * piece outlines, so the New project flow can show them before anything is planned for real. Writes nothing.
+   */
+  r.get("/imports/:id/plan", edit, async (c) => {
+    const d = await draft(sql, c.get("project"), Number(param(c, "id")));
+    if (d.status !== "draft") return c.json({ error: `this import was already ${d.status}` }, 409);
+    const { s, printers, parts, result } = await previewImportPlan(sql, pid(c), d.id);
+    const fil = await filamentMap();
+    const byElem = new Map(parts.map((p) => [p.elem, p]));
+    const layouts = result.plates.flatMap((p) => p.layout);
+    const fps = await footprints(sql, c.get("project"), layouts).catch(() => new Map<string, unknown>());
+    const pending = await sql<{ n: number }[]>`
+      select count(distinct elem)::int as n from slice_jobs where project_id = ${pid(c)} and status in ('queued', 'running') and elem in ${sql(d.elems.length ? d.elems : [""])}`;
+    return c.json({
+      scale: s.scale,
+      spacing: s.spacingMm,
+      slicing: pending[0].n,
+      printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name, bed: p.bed, exclude: p.exclude, paused: !!p.paused })),
+      plates: result.plates.map((p) => ({
+        printerId: p.printerId,
+        filament: { code: p.filamentCode, ...(fil.get(p.filamentCode) ?? { name: p.filamentCode, hex: "#888888" }) },
+        preset: p.preset,
+        grams: p.grams,
+        hours: p.seconds / 3600,
+        pieces: p.layout.length,
+        items: [...p.items].map(([elem, count]) => ({ elem, name: byElem.get(elem)?.name ?? elem, count, section: byElem.get(elem)?.steps ?? "" })),
+        layout: p.layout,
+      })),
+      footprints: Object.fromEntries(fps),
+      needsSplit: result.needsSplit.map((p) => ({ elem: p.elem, name: p.name, qty: p.qty })),
+      waiting: result.waiting.map((p) => ({ elem: p.elem, name: p.name, qty: p.qty })),
     });
   });
 
@@ -812,6 +854,26 @@ function projectRoutes() {
     // Pinned plates (a plate moved to another printer is pinned) follow the new filament too.
     const follow = await followFilament(sql, pid(c), r1.map((r) => r.elem));
     return c.json({ changed: r1.length, ...follow, ...(await replan(sql, pid(c), uid(c), `filament ${b.data.code}`)) });
+  });
+
+  // ---------- the guided New project flow (PARSEC-T-6.7) ----------
+
+  /** Create it: commit the import (if there is one) and let the project show up everywhere. */
+  r.post("/setup/finish", owner, async (c) => {
+    const p = c.get("project");
+    if (!p.setup) return c.json({ error: "this project is already created" }, 409);
+    const b = z.object({ importId: z.number().int().optional() }).safeParse((await body(c)) ?? {});
+    if (!b.success) return bad(c, b.error);
+    const planned = b.data.importId ? await commitDraft(sql, p, b.data.importId, uid(c)) : null;
+    await finishSetup(sql, p.id);
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${p.id}, 'project_setup_done', ${sql.json({ import: b.data.importId ?? null })})`;
+    return c.json({ slug: p.slug, plates: planned?.plates ?? 0 });
+  });
+
+  /** Cancel it: a project still being set up is deleted with its uploads. */
+  r.delete("/setup", owner, async (c) => {
+    await deleteSetupProject(sql, c.get("project"));
+    return c.json({ ok: true });
   });
 
   // ---------- owner: settings, printers, people ----------
@@ -937,6 +999,9 @@ function accountRoutes() {
   r.get("/projects", async (c) => c.json(await listProjects(sql, c.get("userId"))));
 
   /** Reorder your projects (PARSEC-T-16.3): the Schedule mixes their plates onto shared printers in this order. */
+  /** Projects you're still setting up in the guided flow (PARSEC-T-6.7), to resume or throw away. */
+  r.get("/projects/setup", requireUser, async (c) => c.json(await setupProjects(sql, c.get("userId")!)));
+
   r.put("/projects/order", requireUser, async (c) => {
     const b = z.object({ ids: z.array(z.number().int()).max(500) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
@@ -961,6 +1026,8 @@ function accountRoutes() {
         printerIds: z.array(z.number().int()).max(20).optional(),
         material: materialField.optional(),
         dueDate: dueDateField.nullable().optional(),
+        // The guided New project flow (PARSEC-T-6.7): hidden until /setup/finish, deleted by DELETE /setup.
+        setup: z.boolean().optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);

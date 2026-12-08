@@ -8,7 +8,7 @@ import { chargePlate, unchargePlate } from "./shelf.ts";
 import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { ensureSlices } from "./slicing.ts";
 import type { Poly } from "../shared/geom.ts";
-import { attachNeeds, stageReport } from "./steps.ts";
+import { attachNeeds, placeImported, stageReport } from "./steps.ts";
 import { stlPath } from "./assets.ts";
 import { footprintCached } from "./footprint.ts";
 import { DEFAULT_MATERIAL, MATERIALS, materialFilaments, sameColour, type Material } from "./materials.ts";
@@ -177,23 +177,11 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
     // One planner per project at a time.
     await tx`select pg_advisory_xact_lock(4242, ${projectId})`;
     const t = tx as unknown as Sql;
-    const lockedRows = await tx<{ elem: string; n: number }[]>`
-      select i.elem, sum(i.count - i.scrapped)::int as n from plate_items i join plates p on p.id = i.plate_id where ${KEPT(projectId, t)} group by i.elem`;
-    const locked = new Map(lockedRows.map((r) => [r.elem, r.n]));
-    const ahead = await tx<{ printer_id: number; seconds: number; status: string }[]>`select p.printer_id, p.seconds, p.status from plates p where ${KEPT(projectId, t)} and p.status <> 'done'`;
-    const startHours = new Map<number, number>();
-    for (const p of ahead) startHours.set(p.printer_id, (startHours.get(p.printer_id) ?? 0) + p.seconds / 3600);
+    const { result, ahead } = await planKept(t, projectId, s, printers, parts, map);
     const [old] = await tx<{ n: number; grams: number; seconds: number }[]>`
       select count(*)::int as n, coalesce(sum(grams), 0)::float as grams, coalesce(sum(seconds), 0)::float as seconds from plates p
       where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
     const kept = ahead.filter((p) => p.status === "queued").length;
-    // Paused printers keep what they have; new plates go to the rest (PARSEC-T-13.2). With every printer paused nothing
-    // is queued, and nothing is called too big either: the parts are waiting, not homeless.
-    const active = printers.filter((p) => !p.paused);
-    const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
-    const result = active.length
-      ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
-      : { plates: [], needsSplit: printers.length ? [] : parts, waiting: printers.length ? parts : [], hours: new Map() };
     const summary = {
       kept,
       before: { plates: old.n, grams: old.grams, hours: old.seconds / 3600 },
@@ -221,6 +209,56 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'replan', ${tx.json({ reason, removed: removed.count, plates: result.plates.length, kept, needsSplit })})`;
     return { removed: removed.count, plates: result.plates.length, needsSplit, waiting, swaps: filamentSwaps(result.plates), ...summary };
   });
+}
+
+/**
+ * The planner's run, around the plates that stay (printing, done, pinned): their pieces are subtracted and the ones
+ * still to print count towards their printer's hours. Writes nothing.
+ */
+async function planKept(t: Sql, projectId: number, s: Settings, printers: PrinterProfile[], parts: PartView[], map: Map<string, string>) {
+  const lockedRows = await t<{ elem: string; n: number }[]>`
+    select i.elem, sum(i.count - i.scrapped)::int as n from plate_items i join plates p on p.id = i.plate_id where ${KEPT(projectId, t)} group by i.elem`;
+  const locked = new Map(lockedRows.map((r) => [r.elem, r.n]));
+  const ahead = await t<{ printer_id: number; seconds: number; status: string }[]>`select p.printer_id, p.seconds, p.status from plates p where ${KEPT(projectId, t)} and p.status <> 'done'`;
+  const startHours = new Map<number, number>();
+  for (const p of ahead) startHours.set(p.printer_id, (startHours.get(p.printer_id) ?? 0) + p.seconds / 3600);
+  // Paused printers keep what they have; new plates go to the rest (PARSEC-T-13.2). With every printer paused nothing
+  // is queued, and nothing is called too big either: the parts are waiting, not homeless.
+  const active = printers.filter((p) => !p.paused);
+  const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
+  const result = active.length
+    ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
+    : { plates: [], needsSplit: printers.length ? [] : parts, waiting: printers.length ? parts : [], hours: new Map<number, number>() };
+  return { result, ahead };
+}
+
+/**
+ * The plates a project would get if an import were committed now (PARSEC-T-6.7): the draft goes onto the board and
+ * out of draft inside a transaction, the planner runs as it would on commit, and everything is rolled back.
+ */
+export async function previewImportPlan(sql: Sql, projectId: number, importId: number) {
+  class Rollback extends Error {
+    constructor(readonly value: Awaited<ReturnType<typeof inside>>) {
+      super("preview");
+    }
+  }
+  const inside = async (t: Sql) => {
+    await placeImported(t, projectId, importId);
+    await t`update parts set import_id = null where project_id = ${projectId} and import_id = ${importId}`;
+    const { s, printers, parts } = await projectModel(t, projectId);
+    await ensureColourMap(t, projectId, parts);
+    const { result } = await planKept(t, projectId, s, printers, parts, await colourMap(t, projectId));
+    return { s, printers, parts, result };
+  };
+  try {
+    await sql.begin(async (tx) => {
+      throw new Rollback(await inside(tx as unknown as Sql));
+    });
+  } catch (e) {
+    if (e instanceof Rollback) return e.value;
+    throw e;
+  }
+  throw new Error("unreachable");
 }
 
 export interface PlateRow {

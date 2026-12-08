@@ -1,4 +1,4 @@
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, Navigate, NavLink, Outlet } from "react-router-dom";
 import { MATERIALS, type WorkspaceProject } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
@@ -35,6 +35,8 @@ export function ProjectFrame() {
     { to: to("/log"), label: "Activity" },
     ...(isOwner ? [{ to: to("/settings"), label: "Settings" }] : []),
   ];
+  // Still in the guided New project flow (PARSEC-T-6.7): finish it first.
+  if (info?.setup) return <Navigate to={`/p/${info.slug}/setup`} replace />;
   // A missing or private project: no header, and the page's own ProjectGate says so. The wrapper and <Outlet> stay in
   // the same place either way; remounting them restarts the project query's watchers, which refetch, which loops.
   return (

@@ -15,7 +15,8 @@ export const access = (need: "public" | Role) => async (c: Context<Env>, next: N
   if (!project) return c.json({ error: "no such project" }, 404);
   const userId = c.get("userId");
   const role = await roleIn(sql, project.id, userId);
-  const visible = project.public || role !== null;
+  // A project still in the guided New project flow is members only, public or not (PARSEC-T-6.7).
+  const visible = (project.public && !project.setup) || role !== null;
   if (need !== "public" && !userId) return c.json({ error: "sign in first" }, 401);
   if (!visible) return c.json({ error: "no such project" }, 404);
   if (need !== "public" && !atLeast(role, need)) return c.json({ error: `this needs ${need} access to ${project.name}` }, 403);

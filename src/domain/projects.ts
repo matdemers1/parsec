@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "../config.ts";
 import type { Sql } from "../db/index.ts";
@@ -30,6 +30,8 @@ export interface Project {
   dueDate: string | null;
   rank: number;
   archivedAt: Date | null;
+  /** Still in the guided New project flow: hidden from lists and visitors until it's created (PARSEC-T-6.7). */
+  setup: boolean;
 }
 
 interface ProjectRow {
@@ -43,9 +45,10 @@ interface ProjectRow {
   due_date: string | null;
   rank: number;
   archived_at: Date | null;
+  setup: boolean;
 }
 
-const COLS = "id, slug, name, kind, public, material, settings, to_char(due_date, 'YYYY-MM-DD') as due_date, rank, archived_at";
+const COLS = "id, slug, name, kind, public, material, settings, to_char(due_date, 'YYYY-MM-DD') as due_date, rank, archived_at, setup";
 
 const fromRow = (r: ProjectRow): Project => ({
   id: r.id,
@@ -58,6 +61,7 @@ const fromRow = (r: ProjectRow): Project => ({
   dueDate: r.due_date,
   rank: r.rank,
   archivedAt: r.archived_at,
+  setup: r.setup,
 });
 
 export class NotFound extends Error {}
@@ -96,7 +100,7 @@ export async function listProjects(sql: Sql, userId: string | undefined) {
       -- Model libraries it uses, for its members only (PARSEC-REQ-030).
       case when m.role is null then '{}'::text[] else array(select l.slug from project_libraries pl join libraries l on l.id = pl.library_id where pl.project_id = p.id) end as libraries
     from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
-    where m.role is not null or p.public
+    where (m.role is not null or p.public) and not p.setup
     order by (m.role is null), (p.archived_at is not null), p.rank, p.id`;
 }
 
@@ -115,7 +119,7 @@ export const GENERIC_LOOKAHEAD = 3;
 export async function createProject(
   sql: Sql,
   userId: string,
-  input: { name: string; public?: boolean; printerIds?: number[]; material?: Material; dueDate?: string | null },
+  input: { name: string; public?: boolean; printerIds?: number[]; material?: Material; dueDate?: string | null; setup?: boolean },
 ): Promise<Project> {
   return sql.begin(async (tx) => {
     const [u] = await tx<{ can_create_projects: boolean }[]>`select can_create_projects from users where id = ${userId}`;
@@ -125,9 +129,9 @@ export async function createProject(
     for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
     // A new project goes to the bottom of the list (PARSEC-T-16.3).
     const [p] = await tx<ProjectRow[]>`
-      insert into projects (slug, name, public, material, settings, due_date, rank)
+      insert into projects (slug, name, public, material, settings, due_date, setup, rank)
       values (${slug}, ${input.name.trim()}, ${input.public ?? false}, ${input.material ?? DEFAULT_MATERIAL}, ${tx.json({ ...DEFAULT_SETTINGS, scale: 1, lookaheadPages: GENERIC_LOOKAHEAD, colourRuns: true } as never)},
-        ${input.dueDate ?? null}, (select coalesce(max(rank), 0) + 1 from projects))
+        ${input.dueDate ?? null}, ${input.setup ?? false}, (select coalesce(max(rank), 0) + 1 from projects))
       returning ${tx.unsafe(COLS)}`;
     await tx`insert into project_members (project_id, user_id, role) values (${p.id}, ${userId}, 'owner')`;
     await createStages(tx as unknown as Sql, p.id);
@@ -148,6 +152,27 @@ export async function updateProject(sql: Sql, projectId: number, patch: { name?:
   if (patch.public !== undefined) await sql`update projects set public = ${patch.public} where id = ${projectId}`;
   if (patch.dueDate !== undefined) await sql`update projects set due_date = ${patch.dueDate} where id = ${projectId}`;
   if (patch.archived !== undefined) await sql`update projects set archived_at = ${patch.archived ? sql`now()` : null} where id = ${projectId}`;
+}
+
+/** Projects the user is still setting up in the guided flow (PARSEC-T-6.7), newest first, to resume or throw away. */
+export async function setupProjects(sql: Sql, userId: string) {
+  return sql<{ id: number; slug: string; name: string; createdAt: Date; imports: number }[]>`
+    select p.id, p.slug, p.name, p.created_at as "createdAt",
+      (select count(*)::int from imports i where i.project_id = p.id and i.status = 'draft') as imports
+    from projects p join project_members m on m.project_id = p.id and m.user_id = ${userId} and m.role = 'owner'
+    where p.setup order by p.id desc`;
+}
+
+/** The guided flow is done: the project shows up everywhere, at the bottom of the list (PARSEC-T-6.7). */
+export async function finishSetup(sql: Sql, projectId: number) {
+  await sql`update projects set setup = false, rank = (select coalesce(max(rank), 0) + 1 from projects) where id = ${projectId} and setup`;
+}
+
+/** Cancel the guided flow: a project still being set up goes, with its uploads. Created projects are never deleted here. */
+export async function deleteSetupProject(sql: Sql, project: Project) {
+  if (!project.setup) throw new Forbidden("only a project still being set up can be thrown away");
+  await sql`delete from projects where id = ${project.id} and setup`;
+  rmSync(join(config.projectsDir, String(project.id)), { recursive: true, force: true });
 }
 
 /**

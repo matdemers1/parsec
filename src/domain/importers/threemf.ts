@@ -291,6 +291,7 @@ export const threemfImporter: Importer = {
           qty: piece.qty,
           section,
           filament,
+          ...(piece.colour ? { sourceColour: piece.colour.slice(0, 7).toUpperCase() } : {}),
           plate: plate?.plate ?? 0,
           ...(piece.laidOut ? { down: "-z" as const, fixedDown: true } : {}),
           ...(piece.supports !== null ? { supports: piece.supports } : {}),
