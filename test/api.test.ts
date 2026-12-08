@@ -1292,6 +1292,8 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
       expect(frame.status).toBe(200);
       expect(frame.headers.get("content-type")).toBe("image/jpeg");
       expect(frame.headers.get("cache-control")).toBe("no-store");
+      // The page shows it from an object URL: the CSP has to allow blob: images, or it draws nothing (2026-12-08).
+      expect(frame.headers.get("content-security-policy")).toMatch(/img-src 'self' data: blob:(;|$)/);
       // The frame is kept: asking again doesn't wake the camera; Refresh (?fresh=1) does.
       const frames = () => calls.filter((c) => c.endsWith("/api/frame.jpeg")).length;
       const asked = frames();
