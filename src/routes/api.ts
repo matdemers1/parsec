@@ -58,7 +58,7 @@ import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
-import { addItem, cancelPlate, listItems, LOW_PERCENT, lowSpools, printFirst, removeItem, runoutPlates } from "../domain/runout.ts";
+import { addFile, addItem, amsSpools, cancelPlate, listItems, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, owner, param, pid, pub, uid } from "./access.ts";
@@ -1053,37 +1053,55 @@ function accountRoutes() {
   const filamentCode = z.string().regex(/^\d{5}$/);
   const knownFilament = async (code: string) => (await sql`select 1 from filaments where code = ${code}`).length > 0;
 
-  // ---------- run-out prints (PARSEC-T-14.3) ----------
+  // ---------- common prints and run-out prints (PARSEC-T-14.3) ----------
 
-  /** The list of models for finishing low spools, the low spools in the AMS units, and run-out plates queued. */
-  r.get("/runout", requireUser, async (c) => {
+  /** Your common prints, every spool in your AMS units (low ones first), and common-print plates queued or printing. */
+  r.get("/common", requireUser, async (c) => {
     const me = c.get("userId")!;
-    return c.json({ threshold: LOW_PERCENT, items: await listItems(sql, me), low: await lowSpools(sql, me), plates: await runoutPlates(sql, me) });
+    return c.json({ threshold: LOW_PERCENT, items: await listItems(sql, me), spools: await amsSpools(sql, me), plates: await runoutPlates(sql, me) });
   });
 
-  /** Add a model to the list: the raw file as the body, named by ?name= (.3mf, .stl or .zip). */
-  r.post("/runout/items", requireUser, bodyLimit({ maxSize: 200 * 1024 * 1024, onError: (c) => c.json({ error: "file too large" }, 413) }), async (c) => {
+  const modelFile = (name: string | undefined) => !!name && /\.(3mf|stl|zip)$/i.test(name);
+  const big = bodyLimit({ maxSize: 200 * 1024 * 1024, onError: (c) => c.json({ error: "file too large" }, 413) });
+
+  /** Add a common print: the raw file as the body, named by ?name= (.3mf, .stl or .zip), optional ?title=. */
+  r.post("/common/items", requireUser, big, async (c) => {
     const name = c.req.query("name");
-    if (!name || !/\.(3mf|stl|zip)$/i.test(name)) return c.json({ error: "name a .3mf, .stl or .zip file (?name=bin.3mf)" }, 400);
-    const bytes = new Uint8Array(await c.req.arrayBuffer());
-    const id = await addItem(sql, c.get("userId")!, name, bytes, c.req.query("title") ?? undefined);
+    if (!modelFile(name)) return c.json({ error: "name a .3mf, .stl or .zip file (?name=bin.3mf)" }, 400);
+    const id = await addItem(sql, c.get("userId")!, name!, new Uint8Array(await c.req.arrayBuffer()), c.req.query("title") ?? undefined);
     return c.json((await listItems(sql, c.get("userId")!)).find((i) => i.id === id));
   });
 
-  r.delete("/runout/items/:id", requireUser, async (c) => {
+  /** Another file for a common print (a lid for the bin). */
+  r.post("/common/items/:id/files", requireUser, big, async (c) => {
+    const name = c.req.query("name");
+    if (!modelFile(name)) return c.json({ error: "name a .3mf, .stl or .zip file (?name=lid.3mf)" }, 400);
+    const id = Number(param(c, "id"));
+    await addFile(sql, c.get("userId")!, id, name!, new Uint8Array(await c.req.arrayBuffer()));
+    return c.json((await listItems(sql, c.get("userId")!)).find((i) => i.id === id));
+  });
+
+  r.patch("/common/items/:id", requireUser, async (c) => {
+    const b = z.object({ title: z.string().min(1).max(120) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await renameItem(sql, c.get("userId")!, Number(param(c, "id")), b.data.title);
+    return c.json({ ok: true });
+  });
+
+  r.delete("/common/items/:id", requireUser, async (c) => {
     await removeItem(sql, c.get("userId")!, Number(param(c, "id")));
     return c.json({ ok: true });
   });
 
-  /** Print a model from the list first on a printer, in a low spool's filament. */
-  r.post("/runout/print", requireUser, async (c) => {
+  /** Print a common print next on a printer, in a filament: to the front of that printer's queue. */
+  r.post("/common/print", requireUser, async (c) => {
     const b = z.object({ itemId: z.number().int(), printerId: z.number().int(), filamentCode: z.string().min(1).max(20), count: z.number().int().min(1).max(10).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     return c.json(await printFirst(sql, c.get("userId")!, b.data));
   });
 
-  /** Take a queued run-out plate back off. */
-  r.delete("/runout/plates/:id", requireUser, async (c) => {
+  /** Take a queued common-print plate back off. */
+  r.delete("/common/plates/:id", requireUser, async (c) => {
     await cancelPlate(sql, c.get("userId")!, Number(param(c, "id")));
     return c.json({ ok: true });
   });

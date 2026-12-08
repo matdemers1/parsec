@@ -13,8 +13,8 @@
  *  7. Reorder, don't re-plan: each project's plates keep their own order and printer; this only decides which
  *     project's next plate goes first.
  *  8. Someone has to start each plate (PARSEC-T-16.8): with `startable`, a plate waits for the owner's hands-on hours.
- *  9. Run-out prints first (PARSEC-T-14.3, 8 Dec 2026): a plate the owner asked for to finish a low spool goes before
- *     everything else on its printer, due dates included; it's there to empty the spool before it comes out.
+ *  9. Common prints first (PARSEC-T-14.3, 8 Dec 2026): a plate the owner asked for next (often to finish a low spool) goes before
+ *     everything else on its printer, due dates included.
  *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
@@ -60,7 +60,7 @@ export interface DispatchInput {
   startable?: (t: number) => number;
 }
 
-export type Why = "due date" | "order" | "loaded" | "run-out";
+export type Why = "due date" | "order" | "loaded" | "common print";
 
 export interface Slot {
   plate: DPlate;
@@ -95,7 +95,7 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     const level = Math.min(...cands.map((h) => h.eff));
     const tier = cands.filter((h) => h.eff === level).sort((a, b) => a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
     let pick = tier[0];
-    let why: Why = pick.l.first ? "run-out" : tier.length < cands.length ? "due date" : "order";
+    let why: Why = pick.l.first ? "common print" : tier.length < cands.length ? "due date" : "order";
     // Rule 4: prefer the filament already loaded, up to about a spool of it.
     const next = head(pick);
     if (!pick.l.first && filament && next.filamentCode !== filament && filamentRun < input.spoolGrams) {

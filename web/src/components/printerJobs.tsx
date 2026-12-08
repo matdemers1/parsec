@@ -345,7 +345,7 @@ export function cardProblem(storage: Telemetry["storage"] | undefined, name: str
  * The plate page's way to print it: Parsec slices the plate, uploads it to its printer over the network and starts
  * it. Says plainly why not when it can't (live status off, not connected, busy, someone else's printer).
  */
-export function PlateSendPanel({ plate, printer }: { plate: SendablePlate; printer: { id: number; code: string; name: string } }) {
+export function PlateSendPanel({ plate, printer, compact = false }: { plate: SendablePlate; printer: { id: number; code: string; name: string }; compact?: boolean }) {
   const live = usePrintersLive();
   const [open, setOpen] = useState(false);
   if (!live.data) return null;
@@ -365,6 +365,18 @@ export function PlateSendPanel({ plate, printer }: { plate: SendablePlate; print
               : BUSY.includes(mine.telemetry.state ?? "")
               ? `${printer.name} is busy with a print. Send this when it's done.`
               : null;
+  // In a list row: the button, with why it can't send as its tooltip.
+  if (compact)
+    return (
+      <>
+        <button className="btn-primary min-h-[32px] px-3 text-xs" disabled={!!why} title={why ?? undefined} onClick={() => setOpen(true)}>
+          <Icon name="play" className="h-3.5 w-3.5" />
+          Send to {printer.name}
+        </button>
+        {why && <span className="order-last basis-full text-right text-xs text-fg-muted">{why}</span>}
+        {open && mine && <SendPlateDialog printer={printer} live={mine} plate={plate} onClose={() => setOpen(false)} />}
+      </>
+    );
   return (
     <div className={`flex flex-wrap items-center gap-3 rounded-xl border p-3 ${why ? "border-edge bg-surface-sunken" : "border-accent-teal/50 bg-accent-teal/10"}`}>
       <Icon name="play" className={`h-5 w-5 shrink-0 ${why ? "text-fg-muted" : "text-accent-teal"}`} />

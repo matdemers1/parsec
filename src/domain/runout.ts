@@ -11,7 +11,9 @@ import { addGeneratedFile, safePath } from "./uploads.ts";
 import { schedule } from "./workspace.ts";
 
 /**
- * Run-out prints (PARSEC-T-14.3, agreed 8 Dec 2026). A spool at 15 % or less that's about to come out of the AMS (the
+ * Common prints and run-out prints (PARSEC-T-14.3, agreed 8 Dec 2026). Common prints are the simple models the owner
+ * makes over and over (a storage bin, a spool clip): files uploaded once, printed on demand in any filament. Run-out
+ * prints are the same list put to a second use. A spool at 15 % or less that's about to come out of the AMS (the
  * printer's next plate changes material or needs a filament that isn't loaded) is better finished on something useful
  * than put back on the shelf with 80 g on it. The owner keeps a list of small models for that; Parsec suggests the
  * biggest one the spool can still finish, and the owner says "print it first" (or puts the spool away).
@@ -34,7 +36,7 @@ export async function runoutProject(sql: Sql, userId: string, material: Material
   if (r) return projectById(sql, r.id);
   if (!create) return null;
   // Made in setup so it never shows in a list half-made, then hidden for good.
-  const p = await createProject(sql, userId, { name: `Run-out prints (${MATERIALS[material].name})`, material, setup: true });
+  const p = await createProject(sql, userId, { name: `Common prints (${MATERIALS[material].name})`, material, setup: true });
   await sql`update projects set runout = true, setup = false, rank = 0 where id = ${p.id}`;
   return (await projectById(sql, p.id))!;
 }
@@ -61,7 +63,7 @@ export async function addItem(sql: Sql, userId: string, name: string, bytes: Uin
     where i.owner_id = ${userId} limit 1`;
   if (dup) throw new Forbidden(`that file is already on the list, as ${dup.title}`);
   const [item] = await sql<{ id: number }[]>`
-    insert into runout_items (owner_id, title, file) values (${userId}, ${(title ?? "").trim() || titleOf(name)}, ${name}) returning id`;
+    insert into runout_items (owner_id, title, file, files) values (${userId}, ${(title ?? "").trim() || titleOf(name)}, ${name}, ${[name]}) returning id`;
   try {
     for (const m of MATERIAL_IDS) {
       const p = await runoutProject(sql, userId, m);
@@ -82,6 +84,38 @@ export async function addItem(sql: Sql, userId: string, name: string, bytes: Uin
     throw e;
   }
   return item.id;
+}
+
+/** Another file for a print already on the list (a lid for the bin): its parts print with the rest. */
+export async function addFile(sql: Sql, userId: string, itemId: number, name: string, bytes: Uint8Array) {
+  if (!bytes.length) throw new Forbidden("the file is empty");
+  const [item] = await sql<{ id: number; title: string }[]>`select id, title from runout_items where id = ${itemId} and owner_id = ${userId}`;
+  if (!item) throw new NotFound("no such common print");
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const [dup] = await sql`
+    select 1 from runout_templates t join project_files f on f.project_id = t.project_id and f.sha256 = ${sha} join runout_items i on i.id = t.item_id
+    where i.owner_id = ${userId} limit 1`;
+  if (dup) throw new Forbidden("that file is already on the list");
+  const t = await sql<{ project_id: number; parts: TemplatePart[] }[]>`select project_id, parts from runout_templates where item_id = ${item.id}`;
+  for (const x of t) {
+    const p = (await projectById(sql, x.project_id))!;
+    const path = await addGeneratedFile(sql, p, userId, `runout/${item.id}/${safePath(name).split("/").pop()}`, bytes);
+    const d = await createDraft(sql, p, userId, [path]);
+    if (!d.elems.length) {
+      await discardDraft(sql, p, d.id);
+      throw new Forbidden(["nothing in that file to print", ...d.warnings].join("; "));
+    }
+    const parts = await sql<TemplatePart[]>`select elem, qty from parts where project_id = ${p.id} and import_id = ${d.id} order by n`;
+    await sql`update parts set qty = 0, from_import = import_id, import_id = null where project_id = ${p.id} and import_id = ${d.id}`;
+    await sql`update imports set status = 'committed', committed_at = now() where id = ${d.id}`;
+    await sql`update runout_templates set parts = ${sql.json([...x.parts, ...parts] as never)} where item_id = ${item.id} and project_id = ${p.id}`;
+  }
+  await sql`update runout_items set files = array_append(files, ${name}) where id = ${item.id}`;
+}
+
+export async function renameItem(sql: Sql, userId: string, itemId: number, title: string) {
+  const r = await sql`update runout_items set title = ${title.trim().slice(0, 120) || "Common print"} where id = ${itemId} and owner_id = ${userId}`;
+  if (!r.count) throw new NotFound("no such common print");
 }
 
 /** Take a model off the list. Pieces already queued or printed in it stay where they are. */
@@ -114,12 +148,14 @@ export interface RunoutItem {
   file: string;
   createdAt: Date;
   pieces: number;
+  /** The files it was made from. */
+  files: string[];
   est: Partial<Record<Material, ItemEstimate>>;
 }
 
 export async function listItems(sql: Sql, userId: string): Promise<RunoutItem[]> {
-  const items = await sql<{ id: number; title: string; file: string; createdAt: Date }[]>`
-    select id, title, file, created_at as "createdAt" from runout_items where owner_id = ${userId} order by id`;
+  const items = await sql<{ id: number; title: string; file: string; files: string[]; createdAt: Date }[]>`
+    select id, title, file, files, created_at as "createdAt" from runout_items where owner_id = ${userId} order by id`;
   const t = await sql<{ item_id: number; project_id: number; material: Material; parts: TemplatePart[] }[]>`
     select t.item_id, t.project_id, p.material, t.parts from runout_templates t join projects p on p.id = t.project_id
     where t.item_id in ${sql(items.length ? items.map((i) => i.id) : [0])}`;
@@ -154,31 +190,37 @@ export async function trayFilament(sql: Sql, tray: Pick<AmsTray, "type" | "brand
   return f ? { material, code: f.code, name: f.name, hex: f.hex } : null;
 }
 
-export interface LowSpool {
+export interface AmsSpool {
   printerId: number;
   printer: string;
   /** "AMS 1 slot 2", or "external spool". */
   where: string;
   unit: number | null;
   slot: number | null;
-  percent: number;
-  grams: number;
+  /** Null for a spool without a Bambu tag. */
+  percent: number | null;
+  grams: number | null;
   material: Material;
   filamentCode: string;
   filament: string;
   hex: string;
+  /** At LOW_PERCENT or less. */
+  low: boolean;
   /** Why it's coming out next, when it is: the printer's next plate changes material or loads another filament. */
   comingOut: string | null;
 }
 
 const gramsLeft = (t: AmsTray) => Math.round(((t.remain ?? 0) / 100) * (t.weight ?? 1000));
 
-/** Spools in the owner's AMS units at LOW_PERCENT or less, and whether each is about to come out. */
-export async function lowSpools(sql: Sql, userId: string): Promise<LowSpool[]> {
+/** Every spool in the owner's AMS units (and external holders) Parsec can name, low ones first, and whether each is about to come out. */
+export async function amsSpools(sql: Sql, userId: string): Promise<AmsSpool[]> {
   const live = (await printersLive(sql, userId)).filter((p) => p.telemetry?.ams);
   if (!live.length) return [];
-  const next = new Map((await schedule(sql, userId, 2)).printers.map((p) => [p.id, p.slots]));
-  const out: LowSpool[] = [];
+  const sch = await schedule(sql, userId, 2);
+  const common = new Set(sch.projects.filter((p) => p.runout).map((p) => p.id));
+  // What the printer does next for a project: common prints queued for it don't count.
+  const next = new Map(sch.printers.map((p) => [p.id, p.slots.filter((s) => !common.has(s.projectId))]));
+  const out: AmsSpool[] = [];
   for (const p of live) {
     const ams = p.telemetry!.ams;
     const trays = [
@@ -196,7 +238,9 @@ export async function lowSpools(sql: Sql, userId: string): Promise<LowSpool[]> {
     const slots = next.get(p.id) ?? [];
     const up = slots[0];
     for (const { t, unit, where, f } of mapped) {
-      if (!f || t.remain === null || t.remain < 0 || t.remain > LOW_PERCENT) continue;
+      if (!f) continue;
+      const known = t.remain !== null && t.remain >= 0;
+      const low = known && t.remain! <= LOW_PERCENT;
       // Needed by one of the next few plates: it stays in.
       const needed = slots.slice(0, 3).some((s) => s.filamentCode === f.code);
       let comingOut: string | null = null;
@@ -210,8 +254,9 @@ export async function lowSpools(sql: Sql, userId: string): Promise<LowSpool[]> {
         where,
         unit,
         slot: unit === null ? null : t.slot,
-        percent: t.remain,
-        grams: gramsLeft(t),
+        percent: known ? t.remain! : null,
+        grams: known ? gramsLeft(t) : null,
+        low,
         material: f.material,
         filamentCode: f.code,
         filament: f.name,
@@ -220,14 +265,14 @@ export async function lowSpools(sql: Sql, userId: string): Promise<LowSpool[]> {
       });
     }
   }
-  return out.sort((a, b) => Number(!!b.comingOut) - Number(!!a.comingOut) || a.grams - b.grams);
+  return out.sort((a, b) => Number(b.low) - Number(a.low) || Number(!!b.comingOut) - Number(!!a.comingOut) || (a.grams ?? 1e9) - (b.grams ?? 1e9));
 }
 
-/** Run-out plates still to print or printing, for the list. */
+/** Common-print plates still to print or printing, for the list. */
 export async function runoutPlates(sql: Sql, userId: string) {
-  return sql<{ id: number; slug: string; seq: number; printerId: number; printer: string; status: string; filamentCode: string; filament: string; hex: string; grams: number; hours: number; names: string[] }[]>`
-    select pl.id, pj.slug, pl.seq, pl.printer_id as "printerId", pr.name as printer, pl.status, pl.filament_code as "filamentCode",
-      coalesce(f.name, pl.filament_code) as filament, coalesce(f.hex, '#888888') as hex, pl.grams, pl.seconds / 3600.0 as hours,
+  return sql<{ id: number; slug: string; seq: number; printerId: number; printer: string; printerCode: string; status: string; filamentCode: string; filament: string; hex: string; grams: number; hours: number; pieces: number; project: string; names: string[] }[]>`
+    select pl.id, pj.slug, pl.seq, pl.printer_id as "printerId", pr.name as printer, pr.code as "printerCode", pl.status, pl.filament_code as "filamentCode",
+      coalesce(f.name, pl.filament_code) as filament, coalesce(f.hex, '#888888') as hex, pl.grams, pl.seconds / 3600.0 as hours, pl.pieces, pj.name as project,
       array(select distinct pa.name from plate_items i join parts pa on pa.project_id = i.project_id and pa.elem = i.elem where i.plate_id = pl.id) as names
     from plates pl join projects pj on pj.id = pl.project_id join printers pr on pr.id = pl.printer_id left join filaments f on f.code = pl.filament_code
     where pj.runout and pj.id in (${owned(sql, userId)}) and pl.status in ('queued', 'printing')

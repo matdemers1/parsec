@@ -1982,7 +1982,7 @@ describe("the shelf goes to projects in list order", () => {
   });
 });
 
-describe("run-out prints (PARSEC-T-14.3)", () => {
+describe("common prints and run-out prints (PARSEC-T-14.3)", () => {
   let owner = "";
   const sliced: SliceBackend = { name: "fixed", slice: async () => ({ grams: 40, seconds: 3600 }) };
   const drain = async () => {
@@ -2000,13 +2000,13 @@ describe("run-out prints (PARSEC-T-14.3)", () => {
   });
 
   it("a model goes on the list for every material, sliced, and queues nothing", async () => {
-    const res = await req("/api/runout/items?name=Small+Storage+Bin.3mf", { method: "POST", cookie: owner, body: bambuProject() });
+    const res = await req("/api/common/items?name=Small+Storage+Bin.3mf", { method: "POST", cookie: owner, body: bambuProject() });
     expect(res.status).toBe(200);
     const item = await j(res);
     expect(item).toMatchObject({ title: "Small Storage Bin", pieces: 3 });
     expect(Object.keys(item.est).sort()).toEqual(["petg-hf", "pla-basic"]);
     await drain();
-    const r = await j(req("/api/runout", { cookie: owner }));
+    const r = await j(req("/api/common", { cookie: owner }));
     expect(r.threshold).toBe(15);
     const it = r.items.find((x: { id: number }) => x.id === item.id);
     expect(it.est["pla-basic"]).toMatchObject({ grams: 120, hours: 3, sliced: true });
@@ -2014,20 +2014,35 @@ describe("run-out prints (PARSEC-T-14.3)", () => {
     expect(r.plates).toEqual([]);
     // Hidden: not on the project list or the workspace, and nothing queued.
     const listed = await j(req("/api/projects", { cookie: owner }));
-    expect(listed.some((p: { name: string }) => p.name.startsWith("Run-out prints"))).toBe(false);
+    expect(listed.some((p: { name: string }) => p.name.startsWith("Common prints"))).toBe(false);
     const w = await j(req("/api/workspace", { cookie: owner }));
-    expect(w.projects.some((p: { name: string }) => p.name.startsWith("Run-out prints"))).toBe(false);
+    expect(w.projects.some((p: { name: string }) => p.name.startsWith("Common prints"))).toBe(false);
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from plates p join projects pj on pj.id = p.project_id where pj.runout`;
     expect(n).toBe(0);
     // The same file twice is refused.
-    expect((await req("/api/runout/items?name=again.3mf", { method: "POST", cookie: owner, body: bambuProject() })).status).toBe(403);
+    expect((await req("/api/common/items?name=again.3mf", { method: "POST", cookie: owner, body: bambuProject() })).status).toBe(403);
+  });
+
+  it("a common print takes another file and a new name; its pieces print together", async () => {
+    const [item] = (await j(req("/api/common", { cookie: owner }))).items;
+    const lid = new Uint8Array(writeStl(box(60, 40, 4)));
+    const res = await req(`/api/common/items/${item.id}/files?name=lid.stl`, { method: "POST", cookie: owner, body: lid });
+    expect(res.status).toBe(200);
+    const after = await j(res);
+    expect(after.pieces).toBe(item.pieces + 1);
+    expect(after.files).toEqual(expect.arrayContaining(["lid.stl"]));
+    await drain();
+    expect((await req(`/api/common/items/${item.id}`, { method: "PATCH", cookie: owner, json: { title: "Bin with lid" } })).status).toBe(200);
+    const again = (await j(req("/api/common", { cookie: owner }))).items[0];
+    expect(again).toMatchObject({ title: "Bin with lid", pieces: 4 });
+    expect(again.est["pla-basic"]).toMatchObject({ grams: 160, sliced: true });
   });
 
   it("print it first: a piece in the low spool's filament, pinned to that printer, ahead of every project", async () => {
-    const [item] = (await j(req("/api/runout", { cookie: owner }))).items;
+    const [item] = (await j(req("/api/common", { cookie: owner }))).items;
     const printerId = item.est["pla-basic"].printers[0];
     const code = "10300";
-    const res = await req("/api/runout/print", { method: "POST", cookie: owner, json: { itemId: item.id, printerId, filamentCode: code } });
+    const res = await req("/api/common/print", { method: "POST", cookie: owner, json: { itemId: item.id, printerId, filamentCode: code } });
     expect(res.status).toBe(200);
     const out = await j(res);
     expect(out.plates.length).toBeGreaterThan(0);
@@ -2036,25 +2051,25 @@ describe("run-out prints (PARSEC-T-14.3)", () => {
     const parts = await sql<{ elem: string; qty: number; filament_code: string }[]>`
       select elem, qty, filament_code from parts where project_id = (select id from projects where runout and material = 'pla-basic') and qty > 0 order by elem`;
     expect(parts.every((p) => p.elem.endsWith(`-${code}`) && p.filament_code === code)).toBe(true);
-    expect(parts.reduce((a, p) => a + p.qty, 0)).toBe(3);
+    expect(parts.reduce((a, p) => a + p.qty, 0)).toBe(4);
     // The schedule puts it first on that printer, and says why.
     const sch = await j(req("/api/schedule", { cookie: owner }));
     const first = sch.printers.find((p: { id: number }) => p.id === printerId).slots[0];
-    expect(first).toMatchObject({ why: "run-out", filamentCode: code });
-    const r = await j(req("/api/runout", { cookie: owner }));
+    expect(first).toMatchObject({ why: "common print", filamentCode: code });
+    const r = await j(req("/api/common", { cookie: owner }));
     expect(r.plates.map((p: { id: number }) => p.id).sort()).toEqual([...out.plates].sort());
 
     // Changed my mind: the plate goes and so do its pieces.
-    for (const id of out.plates) expect((await req(`/api/runout/plates/${id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
+    for (const id of out.plates) expect((await req(`/api/common/plates/${id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
     const [{ left }] = await sql<{ left: number }[]>`select coalesce(sum(qty), 0)::int as left from parts where project_id = (select id from projects where runout and material = 'pla-basic')`;
     expect(left).toBe(0);
-    expect((await j(req("/api/runout", { cookie: owner }))).plates).toEqual([]);
+    expect((await j(req("/api/common", { cookie: owner }))).plates).toEqual([]);
   });
 
   it("taken off the list", async () => {
-    const [item] = (await j(req("/api/runout", { cookie: owner }))).items;
-    expect((await req(`/api/runout/items/${item.id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
-    expect((await j(req("/api/runout", { cookie: owner }))).items).toEqual([]);
-    expect((await req(`/api/runout/items/${item.id}`, { method: "DELETE", cookie: owner })).status).toBe(404);
+    const [item] = (await j(req("/api/common", { cookie: owner }))).items;
+    expect((await req(`/api/common/items/${item.id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
+    expect((await j(req("/api/common", { cookie: owner }))).items).toEqual([]);
+    expect((await req(`/api/common/items/${item.id}`, { method: "DELETE", cookie: owner })).status).toBe(404);
   });
 });

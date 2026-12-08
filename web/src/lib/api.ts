@@ -504,7 +504,7 @@ export interface ScheduleSlot extends PlateBrief {
   materialChange: boolean;
   material: Material;
   /** Why it goes here (PARSEC-T-16.5 rules). */
-  why: "due date" | "order" | "loaded" | "run-out";
+  why: "due date" | "order" | "loaded" | "common print";
 }
 
 export interface ScheduleJob {
@@ -590,57 +590,63 @@ export interface SetupProject {
   imports: number;
 }
 
-// ---------- run-out prints (PARSEC-T-14.3) ----------
+// ---------- common prints and run-out prints (PARSEC-T-14.3) ----------
 
-export interface RunoutEstimate {
+export interface CommonEstimate {
   grams: number;
   hours: number;
   sliced: boolean;
+  /** Printers it fits on. */
   printers: number[];
 }
 
-export interface RunoutItem {
+export interface CommonItem {
   id: number;
   title: string;
   file: string;
+  files: string[];
   createdAt: string;
   pieces: number;
-  est: Partial<Record<Material, RunoutEstimate>>;
+  est: Partial<Record<Material, CommonEstimate>>;
 }
 
-export interface LowSpool {
+export interface AmsSpool {
   printerId: number;
   printer: string;
   where: string;
   unit: number | null;
   slot: number | null;
-  percent: number;
-  grams: number;
+  percent: number | null;
+  grams: number | null;
   material: Material;
   filamentCode: string;
   filament: string;
   hex: string;
+  low: boolean;
   comingOut: string | null;
 }
 
-export interface RunoutPlate {
+export interface CommonPlate {
   id: number;
   slug: string;
   seq: number;
   printerId: number;
   printer: string;
+  printerCode: string;
   status: "queued" | "printing";
   filamentCode: string;
   filament: string;
   hex: string;
   grams: number;
   hours: number;
+  pieces: number;
+  project: string;
   names: string[];
 }
 
-export interface RunoutView {
+export interface CommonView {
   threshold: number;
-  items: RunoutItem[];
-  low: LowSpool[];
-  plates: RunoutPlate[];
+  items: CommonItem[];
+  spools: AmsSpool[];
+  plates: CommonPlate[];
 }

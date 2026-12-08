@@ -25,6 +25,7 @@ import Queues from "./pages/Queues.tsx";
 import Settings from "./pages/Settings.tsx";
 import Share from "./pages/Share.tsx";
 import Shelf from "./pages/Shelf.tsx";
+import Common from "./pages/Common.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import Stock from "./pages/Stock.tsx";
 import Timeline from "./pages/Timeline.tsx";
@@ -84,6 +85,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/dropoffs" element={<DropOffs />} />
               <Route path="/account" element={<Account />} />
               <Route path="/filament" element={<Shelf />} />
+              <Route path="/common" element={<Common />} />
               <Route path="/library" element={<LibraryIndex />} />
               <Route path="/library/:slug" element={<Library />} />
               <Route path="/library/:slug/kits/:id" element={<KitPage />} />

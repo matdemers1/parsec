@@ -38,11 +38,13 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `POST /api/shelf/barcodes` | `{ text, format?, code, grams }`: name a barcode and add the spool it was scanned for. A 12-digit UPC-A is kept as its 13-digit EAN |
 | `DELETE /api/shelf/barcodes` | `{ text }`: forget one, so the next scan asks again |
 | `DELETE /api/shelf/spools/:id` | A spool added by mistake; one plates printed from is marked empty instead |
-| `GET /api/runout` | Run-out prints (PARSEC-T-14.3): `threshold` (15 %), the `items` on your list with per-material estimates (`grams`, `hours`, `sliced`, `printers` it fits), the `low` spools in your AMS units (printer, slot, `percent`, `grams`, filament, and `comingOut` when the next plate changes material or needs another filament loaded), and run-out `plates` queued or printing |
-| `POST /api/runout/items?name=bin.3mf[&title=]` | The model file as the body (.3mf, .stl, .zip): put it on the list, sliced for each material, nothing queued. The same file twice is refused |
-| `DELETE /api/runout/items/:id` | Take a model off the list; pieces already queued or printed stay |
-| `POST /api/runout/print` | `{ itemId, printerId, filamentCode, count? (1-10) }`: that many of it in that filament, on plates pinned to the front of that printer's queue; they print before every project |
-| `DELETE /api/runout/plates/:id` | Take a queued run-out plate back off, with its pieces |
+| `GET /api/common` | Common prints (PARSEC-T-14.3): `threshold` (15 %), your `items` (title, `files`, `pieces`, per-material estimates: `grams`, `hours`, `sliced`, `printers` it fits), every `spools` entry in your AMS units (printer, slot, `percent`, `grams`, filament, `low`, and `comingOut` when the next plate changes material or needs another filament loaded), and common-print `plates` queued or printing |
+| `POST /api/common/items?name=bin.3mf[&title=]` | The model file as the body (.3mf, .stl, .zip): a new common print, sliced for each material, nothing queued. The same file twice is refused |
+| `POST /api/common/items/:id/files?name=lid.stl` | Another file for a common print; its pieces print with the rest |
+| `PATCH /api/common/items/:id` | `{ title }` |
+| `DELETE /api/common/items/:id` | Take a print off the list; pieces already queued or printed stay |
+| `POST /api/common/print` | `{ itemId, printerId, filamentCode, count? (1-10) }`: that many in that filament, on plates pinned to the front of that printer's queue, ahead of every project |
+| `DELETE /api/common/plates/:id` | Take a queued common-print plate back off, with its pieces |
 
 ## One project: `/api/p/:slug/…`
 

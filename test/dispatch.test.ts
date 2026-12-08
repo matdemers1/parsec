@@ -77,7 +77,7 @@ describe("cross-project dispatch (PARSEC-T-16.5)", () => {
     const runout = lane(9, [plate("Grey", 1)], { first: true, rank: 0 });
     const r = run([late, runout], { loadedMaterial: "pla-basic", loadedFilament: "Grey" });
     expect(order(r)).toEqual(["9:Grey", "1:P1"]);
-    expect(r.slots[0].why).toBe("run-out");
+    expect(r.slots[0].why).toBe("common print");
     expect(r.slots[1].materialChange).toBe(true);
   });
 

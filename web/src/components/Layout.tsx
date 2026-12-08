@@ -25,6 +25,7 @@ export type IconName =
   | "schedule"
   | "printer"
   | "filament"
+  | "repeat"
   | "library"
   | "inbox"
   | "settings"
@@ -94,6 +95,7 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
       </>
     ),
     library: <path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 4.5l3.8 1-3.9 14.5-3.8-1" />,
+    repeat: <path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" />,
     inbox: <path d="M3 13h5l1.5 3h5L16 13h5M5 5h14l2 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6l2-8Z" />,
     settings: (
       <>
@@ -284,6 +286,7 @@ function workspaceNav(hasLibrary: boolean): NavItem[] {
     { to: "/schedule", label: "Schedule", icon: "schedule" },
     { to: "/printers", label: "Printers", icon: "printer" },
     { to: "/filament", label: "Filament", icon: "filament" },
+    { to: "/common", label: "Common prints", icon: "repeat" },
     ...(hasLibrary ? [{ to: "/library", label: "Library", icon: "library" as const }] : []),
     { to: "/dropoffs", label: "Drop-offs", icon: "inbox" },
   ];
