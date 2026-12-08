@@ -258,7 +258,8 @@ export async function workspace(sql: Sql, userId: string) {
   for (const { p, o, short, late, done } of h.values()) {
     for (const s of short) {
       const e = shortByCode.get(s.code) ?? { code: s.code, name: s.name, hex: s.hex, need: 0, onHand: s.onHand, projects: [] };
-      e.need += s.needNext;
+      // Everything claimed up to the lowest blocked project on the list: what the shelf has to cover.
+      e.need = Math.max(e.need, s.needAhead + s.needNext);
       e.projects.push({ id: p.id, slug: p.slug, name: p.name });
       shortByCode.set(s.code, e);
     }
@@ -282,7 +283,7 @@ export async function workspace(sql: Sql, userId: string) {
       printerHoursLeft: o.eta.remainingPrinterHours,
       printers: o.printers.map((pr) => ({ id: pr.id, name: pr.name, paused: pr.paused, queued: pr.queued.n, printing: pr.printing.n, hours: (pr.queued.seconds + pr.printing.seconds) / 3600 })),
       pausedOn,
-      short: short.map((s) => ({ code: s.code, name: s.name, hex: s.hex, need: s.needNext, onHand: s.onHand })),
+      short: short.map((s) => ({ code: s.code, name: s.name, hex: s.hex, need: s.needNext, ahead: s.needAhead, onHand: s.onHand })),
       tooBig: o.needsSplit.length,
     });
   }

@@ -38,10 +38,12 @@ export interface ShelfRow {
   /** Every project's next WARN_PLATES plates of it, and all their queued and printing plates. */
   needNext: number;
   needAll: number;
+  /** All the projects' next plates together need more than the shelf has: time to buy. */
   short: boolean;
   /** Grams finished plates took when the shelf had none of it left. */
   unassigned: number;
-  projects: { slug: string; name: string; needAll: number }[];
+  /** `next`: grams its next WARN_PLATES plates of this filament need. */
+  projects: { id: number; slug: string; name: string; needAll: number; next: number }[];
 }
 
 /** Whose shelf a project prints from: its first owner. */
@@ -90,9 +92,9 @@ export async function shelfReport(sql: Sql, ownerId: string): Promise<ShelfRow[]
       const onHand = mine.reduce((a, s) => a + Math.max(0, s.left), 0);
       const plates = up.filter((u) => u.code === code);
       // Each project's next few plates: the printers work through them side by side.
-      const byProject = new Map<number, { slug: string; name: string; needAll: number; next: number; n: number }>();
+      const byProject = new Map<number, { id: number; slug: string; name: string; needAll: number; next: number; n: number }>();
       for (const u of plates) {
-        const p = byProject.get(u.project_id) ?? { slug: u.slug, name: u.name, needAll: 0, next: 0, n: 0 };
+        const p = byProject.get(u.project_id) ?? { id: u.project_id, slug: u.slug, name: u.name, needAll: 0, next: 0, n: 0 };
         byProject.set(u.project_id, p);
         p.needAll += u.grams;
         if (p.n++ < WARN_PLATES) p.next += u.grams;
@@ -106,7 +108,7 @@ export async function shelfReport(sql: Sql, ownerId: string): Promise<ShelfRow[]
         needAll: plates.reduce((a, u) => a + u.grams, 0),
         short: needNext > onHand,
         unassigned: unassigned.get(code) ?? 0,
-        projects: [...byProject.values()].map(({ slug, name, needAll }) => ({ slug, name, needAll })),
+        projects: [...byProject.values()].map(({ id, slug, name, needAll, next }) => ({ id, slug, name, needAll, next })),
       };
     })
     .sort((a, b) => a.material.localeCompare(b.material) || a.name.localeCompare(b.name));
@@ -124,6 +126,12 @@ export interface StockRow {
   needAll: number;
   /** What all the owner's projects need of it, this one included. */
   needAllProjects: number;
+  /** What the next plates of projects above this one on the owner's list need of it: they get the shelf first. */
+  needAhead: number;
+  /**
+   * Its next plates wait for this filament: it needs some, and the shelf can't cover them after the projects above it
+   * on the list take theirs. The list order is the priority, so a project lower down never holds one above it back.
+   */
   short: boolean;
 }
 
@@ -139,19 +147,26 @@ export async function projectStock(sql: Sql, projectId: number): Promise<StockRo
   const up = await sql<{ code: string; grams: number }[]>`
     select filament_code as code, grams from plates where project_id = ${projectId} and status in ('printing', 'queued')
     order by case status when 'printing' then 0 else 1 end, position`;
+  // The owner's list order decides who gets the shelf first (ties: the older project).
+  const rank = new Map((await sql<{ id: number; rank: number }[]>`select id, rank from projects`).map((r) => [r.id, r.rank]));
+  const above = (id: number) => (rank.get(id) ?? 0) < (rank.get(projectId) ?? 0) || ((rank.get(id) ?? 0) === (rank.get(projectId) ?? 0) && id < projectId);
   return fil.map((f) => {
     const mine = up.filter((u) => u.code === f.code);
     const next = mine.slice(0, WARN_PLATES);
     const s = shelf.get(f.code);
+    const onHand = s?.onHand ?? 0;
+    const needNext = next.reduce((a, u) => a + u.grams, 0);
+    const needAhead = (s?.projects ?? []).filter((p) => p.id !== projectId && above(p.id)).reduce((a, p) => a + p.next, 0);
     return {
       ...f,
       tracked: tracked.has(f.code),
-      onHand: s?.onHand ?? 0,
-      needNext: next.reduce((a, u) => a + u.grams, 0),
+      onHand,
+      needNext,
       nextPlates: next.length,
       needAll: mine.reduce((a, u) => a + u.grams, 0),
       needAllProjects: s?.needAll ?? 0,
-      short: tracked.has(f.code) && (s?.short ?? false),
+      needAhead,
+      short: tracked.has(f.code) && needNext > 0 && needAhead + needNext > onHand,
     };
   });
 }

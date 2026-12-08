@@ -54,7 +54,13 @@ function MemberOverview() {
 function Blockers({ card, to }: { card: WorkspaceProject; to: (p: string) => string }) {
   const items: { title: string; detail: string; action: { label: string; to: string } }[] = [];
   for (const s of card.short)
-    items.push({ title: `Blocked: ${s.name}`, detail: `The next plates need ${kg(s.need)}; the shelf has ${kg(s.onHand)}. Plates in ${s.name} wait until it's there.`, action: { label: "Open the shelf", to: "/filament" } });
+    items.push({
+      title: `Blocked: ${s.name}`,
+      detail: s.ahead
+        ? `Its next plates need ${kg(s.need)}, after ${kg(s.ahead)} for projects above it on your list; the shelf has ${kg(s.onHand)}. Plates in ${s.name} wait until there's enough.`
+        : `Its next plates need ${kg(s.need)}; the shelf has ${kg(s.onHand)}. Plates in ${s.name} wait until there's enough.`,
+      action: { label: "Open the shelf", to: "/filament" },
+    });
   if (card.status === "paused") items.push({ title: "Paused on every printer", detail: "None of its plates will print until you resume a printer for it.", action: { label: "Resume on Plates", to: to("/queues") } });
   if (card.tooBig > 0) items.push({ title: `${card.tooBig} ${card.tooBig === 1 ? "part is" : "parts are"} too big for any printer`, detail: "Split them, or mark them bought, so the project can finish.", action: { label: "Open parts", to: to("/parts") } });
   if (card.late && card.dueDate) items.push({ title: "Finishes after it's due", detail: "It goes first on the printers until it's back on track. Move it up your list to keep it there.", action: { label: "Projects order", to: "/projects" } });

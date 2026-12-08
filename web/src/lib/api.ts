@@ -442,7 +442,8 @@ export interface WorkspaceProject {
   printerHoursLeft: number;
   printers: { id: number; name: string; paused: boolean; queued: number; printing: number; hours: number }[];
   pausedOn: { id: number; name: string }[];
-  short: { code: string; name: string; hex: string; need: number; onHand: number }[];
+  /** Filaments its next plates wait for. `ahead`: what projects above it on the list take of the shelf first. */
+  short: { code: string; name: string; hex: string; need: number; ahead: number; onHand: number }[];
   tooBig: number;
 }
 

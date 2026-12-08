@@ -1914,3 +1914,45 @@ describe("the guided New project flow (PARSEC-T-6.7)", () => {
     expect(existsSync(dir)).toBe(false);
   });
 });
+
+describe("the shelf goes to projects in list order", () => {
+  let owner = "";
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+  });
+
+  it("a project is only blocked on a filament it needs next, after the projects above it take theirs", async () => {
+    const a = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Claims first" } }));
+    const b = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "Claims second" } }));
+    const code = "10300"; // a PLA filament no other test queues
+    const [pr] = await sql<{ id: number }[]>`select printer_id as id from project_printers where project_id = ${a.id} limit 1`;
+    const plate = (pid: number, grams: number, pos: number) =>
+      sql`insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout)
+        values (${pid}, ${pr.id}, ${code}, ${[]}, 'standard', ${pos}, ${pos}, 1, ${grams}, 3600, 1, 1, ${sql.json([])})`;
+    await plate(a.id, 110, 1);
+    for (let i = 1; i <= 3; i++) await plate(b.id, 1000, i);
+    await req("/api/shelf/start", { method: "POST", cookie: owner, json: { counts: [] } });
+    await req("/api/shelf/spools", { method: "POST", cookie: owner, json: { code, grams: 2000, count: 1 } });
+    const row = async (slug: string) => ((await j(req(`/api/p/${slug}/stock`, { cookie: owner }))) as { code: string; short: boolean; needNext: number; needAhead: number }[]).find((r) => r.code === code)!;
+    const mine = (await j(req("/api/projects", { cookie: owner }))).filter((x: { role: string | null }) => x.role).map((x: { id: number }) => x.id);
+    const others = mine.filter((id: number) => id !== a.id && id !== b.id);
+
+    // 110 g + 3 kg is more than the 2 kg on the shelf, but the first project's 110 g comes first: only the second waits.
+    await req("/api/projects/order", { method: "PUT", cookie: owner, json: { ids: [a.id, b.id, ...others] } });
+    expect(await row(a.slug)).toMatchObject({ needNext: 110, needAhead: 0, short: false });
+    expect(await row(b.slug)).toMatchObject({ needNext: 3000, needAhead: 110, short: true });
+    const w = await j(req("/api/workspace", { cookie: owner }));
+    expect(w.projects.find((x: { id: number }) => x.id === a.id).short).toEqual([]);
+    expect(w.projects.find((x: { id: number }) => x.id === b.id).short).toEqual([expect.objectContaining({ code, need: 3000, ahead: 110 })]);
+
+    // Swapped: the 3 kg project goes first, so now the small one waits behind it too.
+    await req("/api/projects/order", { method: "PUT", cookie: owner, json: { ids: [b.id, a.id, ...others] } });
+    expect(await row(a.slug)).toMatchObject({ needAhead: 3000, short: true });
+    expect(await row(b.slug)).toMatchObject({ needAhead: 0, short: true });
+
+    // A filament it doesn't need next never blocks it.
+    await sql`delete from plates where project_id = ${a.id}`;
+    expect((await row(a.slug))?.short ?? false).toBe(false);
+    await sql`delete from plates where project_id in (${a.id}, ${b.id})`;
+  });
+});
