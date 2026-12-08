@@ -7,7 +7,8 @@ import {
   type DragEvent,
   type ReactNode,
 } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import type { ProjectInfo } from "../lib/api.ts";
 import { Bar, Spinner } from "../components/bits.tsx";
 import { Icon } from "../components/Layout.tsx";
 import { PlateSketch } from "../components/PlateSketch.tsx";
@@ -288,7 +289,7 @@ interface Draft {
 
 /** /p/<slug>/setup: the file, plates and materials steps of a project still being set up. */
 export default function ProjectSetup() {
-  const { base, info, slug, isOwner, missing } = useProject();
+  const { base, info, isOwner, missing } = useProject();
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -325,15 +326,8 @@ export default function ProjectSetup() {
       </p>
     );
   if (!info) return <Spinner />;
-  if (!info.setup)
-    return (
-      <p className="text-sm text-fg-muted">
-        {info.name} is already created.{" "}
-        <Link className="text-accent-teal" to={`/p/${slug}`}>
-          Open it
-        </Link>
-      </p>
-    );
+  // Already created (Create was pressed, or an old link): back to the list.
+  if (!info.setup) return <Navigate to="/projects" replace />;
   if (!isOwner)
     return (
       <p className="text-sm text-fg-muted">
@@ -390,6 +384,15 @@ export default function ProjectSetup() {
       )}
     </div>
   );
+}
+
+/**
+ * The project is created: say so in the cache at once. Otherwise the project page reads the cached draft before the
+ * refetch lands and sends you back here.
+ */
+function markCreated(qc: ReturnType<typeof useQueryClient>, base: string) {
+  qc.setQueryData<ProjectInfo>([base, "project"], (old) => (old ? { ...old, setup: false } : old));
+  void qc.invalidateQueries({ queryKey: ["projects-setup"] });
 }
 
 // ---------- 2. File ----------
@@ -482,6 +485,7 @@ function FileStep({
   const skip = useMutation({
     mutationFn: () => api(`${base}/setup/finish`, { method: "POST", json: {} }),
     onSuccess: () => {
+      markCreated(qc, base);
       void qc.invalidateQueries();
       nav(`/p/${slug}/import`);
     },
@@ -878,7 +882,6 @@ function MaterialsStep({
   material: Material;
   onBack: () => void;
 }) {
-  const { slug } = useProject();
   const nav = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -912,12 +915,13 @@ function MaterialsStep({
         json: { importId },
       }),
     onSuccess: (r) => {
-      toast({ text: `Created, with ${r.plates} plates queued`, tone: "good" });
+      toast({ text: `Created, with ${r.plates} plate${r.plates === 1 ? "" : "s"} queued`, tone: "good" });
       // The draft is committed now: its preview would only answer 409.
       qc.removeQueries({ queryKey: [base, "import-plan", importId] });
       qc.removeQueries({ queryKey: [base, "import", String(importId)] });
+      markCreated(qc, base);
       void qc.invalidateQueries();
-      nav(`/p/${slug}`);
+      nav("/projects");
     },
     onError,
   });
