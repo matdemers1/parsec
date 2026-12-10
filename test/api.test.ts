@@ -2140,4 +2140,22 @@ describe("deleting a part", () => {
     const ev = await sql`select 1 from events where project_id = (${project}) and action = 'part_delete'`;
     expect(ev.length).toBe(2);
   });
+
+  it("a part whose printed pieces were all sent back for a reprint keeps its plate history and no pieces", async () => {
+    const [floor] = await sql<{ elem: string }[]>`select elem from parts where project_id = (${project}) and qty > 0 and name not in ('Trench wall', 'pipe') order by elem limit 1`;
+    const [plate] = await sql<{ id: number }[]>`
+      select p.id from plates p join plate_items i on i.plate_id = p.id where p.project_id = (${project}) and i.elem = ${floor.elem} and p.status = 'queued' order by p.id limit 1`;
+    await sql`update plates set status = 'done', started_at = now(), done_at = now() where id = ${plate.id}`;
+    await sql`update plate_items set scrapped = count where plate_id = ${plate.id} and elem = ${floor.elem}`;
+    const res = await req(`${P}/parts/${floor.elem}`, { method: "DELETE", cookie: owner });
+    expect(res.status).toBe(200);
+    expect((await j(res)).kept).toBe(0);
+    expect((await part(floor.elem)).qty).toBe(0);
+    expect(await inSteps(floor.elem)).toBe(0);
+    expect(await onQueued(floor.elem)).toBe(0);
+    // The re-plan queues nothing more of it.
+    const [{ id }] = await project;
+    await replan(sql, id);
+    expect(await onQueued(floor.elem)).toBe(0);
+  });
 });

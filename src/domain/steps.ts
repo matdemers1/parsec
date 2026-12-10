@@ -247,8 +247,16 @@ export async function deletePart(sql: Sql, projectId: number, elem: string): Pro
     await tx`delete from plates pl where pl.project_id = ${projectId} and pl.status = 'queued'
       and exists (select 1 from plate_items i where i.plate_id = pl.id and i.elem = ${elem})`;
     if (kept === 0) {
-      await tx`delete from stage_progress where project_id = ${projectId} and elem = ${elem}`;
-      await tx`delete from parts where project_id = ${projectId} and elem = ${elem}`;
+      // Started plates that list it (every piece on them sent back for a reprint, say) keep their history: the part
+      // stays as a row with no pieces, which nothing plans or shows. Otherwise it goes entirely.
+      const [history] = await tx`select 1 from plate_items where project_id = ${projectId} and elem = ${elem} limit 1`;
+      if (history) {
+        await tx`delete from step_parts where project_id = ${projectId} and elem = ${elem}`;
+        await tx`update parts set qty = 0, pinned = false where project_id = ${projectId} and elem = ${elem}`;
+      } else {
+        await tx`delete from stage_progress where project_id = ${projectId} and elem = ${elem}`;
+        await tx`delete from parts where project_id = ${projectId} and elem = ${elem}`;
+      }
       return { removed: part.qty, kept: 0 };
     }
     // Keep `kept` pieces in the steps, dropping from the last steps first.

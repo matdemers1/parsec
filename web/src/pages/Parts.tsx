@@ -21,6 +21,8 @@ export default function Parts() {
   const list = useMemo(() => {
     if (!q.data) return [];
     return q.data.parts.filter((p) => {
+      // A deleted part that old plates still list stays as a row with no pieces.
+      if (p.qty === 0) return false;
       if (search && !`${p.elem} ${p.name}`.toLowerCase().includes(search.trim().toLowerCase())) return false;
       if (colour && p.colour !== colour) return false;
       switch (filter) {
@@ -46,7 +48,7 @@ export default function Parts() {
       <div className="flex flex-wrap items-end justify-between gap-2">
         <h1 className="text-[28px] font-semibold leading-tight">Parts</h1>
         <div className="text-sm text-muted tabular">
-          {int(list.length)} of {int(q.data.parts.length)} types · {int(list.reduce((a, p) => a + p.qty, 0))} pieces
+          {int(list.length)} of {int(q.data.parts.filter((p) => p.qty > 0).length)} types · {int(list.reduce((a, p) => a + p.qty, 0))} pieces
         </div>
       </div>
       <div className="flex flex-col gap-2 sm:flex-row">
