@@ -112,6 +112,15 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
+  const del = useMutation({
+    mutationFn: () => api<{ plates: number; removed: number; kept: number }>(`${base}/parts/${encodeURIComponent(p.elem)}`, { method: "DELETE" }),
+    onSuccess: (r) => {
+      const name = p.name || p.elem;
+      toast({ text: r.kept ? `${name}: ${r.removed} came out; the ${r.kept} printing or printed stay` : `${name} deleted; re-planned into ${r.plates} plates`, tone: "good" });
+      void qc.invalidateQueries();
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
   const fit = useMutation({
     mutationFn: (json: { fitScale?: [number, number, number] | null; fitNote?: string; holeMm?: number }) => api<{ plates?: number }>(`${base}/parts/${p.elem}`, { method: "PATCH", json }),
     onSuccess: (r) => {
@@ -196,6 +205,21 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
               <a className="text-muted" href={`${files}/thumbs/${p.elem}.png`} target="_blank" rel="noreferrer">
                 Booklet image
               </a>
+            )}
+            {!falcon && p.printed < p.qty && (
+              <button
+                className="ml-auto text-bad"
+                disabled={del.isPending}
+                onClick={() =>
+                  confirm(
+                    p.printed
+                      ? `Delete ${p.name || p.elem}? The ${p.qty - p.printed} not printed yet come out of its steps and the queue; the ${p.printed} already printed stay.`
+                      : `Delete ${p.name || p.elem} (×${p.qty})? It comes out of its steps and the queue, and the project re-plans.`,
+                  ) && del.mutate()
+                }
+              >
+                Delete
+              </button>
             )}
           </div>
         )}

@@ -224,6 +224,49 @@ export async function removeUnassigned(sql: Sql, projectId: number, elem: string
 }
 
 /**
+ * Delete a part from the project: every piece that isn't printing or printed comes out, from its steps and from the
+ * queued plates holding it (the caller re-plans). A part with nothing started goes entirely, with its slices and stage
+ * counts. Pieces already printing or printed stay, as history: the part keeps just those, taken from its last steps
+ * first. Returns how many pieces came out and how many stayed.
+ */
+export async function deletePart(sql: Sql, projectId: number, elem: string): Promise<{ removed: number; kept: number }> {
+  return sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(4242, ${projectId})`;
+    const [part] = await tx<{ qty: number; started: number }[]>`
+      select p.qty,
+        (select coalesce(sum(i.count - i.scrapped), 0)::int from plate_items i join plates pl on pl.id = i.plate_id
+          where i.project_id = ${projectId} and i.elem = ${elem} and pl.status <> 'queued') as started
+      from parts p where p.project_id = ${projectId} and p.elem = ${elem} and p.import_id is null`;
+    if (!part) throw new NotFound(`no part ${elem}`);
+    const kept = Math.min(part.started, part.qty);
+    if (part.qty <= kept) throw new Forbidden(`every ${elem} is already printing or printed`);
+    const [sending] = await tx`select 1 from printer_sends s join plate_items i on i.plate_id = s.plate_id
+      where i.project_id = ${projectId} and i.elem = ${elem} and s.status in ('slicing', 'uploading', 'starting') limit 1`;
+    if (sending) throw new Forbidden(`a plate with ${elem} on it is being sent to a printer; try again once it has started`);
+    // Queued plates holding it go whole (pinned ones too); the re-plan lays the other pieces out again.
+    await tx`delete from plates pl where pl.project_id = ${projectId} and pl.status = 'queued'
+      and exists (select 1 from plate_items i where i.plate_id = pl.id and i.elem = ${elem})`;
+    if (kept === 0) {
+      await tx`delete from stage_progress where project_id = ${projectId} and elem = ${elem}`;
+      await tx`delete from parts where project_id = ${projectId} and elem = ${elem}`;
+      return { removed: part.qty, kept: 0 };
+    }
+    // Keep `kept` pieces in the steps, dropping from the last steps first.
+    let left = kept;
+    for (const sp of await tx<{ step_id: number; qty: number }[]>`
+      select sp.step_id, sp.qty from step_parts sp join build_steps b on b.id = sp.step_id join sections s on s.id = b.section_id
+      where sp.project_id = ${projectId} and sp.elem = ${elem} order by s.position, b.position, b.id`) {
+      const keep = Math.min(sp.qty, left);
+      left -= keep;
+      if (keep === 0) await tx`delete from step_parts where step_id = ${sp.step_id} and elem = ${elem}`;
+      else if (keep < sp.qty) await tx`update step_parts set qty = ${keep} where step_id = ${sp.step_id} and elem = ${elem}`;
+    }
+    await tx`update parts set qty = ${kept}, pinned = false where project_id = ${projectId} and elem = ${elem}`;
+    return { removed: part.qty - kept, kept };
+  });
+}
+
+/**
  * After an import is committed: each of its sections lands on the board. A section that already exists by name gets
  * the pieces in its last step; a new one is added at the end with one step.
  */

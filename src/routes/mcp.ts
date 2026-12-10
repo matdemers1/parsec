@@ -126,6 +126,17 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "delete_part",
+    description:
+      "Delete a part from a project (editors; not the Falcon). Its pieces come out of its steps and the queue and the project re-plans. Pieces already printing or printed stay, so a part with some printed keeps just those. Ask the user first.",
+    write: true,
+    schema: { type: "object", properties: { project: P, elem: { type: "string", description: "The part's element id, as project_summary or the Parts page gives it" } }, required: ["project", "elem"] },
+    run: async (a, call) => {
+      const r = (await call("DELETE", `/api/p/${enc(String(a.project))}/parts/${enc(String(a.elem))}`)) as Json;
+      return { removed: r.removed, keptPrinted: r.kept, plates: r.plates };
+    },
+  },
+  {
     name: "list_files",
     description: "Files uploaded to a project (the paths start_import takes).",
     schema: { type: "object", properties: { project: P }, required: ["project"] },

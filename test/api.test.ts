@@ -2085,3 +2085,59 @@ describe("common prints and run-out prints (PARSEC-T-14.3)", () => {
     expect((await req(`/api/common/items/${item.id}`, { method: "DELETE", cookie: owner })).status).toBe(404);
   });
 });
+
+describe("deleting a part", () => {
+  // The trench-run project once more: every plate back in the queue, then one of the walls' plates printed.
+  let owner = "";
+  const P = "/api/p/trench-run";
+  const project = sql`select id from projects where slug = 'trench-run'`;
+  const part = async (elem: string) => (await sql<{ qty: number }[]>`select qty from parts where project_id = (${project}) and elem = ${elem}`)[0];
+  const inSteps = async (elem: string) => (await sql<{ n: number }[]>`select coalesce(sum(qty), 0)::int as n from step_parts where project_id = (${project}) and elem = ${elem}`)[0].n;
+  const onQueued = async (elem: string) =>
+    (await sql<{ n: number }[]>`select count(*)::int as n from plate_items i join plates p on p.id = i.plate_id where i.project_id = (${project}) and i.elem = ${elem} and p.status = 'queued'`)[0].n;
+
+  beforeAll(async () => {
+    owner = (await signIn()).cookie;
+    await sql`update plates set status = 'queued', started_at = null, done_at = null where project_id = (${project})`;
+    await sql`update plate_items set scrapped = 0 where project_id = (${project})`;
+    // Two pieces to a plate (each slices to 0.5 h), so a part spans plates.
+    expect((await req(`${P}/settings`, { method: "PATCH", cookie: owner, json: { targetPlateHours: 1, colourRuns: false } })).status).toBe(200);
+  });
+
+  it("the Falcon's parts are the booklet's, and other people can't", async () => {
+    expect((await req("/api/parts/4121715", { method: "DELETE", cookie: owner })).status).toBe(403);
+    expect((await req(`${P}/parts/nope`, { method: "DELETE", cookie: owner })).status).toBe(404);
+    expect((await req(`${P}/parts/nope`, { method: "DELETE" })).status).toBe(401);
+  });
+
+  it("a part with some printed keeps just those; the rest leave its steps and the queue", async () => {
+    const [wall] = await sql<{ elem: string; qty: number }[]>`select elem, qty from parts where project_id = (${project}) and name = 'Trench wall'`;
+    const [plate] = await sql<{ id: number; count: number }[]>`
+      select p.id, i.count from plates p join plate_items i on i.plate_id = p.id where p.project_id = (${project}) and i.elem = ${wall.elem} order by p.id limit 1`;
+    expect(plate.count).toBeLessThan(wall.qty);
+    await sql`update plates set status = 'done', started_at = now(), done_at = now() where id = ${plate.id}`;
+    const r = await j(req(`${P}/parts/${wall.elem}`, { method: "DELETE", cookie: owner }));
+    expect(r).toMatchObject({ removed: wall.qty - plate.count, kept: plate.count });
+    expect((await part(wall.elem)).qty).toBe(plate.count);
+    expect(await inSteps(wall.elem)).toBe(plate.count);
+    expect(await onQueued(wall.elem)).toBe(0);
+    // Nothing left to take out.
+    expect((await req(`${P}/parts/${wall.elem}`, { method: "DELETE", cookie: owner })).status).toBe(403);
+  });
+
+  it("a part with nothing printed goes entirely, even off a pinned plate", async () => {
+    const [pipe] = await sql<{ elem: string }[]>`select elem from parts where project_id = (${project}) and name = 'pipe'`;
+    const [plate] = await sql<{ id: number }[]>`
+      select p.id from plates p join plate_items i on i.plate_id = p.id where p.project_id = (${project}) and i.elem = ${pipe.elem} and p.status = 'queued' limit 1`;
+    await sql`update plates set pinned = true where id = ${plate.id}`;
+    const r = await j(req(`${P}/parts/${pipe.elem}`, { method: "DELETE", cookie: owner }));
+    expect(r.kept).toBe(0);
+    expect(r.removed).toBeGreaterThan(0);
+    expect(await part(pipe.elem)).toBeUndefined();
+    expect(await onQueued(pipe.elem)).toBe(0);
+    const b = await j(req(`${P}/board`, { cookie: owner }));
+    expect(b.parts.some((p: { elem: string }) => p.elem === pipe.elem)).toBe(false);
+    const ev = await sql`select 1 from events where project_id = (${project}) and action = 'part_delete'`;
+    expect(ev.length).toBe(2);
+  });
+});

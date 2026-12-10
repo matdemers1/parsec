@@ -77,8 +77,8 @@ import { cameraBase, ownedPrinter, streamName, syncCamerasNow } from "../domain/
 import { boardRoutes } from "./board.ts";
 import { libraryRoutes } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
-import { kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
-import { markStep, NeedsConfirm } from "../domain/steps.ts";
+import { dropEmptyParts, kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
+import { deletePart, markStep, NeedsConfirm } from "../domain/steps.ts";
 import { MATERIAL_IDS, MATERIALS, parseMaterial } from "../domain/materials.ts";
 import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
@@ -638,6 +638,20 @@ function projectRoutes() {
       .filter(Boolean)
       .join(", ");
     return c.json(await replan(sql, pid(c), uid(c), what || `fit note ${elem}`));
+  });
+
+  /**
+   * Delete a part: its pieces come out of the steps and the queue, then the project re-plans. Pieces already printing
+   * or printed stay as history. Not for the Falcon, whose parts are the booklet's.
+   */
+  r.delete("/parts/:elem", edit, async (c) => {
+    if (c.get("project").kind === "falcon") return c.json({ error: "the Falcon's parts come from its booklet and can't be deleted" }, 403);
+    const elem = param(c, "elem");
+    const { removed, kept } = await deletePart(sql, pid(c), elem);
+    await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'part_delete', ${sql.json({ elem, removed, kept })})`;
+    const r = await replan(sql, pid(c), uid(c), `deleted ${elem}`);
+    await dropEmptyParts(sql, pid(c));
+    return c.json({ ...r, removed, kept });
   });
 
   r.put("/colours/:lego", edit, falconOnly, async (c) => {
