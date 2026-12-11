@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { JobDetail, PrinterSeries, StatsCheck, StatsJob, StatsPrinter, StatsResponse } from "../../../src/shared/stats.ts";
 import { Bars, Calendar, HBar, Legend, Lines, SERIES, Scatter, type BarDatum, type Dot } from "../components/charts.tsx";
 import { Empty, Spinner, Stat } from "../components/bits.tsx";
@@ -22,6 +22,15 @@ const RANGES: { id: Range; label: string }[] = [
   { id: "all", label: "All" },
 ];
 const DAY = 86400_000;
+const TABS = [
+  { id: "overview", label: "Overview" },
+  { id: "prints", label: "Prints" },
+  { id: "timing", label: "Timing" },
+  { id: "filament", label: "Filament" },
+  { id: "printers", label: "Printers" },
+  { id: "checks", label: "Checks" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
 const SOURCE: Record<StatsJob["source"], { label: string; tone: Tone; note: string }> = {
   watcher: { label: "Watched", tone: "teal", note: "Seen live by Parsec" },
   timelapse: { label: "Timelapse", tone: "ginger", note: "Rebuilt from a timelapse on the printer's card: start from its name, end when it was written" },
@@ -91,6 +100,8 @@ export function Stats() {
   const [range, setRange] = useState<Range>("90");
   const [printer, setPrinter] = useState<string>("all");
   const [open, setOpen] = useState<number | null>(null);
+  const [params, setParams] = useSearchParams();
+  const tab: TabId = TABS.some((t) => t.id === params.get("tab")) ? (params.get("tab") as TabId) : "overview";
   const q = useQuery({ queryKey: ["stats"], queryFn: () => api<StatsResponse>("/api/stats"), refetchInterval: 120_000 });
   const data = q.data;
   const colourOf = useMemo(() => new Map((data?.printers ?? []).map((p, i) => [p.id, SERIES[i % SERIES.length]])), [data]);
@@ -105,6 +116,8 @@ export function Stats() {
   if (!known.length) return <Empty>No printers yet. Add one on the Printers page and set up its live status to start collecting history.</Empty>;
 
   const series = printers.map((p) => ({ name: p.name, colour: colourOf.get(p.id)! }));
+  const checks = data.checks.filter((c) => printer === "all" || c.printerId === null || String(c.printerId) === printer);
+  const toLook = checks.filter((c) => c.severity === "warn").length;
   return (
     <div className="space-y-6">
       <PageHead title="Stats" sub="Every print your printers have done: watched live, and rebuilt from their storage cards, checked against Parsec's own records.">
@@ -112,17 +125,51 @@ export function Stats() {
         <Segmented label="Range" value={range} onChange={setRange} options={RANGES} />
       </PageHead>
 
-      <Headline jobs={jobs} printers={printers} />
-      <PrinterCards printers={printers} colourOf={colourOf} jobs={data.jobs} />
-      <Activity jobs={jobs} series={series} printers={printers} range={range} />
-      <Accuracy jobs={jobs} printers={printers} colourOf={colourOf} onPick={setOpen} />
-      <Timing jobs={jobs} printers={printers} colourOf={colourOf} />
-      <Filament jobs={jobs} shelf={data.shelf} />
-      <Outcomes jobs={jobs} printers={printers} hms={data.hms.filter((h) => h.printers.some((id) => printers.some((p) => p.id === id)))} onPick={setOpen} />
-      <Readings printers={printers} counters={data.counters} range={range} colourOf={colourOf} />
-      <Records jobs={jobs} onPick={setOpen} />
-      <Checks checks={data.checks.filter((c) => printer === "all" || c.printerId === null || String(c.printerId) === printer)} onPick={setOpen} />
-      <History jobs={jobs} printers={data.printers} onPick={setOpen} />
+      <div className="-mx-1 flex gap-1 overflow-x-auto border-b border-edge px-1" role="tablist">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            ref={tab === t.id ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
+            className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 px-3 py-2 sm:px-4 text-sm font-semibold ${tab === t.id ? "border-accent-teal text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}
+            onClick={() => setParams((p) => ({ ...Object.fromEntries(p), tab: t.id }), { replace: true })}
+          >
+            {t.label}
+            {t.id === "prints" && <span className="text-xs font-normal tabular-nums text-fg-muted">{jobs.length}</span>}
+            {t.id === "checks" && toLook > 0 && <span className="rounded-md bg-status-warn/15 px-1.5 py-0.5 text-xs text-status-warn">{toLook}</span>}
+          </button>
+        ))}
+      </div>
+
+      {tab === "overview" && (
+        <>
+          <Headline jobs={jobs} printers={printers} />
+          <Activity jobs={jobs} series={series} printers={printers} range={range} />
+          <Records jobs={jobs} onPick={setOpen} />
+        </>
+      )}
+      {tab === "prints" && (
+        <>
+          <Outcomes jobs={jobs} printers={printers} hms={data.hms.filter((h) => h.printers.some((id) => printers.some((p) => p.id === id)))} onPick={setOpen} />
+          <History jobs={jobs} printers={data.printers} onPick={setOpen} />
+        </>
+      )}
+      {tab === "timing" && (
+        <>
+          {!jobs.length && <Empty>No prints in this range.</Empty>}
+          <Accuracy jobs={jobs} printers={printers} colourOf={colourOf} onPick={setOpen} />
+          <Timing jobs={jobs} printers={printers} colourOf={colourOf} />
+        </>
+      )}
+      {tab === "filament" && <Filament jobs={jobs} shelf={data.shelf} />}
+      {tab === "printers" && (
+        <>
+          <PrinterCards printers={printers} colourOf={colourOf} jobs={data.jobs} />
+          <Readings printers={printers} counters={data.counters} range={range} colourOf={colourOf} />
+        </>
+      )}
+      {tab === "checks" && <Checks checks={checks} onPick={setOpen} />}
       {open !== null && <JobDrawer id={open} printers={data.printers} onClose={() => setOpen(null)} />}
     </div>
   );
