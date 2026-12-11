@@ -326,4 +326,17 @@ describe("recording and rebuilding history in the database (PARSEC-P-20)", () =>
     // Again: nothing new.
     expect(await reconcileJobs(sql, printerId)).toMatchObject({ linkedFiles: 0, fromTimelapses: 0, fromCard: 0 });
   });
+
+  it("gives a card print its end once its file has been read", async () => {
+    await sql`insert into printer_files (printer_id, path, kind, bytes, modified_at, named_at, meta) values
+      (${printerId}, '/unread.gcode.3mf', 'print', 100, '2026-07-01T12:00:00Z', null, null)`;
+    await reconcileJobs(sql, printerId);
+    const [before] = await sql`select id, ended_at, est_seconds from printer_jobs where printer_id = ${printerId} and name = 'unread'`;
+    expect(before).toMatchObject({ ended_at: null, est_seconds: null });
+    await sql`update printer_files set meta = ${sql.json({ predictionS: 5400, weightG: 30, filaments: [], cost: 0.75, gcode: {} } as never)} where printer_id = ${printerId} and path = '/unread.gcode.3mf'`;
+    await reconcileJobs(sql, printerId);
+    const [after] = await sql`select ended_at, est_seconds, cost from printer_jobs where id = ${before.id}`;
+    expect(after).toMatchObject({ est_seconds: 5400, cost: 0.75 });
+    expect(after.ended_at.toISOString()).toBe("2026-07-01T13:30:00.000Z");
+  });
 });

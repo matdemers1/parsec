@@ -423,14 +423,17 @@ export async function reconcileJobs(sql: Sql, printerId: number): Promise<Reconc
   // 1. Watcher jobs: print file and estimates.
   for (const j of await jobs()) {
     if (j.file_id && j.est_seconds !== null) continue;
-    const match = prints
+    const own = j.file_id ? prints.find((p) => p.id === j.file_id) : undefined;
+    const match = own ?? prints
       .filter((p) => p.stem === j.name || jobName(p.stem) === j.name)
       .filter((p) => !p.modified_at || p.modified_at.getTime() <= j.started_at.getTime() + 10 * 60_000)
       .sort((a, b) => (b.modified_at?.getTime() ?? 0) - (a.modified_at?.getTime() ?? 0))[0];
     if (!match) continue;
     const e = estimates(match.meta);
+    // A rebuilt job made before its file was read has no end: the slicer's estimate gives one now.
     await sql`update printer_jobs set file_id = ${match.id}, est_seconds = coalesce(est_seconds, ${e.est_seconds}), est_grams = coalesce(est_grams, ${e.est_grams}),
-        filaments = coalesce(filaments, ${e.filaments ? sql.json(e.filaments as never) : null}), cost = coalesce(cost, ${e.cost})
+        filaments = coalesce(filaments, ${e.filaments ? sql.json(e.filaments as never) : null}), cost = coalesce(cost, ${e.cost}),
+        ended_at = case when ended_at is null and source <> 'watcher' and ${e.est_seconds}::int is not null then started_at + make_interval(secs => ${e.est_seconds}::int) else ended_at end
       where id = ${j.id}`;
     if (!j.file_id) r.linkedFiles++;
   }

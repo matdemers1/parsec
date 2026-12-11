@@ -36,7 +36,11 @@ const RESULT: Record<string, { label: string; tone: Tone }> = {
   open: { label: "Printing", tone: "teal" },
 };
 
-const durS = (j: StatsJob, now = Date.now()) => ((j.endedAt ? Date.parse(j.endedAt) : now) - Date.parse(j.startedAt)) / 1000;
+/** Still printing: watched, with no end or result yet. */
+const isOpen = (j: StatsJob) => !j.endedAt && j.source === "watcher" && !j.result;
+/** Seconds a job ran; 0 when that isn't known (a print rebuilt from the card with no end or estimate). */
+const durS = (j: StatsJob, now = Date.now()) => (j.endedAt ? (Date.parse(j.endedAt) - Date.parse(j.startedAt)) / 1000 : isOpen(j) ? (now - Date.parse(j.startedAt)) / 1000 : 0);
+const hasLength = (j: StatsJob) => !!j.endedAt || isOpen(j);
 const h1 = (s: number) => (s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 60)} min`);
 const hrsShort = (h: number) => (h >= 100 ? `${Math.round(h)}` : h >= 10 ? h.toFixed(0) : h.toFixed(1));
 const kgOrG = (g: number) => (g >= 1000 ? `${(g / 1000).toFixed(g >= 10_000 ? 0 : 1)} kg` : `${Math.round(g)} g`);
@@ -64,6 +68,7 @@ function hoursByDay(jobs: StatsJob[]) {
   const out = new Map<string, { hours: number; byPrinter: Map<number, number> }>();
   const now = Date.now();
   for (const j of jobs) {
+    if (!hasLength(j)) continue;
     let t = Date.parse(j.startedAt);
     const end = j.endedAt ? Date.parse(j.endedAt) : now;
     if (!(end > t) || end - t > 7 * DAY) continue;
@@ -126,6 +131,7 @@ export function Stats() {
 function Headline({ jobs, printers }: { jobs: StatsJob[]; printers: StatsPrinter[] }) {
   const ended = jobs.filter((j) => j.endedAt);
   const hours = jobs.reduce((a, j) => a + Math.max(0, durS(j)), 0) / 3600;
+  const timed = jobs.filter(hasLength).length;
   const known = jobs.filter((j) => j.result === "finished" || j.result === "failed" || j.result === "stopped");
   const ok = known.filter((j) => j.result === "finished").length;
   const used = jobs.filter(counts);
@@ -137,7 +143,7 @@ function Headline({ jobs, printers }: { jobs: StatsJob[]; printers: StatsPrinter
   const lifetime = printers.reduce((a, p) => a + (p.printHours ?? 0), 0);
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-      <Stat label="Print time" value={`${hrsShort(hours)} h`} sub={`${jobs.length} prints, ${ended.length} ended`} />
+      <Stat label="Print time" value={`${hrsShort(hours)} h`} sub={timed < jobs.length ? `${timed} of ${jobs.length} prints with a known length` : `${jobs.length} prints, ${ended.length} ended`} />
       <Stat label="Finished" value={known.length ? `${Math.round((ok / known.length) * 100)}%` : "—"} sub={known.length ? `${ok} of ${known.length} with a known result` : "No results yet"} />
       <Stat label="Filament" value={kgOrG(grams)} sub={`${withGrams.length} of ${used.length} prints weighed`} />
       <Stat label="Length" value={metres >= 1000 ? `${(metres / 1000).toFixed(2)} km` : `${Math.round(metres)} m`} sub="of 1.75 mm filament" />
@@ -822,7 +828,7 @@ function History({ jobs, printers, onPick }: { jobs: StatsJob[]; printers: Stats
                   <td className="px-3 py-2">{name(j.printerId)}</td>
                   <td className="whitespace-nowrap px-3 py-2 tabular-nums">{when(j.startedAt)}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                    {j.endedAt || !j.result ? h1(durS(j)) : "—"}
+                    {hasLength(j) ? h1(durS(j)) : "—"}
                     {j.endedInferred && <span className="text-fg-muted" title="The end wasn't seen; from the timelapse or the slicer's estimate">*</span>}
                   </td>
                   <td className="px-3 py-2">
@@ -920,7 +926,7 @@ function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrint
                 <Fact label="Printer" value={printers.find((p) => p.id === j.printerId)?.name ?? ""} />
                 <Fact label="Result" value={<Pill tone={RESULT[j.result ?? "open"].tone}>{RESULT[j.result ?? "open"].label}</Pill>} />
                 <Fact label="Started" value={when(j.startedAt)} />
-                <Fact label="Took" value={`${h1(durS(j))}${j.endedInferred ? " (inferred)" : ""}`} />
+                <Fact label="Took" value={hasLength(j) ? `${h1(durS(j))}${j.endedInferred ? " (inferred)" : ""}` : "Not known"} />
                 <Fact label="Slicer's estimate" value={j.estSeconds ? h1(j.estSeconds) : "—"} />
                 <Fact label="Parsec's plan" value={j.plate ? h1(j.plate.planSeconds) : "—"} />
                 <Fact label="Filament" value={gramsOf(j) !== null ? kgOrG(gramsOf(j)!) : "—"} note={j.plate ? `Plan ${Math.round(j.plate.planGrams)} g${j.plate.charged !== null ? `, charged ${Math.round(j.plate.charged)} g` : ""}` : undefined} />
