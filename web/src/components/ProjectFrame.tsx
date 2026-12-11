@@ -20,8 +20,8 @@ export function ProjectFrame() {
   const ws = useWorkspace(signedIn && member);
   const sched = useSchedule(7, signedIn && member);
   const card = ws.data?.projects.find((p) => p.id === info?.id);
-  // Its place in the owner's ranked list (the Projects page order), which is its priority.
-  const owned = ws.data?.projects.filter((p) => p.role === "owner") ?? [];
+  // Its place in the owner's ranked list (the Projects page order), which is its priority. Done projects have left it.
+  const owned = ws.data?.projects.filter((p) => p.role === "owner" && p.status !== "done") ?? [];
   const at = owned.findIndex((p) => p.id === info?.id);
   const place = at >= 0 ? { n: at + 1, of: owned.length } : null;
   const nextPlate = info ? sched.data?.printers.flatMap((pr) => pr.slots.filter((s) => s.projectId === info.id).slice(0, 1)).sort((a, b) => a.start.localeCompare(b.start))[0] : undefined;
@@ -125,7 +125,9 @@ function Properties({ card, slug, owner, place }: { card: WorkspaceProject; slug
       {prop("Est. finish", <span className={card.late ? "text-status-warn" : ""}>{card.eta ? dayMonth(card.eta) : card.status === "done" ? "Done" : "—"}</span>)}
       {prop(
         "Priority",
-        owner && place ? (
+        card.status === "done" ? (
+          "Done"
+        ) : owner && place ? (
           <Link to="/projects" className="hover:underline" title="Drag it up or down on Projects: the top project prints first">
             {place.n} of {place.of}
           </Link>

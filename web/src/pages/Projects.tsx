@@ -140,6 +140,33 @@ function ActiveList({ projects }: { projects: WorkspaceProject[] }) {
   );
 }
 
+/** Finished projects: every piece printed. They leave the ranked list (nothing left to print) until archived. */
+function DoneList({ projects }: { projects: WorkspaceProject[] }) {
+  const patch = usePatch();
+  if (!projects.length) return null;
+  return (
+    <Panel title={`Done · ${projects.length}`}>
+      <ul className="divide-y divide-edge">
+        {projects.map((p) => (
+          <li key={p.id} className="flex items-center gap-3 px-5 py-3 text-sm">
+            <ProjectDot id={p.id} />
+            <Link to={`/p/${p.slug}`} className="min-w-0 flex-1 truncate font-medium hover:underline">
+              {p.name}
+            </Link>
+            <span className="text-xs text-fg-muted">{int(p.progress.of)} pieces printed</span>
+            {p.role === "owner" && (
+              <button className="btn-ghost min-h-[30px] px-3 text-xs" title="Archive: put it away, keeping its files and history" onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
+                <Icon name="archive" className="h-3.5 w-3.5" />
+                Archive
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
 function ArchivedList() {
   const patch = usePatch();
   const all = useProjects();
@@ -218,13 +245,17 @@ export default function Projects() {
   if (params.has("new")) return <Navigate to="/projects/new" replace />;
   if (!ws.data || !all.data) return <Spinner />;
   const mine = ws.data.projects;
-  const owned = mine.filter((p) => p.role === "owner");
-  const shared = mine.filter((p) => p.role !== "owner");
+  // Done projects (every piece printed) sit in their own section under the ranked list.
+  const owned = mine.filter((p) => p.role === "owner" && p.status !== "done");
+  const shared = mine.filter((p) => p.role !== "owner" && p.status !== "done");
+  const done = mine.filter((p) => p.status === "done");
+  const doneOwned = done.filter((p) => p.role === "owner");
+  const doneShared = done.filter((p) => p.role !== "owner");
   const archived = all.data.filter((p) => p.role && p.archivedAt);
   const tabs: { id: Tab; label: string; n: number }[] = [
     { id: "active", label: "Active", n: owned.length },
     { id: "archived", label: "Archived", n: archived.length },
-    ...(shared.length ? [{ id: "shared" as const, label: "Shared with you", n: shared.length }] : []),
+    ...(shared.length + doneShared.length ? [{ id: "shared" as const, label: "Shared with you", n: shared.length + doneShared.length }] : []),
   ];
   // A 3MF (or STLs) dropped anywhere on the page starts a new project with it (PARSEC-T-6.7).
   const fileDrag = (e: DragEvent) => canCreate && [...e.dataTransfer.types].includes("Files");
@@ -256,7 +287,7 @@ export default function Projects() {
           </div>
         </div>
       )}
-      <PageHead title="Projects" sub={`${owned.length} active${archived.length ? ` · ${archived.length} archived` : ""}. Drag to rank them: the top project prints first, and the Schedule mixes plates onto your printers in this order.`}>
+      <PageHead title="Projects" sub={`${owned.length} active${doneOwned.length ? ` · ${doneOwned.length} done` : ""}${archived.length ? ` · ${archived.length} archived` : ""}. Drag to rank them: the top project prints first, and the Schedule mixes plates onto your printers in this order.`}>
         {canCreate && (
           <Link className="btn-primary" to="/projects/new">
             <Icon name="plus" className="h-4 w-4" />
@@ -273,7 +304,21 @@ export default function Projects() {
           </button>
         ))}
       </div>
-      <div className="min-w-0">{tab === "active" ? <ActiveList projects={owned} /> : tab === "shared" ? <ActiveList projects={shared} /> : <ArchivedList />}</div>
+      <div className="min-w-0 space-y-5">
+        {tab === "active" ? (
+          <>
+            <ActiveList projects={owned} />
+            <DoneList projects={doneOwned} />
+          </>
+        ) : tab === "shared" ? (
+          <>
+            <ActiveList projects={shared} />
+            <DoneList projects={doneShared} />
+          </>
+        ) : (
+          <ArchivedList />
+        )}
+      </div>
       {canCreate ? (
         <p className="text-sm text-fg-muted">Tip: drop a Bambu Studio 3MF anywhere on this page to start a project with it.</p>
       ) : (
