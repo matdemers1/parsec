@@ -2033,6 +2033,13 @@ describe("common prints and run-out prints (PARSEC-T-14.3)", () => {
     expect(n).toBe(0);
     // The same file twice is refused.
     expect((await req("/api/common/items?name=again.3mf", { method: "POST", cookie: owner, body: bambuProject() })).status).toBe(403);
+    // One file downloads as it was uploaded, under its own name.
+    const dl = await req(`/api/common/items/${item.id}/download`, { cookie: owner });
+    expect(dl.status).toBe(200);
+    expect(dl.headers.get("content-disposition")).toContain('filename="Small Storage Bin.3mf"');
+    expect(new Uint8Array(await dl.arrayBuffer())).toEqual(new Uint8Array(bambuProject()));
+    expect((await req(`/api/common/items/${item.id}/download`)).status).toBe(401);
+    expect((await req(`/api/common/items/999999/download`, { cookie: owner })).status).toBe(404);
   });
 
   it("a common print takes another file and a new name; its pieces print together", async () => {
@@ -2048,6 +2055,14 @@ describe("common prints and run-out prints (PARSEC-T-14.3)", () => {
     const again = (await j(req("/api/common", { cookie: owner }))).items[0];
     expect(again).toMatchObject({ title: "Bin with lid", pieces: 4 });
     expect(again.est["pla-basic"]).toMatchObject({ grams: 160, sliced: true });
+    // Two files: a zip of both, named after the print.
+    const dl = await req(`/api/common/items/${item.id}/download`, { cookie: owner });
+    expect(dl.status).toBe(200);
+    expect(dl.headers.get("content-type")).toBe("application/zip");
+    expect(dl.headers.get("content-disposition")).toContain('filename="Bin with lid.zip"');
+    const zip = unzipSync(new Uint8Array(await dl.arrayBuffer()));
+    expect(Object.keys(zip)).toEqual(["Small Storage Bin.3mf", "lid.stl"]);
+    expect(zip["lid.stl"]).toEqual(lid);
   });
 
   it("print it first: a piece in the low spool's filament, pinned to that printer, ahead of every project", async () => {

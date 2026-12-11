@@ -182,6 +182,14 @@ function PrintCard({ item, spools }: { item: CommonItem; spools: AmsSpool[] }) {
             {item.pieces} {item.pieces === 1 ? "piece" : "pieces"} · {item.files.join(", ")}
           </div>
         </div>
+        <a
+          className="btn-ghost min-h-[28px] px-2 text-xs"
+          href={`/api/common/items/${item.id}/download`}
+          download
+          title={item.files.length > 1 ? `Download all ${item.files.length} files as a zip` : `Download ${item.files[0] ?? "the file"}`}
+        >
+          Download
+        </a>
         <details className="relative">
           <summary className="btn-ghost min-h-[28px] cursor-pointer list-none px-2 text-xs">More</summary>
           <div className="absolute right-0 z-10 mt-1 w-40 space-y-1 rounded-lg border border-edge bg-surface-raised p-1 shadow-lg">

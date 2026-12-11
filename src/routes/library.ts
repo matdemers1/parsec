@@ -60,7 +60,35 @@ async function fileOf(lib: Library, id: number): Promise<FileRow> {
 const CONTENT: Record<string, string> = { stl: "model/stl", pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", txt: "text/plain; charset=utf-8" };
 const typeOf = (path: string) => CONTENT[path.split(".").pop()!.toLowerCase()] ?? "application/octet-stream";
 const ascii = (s: string) => s.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'");
-const disposition = (kind: "attachment" | "inline", name: string) => `${kind}; filename="${ascii(name)}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+export const disposition = (kind: "attachment" | "inline", name: string) => `${kind}; filename="${ascii(name)}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+
+/** A zip of files on disk, streamed as it's made (stored, not compressed: they're models and zips already). */
+export function zipStream(files: { name: string; path: string }[]): PassThrough {
+  const out = new PassThrough();
+  const zip = new Zip((err, chunk, final) => {
+    if (err) return out.destroy(err);
+    out.write(chunk);
+    if (final) out.end();
+  });
+  void (async () => {
+    try {
+      for (const f of files) {
+        const entry = new ZipPassThrough(f.name);
+        zip.add(entry);
+        for await (const chunk of createReadStream(f.path)) {
+          entry.push(chunk as Uint8Array);
+          // Let the client keep up before reading more.
+          if (out.writableLength > 8 * 2 ** 20) await new Promise((res) => out.once("drain", res));
+        }
+        entry.push(new Uint8Array(0), true);
+      }
+      zip.end();
+    } catch (e) {
+      out.destroy(e as Error);
+    }
+  })();
+  return out;
+}
 
 const fmtUnits = (h: number) => String(Math.round(h * 10) / 10);
 
@@ -408,29 +436,7 @@ export function libraryRoutes() {
     if (!ids.length || ids.length > 500) return c.json({ error: "pick between 1 and 500 files" }, 400);
     const files = await sql<FileRow[]>`select * from library_files where library_id = ${l.id} and id in ${sql(ids)} order by path`;
     if (files.length !== new Set(ids).size) throw new NotFound("no such file");
-    const out = new PassThrough();
-    const zip = new Zip((err, chunk, final) => {
-      if (err) return out.destroy(err);
-      out.write(chunk);
-      if (final) out.end();
-    });
-    void (async () => {
-      try {
-        for (const f of files) {
-          const entry = new ZipPassThrough(f.path);
-          zip.add(entry);
-          for await (const chunk of createReadStream(libraryPath(l, f.path))) {
-            entry.push(chunk as Uint8Array);
-            // Let the client keep up before reading more.
-            if (out.writableLength > 8 * 2 ** 20) await new Promise((res) => out.once("drain", res));
-          }
-          entry.push(new Uint8Array(0), true);
-        }
-        zip.end();
-      } catch (e) {
-        out.destroy(e as Error);
-      }
-    })();
+    const out = zipStream(files.map((f) => ({ name: f.path, path: libraryPath(l, f.path) })));
     const name = `${l.slug}-${(c.req.query("name") ?? "files").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 60)}.zip`;
     return new Response(Readable.toWeb(out) as ReadableStream, { headers: { "Content-Type": "application/zip", "Content-Disposition": disposition("attachment", name), "Cache-Control": "private, no-store" } });
   });

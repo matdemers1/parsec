@@ -58,7 +58,7 @@ import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
-import { addFile, addItem, amsSpools, cancelPlate, listItems, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
+import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, editOrHost, owner, param, pid, pub, uid } from "./access.ts";
@@ -76,7 +76,7 @@ import { printerEvents } from "../domain/watcher.ts";
 import { cameraBase, ownedPrinter, streamName, syncCamerasNow } from "../domain/camera.ts";
 import { boardRoutes } from "./board.ts";
 import { statsRoutes } from "./stats.ts";
-import { libraryRoutes } from "./library.ts";
+import { disposition, libraryRoutes, zipStream } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
 import { dropEmptyParts, kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
 import { deletePart, markStep, NeedsConfirm } from "../domain/steps.ts";
@@ -1111,6 +1111,19 @@ function accountRoutes() {
     const id = Number(param(c, "id"));
     await addFile(sql, c.get("userId")!, id, name!, new Uint8Array(await c.req.arrayBuffer()));
     return c.json((await listItems(sql, c.get("userId")!)).find((i) => i.id === id));
+  });
+
+  /** A common print's files: the one file as it was uploaded, or a zip of them all when there are several. */
+  r.get("/common/items/:id/download", requireUser, async (c) => {
+    const { title, files } = await itemFiles(sql, c.get("userId")!, Number(param(c, "id")));
+    if (files.length === 1) {
+      const [f] = files;
+      return new Response(Readable.toWeb(createReadStream(f.path)) as ReadableStream, {
+        headers: { "Content-Type": "application/octet-stream", "Content-Length": String(statSync(f.path).size), "Content-Disposition": disposition("attachment", f.name), "Cache-Control": "private, no-store" },
+      });
+    }
+    const name = `${title.replace(/[^A-Za-z0-9._ -]+/g, "-").trim().slice(0, 80) || "common-print"}.zip`;
+    return new Response(Readable.toWeb(zipStream(files)) as ReadableStream, { headers: { "Content-Type": "application/zip", "Content-Disposition": disposition("attachment", name), "Cache-Control": "private, no-store" } });
   });
 
   r.patch("/common/items/:id", runPrinters, async (c) => {

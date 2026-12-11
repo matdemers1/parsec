@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import type { AmsTray } from "../shared/telemetry.ts";
 import { createDraft, discardDraft } from "./imports.ts";
 import { MATERIAL_IDS, MATERIALS, materialFilaments, parseMaterial, sameColour, type Material } from "./materials.ts";
 import { movePlate, setPinned } from "./plates.ts";
 import { printersLive } from "./printerLive.ts";
-import { createProject, Forbidden, NotFound, projectById, type Project } from "./projects.ts";
+import { createProject, Forbidden, NotFound, projectById, projectDirs, type Project } from "./projects.ts";
 import { projectModel, replan } from "./service.ts";
 import { addGeneratedFile, safePath } from "./uploads.ts";
 import { schedule } from "./workspace.ts";
@@ -131,6 +133,49 @@ export async function removeItem(sql: Sql, userId: string, itemId: number) {
         and not exists (select 1 from plate_items i where i.project_id = p.project_id and i.elem = p.elem)
         and not exists (select 1 from parts v where v.project_id = p.project_id and v.elem like p.elem || '-%')`;
   }
+}
+
+/**
+ * A common print's files as they were uploaded, for downloading: each material's run-out project keeps a copy under
+ * runout/<item>/, so the first one's copies serve, in upload order, under the names they came with.
+ */
+export async function itemFiles(sql: Sql, userId: string, itemId: number): Promise<{ title: string; files: { name: string; path: string; size: number }[] }> {
+  const [item] = await sql<{ title: string; files: string[] }[]>`select title, files from runout_items where id = ${itemId} and owner_id = ${userId}`;
+  if (!item) throw new NotFound("no such common print");
+  const [t] = await sql<{ project_id: number }[]>`select project_id from runout_templates where item_id = ${itemId} order by project_id limit 1`;
+  if (!t) throw new NotFound("that common print has no files");
+  const p = (await projectById(sql, t.project_id))!;
+  const rows = await sql<{ id: number; path: string }[]>`
+    select id, path from project_files where project_id = ${p.id} and path like ${`runout/${itemId}/%`} order by id`;
+  // The folder also holds what the importer made from each upload (a 3MF's parts as STLs). An upload is the file saved
+  // under its own name, or under that name with -2, -3… when an earlier upload had the same name; it's saved before
+  // anything made from it.
+  const dir = projectDirs(p).files;
+  const claimed = new Set<number>();
+  const seen = new Set<string>();
+  let after = 0;
+  const files: { name: string; path: string; size: number }[] = [];
+  for (const upload of item.files) {
+    const want = `runout/${itemId}/${safePath(upload).split("/").pop()}`;
+    const stem = want.replace(/(\.[^.]+)?$/, "");
+    const ext = want.slice(stem.length);
+    const row =
+      rows.find((r) => !claimed.has(r.id) && r.id > after && r.path === want) ??
+      rows.find((r) => !claimed.has(r.id) && r.id > after && r.path.startsWith(`${stem}-`) && r.path.endsWith(ext) && /^\d+$/.test(r.path.slice(stem.length + 1, r.path.length - ext.length)));
+    if (!row) continue;
+    claimed.add(row.id);
+    after = row.id;
+    const path = join(dir, row.path);
+    if (!existsSync(path)) continue;
+    // The uploaded name, kept unique inside a zip.
+    const base = upload.split(/[\\/]/).pop()!;
+    let name = base;
+    for (let n = 2; seen.has(name.toLowerCase()); n++) name = base.replace(/(\.[^.]+)?$/, (e = "") => `-${n}${e}`);
+    seen.add(name.toLowerCase());
+    files.push({ name, path, size: statSync(path).size });
+  }
+  if (!files.length) throw new NotFound("that common print's files are missing");
+  return { title: item.title, files };
 }
 
 export interface ItemEstimate {
