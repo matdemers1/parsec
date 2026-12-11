@@ -24,6 +24,7 @@ export type IconName =
   | "projects"
   | "schedule"
   | "printer"
+  | "stats"
   | "filament"
   | "repeat"
   | "library"
@@ -87,6 +88,7 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
         <rect x="6" y="14" width="12" height="7" rx="1" />
       </>
     ),
+    stats: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
     filament: (
       <>
         <circle cx="12" cy="12" r="9" />
@@ -294,7 +296,12 @@ function workspaceNav(hasLibrary: boolean, runsPrinters = true, seesPrinters = r
     { to: "/schedule", label: "Schedule", icon: "schedule" },
     // Printers, the shelf and common prints are for roles that run printers (PARSEC-P-18).
     // Someone a printer is shared with sees Printers too (PARSEC-P-19).
-    ...(seesPrinters ? ([{ to: "/printers", label: "Printers", icon: "printer" }] as NavItem[]) : []),
+    ...(seesPrinters
+      ? ([
+          { to: "/printers", label: "Printers", icon: "printer" },
+          { to: "/stats", label: "Stats", icon: "stats" },
+        ] as NavItem[])
+      : []),
     ...(runsPrinters
       ? ([
           { to: "/filament", label: "Filament", icon: "filament" },

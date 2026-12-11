@@ -9,7 +9,11 @@ import { backendFromEnv, startSliceWorker } from "./domain/slicing.ts";
 import { printerEvents, startWatcher } from "./domain/watcher.ts";
 import { notify, type Alert } from "./domain/alerts.ts";
 import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
+import { RawArchive } from "./domain/history.ts";
+import { startCardSync } from "./domain/printerArchive.ts";
+import { join } from "node:path";
 import { SEED_DIR, setWatcher } from "./routes/api.ts";
+import { setRawArchive } from "./routes/stats.ts";
 import { createApp } from "./server.ts";
 
 await migrate();
@@ -30,7 +34,14 @@ if (backend)
   startSliceWorker(sql, backend, { seedDir: SEED_DIR, concurrency: Number(process.env.SLICE_CONCURRENCY ?? 2), onDrained: (id) => replan(sql, id, null, "slices ready") });
 else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are estimated from their volume");
 // Printer watching (PARSEC-T-9.2): only printers whose owner saved LAN settings; PARSEC_WATCH=off turns it off.
-if (process.env.PARSEC_WATCH !== "off") setWatcher(startWatcher(sql, config.secretKey));
+// Printer history (PARSEC-P-20): every message the printers send, kept as it arrived, and their storage cards copied.
+const raw = new RawArchive(join(config.dataDir, "printer-history"));
+setRawArchive(raw);
+if (process.env.PARSEC_WATCH !== "off") {
+  setWatcher(startWatcher(sql, config.secretKey, { raw }));
+  startCardSync(sql, config.secretKey, config.dataDir);
+  void sql<{ id: number }[]>`select id from printers`.then((rows) => rows.forEach((r) => void raw.compress(r.id))).catch(() => {});
+}
 // Alerts (PARSEC-T-17.6): what the watcher sees go to each printer's owner by Bark and browser notification.
 printerEvents.on("alerts", (printerId: number, alerts: Alert[]) => void notify(sql, config.secretKey, config.baseUrl, printerId, alerts));
 // Live camera (PARSEC-T-17.3): off unless GO2RTC_URL points at the camera service.

@@ -73,6 +73,50 @@
   }
 }
 
+/*
+ * Chart colours (PARSEC-P-20, Stats): printers take categorical slots in a fixed order (blue, orange, aqua), validated
+ * for colour-blind separation against each mode's surface; magnitude uses one blue ramp, lightest-to-darkest in light
+ * mode and darkest-to-lightest in dark, so "little" always sits nearest the surface. Grid and axis stay recessive.
+ */
+:root {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --seq-1: #13345e;
+  --seq-2: #1757ac;
+  --seq-3: #257de0;
+  --seq-4: #519ced;
+  --seq-5: #9dc8f7;
+  --chart-grid: #303030;
+  --chart-axis: #474747;
+}
+:root[data-theme="light"] {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --seq-1: #cce3fd;
+  --seq-2: #84b9f3;
+  --seq-3: #338ced;
+  --seq-4: #1b64be;
+  --seq-5: #0e3d7e;
+  --chart-grid: #e7e7e7;
+  --chart-axis: #c2c2c2;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-theme="auto"] {
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #00b894;
+    --seq-1: #cce3fd;
+    --seq-2: #84b9f3;
+    --seq-3: #338ced;
+    --seq-4: #1b64be;
+    --seq-5: #0e3d7e;
+    --chart-grid: #e7e7e7;
+    --chart-axis: #c2c2c2;
+  }
+}
+
 /* Project identity colours (web/src/lib/projectColour.ts): brighter in dark, deeper in light. */
 :root {
   --project-1: 96 165 250;

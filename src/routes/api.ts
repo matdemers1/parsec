@@ -75,6 +75,7 @@ import { PassThrough } from "node:stream";
 import { printerEvents } from "../domain/watcher.ts";
 import { cameraBase, ownedPrinter, streamName, syncCamerasNow } from "../domain/camera.ts";
 import { boardRoutes } from "./board.ts";
+import { statsRoutes } from "./stats.ts";
 import { libraryRoutes } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
 import { dropEmptyParts, kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
@@ -1589,6 +1590,7 @@ export function apiRoutes() {
   });
   r.route("/", accountRoutes());
   r.route("/", libraryRoutes());
+  r.route("/", statsRoutes());
   const project = projectRoutes();
   r.route("/p/:slug", project);
   r.route("/", project);

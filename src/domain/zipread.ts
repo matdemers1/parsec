@@ -1,6 +1,6 @@
 import { closeSync, createReadStream, openSync, readSync, fstatSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
-import { createInflateRaw } from "node:zlib";
+import { createInflateRaw, inflateRawSync } from "node:zlib";
 import { strFromU8, unzipSync } from "fflate";
 
 /**
@@ -15,6 +15,8 @@ export interface ZipSource {
   chunks(name: string): AsyncIterable<string>;
   /** A whole (small) entry as text, or null when it isn't there. */
   text(name: string): Promise<string | null>;
+  /** A whole (small) entry's bytes, or null when it isn't there (images inside a 3MF). */
+  bytes?(name: string): Promise<Buffer | null>;
   close(): void;
 }
 
@@ -81,6 +83,13 @@ export function openZip(path: string): ZipSource {
         let s = "";
         for await (const c of chunks(name)) s += c;
         return s;
+      },
+      async bytes(name) {
+        const en = entries.get(name);
+        if (!en) return null;
+        const raw = Buffer.alloc(en.compressed);
+        readSync(fd, raw, 0, en.compressed, dataStart(en));
+        return en.method === 8 ? inflateRawSync(raw) : en.method === 0 ? raw : null;
       },
       close: () => closeSync(fd),
     };

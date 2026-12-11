@@ -16,6 +16,8 @@ import { createLibrary, indexLibrary, libraryArt, libraryRoot, type Library } fr
 import { plan } from "../domain/planner.ts";
 import { attachOutlines, colourMap, projectModel, replan, reprintPieces, seedFilaments, type PlateRow } from "../domain/service.ts";
 import { SEED_DIR } from "../routes/api.ts";
+import { readPending, reconcileJobs, syncCard } from "../domain/printerArchive.ts";
+import { summarizeJob } from "../domain/history.ts";
 
 const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; default: ${config.defaultProject})
   import                      re-read Print Order.md and the STLs (keeps preset overrides; the v1 build only)
@@ -34,7 +36,11 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   library thumbs <slug>       make any missing thumbnails and 3D previews
   library gridfinity <slug> <name…>   make a generated Gridfinity library (bins and baseplates), owned by the admin
   library generate <slug>     make the generated library's standard catalog (needs the scad service)
-  library addon <slug> <file> [source…]   add a Gridfinity add-on (.stl, .3mf or .zip) as the library's owner`;
+  library addon <slug> <file> [source…]   add a Gridfinity add-on (.stl, .3mf or .zip) as the library's owner
+  history sync <printer id> [MB]   list and copy a printer's storage card now (the server does this every 20 minutes;
+                              don't run both at once), read its print files and rebuild jobs
+  history rebuild [printer id]     read copied print files and rebuild jobs from the card copy (no printer needed)
+  history summarize [job id]       work out job summaries again from their readings`;
 
 async function project(): Promise<Project> {
   const p = await projectBySlug(sql, process.env.PARSEC_PROJECT ?? config.defaultProject);
@@ -180,6 +186,27 @@ async function main() {
     case "bootstrap":
       await bootstrap(SEED_DIR);
       break;
+    case "history": {
+      const [sub, a1, a2] = args;
+      const ids = a1 ? [Number(a1)] : (await sql<{ id: number }[]>`select id from printers order by id`).map((r) => r.id);
+      if (sub === "sync") {
+        if (!a1) throw new Error("history sync <printer id> [MB]");
+        const r = await syncCard(sql, config.secretKey, config.dataDir, Number(a1), { budgetBytes: (Number(a2) || 2000) * 1024 * 1024, log: console.log });
+        console.log(JSON.stringify(r, null, 1));
+      } else if (sub === "rebuild") {
+        for (const id of ids) {
+          const errors: string[] = [];
+          const read = await readPending(sql, config.dataDir, id, errors);
+          console.log(`printer ${id}: read ${read} print files${errors.length ? `, ${errors.length} errors` : ""}`, JSON.stringify(await reconcileJobs(sql, id)));
+          for (const e of errors) console.log(`  ${e}`);
+        }
+      } else if (sub === "summarize") {
+        const jobs = a1 ? [{ id: Number(a1) }] : await sql<{ id: number }[]>`select id from printer_jobs where source = 'watcher' and ended_at is not null order by id`;
+        for (const j of jobs) await summarizeJob(sql, j.id);
+        console.log(`${jobs.length} jobs summarised`);
+      } else throw new Error("history sync|rebuild|summarize");
+      break;
+    }
     default:
       console.log(USAGE);
       process.exitCode = cmd ? 1 : 0;

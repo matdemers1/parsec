@@ -7,6 +7,8 @@ import type { Sql } from "../db/index.ts";
 import { ConflictError, plateAction, type PlateRow } from "./service.ts";
 import { familyPrefix, jobName, mergeReport, parseTelemetry } from "./telemetry.ts";
 import { alertsFor, type AlertState } from "./alerts.ts";
+import { newRecorderState, record, summarizeJob, type RawArchive, type RecorderState } from "./history.ts";
+import { syncCardSoon } from "./printerArchive.ts";
 
 /**
  * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
@@ -28,6 +30,10 @@ export interface PrintReport {
   layer_num?: number;
   total_layer_num?: number;
   print_error?: number;
+  task_id?: string;
+  subtask_id?: string;
+  gcode_file?: string;
+  print_type?: string;
 }
 
 export interface Seen {
@@ -35,6 +41,8 @@ export interface Seen {
   job: string | null;
   /** The plate the current job is, if it's one of ours. */
   plateId: number | null;
+  /** The printer_jobs row of the job running now, once recorded (PARSEC-P-20). */
+  jobId?: number | null;
 }
 
 export type Act = { kind: "start"; plateId: number } | { kind: "done"; plateId: number } | { kind: "ask-failed"; plateId: number } | { kind: "clear-ask" };
@@ -98,32 +106,51 @@ export async function plateForJob(sql: Sql, printerId: number, job: string | nul
 /**
  * The printer's job history (PARSEC-T-17.5): a job opens when the printer starts one and closes when it finishes, fails
  * or goes back to idle mid-print (stopped). Watching again after a restart finds the open row instead of adding one.
+ * Returns the open job's id (null once none is), and the id of a job this report closed, for its summary (PARSEC-P-20).
  */
-export async function recordJob(sql: Sql, printerId: number, prev: Seen, next: Seen, printError: number | null) {
+export async function recordJob(sql: Sql, printerId: number, prev: Seen, next: Seen, printError: number | null, r: PrintReport = {}): Promise<{ open: number | null; closed: number | null }> {
   const active = (s: string | null) => !!s && ACTIVE.has(s);
   const name = jobName(next.job);
+  const [open] = await sql<{ id: number; name: string }[]>`select id, name from printer_jobs where printer_id = ${printerId} and ended_at is null order by id desc limit 1`;
   if (active(next.state) && name) {
-    const [open] = await sql<{ id: number; name: string }[]>`select id, name from printer_jobs where printer_id = ${printerId} and ended_at is null order by id desc limit 1`;
     if (open?.name === name) {
-      if (next.plateId) await sql`update printer_jobs set plate_id = coalesce(plate_id, ${next.plateId}) where id = ${open.id}`;
-      return;
+      await sql`update printer_jobs set plate_id = coalesce(plate_id, ${next.plateId}), task_id = coalesce(task_id, ${r.task_id ?? null}),
+          subtask_id = coalesce(subtask_id, ${r.subtask_id ?? null}), gcode_file = coalesce(gcode_file, ${r.gcode_file ?? null}), print_type = coalesce(print_type, ${r.print_type ?? null})
+        where id = ${open.id}`;
+      return { open: open.id, closed: null };
     }
     // A different job while one was open: the printer moved on without Parsec seeing the end.
-    if (open) await sql`update printer_jobs set ended_at = now(), result = 'unknown' where id = ${open.id}`;
-    await sql`insert into printer_jobs (printer_id, name, plate_id) values (${printerId}, ${name}, ${next.plateId})`;
-    return;
+    if (open) await sql`update printer_jobs set ended_at = now(), result = 'unknown', ended_inferred = true where id = ${open.id}`;
+    const [row] = await sql<{ id: number }[]>`insert into printer_jobs (printer_id, name, plate_id, task_id, subtask_id, gcode_file, print_type, layers)
+      values (${printerId}, ${name}, ${next.plateId}, ${r.task_id ?? null}, ${r.subtask_id ?? null}, ${r.gcode_file ?? null}, ${r.print_type ?? null}, ${r.total_layer_num || null}) returning id`;
+    return { open: row.id, closed: open ? open.id : null };
   }
   const result = next.state === "FINISH" ? "finished" : next.state === "FAILED" ? "failed" : next.state === "IDLE" && active(prev.state) ? "stopped" : null;
-  if (!result) return;
-  await sql`update printer_jobs set ended_at = now(), result = ${result}, print_error = ${result === "failed" ? printError : null}
-    where printer_id = ${printerId} and ended_at is null`;
+  if (!result || !open) return { open: open && active(next.state) ? open.id : null, closed: null };
+  await sql`update printer_jobs set ended_at = now(), result = ${result}, print_error = ${result === "failed" ? printError : null} where id = ${open.id}`;
+  return { open: null, closed: open.id };
 }
 
 /** Apply a merged report: record it, and act on the plate when the state or job changed. */
 export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: PrintReport, log = console.log, full?: Record<string, unknown>): Promise<Seen> {
   const plate = await plateForJob(sql, printerId, r.subtask_name ?? null);
-  const next: Seen = { state: r.gcode_state ?? null, job: r.subtask_name ?? null, plateId: plate?.id ?? null };
-  if (prev.state !== next.state || prev.job !== next.job) await recordJob(sql, printerId, prev, next, r.print_error ?? null).catch((e) => log(`[watch] printer ${printerId}: job history: ${(e as Error).message}`));
+  const next: Seen = { state: r.gcode_state ?? null, job: r.subtask_name ?? null, plateId: plate?.id ?? null, jobId: prev.jobId ?? null };
+  // The job row: on a change, and on the first report after connecting (to pick up a job that was already running).
+  if (prev.state !== next.state || prev.job !== next.job || prev.jobId === undefined) {
+    const ids = await recordJob(sql, printerId, prev, next, r.print_error ?? null, r).catch((e) => {
+      log(`[watch] printer ${printerId}: job history: ${(e as Error).message}`);
+      return null;
+    });
+    if (ids) {
+      next.jobId = ids.open;
+      if (ids.closed) {
+        const closed = ids.closed;
+        // The summary reads the job's samples; the card copy brings its print file and timelapse (PARSEC-P-20).
+        setTimeout(() => void summarizeJob(sql, closed).catch((e) => log(`[watch] printer ${printerId}: job summary: ${(e as Error).message}`)), 2_000);
+        syncCardSoon(printerId);
+      }
+    }
+  }
   for (const act of decide(prev, next, plate)) {
     try {
       if (act.kind === "start" || act.kind === "done") {
@@ -188,6 +215,8 @@ interface Conn {
   savedState: unknown;
   /** What the last report meant for alerts (PARSEC-T-17.6); null until the first one, which is the baseline. */
   alert: AlertState | null;
+  /** What the history recorder last kept (PARSEC-P-20). */
+  rec: RecorderState;
 }
 
 /**
@@ -211,7 +240,7 @@ export function lanError(message: string, host: string): string {
   return message;
 }
 
-export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: number; port?: number; log?: (s: string) => void; /** Tests: dial this instead of the saved host. */ host?: string } = {}) {
+export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: number; port?: number; log?: (s: string) => void; /** Tests: dial this instead of the saved host. */ host?: string; /** Every message, as it arrived (PARSEC-P-20). */ raw?: RawArchive } = {}) {
   const log = opts.log ?? console.log;
   const conns = new Map<number, Conn>();
   let stopped = false;
@@ -243,7 +272,7 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       connectTimeout: 10_000,
       protocolVersion: 4,
     });
-    const c: Conn = { client, serial: row.serial, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null };
+    const c: Conn = { client, serial: row.serial, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null, rec: newRecorderState() };
     client.on("connect", async () => {
       const cert = (client.stream as TLSSocket).getPeerCertificate?.();
       const fp = cert?.fingerprint256 ?? null;
@@ -257,6 +286,9 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       if (!cur?.cert_sha256 && fp) await sql`update printer_lan set cert_sha256 = ${fp} where printer_id = ${row.printer_id}`;
       void setStatus(row.printer_id, true, null);
       log(`[watch] printer ${row.printer_id}: connected to ${row.host}`);
+      // A fresh baseline for the change log: the first report after connecting is logged as `connected`.
+      c.rec = newRecorderState();
+      c.seen = { ...c.seen, jobId: undefined };
       client.subscribe(`device/${row.serial}/report`, { qos: 0 });
       // A status query, not a command: the printer replies with one full report.
       client.publish(`device/${row.serial}/request`, JSON.stringify({ pushing: { sequence_id: "0", command: "pushall" } }));
@@ -269,6 +301,12 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
         msg = JSON.parse(payload.toString("utf8"));
       } catch {
         return;
+      }
+      // Everything, as it arrived, before anything is picked out of it (PARSEC-P-20).
+      try {
+        opts.raw?.write(row.printer_id, msg);
+      } catch (e) {
+        log(`[watch] printer ${row.printer_id}: raw archive: ${(e as Error).message}`);
       }
       if (msg.info?.command === "get_version" && Array.isArray(msg.info.module)) {
         // Firmware versions and AMS units, kept beside the report as `_modules` (names, products, versions only).
@@ -283,8 +321,9 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       latestReports.set(row.printer_id, { report: snapshot, at: new Date() });
       printerEvents.emit("report", row.printer_id);
       // Alerts (PARSEC-T-17.6): only once the full report is in, so a partial first message isn't the baseline.
-      if (snapshot.gcode_state !== undefined) {
-        const { alerts, next } = alertsFor(c.alert, parseTelemetry(snapshot, familyPrefix(row.model, row.serial)), row.printer_name);
+      const telemetry = snapshot.gcode_state !== undefined ? parseTelemetry(snapshot, familyPrefix(row.model, row.serial)) : null;
+      if (telemetry) {
+        const { alerts, next } = alertsFor(c.alert, telemetry, row.printer_name);
         c.alert = next;
         if (alerts.length) printerEvents.emit("alerts", row.printer_id, alerts);
       }
@@ -295,15 +334,22 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       }
       c.queue = c.queue.then(async () => {
         c.seen = await applyReport(sql, row.printer_id, c.seen, snapshot as PrintReport, log, save ? snapshot : undefined);
+        // History (PARSEC-P-20): readings and changes, once the full report is in.
+        if (telemetry) await record(sql, row.printer_id, c.rec, snapshot, telemetry, c.seen.jobId ?? null).catch((e) => log(`[watch] printer ${row.printer_id}: history: ${(e as Error).message}`));
       }).catch((e) => log(`[watch] printer ${row.printer_id}: ${(e as Error).message}`));
     });
     client.on("error", (e) => void setStatus(row.printer_id, false, lanError(e.message, row.host)));
     // A refused login closes too: keep the error that said why.
-    client.on("close", () =>
+    client.on("close", () => {
       void sql`update printer_status set connected = false, updated_at = now() where printer_id = ${row.printer_id}`
         .then(() => printerEvents.emit("status", row.printer_id))
-        .catch(() => {}),
-    );
+        .catch(() => {});
+      // Only a connection that was up counts as a disconnect in the log (reconnect attempts close too).
+      if (c.rec.facts) {
+        c.rec = newRecorderState();
+        void sql`insert into printer_log (printer_id, kind, detail) values (${row.printer_id}, 'disconnected', '{}')`.catch(() => {});
+      }
+    });
     return c;
   }
 

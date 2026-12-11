@@ -348,6 +348,30 @@ beyond "add a spool by hand".
   in the planner add-ons keep their own height (a check says how it compares with the bins). The finishing-kit tray's
   48 MB of model XML reads in 0.6 s within a 200 MB heap; uploads with over 200 MB of model are refused.
 
+- **P-20 Stats and printer history (migration 042), 2026-12-11:** the owner asked for every data point the printers
+  give, kept, and checked against Parsec's own records. Printers keep their own history only on a storage card: R2D2
+  (X1C) has one with print files from February 2026 and timelapses back to November 2024; Gonk (H2S) has none, so its
+  history starts when Parsec began watching (2026-12-05).
+  - **What's kept.** Every MQTT message is written raw to `printer-history/<id>/raw/<day>.ndjson`, gzipped after the
+    day ends. Readings go to `printer_samples` (every 10 s while printing, every minute otherwise) and changes to
+    `printer_log`: state, stage, HMS errors, trays, spools, speed, lights, door, firmware, hour counter, care
+    counters. `printer_jobs` also gets the task id, file, layers and progress, and a summary once a job ends (warm-up,
+    pauses, swaps, temperatures, Wi-Fi, AMS).
+  - **The card.** `syncCard` lists the card every 20 minutes over FTPS, using MDTM for exact times. It copies print
+    files, timelapses and their thumbnails, up to 250 MB a run. Camera recordings are listed but not copied. Files
+    deleted from the card keep their copies.
+  - **Rebuilding old jobs.** Old jobs are rebuilt from the copies (`reconcileJobs`): a timelapse's name is the start
+    time on the printer's clock (UTC+8 here, worked out from the recordings), and the file's write time is the end.
+    A print file written before watching began counts as at least one print. Watched jobs pick up their file's slicer
+    estimate, weight, filaments and cost.
+  - **The page.** `/stats` adds headline numbers, printer cards (with the printers' own lifetime hour counter, which
+    the printers do report as `print_time`), a calendar and weekly or monthly hours, and estimates against what
+    happened. It also covers start and finish hours, how long the bed waits, filament by colour beside the spools
+    Parsec charged, how prints ended, HMS errors, readings over time, records, the checks against Parsec's plates,
+    and every print with a detail drawer.
+  - **CLI:** `history sync <id> [MB]`, `history rebuild [id]`, `history summarize [jobId]`.
+  - **Not done:** Bambu Cloud task history (Gonk before 5 Dec) would need the owner's own cloud token.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).
