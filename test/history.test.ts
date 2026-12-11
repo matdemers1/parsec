@@ -8,7 +8,7 @@ import { diffFacts, facts, RawArchive, record, newRecorderState, sampleRow, shou
 import { cardKind, clockOffset, hms, nameClock, parseSliceInfo, printStem, reconcileJobs } from "../src/domain/printerArchive.ts";
 import { buildChecks } from "../src/domain/stats.ts";
 import { familyPrefix, parseTelemetry } from "../src/domain/telemetry.ts";
-import { applyReport, type Seen } from "../src/domain/watcher.ts";
+import { applyReport, recordJob, type Seen } from "../src/domain/watcher.ts";
 import type { StatsJob, StatsPrinter } from "../src/shared/stats.ts";
 
 const X1C_PREFIX = familyPrefix("x1c", "00M09A350100456");
@@ -338,5 +338,15 @@ describe("recording and rebuilding history in the database (PARSEC-P-20)", () =>
     const [after] = await sql`select ended_at, est_seconds, cost from printer_jobs where id = ${before.id}`;
     expect(after).toMatchObject({ est_seconds: 5400, cost: 0.75 });
     expect(after.ended_at.toISOString()).toBe("2026-07-01T13:30:00.000Z");
+  });
+
+  it("never takes a card print with no end for the one the printer is on", async () => {
+    await sql`insert into printer_jobs (printer_id, name, source, started_at, result, ended_inferred) values (${printerId}, 'from-card', 'card', '2025-01-01T00:00:00Z', 'unknown', true)`;
+    const seen = { state: "RUNNING", job: "new-print", plateId: null } as unknown as Seen;
+    const { open } = await recordJob(sql, printerId, { state: "IDLE", job: null, plateId: null } as unknown as Seen, seen, null);
+    const [card] = await sql`select ended_at from printer_jobs where printer_id = ${printerId} and name = 'from-card'`;
+    expect(card.ended_at).toBeNull();
+    const [row] = await sql`select source, name from printer_jobs where id = ${open}`;
+    expect(row).toMatchObject({ source: "watcher", name: "new-print" });
   });
 });

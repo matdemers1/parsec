@@ -148,7 +148,7 @@ export function buildChecks(input: {
     const since = watchedSince.get(j.printerId);
     if (j.source === "watcher" && !plate && since && Date.parse(j.startedAt) >= since)
       out.push({ kind: "outside-parsec", severity: "info", title: `${name(j.printerId)} printed “${j.name}”, which isn't a Parsec plate`, detail: `${j.result ?? "still running"}${d ? `, ${hrs(d)}` : ""}${j.estGrams ? `, ${Math.round(j.estGrams)} g` : ""}.`, at: j.startedAt, printerId: j.printerId, jobId: j.id, plateId: null, href: null });
-    if (!j.endedAt && now - Date.parse(j.startedAt) > 48 * 3600_000)
+    if (j.source === "watcher" && !j.endedAt && now - Date.parse(j.startedAt) > 48 * 3600_000)
       out.push({ kind: "open-job", severity: "warn", title: `“${j.name}” on ${name(j.printerId)} has been open for ${Math.round((now - Date.parse(j.startedAt)) / 86400_000)} days`, detail: "The watcher never saw it end.", at: j.startedAt, printerId: j.printerId, jobId: j.id, plateId: plate?.id ?? null, href: null });
   }
 

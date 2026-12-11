@@ -111,7 +111,7 @@ export async function plateForJob(sql: Sql, printerId: number, job: string | nul
 export async function recordJob(sql: Sql, printerId: number, prev: Seen, next: Seen, printError: number | null, r: PrintReport = {}): Promise<{ open: number | null; closed: number | null }> {
   const active = (s: string | null) => !!s && ACTIVE.has(s);
   const name = jobName(next.job);
-  const [open] = await sql<{ id: number; name: string }[]>`select id, name from printer_jobs where printer_id = ${printerId} and ended_at is null order by id desc limit 1`;
+  const [open] = await sql<{ id: number; name: string }[]>`select id, name from printer_jobs where printer_id = ${printerId} and source = 'watcher' and ended_at is null order by id desc limit 1`;
   if (active(next.state) && name) {
     if (open?.name === name) {
       await sql`update printer_jobs set plate_id = coalesce(plate_id, ${next.plateId}), task_id = coalesce(task_id, ${r.task_id ?? null}),
