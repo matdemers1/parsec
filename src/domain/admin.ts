@@ -158,14 +158,17 @@ export async function auditLog(sql: Sql, opts: { before?: number; limit?: number
 /** A push to every admin on the channels they set up for printer alerts (Bark, browser). Never throws. */
 export async function notifyAdmins(sql: Sql, secretKey: string, baseUrl: string, a: { title: string; body: string; key: string }, path: string) {
   const admins = await sql<{ id: string }[]>`select id from users where role = 'admin' and status = 'active'`;
+  for (const { id } of admins) await notifyUser(sql, secretKey, baseUrl, id, a, path);
+}
+
+/** Tell one person, by Bark and browser notification, whichever they've turned on. Never throws. */
+export async function notifyUser(sql: Sql, secretKey: string, baseUrl: string, userId: string, a: { title: string; body: string; key: string }, path: string) {
   const link = new URL(path, baseUrl).toString();
-  for (const { id } of admins) {
-    try {
-      const s = await alertSettings(sql, secretKey, id);
-      if (s.barkUrl) await sendBark(s.barkUrl, { ...a, kind: "finished" }, link).catch((e) => console.warn("[admin] Bark:", (e as Error).message));
-      await sendWeb(sql, secretKey, baseUrl, id, a, link).catch((e) => console.warn("[admin] browser:", (e as Error).message));
-    } catch (e) {
-      console.warn("[admin] notify:", (e as Error).message);
-    }
+  try {
+    const s = await alertSettings(sql, secretKey, userId);
+    if (s.barkUrl) await sendBark(s.barkUrl, { ...a, kind: "finished" }, link).catch((e) => console.warn("[notify] Bark:", (e as Error).message));
+    await sendWeb(sql, secretKey, baseUrl, userId, a, link).catch((e) => console.warn("[notify] browser:", (e as Error).message));
+  } catch (e) {
+    console.warn("[notify]", (e as Error).message);
   }
 }

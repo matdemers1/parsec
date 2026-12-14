@@ -468,14 +468,30 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   - Flow: `POST /api/bambu/signin {email, password, region}` returns a token, `needs_code` (Parsec asks Bambu to email
     it) or `needs_2fa`. Then `POST /api/bambu/signin/code {code}` finishes it. The password is held for that one
     request only: never stored, never logged. Attempts are rate-limited per user and IP.
-  - A refresh job runs hourly and refreshes when under 7 days are left. A failure sets `needs_signin`, alerts the
-    account's user and stops that account's cloud watcher cleanly.
+  - ~~A refresh job runs hourly and refreshes when under 7 days are left.~~ Bambu's refresh endpoint answers 401 now
+    (OpenBambuAPI; ha-bambulab doesn't refresh either), so instead a check job asks Bambu every 6 hours whether the
+    token still works. A refusal sets `needs_signin` and alerts the account's user; a week before the ~90-day expiry
+    it alerts them once to sign in again.
   - Unlinking deletes the tokens. The printers stay, with their history, with connection `none`.
   - Audit (`audit()`): `bambu.linked`, `bambu.unlinked`, `bambu.signin_failed`, `bambu.refresh_failed`. Also start
     auditing what isn't today: printer add/remove and LAN settings saved/removed.
   - Like LAN codes: API tokens can't reach `/api/bambu/*` (`TOKEN_OFF_LIMITS`), and no route ever returns a token.
   - If Bambu blocks scripted sign-in (Cloudflare and the like have hit other clients), the fallback is an owner-only
     "paste a token" form. It is built only if needed.
+
+  **T-21.3 built (2026-12-13, branch `cloud`, not deployed).** Migration 044 `bambu_accounts` (+ the `diag_events`
+  foreign key). `src/bambu/cloud.ts` is the only Bambu client: password sign-in, emailed code (`sendemail/code`,
+  `type: codeLogin`), authenticator code on bambulab.com (`/api/csrf` cookie, then `/api/sign-in/tfa`; token in the
+  `token` cookie), uid from `design-user-service/my/preference` (JWT `username` as fallback), `iot-service/api/user/bind`
+  devices and `user-service/my/tasks`. Parsec identifies itself as `parsec-print-planner` rather than posing as another
+  client. `src/domain/bambuAccounts.ts` holds the step between password and code (15 min, in memory), saves sealed
+  tokens, unlinks, and runs the 6-hourly check. Routes `/api/bambu` (`GET`, `POST signin`, `signin/code`,
+  `signin/resend`, `signin/cancel`, `check`, `GET devices`, `DELETE`) need `printers.manage`, refuse API tokens, and
+  use the sign-in throttle (keys prefixed `bambu:`); Bambu's firewall and rate limits don't count against the person.
+  Admins unlink with `DELETE /api/admin/users/:id/bambu`. Printer add/remove and LAN saves/removals are now audited.
+  Settings → Bambu account signs in, takes the code, falls back from the authenticator step to an emailed code, and
+  lists the account's printers (not yet addable: T-21.4). Tested against a stand-in Bambu (test/bambu.test.ts); not
+  yet tried against the real Bambu, which needs the owner's own sign-in.
 
 - **T-21.4 Connections: one pipeline, two transports.**
   - Migration 045: `printers.connection` is `none | lan | cloud`. `printer_cloud` holds `printer_id`, `bambu_account_id`, `serial`

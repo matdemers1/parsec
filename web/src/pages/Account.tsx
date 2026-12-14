@@ -1,3 +1,4 @@
+import { BambuAccount } from "../components/BambuAccount.tsx";
 import { AlertsSettings } from "../components/AlertsSettings.tsx";
 import { HandsOnSettings } from "../components/HandsOnSettings.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,13 +17,14 @@ import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/shari
  * API tokens and invites, with a section list (PARSEC-T-16.7). Printers have their own page now.
  */
 export default function Account() {
-  const { session, signedIn, loading } = useSession();
+  const { session, signedIn, loading, can } = useSession();
   if (loading) return <Spinner />;
   if (!signedIn || !session) return <p className="text-sm text-muted">Sign in to see your settings.</p>;
   const sections: [string, string][] = [
     ["security", "Sign-in & security"],
     ["appearance", "Appearance"],
     ["printers", "Printers"],
+    ...(can("printers.manage") ? ([["bambu", "Bambu account"]] as [string, string][]) : []),
     ["alerts", "Alerts"],
     ["hands-on", "Hands-on hours"],
     ["storage", "Storage"],
@@ -52,6 +54,7 @@ export default function Account() {
               Open Printers
             </Link>
           </section>
+          {can("printers.manage") && <BambuAccount />}
           <AlertsSettings />
           <HandsOnSettings />
           <Storage />

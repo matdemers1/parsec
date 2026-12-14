@@ -8,6 +8,7 @@ import { turnstileKeys } from "../auth/turnstile.ts";
 import { approve, auditLog, decline, listUsers, pendingCount, saveSiteSettings, setDisabled, setRole, signOutEverywhere, siteSettings } from "../domain/admin.ts";
 import { Forbidden, NotFound } from "../domain/projects.ts";
 import { createResetLink } from "../domain/passwordReset.ts";
+import { unlink as unlinkBambu } from "../domain/bambuAccounts.ts";
 import { closeProblemReport, connectionHealth, listDiag, listProblemReports, openProblemCount, problemReport } from "../domain/diag.ts";
 import { bad, body, param } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
@@ -38,6 +39,9 @@ export function adminRoutes() {
     if (!status.success) return bad(c, status.error);
     return c.json({ users: await listUsers(sql, { status: status.data }), pending: await pendingCount(sql) });
   });
+
+  /** Unlink someone's Bambu account (PARSEC-T-21.3): their tokens are deleted; admins never see them. */
+  r.delete("/users/:id/bambu", users, async (c) => ((await unlinkBambu(sql, param(c, "id"), c.get("userId")!, clientIp(c))) ? c.body(null, 204) : c.json({ error: "no Bambu account linked" }, 404)));
 
   r.post("/users/:id/approve", users, async (c) => {
     const b = z.object({ role: Role.exclude(["admin"]).optional() }).safeParse((await body(c)) ?? {});

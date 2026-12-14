@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { bridgeConsole, log } from "./obs/log.ts";
 import { startDiagPrune } from "./domain/diag.ts";
+import { startAccountChecks } from "./domain/bambuAccounts.ts";
 import { config } from "./config.ts";
 import { migrate } from "./db/index.ts";
 import { createOidcClient, type OidcClient } from "./auth/oidc.ts";
@@ -53,4 +54,6 @@ startCameraSync(sql, config.secretKey);
 process.on("unhandledRejection", (e) => log.error({ component: "unhandled", err: e }, "unhandled rejection"));
 // Diagnostics are kept 30 days (PARSEC-T-21.2).
 startDiagPrune(sql);
+// Linked Bambu accounts are checked every 6 hours (PARSEC-T-21.3).
+startAccountChecks(sql, config.secretKey, config.baseUrl);
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));

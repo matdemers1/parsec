@@ -86,7 +86,7 @@ import { MATERIAL_IDS, MATERIALS, parseMaterial } from "../domain/materials.ts";
 import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
 import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS, reachablePrinters, reaches, setPrinterShare } from "../domain/sharing.ts";
-import { can, siteRole } from "../auth/rbac.ts";
+import { audit, can, siteRole } from "../auth/rbac.ts";
 
 /** Site permissions on top of signing in (PARSEC-P-18). */
 const runPrinters = requirePermission(sql, "printers.manage");
@@ -1414,7 +1414,9 @@ function accountRoutes() {
   r.post("/printers", runPrinters, async (c) => {
     const b = z.object({ model: z.string().min(1).max(40), name: z.string().trim().max(60).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    return c.json(await addPrinter(sql, SEED_DIR, c.get("userId")!, b.data));
+    const added = await addPrinter(sql, SEED_DIR, c.get("userId")!, b.data);
+    await audit(sql, { actorId: c.get("userId"), action: "printer.added", ip: clientIp(c), detail: { model: b.data.model, name: b.data.name } });
+    return c.json(added);
   });
 
   r.patch("/printers/:id", runPrinters, async (c) => {
@@ -1426,6 +1428,7 @@ function accountRoutes() {
 
   r.delete("/printers/:id", runPrinters, async (c) => {
     await removePrinter(sql, c.get("userId")!, Number(param(c, "id")));
+    await audit(sql, { actorId: c.get("userId"), action: "printer.removed", ip: clientIp(c), detail: { printerId: Number(param(c, "id")) } });
     return c.json({ ok: true });
   });
 
@@ -1465,6 +1468,7 @@ function accountRoutes() {
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     await savePrinterLan(sql, config.secretKey, c.get("userId")!, Number(param(c, "id")), b.data);
+    await audit(sql, { actorId: c.get("userId"), action: "printer.lan_saved", ip: clientIp(c), detail: { printerId: Number(param(c, "id")), host: b.data.host, enabled: b.data.enabled, newCode: !!b.data.accessCode } });
     await watcher?.sync();
     void syncCamerasNow();
     return c.json(await printerLan(sql, c.get("userId")!, Number(param(c, "id"))));
@@ -1472,6 +1476,7 @@ function accountRoutes() {
 
   r.delete("/printers/:id/lan", runPrinters, async (c) => {
     await deletePrinterLan(sql, c.get("userId")!, Number(param(c, "id")));
+    await audit(sql, { actorId: c.get("userId"), action: "printer.lan_removed", ip: clientIp(c), detail: { printerId: Number(param(c, "id")) } });
     await watcher?.sync();
     void syncCamerasNow();
     return c.json({ ok: true });

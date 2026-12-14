@@ -592,6 +592,24 @@ const describe = (e: AuditEntry): ReactNode => {
           stopped sharing <b className="font-medium text-fg">{d.printer as string}</b> with {who}
         </>
       );
+    case "printer.added":
+      return <>added a printer ({(d.name as string) || (d.model as string)})</>;
+    case "printer.removed":
+      return <>removed printer #{d.printerId as number}</>;
+    case "printer.lan_saved":
+      return (
+        <>
+          saved LAN settings for printer #{d.printerId as number} <span className="text-fg-muted">({d.host as string}{d.newCode ? ", new access code" : ""}{d.enabled ? "" : ", watching off"})</span>
+        </>
+      );
+    case "printer.lan_removed":
+      return <>removed LAN settings from printer #{d.printerId as number}</>;
+    case "bambu.linked":
+      return "linked their Bambu account";
+    case "bambu.relinked":
+      return "signed in to Bambu again";
+    case "bambu.unlinked":
+      return d.by === "admin" ? <>unlinked {who}'s Bambu account</> : "unlinked their Bambu account";
     default:
       return e.action;
   }

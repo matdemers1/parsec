@@ -12,6 +12,7 @@ import { adminRoutes } from "./routes/admin.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { shareRoutes } from "./routes/share.ts";
 import { diagRoutes } from "./routes/diag.ts";
+import { bambuRoutes } from "./routes/bambu.ts";
 import { requestContext, requestUser, serverError } from "./obs/http.ts";
 
 export function createApp(oidc: () => OidcClient | null) {
@@ -54,6 +55,7 @@ export function createApp(oidc: () => OidcClient | null) {
   app.route("/api/share", shareRoutes());
   app.route("/api/admin", adminRoutes());
   app.route("/api/diag", diagRoutes());
+  app.route("/api/bambu", bambuRoutes());
   app.route("/api", apiRoutes());
   app.route("/files", fileRoutes());
   app.route("/mcp", mcpRoutes((req) => app.fetch(req)));
