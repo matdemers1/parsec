@@ -597,6 +597,21 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   - The Bambu sign-in form tells people what admins can see (status, errors, project names; never the password
     or sign-in) and that admins can unlink it. The invite path for a Maker was already there.
 
+  **T-21.8 built (2026-12-13, branch `cloud`).** No migration. Bambu's sign-in sometimes answers HTTP 418 with a
+  GeeTest v4 robot check (`captchaId`, `apiServers`, `staticServers`). a friend's ten quick wrong passwords set it off
+  for the whole server, so it refused the owner's first try and the emailed code too. The hour-long server-wide
+  pause (reverted here) was the wrong answer: the check is meant for a person to solve.
+  - On 418, Parsec returns the challenge to the browser (`{ next: "captcha", captcha }`, HTTP 200, not a failure,
+    not counted towards the slow-down). `web/src/lib/geetest.ts` loads GeeTest's own `gt4.js`; the person solves
+    it and the result (`lot_number`, `captcha_output`, `pass_token`, `gen_time`) is forwarded on the next
+    `/user/login`. Works on both the password and the emailed-code steps.
+  - **Unverified contract:** Bambu doesn't document how a solved captcha rides along with the login. `withCaptcha`
+    in `cloud.ts` sends GeeTest's snake_case fields at the top level, the one line to change if Bambu wants them
+    elsewhere. The full 418 body and the retry's answer are logged (`bambu.signin.captcha`), so the owner's first
+    real sign-in confirms or corrects the shape.
+  - CSP gains `static.geetest.com` and `*.geetest.com`/`*.geevisit.com`/`*.gsensebot.com`. Parsec never solves
+    the check; a person does.
+
 - **T-21.7 The trial week.**
   1. Deploy T-21.2 and record the LAN baseline.
   2. Deploy T-21.3 to T-21.5. Don't switch the printers before this, or Parsec loses them until it ships.
