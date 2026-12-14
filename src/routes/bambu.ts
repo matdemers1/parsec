@@ -41,6 +41,22 @@ const Region = z.enum(["global", "cn"]);
 const SignIn = z.object({ email: z.string().trim().email().max(200), password: z.string().max(200).optional(), region: Region.default("global") });
 const Code = z.object({ code: z.string().trim().regex(/^\d[\d\s]{3,9}$/, "the code is the digits from the email or your authenticator app") });
 
+/**
+ * Bambu's robot check is on Parsec's server, not on one account: after a friend's ten quick wrong passwords (2026-12-13)
+ * it refused the owner's first try, and the emailed code too. So once Bambu asks, nobody's sign-in goes to Bambu for
+ * an hour: more tries only prolong it. Asking for an emailed code stops as well, since the code would go stale first.
+ * Kept in memory: a restart forgets it, which costs one more refused try at most.
+ */
+const ROBOT_PAUSE_MS = 60 * 60_000;
+let robotCheckUntil = 0;
+export const clearRobotCheck = () => {
+  robotCheckUntil = 0;
+};
+function robotMessage(now = Date.now()) {
+  const min = Math.max(1, Math.ceil((robotCheckUntil - now) / 60_000));
+  return `Bambu is asking for a robot check on sign-ins from Parsec's server, after too many failed tries from it earlier. It isn't your password or code. Parsec can't do Bambu's check, so it won't ask Bambu again for about ${min} min; then start over and use a fresh code.`;
+}
+
 export function bambuRoutes() {
   const r = new Hono<Env>();
   r.onError((e, c) => serverError(c, e, "bambu", "something went wrong on Parsec's side"));
@@ -51,6 +67,8 @@ export function bambuRoutes() {
 
   /** Run a sign-in step: throttle first, then turn Bambu's refusals into a clear answer and a diagnostic event. */
   async function step<T>(c: Context<Env>, what: string, fn: () => Promise<T>) {
+    if (robotCheckUntil > Date.now())
+      return c.json({ error: robotMessage(), kind: "captcha", retryAt: new Date(robotCheckUntil).toISOString() }, 429, { "Retry-After": String(Math.ceil((robotCheckUntil - Date.now()) / 1000)) });
     const t = await throttle.check(sql, keys(c));
     if (!t.allowed) return c.json({ error: `too many tries; wait ${Math.ceil(t.retryAfterMs / 1000)} s` }, 429, { "Retry-After": String(Math.ceil(t.retryAfterMs / 1000)) });
     try {
@@ -61,6 +79,11 @@ export function bambuRoutes() {
       if (e instanceof NoPendingSignIn) return c.json({ error: e.message, restart: true }, 409);
       if (!(e instanceof BambuError)) throw e;
       if (THEIR_FAULT.has(e.kind)) await throttle.recordFailure(sql, keys(c));
+      if (e.kind === "captcha") {
+        if (robotCheckUntil <= Date.now()) void diag(sql, "bambu.robot_check", { level: "warn", message: `Bambu asked for a robot check; Parsec pauses every Bambu sign-in for ${ROBOT_PAUSE_MS / 60_000} min` });
+        robotCheckUntil = Date.now() + ROBOT_PAUSE_MS;
+        return c.json({ error: robotMessage(), kind: e.kind, retryAt: new Date(robotCheckUntil).toISOString() }, STATUS[e.kind]);
+      }
       void diag(sql, `bambu.signin.failed`, { level: THEIR_FAULT.has(e.kind) ? "info" : "warn", message: `${what}: ${e.message}`, detail: { kind: e.kind, status: e.status } });
       return c.json({ error: e.message, kind: e.kind, ...(e.kind === "csrf" ? { fallback: "code" } : {}) }, STATUS[e.kind]);
     }

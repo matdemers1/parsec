@@ -87,8 +87,7 @@ async function call(url: string, init: RequestInit & { token?: string; headers?:
   }
 }
 
-export const ROBOT_CHECK =
-  "Bambu wants a robot check before it takes another sign-in, usually after a few wrong passwords. Parsec can't do that check for you: wait an hour or so before trying again. If you sign in to Bambu with Google or Apple, leave the password blank to get a code by email.";
+export const ROBOT_CHECK = "Bambu wants a robot check before it takes another sign-in from Parsec's server";
 const WRONG_PASSWORD =
   "Bambu says that email and password don't match. If you sign in to Bambu with Google or Apple there's no Bambu password: leave it blank and Parsec emails you a code.";
 

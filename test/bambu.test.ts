@@ -6,6 +6,7 @@ import { jwtClaims, maskEmail, setBambuTransport, tokensFrom } from "../src/bamb
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
 import { checkAccounts } from "../src/domain/bambuAccounts.ts";
+import { clearRobotCheck } from "../src/routes/bambu.ts";
 import { createApp } from "../src/server.ts";
 
 /** P-21 / T-21.3: linking a Bambu account, against a stand-in for Bambu's API. */
@@ -232,10 +233,18 @@ describe("signing in", () => {
       expect(r.status).toBe(429);
       const b = await j(r);
       expect(b.kind).toBe("captcha");
-      expect(b.error).toMatch(/robot check/);
-      for (let i = 0; i < 3; i++) await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.2");
-      expect((await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.2")).headers.get("retry-after")).toBeTruthy();
+      expect(b.error).toMatch(/isn't your password or code/);
+      // Everyone's sign-in now waits, without reaching Bambu: more tries would only prolong it.
+      robotCheck = false;
+      const other = await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.3");
+      expect(other.status).toBe(429);
+      expect((await j(other)).kind).toBe("captcha");
+      expect(other.headers.get("retry-after")).toBeTruthy();
+      expect((await sql`select 1 from diag_events where kind = 'bambu.robot_check'`).length).toBe(1);
+      clearRobotCheck();
+      expect((await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.3")).status).toBe(200);
     } finally {
+      clearRobotCheck();
       robotCheck = false;
       await sql`delete from auth_throttle`;
     }
