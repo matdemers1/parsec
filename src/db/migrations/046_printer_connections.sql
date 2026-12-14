@@ -1,4 +1,4 @@
--- PARSEC-T-21.4: a printer is watched over the LAN, through Bambu's cloud, or not at all.
+-- PARSEC-T-21.4 (numbered 046: 045 is T-18.6's password resets): a printer is watched over the LAN, through Bambu's cloud, or not at all.
 -- `connection` is the one switch. LAN settings stay in printer_lan and cloud ones in printer_cloud, so switching back
 -- is instant; printer_lan.enabled is kept equal to (connection = 'lan') so the LAN-only features keep their checks.
 alter table printers add column connection text not null default 'none' check (connection in ('none', 'lan', 'cloud'));

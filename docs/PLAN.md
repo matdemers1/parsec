@@ -494,7 +494,7 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   yet tried against the real Bambu, which needs the owner's own sign-in.
 
 - **T-21.4 Connections: one pipeline, two transports.**
-  - Migration 045: `printers.connection` is `none | lan | cloud`. `printer_cloud` holds `printer_id`, `bambu_account_id`, `serial`
+  - Migration 046 (045 went to T-18.6 password resets): `printers.connection` is `none | lan | cloud`. `printer_cloud` holds `printer_id`, `bambu_account_id`, `serial`
     (dev_id), Bambu's device name and model, and `online`. `printer_lan` is untouched, so both configs are kept and a
     switch is instant.
   - `watcher.ts` is split into transports feeding the same `onReport(printerId, msg)`, which runs raw archive →
@@ -520,7 +520,7 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   - Tests: an aedes stand-in for the cloud broker (username/password auth, several serials on one connection), and
     recorded HTTP fixtures for sign-in (token, emailed code, 2FA, wrong password, expired refresh).
 
-  **T-21.4 built (2026-12-13, branch `cloud`, not deployed).** Migration 045: `printers.connection`
+  **T-21.4 built (2026-12-13, branch `cloud`).** Migration 046: `printers.connection`
   (none/lan/cloud, back-filled to `lan` where LAN watching was on), `printer_cloud`, `printer_jobs.source` gains
   `cloud` plus a `cloud` jsonb, `bambu_accounts.tasks_synced_at`. `printer_lan.enabled` is kept equal to
   `connection = 'lan'`, so the LAN-only features (camera, files, card sync, controls, sends) kept their checks
