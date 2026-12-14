@@ -61,10 +61,15 @@ export async function solveCaptcha(challenge: CaptchaChallenge): Promise<Captcha
     init({ captchaId: challenge.captchaId, product: "bind", language: "en-us" }, (captcha) => {
       captcha
         .onSuccess(() => {
-          const v = captcha.getValidate();
+          const v = captcha.getValidate() as ({ lot_number: string; captcha_output: string; pass_token: string; gen_time: string; isOffline?: boolean } | undefined);
           captcha.destroy?.();
           if (!v) {
             reject(new Error("The robot check didn't finish; try again."));
+            return;
+          }
+          // Offline mode means GeeTest couldn't reach its servers and "passed" with a dummy token Bambu won't accept.
+          if (v.isOffline) {
+            reject(new Error("Bambu's robot check couldn't reach its own servers, so it couldn't confirm you. Reload and try again, and turn off any content or ad blocker for this page."));
             return;
           }
           resolve({ captchaId: challenge.captchaId, lotNumber: v.lot_number, captchaOutput: v.captcha_output, passToken: v.pass_token, genTime: v.gen_time });

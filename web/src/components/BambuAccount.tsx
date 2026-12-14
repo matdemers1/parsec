@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { api, ApiError } from "../lib/api.ts";
 import { solveCaptcha, type CaptchaChallenge, type CaptchaSolution } from "../lib/geetest.ts";
 import { ago, date } from "../lib/format.ts";
@@ -70,13 +70,12 @@ export function BambuAccount({ embedded = false }: { embedded?: boolean }) {
 }
 
 /**
- * Bambu's robot check (PARSEC-T-21.8): GeeTest draws it, the person solves it, we hand `onSolved` the result to send
- * back to Bambu. It opens by itself; the button reopens it if they close it or it errors.
+ * Bambu's robot check (PARSEC-T-21.8): the person clicks, GeeTest draws it, they solve it, and we hand `onSolved` the
+ * result to send on to Bambu. It opens on a click, never on its own — so a rejected pass can't spin into a loop.
  */
 function RobotCheck({ challenge, onSolved, onError }: { challenge: CaptchaChallenge; onSolved: (s: CaptchaSolution) => void; onError: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
-  const started = useRef(false);
-  const run = useCallback(async () => {
+  const run = async () => {
     setBusy(true);
     try {
       onSolved(await solveCaptcha(challenge));
@@ -85,17 +84,12 @@ function RobotCheck({ challenge, onSolved, onError }: { challenge: CaptchaChalle
     } finally {
       setBusy(false);
     }
-  }, [challenge, onSolved, onError]);
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    void run();
-  }, [run]);
+  };
   return (
     <div className="rounded-lg border border-accent-teal/40 bg-accent-teal/10 px-3 py-2.5 text-sm">
       <p className="mb-2">Bambu wants a quick robot check to confirm it's really you. It opens in a small window — solve it and Parsec finishes signing you in.</p>
-      <button type="button" className="btn-ghost min-h-[32px] px-3 text-sm" disabled={busy} onClick={() => void run()}>
-        {busy ? "Opening the check…" : "Open the robot check"}
+      <button type="button" className="btn-primary min-h-[32px] px-3 text-sm" disabled={busy} onClick={() => void run()}>
+        {busy ? "Opening the check…" : "Do the robot check"}
       </button>
     </div>
   );
@@ -118,9 +112,10 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
   const go = useMutation({
     mutationFn: (solution?: CaptchaSolution) =>
       api<{ next: string; captcha?: CaptchaChallenge }>("/api/bambu/signin", { method: "POST", json: { email, password: password || undefined, region, captcha: solution } }),
-    onSuccess: (r) => {
+    onSuccess: (r, solution) => {
       if (r.next === "captcha" && r.captcha) {
         setCaptcha(r.captcha);
+        setError(solution ? "That didn't satisfy Bambu's robot check. Do the check again." : null);
         return;
       }
       setCaptcha(null);
@@ -201,9 +196,10 @@ function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
   });
   const verify = useMutation({
     mutationFn: (solution?: CaptchaSolution) => api<{ next?: string; captcha?: CaptchaChallenge }>("/api/bambu/signin/code", { method: "POST", json: { code, captcha: solution } }),
-    onSuccess: (r) => {
+    onSuccess: (r, solution) => {
       if (r?.next === "captcha" && r.captcha) {
         setCaptcha(r.captcha);
+        setError(solution ? "That didn't satisfy Bambu's robot check. Do the check again." : null);
         return;
       }
       setCaptcha(null);
