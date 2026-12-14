@@ -31,6 +31,8 @@ export class BambuError extends Error {
     public kind: BambuErrorKind,
     message: string,
     public status?: number,
+    /** A captcha error carries the GeeTest challenge Bambu handed back, for the browser to solve. */
+    public data?: unknown,
   ) {
     super(message);
     this.name = "BambuError";
@@ -87,7 +89,45 @@ async function call(url: string, init: RequestInit & { token?: string; headers?:
   }
 }
 
-export const ROBOT_CHECK = "Bambu wants a robot check before it takes another sign-in from Parsec's server";
+export const ROBOT_CHECK = "Bambu wants a quick robot check before it signs you in";
+
+/** A GeeTest v4 challenge Bambu hands back (HTTP 418) so a person can prove they're human (PARSEC-T-21.8). */
+export interface CaptchaChallenge {
+  captchaId: string;
+  apiServers?: string[];
+  staticServers?: string[];
+  [k: string]: unknown;
+}
+/** What GeeTest hands back once the person solves it, passed on to Bambu. */
+export interface CaptchaSolution {
+  captchaId: string;
+  lotNumber: string;
+  captchaOutput: string;
+  passToken: string;
+  genTime: string;
+}
+/**
+ * The one place that decides how a solved captcha rides along with a login. Bambu doesn't document it, so this sends
+ * GeeTest's own field names (snake_case) at the top level — the usual shape. If Bambu wants them nested or named
+ * differently, this is the only line to change; the full 418 body and the retry's answer are logged, so one real
+ * sign-in shows the right shape.
+ */
+function withCaptcha(base: Record<string, unknown>, c?: CaptchaSolution): Record<string, unknown> {
+  if (!c) return base;
+  return { ...base, captcha_id: c.captchaId, lot_number: c.lotNumber, captcha_output: c.captchaOutput, pass_token: c.passToken, gen_time: c.genTime };
+}
+/** Bambu's robot-check refusal, with the challenge pulled out when the body is the GeeTest JSON. Null if it isn't one. */
+function captchaError(text: string, status?: number): BambuError | null {
+  if (!/captchaId|not a robot/i.test(text)) return null;
+  let data: CaptchaChallenge | undefined;
+  try {
+    const b = JSON.parse(text) as CaptchaChallenge;
+    if (b && b.captchaId) data = b;
+  } catch {
+    /* not JSON: still a robot check, just without the challenge to show */
+  }
+  return new BambuError("captcha", data ? ROBOT_CHECK : `${ROBOT_CHECK} (${text.slice(0, 200)})`, status, data);
+}
 const WRONG_PASSWORD =
   "Bambu says that email and password don't match. If you sign in to Bambu with Google or Apple there's no Bambu password: leave it blank and Parsec emails you a code.";
 
@@ -96,8 +136,8 @@ async function refuse(res: Response, where: string): Promise<never> {
   const text = await res.text().catch(() => "");
   if ((res.status === 403 || res.status === 429) && /cloudflare/i.test(text))
     throw new BambuError("blocked", "Bambu's firewall (Cloudflare) turned the request away; try again later", res.status);
-  if (res.status === 418 || /not a robot|captchaId/i.test(text))
-    throw new BambuError("captcha", ROBOT_CHECK, res.status);
+  const cap = captchaError(text, res.status);
+  if (cap) throw cap;
   if (res.status === 429) throw new BambuError("rate_limited", "Bambu says too many requests; wait a few minutes and try again", 429);
   if (res.status === 403 && text.includes("missing_cookie")) throw new BambuError("csrf", "Bambu wanted a browser cookie for this step", 403);
   if (res.status === 401 || res.status === 403) throw new BambuError("unauthorized", "Bambu didn't accept the sign-in; sign in again", res.status);
@@ -138,10 +178,12 @@ export function tokensFrom(b: { accessToken: string; refreshToken?: string | nul
 }
 
 /** Step 1: email and password. */
-export async function passwordSignIn(region: Region, email: string, password: string): Promise<SignIn> {
-  const res = await call(`${hostsFor(region).api}/v1/user-service/user/login`, { method: "POST", body: JSON.stringify({ account: email, password, apiError: "" }) });
+export async function passwordSignIn(region: Region, email: string, password: string, captcha?: CaptchaSolution): Promise<SignIn> {
+  const res = await call(`${hostsFor(region).api}/v1/user-service/user/login`, { method: "POST", body: JSON.stringify(withCaptcha({ account: email, password, apiError: "" }, captcha)) });
   if (res.status === 400) {
     const text = await res.text().catch(() => "");
+    const cap = captchaError(text, 400);
+    if (cap) throw cap;
     // Bambu's text has been "Incorrect password" and "Incorrect account or password." (2026-12-13).
     if (/incorrect|password|account.*(not.*exist|not.*registered)/i.test(text)) throw new BambuError("bad_password", WRONG_PASSWORD, 400);
     throw new BambuError("unexpected", `Bambu refused the sign-in: ${text.slice(0, 200)}`, 400);
@@ -160,9 +202,12 @@ export async function sendEmailCode(region: Region, email: string): Promise<void
 }
 
 /** Step 2a: the code Bambu emailed. */
-export async function codeSignIn(region: Region, email: string, code: string): Promise<Tokens> {
-  const res = await call(`${hostsFor(region).api}/v1/user-service/user/login`, { method: "POST", body: JSON.stringify({ account: email, code }) });
+export async function codeSignIn(region: Region, email: string, code: string, captcha?: CaptchaSolution): Promise<Tokens> {
+  const res = await call(`${hostsFor(region).api}/v1/user-service/user/login`, { method: "POST", body: JSON.stringify(withCaptcha({ account: email, code }, captcha)) });
   if (res.status === 400) {
+    const raw = await res.clone().text().catch(() => "");
+    const cap = captchaError(raw, 400);
+    if (cap) throw cap;
     const b = (await res.json().catch(() => ({}))) as LoginBody;
     if (Number(b.code) === 1) throw new BambuError("code_expired", "that code has expired; ask for a new one", 400);
     if (Number(b.code) === 2) throw new BambuError("code_incorrect", "that code isn't right; check the latest email from Bambu", 400);

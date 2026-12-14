@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError } from "../lib/api.ts";
+import { solveCaptcha, type CaptchaChallenge, type CaptchaSolution } from "../lib/geetest.ts";
 import { ago, date } from "../lib/format.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Pill } from "./ui.tsx";
@@ -68,6 +69,38 @@ export function BambuAccount({ embedded = false }: { embedded?: boolean }) {
   );
 }
 
+/**
+ * Bambu's robot check (PARSEC-T-21.8): GeeTest draws it, the person solves it, we hand `onSolved` the result to send
+ * back to Bambu. It opens by itself; the button reopens it if they close it or it errors.
+ */
+function RobotCheck({ challenge, onSolved, onError }: { challenge: CaptchaChallenge; onSolved: (s: CaptchaSolution) => void; onError: (message: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+  const run = useCallback(async () => {
+    setBusy(true);
+    try {
+      onSolved(await solveCaptcha(challenge));
+    } catch (e) {
+      if ((e as Error).message !== "closed") onError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, [challenge, onSolved, onError]);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void run();
+  }, [run]);
+  return (
+    <div className="rounded-lg border border-accent-teal/40 bg-accent-teal/10 px-3 py-2.5 text-sm">
+      <p className="mb-2">Bambu wants a quick robot check to confirm it's really you. It opens in a small window — solve it and Parsec finishes signing you in.</p>
+      <button type="button" className="btn-ghost min-h-[32px] px-3 text-sm" disabled={busy} onClick={() => void run()}>
+        {busy ? "Opening the check…" : "Open the robot check"}
+      </button>
+    </div>
+  );
+}
+
 function StatusPill({ a }: { a: Account }) {
   if (a.status === "needs_signin") return <Pill tone="warn" dot>Sign in again</Pill>;
   if (a.status === "error") return <Pill tone="bad" dot>Problem</Pill>;
@@ -81,9 +114,16 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
   const [password, setPassword] = useState("");
   const [region, setRegion] = useState<Region>(initialRegion ?? "global");
   const [error, setError] = useState<string | null>(null);
+  const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
   const go = useMutation({
-    mutationFn: (withPassword: boolean) => api<{ next: string }>("/api/bambu/signin", { method: "POST", json: { email, password: withPassword ? password : undefined, region } }),
+    mutationFn: (solution?: CaptchaSolution) =>
+      api<{ next: string; captcha?: CaptchaChallenge }>("/api/bambu/signin", { method: "POST", json: { email, password: password || undefined, region, captcha: solution } }),
     onSuccess: (r) => {
+      if (r.next === "captcha" && r.captcha) {
+        setCaptcha(r.captcha);
+        return;
+      }
+      setCaptcha(null);
       setPassword("");
       setError(null);
       if (r.next === "linked") onDone();
@@ -95,7 +135,8 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
     e.preventDefault();
     if (go.isPending) return;
     setError(null);
-    go.mutate(!!password);
+    setCaptcha(null);
+    go.mutate(undefined);
   };
   return (
     <form className="space-y-3" onSubmit={submit}>
@@ -127,6 +168,7 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
           {error || "Bambu didn't link: try again in a minute"}
         </p>
       )}
+      {captcha && <RobotCheck challenge={captcha} onSolved={(s) => { setCaptcha(null); go.mutate(s); }} onError={setError} />}
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={go.isPending || !email}>
           {go.isPending ? "Signing in…" : password ? "Sign in to Bambu" : "Email me a code"}
@@ -146,6 +188,7 @@ function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
   const toast = useToast();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["bambu"] });
   const resend = useMutation({
     mutationFn: () => api<{ email: string }>("/api/bambu/signin/resend", { method: "POST" }),
@@ -157,8 +200,13 @@ function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
     onError: (e) => setError((e as Error).message),
   });
   const verify = useMutation({
-    mutationFn: () => api("/api/bambu/signin/code", { method: "POST", json: { code } }),
-    onSuccess: () => {
+    mutationFn: (solution?: CaptchaSolution) => api<{ next?: string; captcha?: CaptchaChallenge }>("/api/bambu/signin/code", { method: "POST", json: { code, captcha: solution } }),
+    onSuccess: (r) => {
+      if (r?.next === "captcha" && r.captcha) {
+        setCaptcha(r.captcha);
+        return;
+      }
+      setCaptcha(null);
       toast({ text: "Bambu account linked", tone: "good" });
       refresh();
     },
@@ -179,7 +227,8 @@ function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        verify.mutate();
+        setCaptcha(null);
+        verify.mutate(undefined);
       }}
     >
       <p className="text-sm">
@@ -202,6 +251,7 @@ function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
         aria-label={pending.step === "code" ? "Code from Bambu's email" : "Authenticator code"}
       />
       {error && <p className="text-sm text-status-bad">{error}</p>}
+      {captcha && <RobotCheck challenge={captcha} onSolved={(s) => { setCaptcha(null); verify.mutate(s); }} onError={setError} />}
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={verify.isPending || code.replace(/\s/g, "").length < 4}>
           {verify.isPending ? "Checking…" : "Link account"}

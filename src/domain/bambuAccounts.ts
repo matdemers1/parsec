@@ -92,7 +92,7 @@ export async function accountState(sql: Sql, userId: string) {
 }
 
 /** Step 1. No password: Bambu emails a code. */
-export async function startSignIn(sql: Sql, secretKey: string, userId: string, input: { email: string; password?: string; region: Region }): Promise<SignInStep> {
+export async function startSignIn(sql: Sql, secretKey: string, userId: string, input: { email: string; password?: string; region: Region; captcha?: bambu.CaptchaSolution }): Promise<SignInStep> {
   const email = input.email.trim();
   pending.delete(userId);
   if (!input.password) {
@@ -101,7 +101,7 @@ export async function startSignIn(sql: Sql, secretKey: string, userId: string, i
     void diag(sql, "bambu.signin.code_sent", { message: "asked Bambu to email a sign-in code", detail: { region: input.region } });
     return { next: "code", email };
   }
-  const r = await bambu.passwordSignIn(input.region, email, input.password);
+  const r = await bambu.passwordSignIn(input.region, email, input.password, input.captcha);
   if (r.kind === "token") return { next: "linked", account: await saveAccount(sql, secretKey, userId, input.region, email, r.tokens) };
   if (r.kind === "code") {
     // Bambu wants a code on top of the password; it doesn't always send one by itself.
@@ -122,13 +122,13 @@ export class NoPendingSignIn extends Error {
 }
 
 /** Step 2: the emailed code, or the authenticator code, whichever step 1 asked for. */
-export async function finishSignIn(sql: Sql, secretKey: string, userId: string, code: string): Promise<AccountView> {
+export async function finishSignIn(sql: Sql, secretKey: string, userId: string, code: string, captcha?: bambu.CaptchaSolution): Promise<AccountView> {
   const p = pendingFor(userId);
   if (!p) throw new NoPendingSignIn();
   const clean = code.replace(/\s+/g, "");
   let tokens: Tokens;
   try {
-    tokens = p.step === "tfa" ? await bambu.tfaSignIn(p.region, p.tfaKey!, clean) : await bambu.codeSignIn(p.region, p.email, clean);
+    tokens = p.step === "tfa" ? await bambu.tfaSignIn(p.region, p.tfaKey!, clean) : await bambu.codeSignIn(p.region, p.email, clean, captcha);
   } catch (e) {
     // An expired emailed code: send a fresh one so the next try can work.
     if (e instanceof BambuError && e.kind === "code_expired" && p.step === "code") {

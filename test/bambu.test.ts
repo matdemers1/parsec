@@ -6,7 +6,6 @@ import { jwtClaims, maskEmail, setBambuTransport, tokensFrom } from "../src/bamb
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
 import { checkAccounts } from "../src/domain/bambuAccounts.ts";
-import { clearRobotCheck } from "../src/routes/bambu.ts";
 import { createApp } from "../src/server.ts";
 
 /** P-21 / T-21.3: linking a Bambu account, against a stand-in for Bambu's API. */
@@ -27,8 +26,10 @@ const dead = new Set<string>();
 const bambu = new Hono();
 bambu.post("/v1/user-service/user/login", async (c) => {
   if (firewall) return c.html("<html>Attention Required! | Cloudflare</html>", 403);
-  if (robotCheck) return c.json({ error: "We need to confirm that you are not a robot.", captchaId: "abc", apiServers: ["gcaptcha4.geetest.com"] }, 418);
-  const b = await c.req.json<{ account: string; password?: string; code?: string }>();
+  const b = await c.req.json<{ account: string; password?: string; code?: string; captcha_id?: string; pass_token?: string }>();
+  // The robot check: refuse until a solved GeeTest result (pass_token) is forwarded.
+  if (robotCheck && b.pass_token !== "ok-token")
+    return c.json({ error: "We need to confirm that you are not a robot.", captchaId: "abc", apiServers: ["gcaptcha4.geetest.com"], staticServers: ["static.geetest.com"] }, 418);
   if (b.code !== undefined) {
     if (b.code === "123456") return c.json({ accessToken: TOKEN, refreshToken: TOKEN, expiresIn: 7776000, loginType: "" });
     if (b.code === "111111") return c.json({ code: 1, error: "expired" }, 400);
@@ -225,28 +226,30 @@ describe("signing in", () => {
     expect(events.length).toBeGreaterThanOrEqual(9);
   });
 
-  it("Bambu's robot check says so plainly, and slows further tries", async () => {
+  it("hands Bambu's robot check to the person, then signs in with the solved result", async () => {
     await sql`delete from auth_throttle`;
     robotCheck = true;
     try {
-      const r = await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.2");
-      expect(r.status).toBe(429);
-      const b = await j(r);
-      expect(b.kind).toBe("captcha");
-      expect(b.error).toMatch(/isn't your password or code/);
-      // Everyone's sign-in now waits, without reaching Bambu: more tries would only prolong it.
-      robotCheck = false;
-      const other = await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.3");
-      expect(other.status).toBe(429);
-      expect((await j(other)).kind).toBe("captcha");
-      expect(other.headers.get("retry-after")).toBeTruthy();
-      expect((await sql`select 1 from diag_events where kind = 'bambu.robot_check'`).length).toBe(1);
-      clearRobotCheck();
-      expect((await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.3")).status).toBe(200);
+      // Bambu asks for the check: Parsec passes the challenge to the browser (200, not a failure).
+      const asked = await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.2");
+      expect(asked.status).toBe(200);
+      const b = await j(asked);
+      expect(b.next).toBe("captcha");
+      expect(b.captcha.captchaId).toBe("abc");
+      // It isn't counted as a wrong password, so there's no slow-down.
+      expect((await sql`select 1 from auth_throttle`).length).toBe(0);
+      // The person solves it; Parsec forwards the result and Bambu lets them in.
+      const solved = await signin(
+        { email: "maker@example.com", password: PASSWORD, captcha: { captchaId: "abc", lotNumber: "l", captchaOutput: "o", passToken: "ok-token", genTime: "g" } },
+        "10.32.0.2",
+      );
+      expect(solved.status).toBe(200);
+      expect((await j(solved)).next).toBe("linked");
+      expect((await sql`select 1 from diag_events where kind = 'bambu.signin.captcha'`).length).toBeGreaterThanOrEqual(1);
     } finally {
-      clearRobotCheck();
       robotCheck = false;
-      await sql`delete from auth_throttle`;
+      await sql`delete from auth_throttle where 1=1`;
+      await sql`delete from bambu_accounts`;
     }
   });
 });

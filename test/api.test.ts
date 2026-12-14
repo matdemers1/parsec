@@ -389,7 +389,8 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
     expect((await req("/api/shelf/scan", { method: "POST", cookie, json: { text: "   " } })).status).toBe(400);
     // The page may compile the WebAssembly barcode reader (iPhone Safari has no BarcodeDetector), and still not eval.
     const csp = (await req("/healthz")).headers.get("content-security-policy")!;
-    expect(csp).toMatch(/script-src 'self' 'wasm-unsafe-eval'( https:\/\/challenges\.cloudflare\.com)?(;|$)/);
+    expect(csp).toMatch(/script-src 'self' 'wasm-unsafe-eval'/);
+    expect(csp).not.toMatch(/'unsafe-eval'(?!-)/);
     expect((await req("/api/shelf/barcodes", { method: "DELETE", cookie, json: { text: "012345678905" } })).status).toBe(200);
     expect((await j(req("/api/shelf/scan", { method: "POST", cookie, json: { text: "012345678905" } }))).known).toBeNull();
   });
@@ -1301,7 +1302,7 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
       expect(frame.headers.get("content-type")).toBe("image/jpeg");
       expect(frame.headers.get("cache-control")).toBe("no-store");
       // The page shows it from an object URL: the CSP has to allow blob: images, or it draws nothing (2026-12-08).
-      expect(frame.headers.get("content-security-policy")).toMatch(/img-src 'self' data: blob:(;|$)/);
+      expect(frame.headers.get("content-security-policy")).toMatch(/img-src 'self' data: blob:/);
       // The frame is kept: asking again doesn't wake the camera; Refresh (?fresh=1) does.
       const frames = () => calls.filter((c) => c.endsWith("/api/frame.jpeg")).length;
       const asked = frames();

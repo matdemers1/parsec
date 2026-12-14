@@ -26,14 +26,15 @@ export function createApp(oidc: () => OidcClient | null) {
       contentSecurityPolicy: {
         defaultSrc: ["'self'"],
         // Camera snapshots are fetched (to read when they were taken) and shown from an object URL.
-        imgSrc: ["'self'", "data:", "blob:"],
-        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        imgSrc: ["'self'", "data:", "blob:", "https://static.geetest.com"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://static.geetest.com"],
         fontSrc: ["'self'", "https://fonts.gstatic.com"],
         // WebAssembly compiles for the barcode reader on iPhone/iPad Safari (PARSEC-T-14.2); JavaScript eval stays off.
         // Cloudflare Turnstile on the sign-up and drop-off forms (PARSEC-P-18): its script, and the iframe it draws.
-        scriptSrc: ["'self'", "'wasm-unsafe-eval'", "https://challenges.cloudflare.com"],
+        // GeeTest draws Bambu's robot check for signing in to Bambu (PARSEC-T-21.8).
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'", "https://challenges.cloudflare.com", "https://static.geetest.com"],
         frameSrc: ["https://challenges.cloudflare.com"],
-        connectSrc: ["'self'"],
+        connectSrc: ["'self'", "https://static.geetest.com", "https://*.geetest.com", "https://*.geevisit.com", "https://*.gsensebot.com"],
         // The camera's live view plays from a MediaSource object URL (PARSEC-T-17.3).
         mediaSrc: ["'self'", "blob:"],
         frameAncestors: ["'none'"],

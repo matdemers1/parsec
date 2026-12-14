@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { requirePermission } from "../auth/rbac.ts";
 import * as throttle from "../auth/throttle.ts";
-import { BambuError, userId as bambuUserId } from "../bambu/cloud.ts";
+import { BambuError, userId as bambuUserId, type CaptchaChallenge } from "../bambu/cloud.ts";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
 import { accessToken, accountRow, accountState, cancelSignIn, finishSignIn, NoPendingSignIn, resendCode, startSignIn, unlink } from "../domain/bambuAccounts.ts";
@@ -33,29 +33,21 @@ const STATUS: Record<BambuError["kind"], 400 | 409 | 424 | 429> = {
   network: 424,
   unexpected: 424,
 };
-// Wrong answers from the person count towards the slow-down, and so does Bambu's robot check (more tries only
-// prolong it); Bambu's other trouble doesn't.
-const THEIR_FAULT = new Set<BambuError["kind"]>(["bad_password", "code_incorrect", "code_expired", "unauthorized", "captcha"]);
+// Wrong answers from the person count towards the slow-down; Bambu's robot check and its own trouble don't (the
+// person solves the robot check and tries again — PARSEC-T-21.8).
+const THEIR_FAULT = new Set<BambuError["kind"]>(["bad_password", "code_incorrect", "code_expired", "unauthorized"]);
 
 const Region = z.enum(["global", "cn"]);
-const SignIn = z.object({ email: z.string().trim().email().max(200), password: z.string().max(200).optional(), region: Region.default("global") });
-const Code = z.object({ code: z.string().trim().regex(/^\d[\d\s]{3,9}$/, "the code is the digits from the email or your authenticator app") });
-
-/**
- * Bambu's robot check is on Parsec's server, not on one account: after a friend's ten quick wrong passwords (2026-12-13)
- * it refused the owner's first try, and the emailed code too. So once Bambu asks, nobody's sign-in goes to Bambu for
- * an hour: more tries only prolong it. Asking for an emailed code stops as well, since the code would go stale first.
- * Kept in memory: a restart forgets it, which costs one more refused try at most.
- */
-const ROBOT_PAUSE_MS = 60 * 60_000;
-let robotCheckUntil = 0;
-export const clearRobotCheck = () => {
-  robotCheckUntil = 0;
-};
-function robotMessage(now = Date.now()) {
-  const min = Math.max(1, Math.ceil((robotCheckUntil - now) / 60_000));
-  return `Bambu is asking for a robot check on sign-ins from Parsec's server, after too many failed tries from it earlier. It isn't your password or code. Parsec can't do Bambu's check, so it won't ask Bambu again for about ${min} min; then start over and use a fresh code.`;
-}
+// A solved GeeTest result the browser sends back so the login can go through (PARSEC-T-21.8).
+const Captcha = z.object({
+  captchaId: z.string().max(100),
+  lotNumber: z.string().max(200),
+  captchaOutput: z.string().max(8000),
+  passToken: z.string().max(8000),
+  genTime: z.string().max(40),
+});
+const SignIn = z.object({ email: z.string().trim().email().max(200), password: z.string().max(200).optional(), region: Region.default("global"), captcha: Captcha.optional() });
+const Code = z.object({ code: z.string().trim().regex(/^\d[\d\s]{3,9}$/, "the code is the digits from the email or your authenticator app"), captcha: Captcha.optional() });
 
 export function bambuRoutes() {
   const r = new Hono<Env>();
@@ -67,8 +59,6 @@ export function bambuRoutes() {
 
   /** Run a sign-in step: throttle first, then turn Bambu's refusals into a clear answer and a diagnostic event. */
   async function step<T>(c: Context<Env>, what: string, fn: () => Promise<T>) {
-    if (robotCheckUntil > Date.now())
-      return c.json({ error: robotMessage(), kind: "captcha", retryAt: new Date(robotCheckUntil).toISOString() }, 429, { "Retry-After": String(Math.ceil((robotCheckUntil - Date.now()) / 1000)) });
     const t = await throttle.check(sql, keys(c));
     if (!t.allowed) return c.json({ error: `too many tries; wait ${Math.ceil(t.retryAfterMs / 1000)} s` }, 429, { "Retry-After": String(Math.ceil(t.retryAfterMs / 1000)) });
     try {
@@ -78,12 +68,12 @@ export function bambuRoutes() {
     } catch (e) {
       if (e instanceof NoPendingSignIn) return c.json({ error: e.message, restart: true }, 409);
       if (!(e instanceof BambuError)) throw e;
-      if (THEIR_FAULT.has(e.kind)) await throttle.recordFailure(sql, keys(c));
+      // Bambu wants a robot check: hand the challenge to the browser to solve, then it re-submits with the result.
       if (e.kind === "captcha") {
-        if (robotCheckUntil <= Date.now()) void diag(sql, "bambu.robot_check", { level: "warn", message: `Bambu asked for a robot check; Parsec pauses every Bambu sign-in for ${ROBOT_PAUSE_MS / 60_000} min` });
-        robotCheckUntil = Date.now() + ROBOT_PAUSE_MS;
-        return c.json({ error: robotMessage(), kind: e.kind, retryAt: new Date(robotCheckUntil).toISOString() }, STATUS[e.kind]);
+        void diag(sql, "bambu.signin.captcha", { message: `${what}: Bambu asked for a robot check`, detail: { gotChallenge: !!e.data } });
+        return c.json({ next: "captcha", captcha: (e.data as CaptchaChallenge | undefined) ?? null });
       }
+      if (THEIR_FAULT.has(e.kind)) await throttle.recordFailure(sql, keys(c));
       void diag(sql, `bambu.signin.failed`, { level: THEIR_FAULT.has(e.kind) ? "info" : "warn", message: `${what}: ${e.message}`, detail: { kind: e.kind, status: e.status } });
       return c.json({ error: e.message, kind: e.kind, ...(e.kind === "csrf" ? { fallback: "code" } : {}) }, STATUS[e.kind]);
     }
@@ -94,13 +84,13 @@ export function bambuRoutes() {
   r.post("/signin", async (c) => {
     const b = SignIn.safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    return step(c, "sign-in", () => startSignIn(sql, config.secretKey, me(c), { email: b.data.email, password: b.data.password || undefined, region: b.data.region }));
+    return step(c, "sign-in", () => startSignIn(sql, config.secretKey, me(c), { email: b.data.email, password: b.data.password || undefined, region: b.data.region, captcha: b.data.captcha }));
   });
 
   r.post("/signin/code", async (c) => {
     const b = Code.safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    return step(c, "code", async () => ({ next: "linked" as const, account: await finishSignIn(sql, config.secretKey, me(c), b.data.code) }));
+    return step(c, "code", async () => ({ next: "linked" as const, account: await finishSignIn(sql, config.secretKey, me(c), b.data.code, b.data.captcha) }));
   });
 
   r.post("/signin/resend", (c) => step(c, "new code", () => resendCode(sql, me(c))));
