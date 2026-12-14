@@ -479,7 +479,7 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   - If Bambu blocks scripted sign-in (Cloudflare and the like have hit other clients), the fallback is an owner-only
     "paste a token" form. It is built only if needed.
 
-  **T-21.3 built (2026-12-13, branch `cloud`, not deployed).** Migration 044 `bambu_accounts` (+ the `diag_events`
+  **T-21.3 built and deployed (2026-12-13).** Migration 044 `bambu_accounts` (+ the `diag_events`
   foreign key). `src/bambu/cloud.ts` is the only Bambu client: password sign-in, emailed code (`sendemail/code`,
   `type: codeLogin`), authenticator code on bambulab.com (`/api/csrf` cookie, then `/api/sign-in/tfa`; token in the
   `token` cookie), uid from `design-user-service/my/preference` (JWT `username` as fallback), `iot-service/api/user/bind`
@@ -520,7 +520,7 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   - Tests: an aedes stand-in for the cloud broker (username/password auth, several serials on one connection), and
     recorded HTTP fixtures for sign-in (token, emailed code, 2FA, wrong password, expired refresh).
 
-  **T-21.4 built (2026-12-13, branch `cloud`).** Migration 046: `printers.connection`
+  **T-21.4 built (2026-12-13), deployed 2026-12-13 with T-21.3 and T-21.5.** Migration 046: `printers.connection`
   (none/lan/cloud, back-filled to `lan` where LAN watching was on), `printer_cloud`, `printer_jobs.source` gains
   `cloud` plus a `cloud` jsonb, `bambu_accounts.tasks_synced_at`. `printer_lan.enabled` is kept equal to
   `connection = 'lan'`, so the LAN-only features (camera, files, card sync, controls, sends) kept their checks
@@ -558,7 +558,7 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
     direction. A Connection tab shows the `conn.*` history and uptime.
   - Account → **Bambu account**: status, masked email, region, last refresh, Sign in again, Unlink.
 
-  **T-21.5 built (2026-12-13, branch `cloud`, not deployed).** `web/src/components/printerConnection.tsx`:
+  **T-21.5 built and deployed (2026-12-13).** `web/src/components/printerConnection.tsx`:
   - `ConnectionBadge` on every printer card and printer page: Cloud / LAN / Not watched, a health dot and "last
     report 8 s ago" (it replaces the old "Last heard from at" line).
   - Cloud printers: no camera on the card, a stand-in on the printer page saying why; controls stay visible but
