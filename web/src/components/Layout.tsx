@@ -324,14 +324,12 @@ function readRail() {
 }
 
 /**
- * The sidebar: the workshop's pages, then your projects, then theme and settings. At 1024 px and wider it sits beside
+ * The sidebar: the workshop's pages, then your projects. Settings, Admin, theme and sign-out live in the account menu. At 1024 px and wider it sits beside
  * the page, 240 px or a 64 px strip of icons; narrower, it's a drawer behind the tab bar's More.
  */
 function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: () => void; drawer?: boolean; onClose?: () => void }) {
-  const signOut = useSignOut();
-  const { session, can } = useSession();
+  const { can } = useSession();
   const { slug } = useProject();
-  const [reporting, setReporting] = useState(false);
   const seesPrinters = useSeesPrinters();
   const libs = useQuery({
     queryKey: ["libraries"],
@@ -399,36 +397,6 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
           </div>
         )}
       </nav>
-      <div className="space-y-1 border-t border-edge pt-2">
-        <ThemeSwitch rail={rail} />
-        {can("admin.users") && (
-          <NavLink to="/admin" title={rail ? "Admin" : undefined} aria-label={rail ? "Admin" : undefined} className={({ isActive }) => `relative ${row(isActive)}`}>
-            <Icon name="lock" className="h-[18px] w-[18px]" />
-            {!rail && <span className="flex-1">Admin</span>}
-            {(session?.pendingRequests ?? 0) > 0 && (
-              <span
-                className={`grid min-w-[20px] place-items-center rounded-full bg-accent-ginger px-1.5 text-[11px] font-semibold leading-5 text-surface-canvas ${rail ? "absolute right-1 top-0.5 min-w-[16px] px-1 leading-4" : ""}`}
-                aria-label={`${session!.pendingRequests} sign-up requests waiting`}
-              >
-                {session!.pendingRequests}
-              </span>
-            )}
-          </NavLink>
-        )}
-        <NavLink to="/account" title={rail ? "Settings" : undefined} aria-label={rail ? "Settings" : undefined} className={({ isActive }) => row(isActive)}>
-          <Icon name="settings" className="h-[18px] w-[18px]" />
-          {!rail && "Settings"}
-        </NavLink>
-        <button className={`w-full ${row(false)}`} onClick={() => setReporting(true)} title={rail ? "Report a problem" : undefined} aria-label={rail ? "Report a problem" : undefined}>
-          <Icon name="alert" className="h-[18px] w-[18px]" />
-          {!rail && "Report a problem"}
-        </button>
-        {reporting && <ReportProblemDialog onClose={() => setReporting(false)} />}
-        <button className={`w-full ${row(false)}`} onClick={signOut} title={rail ? "Sign out" : undefined} aria-label={rail ? "Sign out" : undefined}>
-          <Icon name="signout" className="h-[18px] w-[18px]" />
-          {!rail && "Sign out"}
-        </button>
-      </div>
     </div>
   );
 }
@@ -556,6 +524,89 @@ function initials(s: string) {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "·";
 }
 
+/** The avatar's menu: who you are, Settings, Admin, theme, reporting a problem and signing out. */
+function AccountMenu({ name }: { name: string }) {
+  const { session, can } = useSession();
+  const signOut = useSignOut();
+  const loc = useLocation();
+  const [open, setOpen] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const waiting = can("admin.users") ? (session?.pendingRequests ?? 0) : 0;
+  useEffect(() => setOpen(false), [loc.pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const item = "flex min-h-[38px] w-full items-center gap-3 rounded-lg px-2.5 text-sm text-fg-secondary hover:bg-surface-sunken hover:text-fg";
+  return (
+    <div ref={box} className="relative shrink-0">
+      <button
+        className="relative grid h-8 w-8 place-items-center rounded-full bg-accent-teal text-xs font-semibold text-fg-on-accent"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={waiting > 0 ? `Account menu, ${waiting} sign-up ${waiting === 1 ? "request" : "requests"} waiting` : "Account menu"}
+        title={session?.user?.email}
+      >
+        {initials(name)}
+        {waiting > 0 && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-accent-ginger ring-2 ring-surface-raised" />}
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-50 mt-2 w-64 space-y-1 rounded-xl border border-edge bg-surface-raised p-1.5 shadow-xl">
+          <div className="px-2.5 pb-1.5 pt-1">
+            <div className="truncate text-sm font-medium">{session?.user?.displayName || session?.user?.email}</div>
+            {session?.user?.displayName && <div className="truncate text-xs text-fg-muted">{session.user.email}</div>}
+          </div>
+          <div className="border-t border-edge" />
+          <Link role="menuitem" to="/account" className={item}>
+            <Icon name="settings" className="h-[18px] w-[18px]" />
+            Settings
+          </Link>
+          {can("admin.users") && (
+            <Link role="menuitem" to="/admin" className={item}>
+              <Icon name="lock" className="h-[18px] w-[18px]" />
+              <span className="flex-1">Admin</span>
+              {waiting > 0 && (
+                <span className="grid min-w-[20px] place-items-center rounded-full bg-accent-ginger px-1.5 text-[11px] font-semibold leading-5 text-surface-canvas" aria-label={`${waiting} sign-up requests waiting`}>
+                  {waiting}
+                </span>
+              )}
+            </Link>
+          )}
+          <div className="pt-1">
+            <ThemeSwitch rail={false} />
+          </div>
+          <div className="border-t border-edge" />
+          <button
+            role="menuitem"
+            className={item}
+            onClick={() => {
+              setOpen(false);
+              setReporting(true);
+            }}
+          >
+            <Icon name="alert" className="h-[18px] w-[18px]" />
+            Report a problem
+          </button>
+          <button role="menuitem" className={item} onClick={signOut}>
+            <Icon name="signout" className="h-[18px] w-[18px]" />
+            Sign out
+          </button>
+        </div>
+      )}
+      {reporting && <ReportProblemDialog onClose={() => setReporting(false)} />}
+    </div>
+  );
+}
+
 /** Signed in: sidebar, top bar with jump-to, and the page. */
 function AppShell() {
   const { session } = useSession();
@@ -618,14 +669,7 @@ function AppShell() {
           </Link>
           <JumpTo />
           <div className="flex-1" />
-          <Link
-            to="/account"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-teal text-xs font-semibold text-fg-on-accent"
-            title={session?.user?.email}
-            aria-label="Settings"
-          >
-            {initials(name)}
-          </Link>
+          <AccountMenu name={name} />
         </header>
         {session && session.hasPassword && !session.totpEnrolled && (
           <div className="border-b border-status-warn/40 bg-status-warn/10 px-4 py-2 text-center text-sm">
