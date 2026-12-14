@@ -611,6 +611,21 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
     real sign-in confirms or corrects the shape.
   - CSP gains `static.geetest.com` and `*.geetest.com`/`*.geevisit.com`/`*.gsensebot.com`. Parsec never solves
     the check; a person does.
+  - **Outcome (2026-12-13): the pass-through is a dead end.** The in-browser GeeTest renders a real puzzle and the
+    owner solves it, but Bambu re-challenges the solved token. Root cause: nobody passes Bambu's login captcha —
+    the maintained client (greghesp/ha-bambulab `bambu_cloud.py`) uses `curl_cffi impersonate='chrome'` (browser
+    TLS fingerprint) to *avoid* triggering it, which Parsec's Node `fetch` can't do. Bambu flags the connection,
+    not just the missing token, so the check fires on ~every server sign-in and a server-submitted valid token
+    still looks like a bot. The pass-through code is left in as a rarely-working last resort. → **T-21.9.**
+
+  **T-21.9 built (2026-12-13, on `main`).** No migration. The reliable way to link, since the login captcha can't
+  be passed from a server. `POST /api/bambu/signin/token` takes `{ token, email, region }`, verifies the token with
+  Bambu (`userId()` → the preference endpoint), then seals and stores it with `saveAccount()` like any sign-in.
+  `linkWithToken()` strips a leading `Bearer `, validates once (passing the known uid through so there's no second
+  round-trip), and turns a refused token into a clear "copy it again" error; a bad token counts towards the
+  per-person slow-down. UI: a `Segmented` "Sign in here | Paste a token" switch, a token form that walks the person
+  through copying the `token` cookie from bambulab.com (where Bambu's captcha works natively), and a "paste a token
+  instead" link that shows when the robot check keeps blocking. API tokens stay refused on `/api/bambu`.
 
 - **T-21.7 The trial week.**
   1. Deploy T-21.2 and record the LAN baseline.

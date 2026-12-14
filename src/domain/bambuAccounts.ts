@@ -153,15 +153,36 @@ export async function resendCode(sql: Sql, userId: string): Promise<{ email: str
 
 export const cancelSignIn = (userId: string) => void pending.delete(userId);
 
-async function saveAccount(sql: Sql, secretKey: string, userId: string, region: Region, email: string, tokens: Tokens): Promise<AccountView> {
-  // Which Bambu account this is; a failure here still links, and the check job tries again later.
-  let uid: string | null = null;
-  let note: string | null = null;
+/**
+ * Link by pasting a Bambu access token (PARSEC-T-21.9). No password and no robot check: the person gets a token from
+ * a real Bambu client (where Bambu's captcha works natively) and Parsec only checks it works. This is the reliable
+ * path — Bambu's login captcha can't be passed from a server (see T-21.8). The token is sealed like any sign-in.
+ */
+export async function linkWithToken(sql: Sql, secretKey: string, userId: string, input: { token: string; email: string; region: Region }): Promise<AccountView> {
+  const token = input.token.trim().replace(/^Bearer\s+/i, "");
+  let uid: string;
   try {
-    uid = await bambu.userId(region, tokens.accessToken);
+    uid = await bambu.userId(input.region, token);
   } catch (e) {
-    note = `signed in, but couldn't read the account id yet: ${(e as Error).message}`;
-    log.warn({ err: e }, "couldn't read the Bambu uid after sign-in");
+    if (e instanceof BambuError && e.kind === "unauthorized")
+      throw new BambuError("unauthorized", "Bambu didn't accept that token. Copy it again from bambulab.com — make sure it's the whole value and hasn't expired.", e.status);
+    throw e;
+  }
+  pending.delete(userId);
+  return saveAccount(sql, secretKey, userId, input.region, input.email.trim(), bambu.tokensFrom({ accessToken: token }), uid);
+}
+
+async function saveAccount(sql: Sql, secretKey: string, userId: string, region: Region, email: string, tokens: Tokens, knownUid?: string): Promise<AccountView> {
+  // Which Bambu account this is; a failure here still links, and the check job tries again later.
+  let uid: string | null = knownUid ?? null;
+  let note: string | null = null;
+  if (uid === null) {
+    try {
+      uid = await bambu.userId(region, tokens.accessToken);
+    } catch (e) {
+      note = `signed in, but couldn't read the account id yet: ${(e as Error).message}`;
+      log.warn({ err: e }, "couldn't read the Bambu uid after sign-in");
+    }
   }
   const before = await accountRow(sql, userId);
   const [r] = await sql<Row[]>`

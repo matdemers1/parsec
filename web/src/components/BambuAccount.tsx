@@ -4,7 +4,7 @@ import { api, ApiError } from "../lib/api.ts";
 import { solveCaptcha, type CaptchaChallenge, type CaptchaSolution } from "../lib/geetest.ts";
 import { ago, date } from "../lib/format.ts";
 import { useToast } from "../lib/toast.tsx";
-import { Pill } from "./ui.tsx";
+import { Pill, Segmented } from "./ui.tsx";
 
 /**
  * Settings → Bambu account (PARSEC-T-21.3): sign in to Bambu inside Parsec so it can watch printers through Bambu's
@@ -58,13 +58,13 @@ export function BambuAccount({ embedded = false }: { embedded?: boolean }) {
         {s?.account && <StatusPill a={s.account} />}
       </div>
       <p className="text-sm text-fg-muted">
-        Sign in to Bambu here and Parsec can watch your printers through Bambu's cloud, wherever they are. No LAN Only or Developer Mode needed. Bambu doesn't let other apps control
+        Link your Bambu account and Parsec can watch your printers through Bambu's cloud, wherever they are. No LAN Only or Developer Mode needed. Bambu doesn't let other apps control
         printers over the cloud, so they're watch-only: you start prints from Bambu Studio or Handy.
       </p>
       {q.isLoading && <p className="text-sm text-fg-muted">Loading…</p>}
       {s?.account && !relink && <Linked a={s.account} onRelink={() => setRelink(true)} />}
       {s?.pending && <CodeStep pending={s.pending} />}
-      {showForm && <SignInForm key={`${s.account?.email ?? "new"}-${s.account?.status ?? ""}`} email={s.account?.email} region={s.account?.region} onCancel={relink ? () => setRelink(false) : undefined} onDone={() => setRelink(false)} />}
+      {showForm && <SignInArea key={`${s.account?.email ?? "new"}-${s.account?.status ?? ""}`} email={s.account?.email} region={s.account?.region} onCancel={relink ? () => setRelink(false) : undefined} onDone={() => setRelink(false)} />}
     </section>
   );
 }
@@ -102,7 +102,30 @@ function StatusPill({ a }: { a: Account }) {
   return soon ? <Pill tone="warn" dot>Expires soon</Pill> : <Pill tone="good" dot>Linked</Pill>;
 }
 
-function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }: { email?: string; region?: Region; onCancel?: () => void; onDone: () => void }) {
+/** The two ways to link: sign in here, or paste a token. The token way is the reliable one when Bambu's robot check keeps blocking. */
+function SignInArea({ email, region, onCancel, onDone }: { email?: string; region?: Region; onCancel?: () => void; onDone: () => void }) {
+  const [method, setMethod] = useState<"here" | "token">("here");
+  return (
+    <div className="space-y-3">
+      <Segmented
+        label="How to link your Bambu account"
+        value={method}
+        onChange={setMethod}
+        options={[
+          { id: "here", label: "Sign in here" },
+          { id: "token", label: "Paste a token" },
+        ]}
+      />
+      {method === "here" ? (
+        <SignInForm email={email} region={region} onToken={() => setMethod("token")} onCancel={onCancel} onDone={onDone} />
+      ) : (
+        <TokenForm email={email} region={region} onCancel={onCancel} onDone={onDone} />
+      )}
+    </div>
+  );
+}
+
+function SignInForm({ email: initial, region: initialRegion, onToken, onCancel, onDone }: { email?: string; region?: Region; onToken?: () => void; onCancel?: () => void; onDone: () => void }) {
   const qc = useQueryClient();
   const [email, setEmail] = useState(initial ?? "");
   const [password, setPassword] = useState("");
@@ -164,9 +187,104 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
         </p>
       )}
       {captcha && <RobotCheck challenge={captcha} onSolved={(s) => { setCaptcha(null); go.mutate(s); }} onError={setError} />}
+      {captcha && onToken && (
+        <p className="text-xs text-fg-muted">
+          Robot check keep blocking?{" "}
+          <button type="button" className="text-accent-teal underline" onClick={onToken}>
+            Paste an access token instead
+          </button>{" "}
+          — it never hits the robot check.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={go.isPending || !email}>
           {go.isPending ? "Signing in…" : password ? "Sign in to Bambu" : "Email me a code"}
+        </button>
+        {onCancel && (
+          <button type="button" className="btn-ghost" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Paste-a-token sign-in (PARSEC-T-21.9). The reliable path: the person gets a token from a real Bambu client, where
+ * Bambu's robot check works natively, and Parsec just checks it. No password, no captcha, no server bot-detection.
+ */
+function TokenForm({ email: initial, region: initialRegion, onCancel, onDone }: { email?: string; region?: Region; onCancel?: () => void; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [email, setEmail] = useState(initial ?? "");
+  const [token, setToken] = useState("");
+  const [region, setRegion] = useState<Region>(initialRegion ?? "global");
+  const [error, setError] = useState<string | null>(null);
+  const link = useMutation({
+    mutationFn: () => api<{ next: string; account: Account }>("/api/bambu/signin/token", { method: "POST", json: { token: token.trim(), email, region } }),
+    onSuccess: (r) => {
+      setToken("");
+      setError(null);
+      if (r.next === "linked") onDone();
+      void qc.invalidateQueries({ queryKey: ["bambu"] });
+    },
+    onError: (e) => setError((e as Error).message),
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (link.isPending) return;
+    setError(null);
+    link.mutate();
+  };
+  return (
+    <form className="space-y-3" onSubmit={submit}>
+      <div className="space-y-1.5 rounded-lg border border-border bg-surface-sunken px-3 py-2.5 text-sm">
+        <p className="font-medium">Get an access token from Bambu</p>
+        <ol className="list-decimal space-y-1 pl-4 text-fg-secondary">
+          <li>
+            Sign in at{" "}
+            <a className="text-accent-teal underline" href="https://bambulab.com" target="_blank" rel="noreferrer">
+              bambulab.com
+            </a>{" "}
+            in a browser — the robot check works there.
+          </li>
+          <li>Open developer tools (F12, or right-click → Inspect).</li>
+          <li>
+            Go to <strong>Application</strong> (Chrome/Edge) or <strong>Storage</strong> (Firefox) → <strong>Cookies</strong> → <code>https://bambulab.com</code>.
+          </li>
+          <li>
+            Copy the whole value of the <strong>token</strong> cookie and paste it below.
+          </li>
+        </ol>
+        <p className="text-xs text-fg-muted">
+          No cookie? In the <strong>Network</strong> tab, click any request to <code>api.bambulab.com</code> and copy the long value after “Bearer ” in its Authorization header.
+        </p>
+      </div>
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Bambu email</span>
+        <input className="input" type="email" autoComplete="off" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <span className="block text-xs text-fg-muted">Just a label, so you know which account this is.</span>
+      </label>
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">Access token</span>
+        <textarea className="input min-h-[72px] py-2 font-mono text-xs" required value={token} placeholder="eyJ…" onChange={(e) => setToken(e.target.value)} />
+      </label>
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="whitespace-nowrap text-fg-secondary">Account region</span>
+        <select className="input w-auto" value={region} onChange={(e) => setRegion(e.target.value as Region)}>
+          <option value="global">Global (bambulab.com)</option>
+          <option value="cn">China (bambulab.cn)</option>
+        </select>
+      </label>
+      <p className="text-xs text-fg-muted">Parsec checks the token with Bambu, then stores it sealed (about 90 days, like a normal sign-in). It's never shown again or logged. Treat it like a password.</p>
+      {error !== null && (
+        <p role="alert" className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
+          {error || "Parsec couldn't link that token"}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={link.isPending || !token.trim() || !email}>
+          {link.isPending ? "Linking…" : "Link with token"}
         </button>
         {onCancel && (
           <button type="button" className="btn-ghost" onClick={onCancel}>

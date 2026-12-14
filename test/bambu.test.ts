@@ -94,6 +94,7 @@ let admin = "";
 let adminId = "";
 const signin = (json: unknown, ipAddr?: string) => req("/api/bambu/signin", { method: "POST", cookie: admin, json, ip: ipAddr });
 const code = (c: string, ipAddr?: string) => req("/api/bambu/signin/code", { method: "POST", cookie: admin, json: { code: c }, ip: ipAddr });
+const linkToken = (json: unknown) => req("/api/bambu/signin/token", { method: "POST", cookie: admin, json });
 
 beforeAll(async () => {
   setBambuTransport({
@@ -152,6 +153,24 @@ describe("signing in", () => {
     expect(leaks[0].n).toBe(0);
     const audit = await sql<{ action: string }[]>`select action from audit_log where action like 'bambu.%'`;
     expect(audit.map((a) => a.action)).toContain("bambu.linked");
+  });
+
+  it("links by pasting an access token, even past Bambu's robot check; a dead token is refused", async () => {
+    // The paste-a-token path never touches the login endpoint, so the robot check can't block it (PARSEC-T-21.9).
+    robotCheck = true;
+    try {
+      const ok = await j(linkToken({ token: `Bearer ${TOKEN}`, email: "maker@example.com" }));
+      expect(ok).toMatchObject({ next: "linked", account: { mqttUser: "u_1111", email: "maker@example.com", status: "linked" } });
+      expect(sent).toHaveLength(0); // no emailed code
+
+      const bad = await linkToken({ token: DEAD_TOKEN, email: "maker@example.com" });
+      expect(bad.status).toBe(400);
+      expect((await j(bad)).kind).toBe("unauthorized");
+      // the bad retry didn't unlink the good account
+      expect((await j(req("/api/bambu", { cookie: admin }))).account.status).toBe("linked");
+    } finally {
+      robotCheck = false;
+    }
   });
 
   it("with no password, Bambu emails a code; a wrong code is refused, an expired one sends a fresh one", async () => {

@@ -5,7 +5,7 @@ import * as throttle from "../auth/throttle.ts";
 import { BambuError, userId as bambuUserId, type CaptchaChallenge } from "../bambu/cloud.ts";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
-import { accessToken, accountRow, accountState, cancelSignIn, finishSignIn, NoPendingSignIn, resendCode, startSignIn, unlink } from "../domain/bambuAccounts.ts";
+import { accessToken, accountRow, accountState, cancelSignIn, finishSignIn, linkWithToken, NoPendingSignIn, resendCode, startSignIn, unlink } from "../domain/bambuAccounts.ts";
 import { addDevice, attachDevice, accountDevices, detachDevice } from "../domain/cloudPrinters.ts";
 import { diag } from "../domain/diag.ts";
 import { Forbidden, NotFound } from "../domain/projects.ts";
@@ -48,6 +48,8 @@ const Captcha = z.object({
 });
 const SignIn = z.object({ email: z.string().trim().email().max(200), password: z.string().max(200).optional(), region: Region.default("global"), captcha: Captcha.optional() });
 const Code = z.object({ code: z.string().trim().regex(/^\d[\d\s]{3,9}$/, "the code is the digits from the email or your authenticator app"), captcha: Captcha.optional() });
+// Paste-a-token sign-in (PARSEC-T-21.9): the reliable way to link, since Bambu's login robot check can't be passed from a server.
+const Token = z.object({ token: z.string().trim().min(20).max(4000), email: z.string().trim().email().max(200), region: Region.default("global") });
 
 export function bambuRoutes() {
   const r = new Hono<Env>();
@@ -91,6 +93,12 @@ export function bambuRoutes() {
     const b = Code.safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     return step(c, "code", async () => ({ next: "linked" as const, account: await finishSignIn(sql, config.secretKey, me(c), b.data.code, b.data.captcha) }));
+  });
+
+  r.post("/signin/token", async (c) => {
+    const b = Token.safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return step(c, "access token", async () => ({ next: "linked" as const, account: await linkWithToken(sql, config.secretKey, me(c), b.data) }));
   });
 
   r.post("/signin/resend", (c) => step(c, "new code", () => resendCode(sql, me(c))));
