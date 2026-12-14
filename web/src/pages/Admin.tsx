@@ -1,6 +1,6 @@
 import { ACCESS_INFO } from "../components/sharing.tsx";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
 import { Icon } from "../components/Layout.tsx";
@@ -131,7 +131,7 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
       </div>
       {inviting && <AdminInvite />}
       <section className="card divide-y divide-edge" aria-label="People">
-        <div className="hidden grid-cols-[minmax(0,1fr)_140px_minmax(0,180px)_310px] gap-4 px-4 py-2.5 text-xs font-medium text-fg-muted xl:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_140px_minmax(0,200px)_190px] gap-4 px-4 py-2.5 text-xs font-medium text-fg-muted xl:grid">
           <span>Person</span>
           <span>Role</span>
           <span>Activity</span>
@@ -142,7 +142,7 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
           const self = u.id === me;
           const btn = "btn-ghost min-h-[32px] whitespace-nowrap px-2.5 py-0.5 text-xs";
           return (
-            <div key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3 xl:grid xl:grid-cols-[minmax(0,1fr)_140px_minmax(0,180px)_310px]">
+            <div key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3 xl:grid xl:grid-cols-[minmax(0,1fr)_140px_minmax(0,200px)_190px]">
               <div className="flex min-w-0 basis-full items-center gap-3 xl:basis-auto">
                 <Initials u={u} />
                 <div className="min-w-0">
@@ -195,33 +195,41 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
                       Turn on
                     </button>
                   ) : (
-                    <>
-                      <button
-                        className={btn}
-                        title="A link that lets them choose a new password. Parsec doesn't email it: send it to them yourself."
-                        onClick={() =>
-                          (!resets[u.id] || confirm(`Make a new reset link for ${nameOf(u)}? The one you made before stops working.`)) && void makeReset(u)
-                        }
-                      >
-                        Reset password
-                      </button>
-                      <button
-                        className={btn}
-                        title="End every session they have; they sign in again"
-                        onClick={() => void act(() => api(`/api/admin/users/${u.id}/sign-out`, { method: "POST" }), `${nameOf(u)} is signed out everywhere`)}
-                      >
-                        Sign out
-                      </button>
-                      <button
-                        className="btn-bad min-h-[32px] whitespace-nowrap px-2.5 py-0.5 text-xs"
-                        onClick={() =>
-                          confirm(`Turn off ${nameOf(u)}'s account? They're signed out at once and their API tokens stop working for good. Their projects stay. You can turn it back on.`) &&
-                          void act(() => api(`/api/admin/users/${u.id}`, { method: "PATCH", json: { disabled: true } }), `${nameOf(u)}'s account is off`)
-                        }
-                      >
-                        Turn off
-                      </button>
-                    </>
+                    <RowMenu label={`More for ${nameOf(u)}`} className={btn}>
+                      {(close) => (
+                        <>
+                          <MenuItem
+                            hint="A link to choose a new password. You send it to them."
+                            onClick={() => {
+                              close();
+                              if (!resets[u.id] || confirm(`Make a new reset link for ${nameOf(u)}? The one you made before stops working.`)) void makeReset(u);
+                            }}
+                          >
+                            Reset password
+                          </MenuItem>
+                          <MenuItem
+                            hint="End every session; they sign in again."
+                            onClick={() => {
+                              close();
+                              void act(() => api(`/api/admin/users/${u.id}/sign-out`, { method: "POST" }), `${nameOf(u)} is signed out everywhere`);
+                            }}
+                          >
+                            Sign out everywhere
+                          </MenuItem>
+                          <MenuItem
+                            bad
+                            hint="They can't sign in until you turn it back on."
+                            onClick={() => {
+                              close();
+                              if (confirm(`Turn off ${nameOf(u)}'s account? They're signed out at once and their API tokens stop working for good. Their projects stay. You can turn it back on.`))
+                                void act(() => api(`/api/admin/users/${u.id}`, { method: "PATCH", json: { disabled: true } }), `${nameOf(u)}'s account is off`);
+                            }}
+                          >
+                            Turn off account
+                          </MenuItem>
+                        </>
+                      )}
+                    </RowMenu>
                   ))}
               </div>
               {resets[u.id] && <ResetLink name={nameOf(u)} link={resets[u.id]} onClose={() => setResets(({ [u.id]: _, ...rest }) => rest)} />}
@@ -230,6 +238,44 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
         })}
       </section>
     </div>
+  );
+}
+
+/** A small "More" menu for a row's less common actions. Closes on a pick, a click elsewhere, or Escape. */
+function RowMenu({ label, className, children }: { label: string; className: string; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <button className={className} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        More <Icon name="down" className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-edge bg-surface-raised p-1 shadow-lg">
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MenuItem({ children, hint, bad, onClick }: { children: ReactNode; hint?: string; bad?: boolean; onClick: () => void }) {
+  return (
+    <button role="menuitem" className="block w-full rounded-md px-2.5 py-2 text-left hover:bg-surface-sunken focus:bg-surface-sunken focus:outline-none" onClick={onClick}>
+      <span className={`block text-sm font-medium ${bad ? "text-status-bad" : ""}`}>{children}</span>
+      {hint && <span className="block text-xs text-fg-muted">{hint}</span>}
+    </button>
   );
 }
 
