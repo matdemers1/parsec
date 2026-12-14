@@ -7,6 +7,7 @@ import { gramsLeft, gramsText, printerRef, usePrintersLive, type AmsTray, type P
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
 import { Switch } from "./printerControls.tsx";
+import { CloudPrintDialog } from "./printerConnection.tsx";
 import { clock, dayMonth, Panel, Pill, type Tone } from "./ui.tsx";
 
 /**
@@ -241,7 +242,7 @@ export function RecentJobs({ printers, limit = 8 }: { printers: { id: number; na
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
     .slice(0, limit);
   return (
-    <Panel title="Recent jobs" right={<span className="hidden text-xs text-fg-muted sm:block">Kept by Parsec: LAN mode has no cloud history</span>}>
+    <Panel title="Recent jobs" right={<span className="hidden text-xs text-fg-muted sm:block">Kept by Parsec, plus Bambu's own history for cloud printers</span>}>
       {rows.length === 0 ? (
         <p className="px-5 py-4 text-sm text-fg-muted">{qs.some((q) => q.isLoading) ? "Loading…" : "No jobs seen yet. They show here from the next print on."}</p>
       ) : (
@@ -350,12 +351,44 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
   const [open, setOpen] = useState(false);
   if (!live.data) return null;
   const mine = live.data.find((l) => l.id === printer.id);
+  // Through Bambu's cloud (PARSEC-T-21.5): Parsec can't start it, so the plate goes to Bambu Studio or Handy as a file.
+  if (mine?.connection === "cloud" && mine.access !== "watch") {
+    const busy = BUSY.includes(mine.telemetry?.state ?? "");
+    const button = (
+      <button className={compact ? "btn-primary min-h-[32px] px-3 text-xs" : "btn-primary px-4 text-base"} onClick={() => setOpen(true)}>
+        <Icon name="download" className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} />
+        Print on {printer.name}
+      </button>
+    );
+    const dialog = open && <CloudPrintDialog printer={printer} plate={plate} onClose={() => setOpen(false)} />;
+    if (compact)
+      return (
+        <>
+          {button}
+          {dialog}
+        </>
+      );
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent-teal/50 bg-accent-teal/10 p-3">
+        <Icon name="cloud" className="h-5 w-5 shrink-0 text-accent-teal" />
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="text-sm font-semibold">Print it on {printer.name} from Bambu</div>
+          <div className="text-xs text-fg-muted">
+            {busy ? `${printer.name} is busy with a print right now. ` : ""}
+            {printer.name} is watched through Bambu's cloud: download the plate and print it from Bambu Studio or Handy. Parsec spots the job and starts the plate itself.
+          </div>
+        </div>
+        {button}
+        {dialog}
+      </div>
+    );
+  }
   const why = !mine
     ? `Only ${printer.name}'s owner can send plates to it.`
     : mine.access === "watch" || mine.access === "use"
       ? `${mine.owner} starts plates on ${printer.name}; it's shared with you to ${mine.access === "use" ? "print on" : "watch"}.`
       : !mine.watched
-      ? `Live status is off for ${printer.name}: add its IP and access code under Printers to send from here.`
+      ? `Live status is off for ${printer.name}: set it up on the LAN under Printers to send from here.`
       : !mine.connected
         ? `${printer.name} isn't connected right now.`
         : !mine.telemetry

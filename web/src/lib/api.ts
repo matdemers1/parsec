@@ -339,6 +339,8 @@ export interface MyPrinter extends PrinterProfile {
   owner: string;
   /** How many people it's shared with. */
   shares: number;
+  /** How Parsec watches it (PARSEC-T-21.4). */
+  connection: "none" | "lan" | "cloud";
 }
 
 export interface Person {

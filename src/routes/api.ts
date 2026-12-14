@@ -1,4 +1,4 @@
-import { diag } from "../domain/diag.ts";
+import { connectionHealth, diag } from "../domain/diag.ts";
 import { serverError } from "../obs/http.ts";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -1501,6 +1501,19 @@ function accountRoutes() {
     await watcher?.sync();
     void syncCamerasNow();
     return c.json(await printerLan(sql, c.get("userId")!, id));
+  });
+
+  /** How a printer's connection has been (PARSEC-T-21.5): connects, drops and errors this week, and uptime. Owner only. */
+  r.get("/printers/:id/connection/history", runPrinters, async (c) => {
+    const id = Number(param(c, "id"));
+    const [p] = await sql`select 1 from printers where id = ${id} and owner_id = ${c.get("userId")!}`;
+    if (!p) return c.json({ error: "no such printer" }, 404);
+    const events = await sql<{ at: Date; level: string; kind: string; message: string; detail: Record<string, unknown> }[]>`
+      select at, level, kind, message, detail from diag_events
+      where printer_id = ${id} and (kind like 'conn.%' or kind like 'cloud.%') and at > now() - interval '7 days'
+      order by at desc limit 60`;
+    const [health] = await connectionHealth(sql, [24, 168], new Date(), id);
+    return c.json({ events: events.map((e) => ({ at: e.at, level: e.level, kind: e.kind, message: e.message, transport: (e.detail?.transport as string | undefined) ?? null })), windows: health?.windows ?? [] });
   });
 
   r.get("/me/storage", requireUser, async (c) => c.json(await storageUsage(sql, c.get("userId")!)));

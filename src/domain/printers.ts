@@ -35,8 +35,8 @@ export function printerLibrary(seedDir: string): LibraryPrinter[] {
  * Your printers, then those shared with you (PARSEC-P-19), with `access` and whose they are. `projects` lists only
  * projects you can see (on a printer shared with you: yours; on yours: every project it prints for).
  */
-export async function userPrinters(sql: Sql, userId: string): Promise<(PrinterProfile & { projects: string[]; access: PrinterAccess; ownerId: string; owner: string; shares: number })[]> {
-  const rows = await sql<(Parameters<typeof printerFromRow>[0] & { projects: string[]; access: PrinterAccess; owner_id: string; owner: string; shares: number })[]>`
+export async function userPrinters(sql: Sql, userId: string): Promise<(PrinterProfile & { projects: string[]; access: PrinterAccess; ownerId: string; owner: string; shares: number; connection: ConnectionKind })[]> {
+  const rows = await sql<(Parameters<typeof printerFromRow>[0] & { projects: string[]; access: PrinterAccess; owner_id: string; owner: string; shares: number; connection: ConnectionKind })[]>`
     select p.*,
       case when p.owner_id = ${userId} then 'owner' when me.role = 'viewer' then 'watch' else sh.access end as access,
       coalesce(nullif(o.display_name, ''), o.email) as owner,
@@ -48,7 +48,7 @@ export async function userPrinters(sql: Sql, userId: string): Promise<(PrinterPr
     left join project_printers pp on pp.printer_id = p.id left join projects pr on pr.id = pp.project_id
     where p.id in ${reachablePrinters(sql, userId)}
     group by p.id, o.id, me.id, sh.access order by (p.owner_id = ${userId}) desc, p.id`;
-  return rows.map((r) => ({ ...printerFromRow(r), projects: r.projects, access: r.access, ownerId: r.owner_id, owner: r.owner, shares: r.shares }));
+  return rows.map((r) => ({ ...printerFromRow(r), projects: r.projects, access: r.access, ownerId: r.owner_id, owner: r.owner, shares: r.shares, connection: r.connection }));
 }
 
 /** Add a printer from the library. The code defaults to the model key, numbered if the user already has one. */

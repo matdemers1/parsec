@@ -8,10 +8,11 @@ import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintB
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
 import type { ScheduleSlot, WorkspacePrinter } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
-import { gramsLeft, gramsText, MODEL_NAMES, STALE_MS, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry, type Temp } from "../lib/printers.ts";
+import { gramsLeft, gramsText, MODEL_NAMES, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry, type Temp } from "../lib/printers.ts";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { PrinterManager } from "./Account.tsx";
+import { CloudCamera, CloudPrintButton, ConnectionBadge } from "../components/printerConnection.tsx";
 import { ACCESS_INFO, YOUR_ACCESS } from "../components/sharing.tsx";
 import { useSession } from "../lib/session.tsx";
 
@@ -35,7 +36,7 @@ export function Printers() {
       <PrintersTabs />
       <PageHead
         title="Printers"
-        sub={`${printers.length} ${printers.length === 1 ? "printer" : "printers"} · ${printing} printing${needs.length ? `, ${needs.length} ${needs.length === 1 ? "needs" : "need"} you` : ""}${printers.length && !unwatched.length ? " · watched live over the LAN" : ""}`}
+        sub={`${printers.length} ${printers.length === 1 ? "printer" : "printers"} · ${printing} printing${needs.length ? `, ${needs.length} ${needs.length === 1 ? "needs" : "need"} you` : ""}${printers.length && !unwatched.length ? " · all watched live" : ""}`}
       >
         <Link to="/account#alerts" className="btn-ghost">
           <Icon name="bell" className="h-4 w-4" />
@@ -57,7 +58,7 @@ export function Printers() {
           <div className="min-w-[min(100%,16rem)] flex-1 text-sm">
             <div className="font-medium">Live status is off for {unwatched.map((p) => p.name).join(", ")}</div>
             <div className="text-fg-secondary">
-              Parsec shows the plan for {unwatched.length === 1 ? "it" : "them"}. To see real progress, temperatures and errors, turn on LAN Only and Developer Mode on the printer, then set it up below with its IP and access code.
+              Parsec shows the plan for {unwatched.length === 1 ? "it" : "them"}. To see real progress, temperatures and errors, sign in with Bambu (Settings → Bambu account) to watch through the cloud, or put the printer on LAN Only with Developer Mode and set it up below.
             </div>
           </div>
           <a href="#manage" className="btn-ghost">
@@ -92,6 +93,8 @@ const canSendTo = (live: PrinterLive | undefined) => !cantControl(live) && !acti
 /** "Send" on a queued plate: opens the send dialog when the printer is free and controllable. */
 function SendButton({ printer, live, plate, primary }: { printer: { id: number; name: string }; live: PrinterLive | undefined; plate: SendablePlate; primary?: boolean }) {
   const [open, setOpen] = useState(false);
+  // Through the cloud (PARSEC-T-21.5): the plate goes to Bambu Studio or Handy as a file.
+  if (live?.connection === "cloud" && live.access !== "watch" && !active(live.telemetry)) return <CloudPrintButton printer={printer} plate={plate} primary={primary} />;
   if (!canSendTo(live)) return null;
   return (
     <>
@@ -251,7 +254,7 @@ function AmsStrip({ t }: { t: Telemetry }) {
 function Stale({ live }: { live: PrinterLive }) {
   if (!live.watched) return null;
   if (!live.connected) return <p className="text-xs text-fg-muted">{live.error ? `Not connected: ${live.error}` : "Not connected right now."}</p>;
-  if (live.updatedAt && Date.now() - new Date(live.updatedAt).getTime() > STALE_MS) return <p className="text-xs text-status-warn">Last heard from at {clock(live.updatedAt)}.</p>;
+  // How long since it last reported is on the connection badge (PARSEC-T-21.5).
   return null;
 }
 
@@ -262,6 +265,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
   return (
     <section className="card overflow-hidden">
       {live?.watched &&
+        live.connection === "lan" &&
         (t?.camera.liveview === false ? (
           <Link to={`/printers/${printer.ref}`} className="block" aria-label={`Open ${printer.name}`}>
             <CameraOff />
@@ -286,6 +290,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
             {st.label}
           </Pill>
         </div>
+        <ConnectionBadge live={live} />
         {printer.owner && <Shared printer={printer} />}
         {live && <Stale live={live} />}
 
@@ -432,7 +437,7 @@ export function PrinterPage() {
   const tl = sched.data?.printers.find((p) => p.id === printer.id);
   const plate = printer.printing;
   const off = cantControl(l);
-  const sub = [MODEL_NAMES[printer.model] ?? printer.model.toUpperCase(), t?.nozzle.label ? `${t.nozzle.label} nozzle` : null, t?.firmware ? `firmware ${t.firmware}` : null, t?.wifiDbm !== null && t?.wifiDbm !== undefined ? `Wi-Fi ${t.wifiDbm} dBm` : null, l?.watched ? (l.connected ? "live over the LAN" : "not connected") : "live status off"]
+  const sub = [MODEL_NAMES[printer.model] ?? printer.model.toUpperCase(), t?.nozzle.label ? `${t.nozzle.label} nozzle` : null, t?.firmware ? `firmware ${t.firmware}` : null, t?.wifiDbm !== null && t?.wifiDbm !== undefined ? `Wi-Fi ${t.wifiDbm} dBm` : null, l?.connection === "cloud" ? "watched through Bambu's cloud" : l?.watched ? "watched over the LAN" : "live status off"]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -459,6 +464,7 @@ export function PrinterPage() {
         </div>
         <PrintButtons printer={printer} live={l} plate={plate ? { id: plate.id, slug: plate.slug, seq: plate.seq, pieces: plate.pieces } : null} />
       </div>
+      <ConnectionBadge live={l} />
       {printer.owner && <Shared printer={printer} />}
       {l && <Stale live={l} />}
       {!l?.watched && (
@@ -468,8 +474,8 @@ export function PrinterPage() {
             <>
               <Link to="/printers#manage" className="font-medium text-accent-teal underline">
                 Set it up
-              </Link>{" "}
-              with its IP and access code (LAN Only and Developer Mode on the printer).
+              </Link>
+              : sign in with Bambu to watch it through the cloud, or use its IP and access code on the LAN (LAN Only and Developer Mode on the printer).
             </>
           ) : (
             `${printer.owner} can turn it on.`
@@ -480,7 +486,9 @@ export function PrinterPage() {
         <div className="min-w-0 space-y-5">
           {l?.watched && (
             <section className="card overflow-hidden">
-              {t?.camera.liveview === false ? (
+              {l.connection === "cloud" ? (
+                <CloudCamera />
+              ) : t?.camera.liveview === false ? (
                 <CameraOff />
               ) : watching ? (
                 <LiveCamera
@@ -495,10 +503,12 @@ export function PrinterPage() {
               ) : (
                 <CameraStill printerId={printer.id} label={`${printer.name} camera`} onLive={() => setWatching(true)} />
               )}
+              {l.connection === "lan" && (
               <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-xs text-fg-muted">
                 <span className="flex-1">Main camera · {printer.access === "owner" ? "only you, and people you share it with, can see it" : `${printer.owner}'s, shared with you`}</span>
                 {t?.camera.timelapse !== null && t?.camera.timelapse !== undefined && <span>Timelapse {t.camera.timelapse ? "on" : "off"}</span>}
               </div>
+              )}
             </section>
           )}
           <Panel title="Current job" right={plate?.slug && <PlateLink plate={plate} className="btn-ghost min-h-[30px] px-3 text-xs">Open plate</PlateLink>}>
@@ -581,7 +591,7 @@ export function PrinterPage() {
           </Panel>
           </div>
           {l?.watched && <RecentJobs printers={[{ id: printer.id, name: printer.name }]} limit={10} />}
-          {l?.watched && <Timelapses printerId={printer.id} />}
+          {l?.connection === "lan" && <Timelapses printerId={printer.id} />}
         </div>
 
         <div className="space-y-5">

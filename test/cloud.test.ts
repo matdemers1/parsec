@@ -221,6 +221,15 @@ describe("watching through the cloud", () => {
     expect((await req(`/api/printers/${r2d2}/connection`, { method: "PUT", bearer: t.token, json: { kind: "lan" } })).status).toBe(403);
   });
 
+  it("the owner sees each printer's connection, and its history this week", async () => {
+    const mine = await j(req("/api/printers", { cookie: owner }));
+    expect(mine.find((p: { id: number }) => p.id === a1).connection).toBe("cloud");
+    const h = await j(req(`/api/printers/${a1}/connection/history`, { cookie: owner }));
+    expect(h.events.some((e: { kind: string; transport: string }) => e.kind === "conn.up" && e.transport === "cloud")).toBe(true);
+    expect(h.windows.map((w: { hours: number }) => w.hours)).toEqual([24, 168]);
+    expect((await req(`/api/printers/${a1}/connection/history`)).status).toBe(401);
+  });
+
   it("Bambu's print history back-fills jobs and joins the ones the watcher saw", async () => {
     const [seen] = await sql<{ started_at: Date }[]>`select started_at from printer_jobs where printer_id = ${a1}`;
     const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();

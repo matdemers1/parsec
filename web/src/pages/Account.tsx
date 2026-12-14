@@ -1,3 +1,4 @@
+import { CONNECTION_NAME, ConnectionSettings } from "../components/printerConnection.tsx";
 import { BambuAccount } from "../components/BambuAccount.tsx";
 import { AlertsSettings } from "../components/AlertsSettings.tsx";
 import { HandsOnSettings } from "../components/HandsOnSettings.tsx";
@@ -8,7 +9,7 @@ import { Bar, Spinner } from "../components/bits.tsx";
 import { api, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
-import { PageHead } from "../components/ui.tsx";
+import { PageHead, Pill } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
 
@@ -214,6 +215,12 @@ function PasswordForm() {
 
 /** Your printers, added from Bambu Studio's printer list. A project prints on some of its owner's printers. */
 /** Your printers: add, rename, remove, and watch over the LAN (PARSEC-REQ-021, T-9.2). On the Printers page (T-16.7). */
+/** Two ways to add a printer (PARSEC-T-21.5). */
+const ADD_WAYS = [
+  ["bambu", "From your Bambu account", "Sign in with Bambu. Watched through the cloud, from anywhere: best for printers not on Parsec's network."],
+  ["model", "By model", "Then watch it on the LAN (LAN Only + Developer Mode) for controls and sending, or just plan with it."],
+] as const;
+
 export function PrinterManager() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -221,6 +228,7 @@ export function PrinterManager() {
   const lib = useQuery({ queryKey: ["printer-library"], queryFn: () => api<LibraryPrinter[]>("/api/printer-library"), staleTime: Infinity });
   const [model, setModel] = useState("");
   const [watching, setWatching] = useState<number | null>(null);
+  const [how, setHow] = useState<"bambu" | "model">("bambu");
   const [sharing, setSharing] = useState<number | null>(null);
   const refresh = () => void qc.invalidateQueries();
   const own = (mine.data ?? []).filter((p) => p.access === "owner");
@@ -250,7 +258,8 @@ export function PrinterManager() {
           {own.map((p) => (
             <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-bg2 px-3 py-2 text-sm">
               <span className="min-w-0 flex-1">
-                <b>{p.name}</b> <span className="font-mono text-xs text-muted">{p.code.toUpperCase()}</span>
+                <b>{p.name}</b> <span className="font-mono text-xs text-muted">{p.code.toUpperCase()}</span>{" "}
+                <Pill tone={p.connection === "none" ? "muted" : "teal"}>{CONNECTION_NAME[p.connection]}</Pill>
                 <span className="block text-xs text-muted tabular">
                   {p.bed.x}×{p.bed.y}×{p.bed.z} mm{p.projects.length > 0 && ` · ${p.projects.join(", ")}`}
                 </span>
@@ -265,7 +274,7 @@ export function PrinterManager() {
                 Rename
               </button>
               <button className="text-xs text-teal" onClick={() => setWatching(watching === p.id ? null : p.id)} aria-expanded={watching === p.id}>
-                Watch over LAN
+                Connection
               </button>
               <button className="text-xs text-teal" onClick={() => setSharing(sharing === p.id ? null : p.id)} aria-expanded={sharing === p.id}>
                 {p.shares ? `Shared with ${p.shares}` : "Share"}
@@ -275,7 +284,7 @@ export function PrinterManager() {
                   Remove
                 </button>
               )}
-              {watching === p.id && <LanSettings printerId={p.id} name={p.name} />}
+              {watching === p.id && <ConnectionSettings printerId={p.id} name={p.name} lanSettings={<LanSettings printerId={p.id} name={p.name} />} />}
               {sharing === p.id && <PrinterSharePanel printerId={p.id} name={p.name} />}
             </li>
           ))}
@@ -299,9 +308,22 @@ export function PrinterManager() {
           </ul>
         </div>
       )}
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="space-y-3 border-t border-line pt-3">
+        <div className="text-sm font-semibold">Add a printer</div>
+        <div role="radiogroup" aria-label="How to add it" className="flex flex-col gap-2 sm:flex-row">
+          {ADD_WAYS.map(([k, label, sub]) => (
+            <button key={k} role="radio" aria-checked={how === k} className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm ${how === k ? "border-accent-teal bg-accent-teal/10" : "border-edge hover:border-edge-strong"}`} onClick={() => setHow(k)}>
+              <div className="font-medium">{label}</div>
+              <div className="text-xs text-muted">{sub}</div>
+            </button>
+          ))}
+        </div>
+        {how === "bambu" && <BambuAccount embedded />}
+      </div>
+      {how === "model" && (
+        <div className="flex flex-col gap-2 sm:flex-row">
         <select className="input min-w-0 flex-1" aria-label="Printer model" value={model} onChange={(e) => setModel(e.target.value)}>
-          <option value="">Add a Bambu printer…</option>
+          <option value="">Pick a Bambu printer model…</option>
           {(lib.data ?? []).map((p) => (
             <option key={p.key} value={p.key}>
               {p.name} ({p.bed.x}×{p.bed.y}×{p.bed.z} mm)
@@ -311,8 +333,9 @@ export function PrinterManager() {
         <button className="btn-primary" disabled={!model || add.isPending} onClick={() => add.mutate()}>
           Add
         </button>
-      </div>
-      {chosen && (
+        </div>
+      )}
+      {how === "model" && chosen && (
         <p className="text-xs text-muted">
           Presets: {chosen.presets.strength} / {chosen.presets.standard}, {chosen.presets.filament}
           {chosen.extruders > 1 && ". Two nozzles: Parsec plans one filament per plate, and Bambu Studio may ask how many nozzles are fitted when you open a plate's 3MF."}
@@ -547,7 +570,7 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
       <p className="text-xs text-muted">
         On the printer, turn on <b>LAN Only mode</b> and then <b>Developer Mode</b> (Settings → WLAN/Network on the X1C; under the access code on newer
         models). That's what lets Parsec read its status; it also disconnects the printer from Bambu Cloud and the Handy app, so you send prints from
-        Bambu Studio on your network. Parsec only listens: it never sends the printer a command.
+        Bambu Studio or Parsec on your network. Parsec sends commands only when you, or someone you shared it with at Control, press a button.
       </p>
       {q.data.lan && (
         <p className="text-xs">
@@ -584,7 +607,7 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2">
           <input type="checkbox" className="h-4 w-4" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
-          Watch this printer
+          Watch it over the LAN
         </label>
         <span className="flex-1" />
         {q.data.lan && (

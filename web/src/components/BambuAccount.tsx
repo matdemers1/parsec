@@ -44,15 +44,16 @@ interface Device {
 
 const KEY = ["bambu", "account"];
 
-export function BambuAccount() {
+/** `embedded`: inside Printers → Add a printer, without its own card. */
+export function BambuAccount({ embedded = false }: { embedded?: boolean }) {
   const q = useQuery({ queryKey: KEY, queryFn: () => api<State>("/api/bambu") });
   const [relink, setRelink] = useState(false);
   const s = q.data;
   const showForm = s && !s.pending && (!s.account || relink || s.account.status === "needs_signin");
   return (
-    <section id="bambu" className="card scroll-mt-20 space-y-3 p-4">
+    <section id={embedded ? undefined : "bambu"} className={embedded ? "space-y-3" : "card scroll-mt-20 space-y-3 p-4"}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="flex-1 text-base font-semibold">Bambu account</h2>
+        {embedded ? <h3 className="flex-1 text-sm font-semibold">Your Bambu account</h3> : <h2 className="flex-1 text-base font-semibold">Bambu account</h2>}
         {s?.account && <StatusPill a={s.account} />}
       </div>
       <p className="text-sm text-fg-muted">

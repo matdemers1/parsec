@@ -70,7 +70,9 @@ export type IconName =
   | "down"
   | "left"
   | "right"
-  | "bell";
+  | "bell"
+  | "cloud"
+  | "download";
 
 /** Line icons on a 24-unit grid, drawn in the text colour. */
 export function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: string }) {
@@ -189,6 +191,8 @@ export function Icon({ name, className = "h-5 w-5" }: { name: IconName; classNam
     swap: <path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />,
     drop: <path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11Z" />,
     wifi: <path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01" />,
+    cloud: <path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9H7Z" />,
+    download: <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" />,
     thermo: <path d="M14 14V5a2 2 0 0 0-4 0v9a4 4 0 1 0 4 0Z" />,
     fan: (
       <>

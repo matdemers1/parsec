@@ -558,6 +558,19 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
     direction. A Connection tab shows the `conn.*` history and uptime.
   - Account → **Bambu account**: status, masked email, region, last refresh, Sign in again, Unlink.
 
+  **T-21.5 built (2026-12-13, branch `cloud`, not deployed).** `web/src/components/printerConnection.tsx`:
+  - `ConnectionBadge` on every printer card and printer page: Cloud / LAN / Not watched, a health dot and "last
+    report 8 s ago" (it replaces the old "Last heard from at" line).
+  - Cloud printers: no camera on the card, a stand-in on the printer page saying why; controls stay visible but
+    disabled with one line on why (`cantControl`); Timelapses (card storage) only on LAN.
+  - Send on a cloud printer becomes **Print**: a dialog to download the plate 3MF (its name is how the watcher spots
+    the job), steps for Bambu Studio and Handy, and "I started it myself". The plate page's Send panel does the same.
+  - Manage printers: a connection chip per printer and a **Connection** panel (LAN / Bambu cloud / Not watched,
+    the printer-side switches for each direction, the LAN form under LAN, this week's uptime and `conn.*` /
+    `cloud.*` events from `GET /api/printers/:id/connection/history`). **Add a printer** asks how: from your Bambu
+    account (the Bambu card, embedded) or by model.
+  - Checked in the preview in dark, light and at phone width against a sample cloud printer.
+
 - **T-21.6 User management for a second printer owner.**
   - The friend comes in by invite (`signup.invited`) as a **Maker**, which already covers his own printers, projects,
     shelf and tokens. His projects are private by default. Dispatch rule 10 (guests after the printer owner) only

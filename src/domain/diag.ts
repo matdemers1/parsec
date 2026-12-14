@@ -185,7 +185,7 @@ export function uptimeWithin(marks: Mark[], from: Date, to: Date, upNow: boolean
   return span > 0 ? Math.min(1, Math.max(0, on / span)) : null;
 }
 
-export async function connectionHealth(sql: Sql, windowsHours = [24, 168], now = new Date()): Promise<PrinterHealth[]> {
+export async function connectionHealth(sql: Sql, windowsHours = [24, 168], now = new Date(), onlyId?: number): Promise<PrinterHealth[]> {
   const longest = Math.max(...windowsHours);
   const from = new Date(now.getTime() - longest * 3_600_000);
   const printers = await sql<{ id: number; name: string; email: string; connection: "none" | "lan" | "cloud"; connected: boolean | null; error: string | null; report_at: Date | null; updated_at: Date | null }[]>`
@@ -193,6 +193,7 @@ export async function connectionHealth(sql: Sql, windowsHours = [24, 168], now =
     from printers p
     join users u on u.id = p.owner_id
     left join printer_status s on s.printer_id = p.id
+    ${onlyId === undefined ? sql`` : sql`where p.id = ${onlyId}`}
     order by p.id`;
   if (!printers.length) return [];
   const ids = printers.map((p) => p.id);

@@ -1,3 +1,4 @@
+import { LAN_ONLY } from "./printerConnection.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
@@ -39,6 +40,7 @@ export function cantControl(live: PrinterLive | undefined): string | null {
   // Shared with you to watch or print on: its owner, or someone with Control, runs it (PARSEC-P-19).
   if (live && (live.access === "watch" || live.access === "use")) return `${live.owner} controls this printer; it's shared with you to ${live.access === "use" ? "print on" : "watch"}.`;
   if (!live?.watched) return "Live status is off for this printer.";
+  if (live.connection === "cloud") return LAN_ONLY.controls;
   if (!live.connected) return "The printer isn't connected.";
   if (!live.telemetry) return "Waiting for the printer's first report.";
   if (live.telemetry.commandsSigned) return "Turn on Developer Mode on the printer to control it from here.";
