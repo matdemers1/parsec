@@ -29,6 +29,8 @@ export interface StatsJob {
   estGrams: number | null;
   filaments: { type: string | null; colour: string | null; grams: number; metres: number; profile?: string | null }[] | null;
   cost: number | null;
+  /** Electricity: from its heater readings, or roughed out from its length and material when there are none. */
+  energy: JobEnergy | null;
   /** The print file and timelapse kept from the card, when there are. */
   fileId: number | null;
   thumb: boolean;
@@ -115,7 +117,20 @@ export interface StatsResponse {
   counters: { printerId: number; at: string; printHours: number }[];
   /** Spool loads and swaps, by printer. */
   spoolEvents: { printerId: number; at: string; kind: string; slot: string | null; type: string | null; colour: string | null }[];
+  /** What electricity costs this person, $/kWh, and whether they set it (or it's the US average). */
+  powerRate: number;
+  powerRateSet: boolean;
   generatedAt: string;
+}
+
+/** A job's electricity, roughed out (domain/power.ts). Wh by part only when worked out from readings. */
+export interface JobEnergy {
+  wh: number;
+  avgW: number;
+  peakW: number;
+  parts: { base: number; bed: number; nozzle: number; chamber: number } | null;
+  /** True when there were no readings: the job's length × the material's usual draw. */
+  rough: boolean;
 }
 
 /** A job's readings and log, for its timeline. */
@@ -157,4 +172,6 @@ export interface JobSummary {
   /** Per tray "unit.slot": remain % at the start and end, so grams used ≈ drop × spool weight. */
   trays: Record<string, { start: number | null; end: number | null }>;
   doorOpenS: number;
+  /** Electricity from the heater readings (worked out with the printer's model). */
+  energy?: JobEnergy | null;
 }

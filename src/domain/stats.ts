@@ -1,5 +1,6 @@
 import type { Sql } from "../db/index.ts";
-import type { JobDetail, PrinterSeries, StatsCheck, StatsJob, StatsPrinter, StatsResponse } from "../shared/stats.ts";
+import type { JobDetail, JobEnergy, JobSummary, PrinterSeries, StatsCheck, StatsJob, StatsPrinter, StatsResponse } from "../shared/stats.ts";
+import { DEFAULT_POWER_RATE, roughEnergy } from "./power.ts";
 import { lastSync } from "./printerArchive.ts";
 import type { RawArchive } from "./history.ts";
 import { reachablePrinters } from "./sharing.ts";
@@ -51,6 +52,7 @@ async function jobsFor(sql: Sql, userId: string, opts: { printerIds?: number[]; 
       estGrams: (r.est_grams as number) ?? null,
       filaments: (r.filaments as StatsJob["filaments"]) ?? null,
       cost: (r.cost as number) ?? null,
+      energy: energyOf(r),
       fileId: r.file_id ? Number(r.file_id) : null,
       thumb: !!r.thumb,
       timelapseId: r.timelapse_id ? Number(r.timelapse_id) : null,
@@ -74,6 +76,21 @@ async function jobsFor(sql: Sql, userId: string, opts: { printerIds?: number[]; 
       summary: (r.summary as StatsJob["summary"]) ?? {},
     };
   });
+}
+
+/** From the job's readings when it has them, else its length × its material's usual draw. */
+function energyOf(r: Record<string, unknown>): JobEnergy | null {
+  const measured = (r.summary as Partial<JobSummary> | null)?.energy;
+  if (measured) return measured;
+  const s = r.ended_at ? ((r.ended_at as Date).getTime() - (r.started_at as Date).getTime()) / 1000 : ((r.est_seconds as number) ?? null);
+  const material = (r.filaments as { type: string | null }[] | null)?.find((f) => f.type)?.type ?? null;
+  return roughEnergy(s, String(r.model), material);
+}
+
+/** What electricity costs this person, $/kWh (Settings → Electricity), or the US average until they say. */
+export async function powerRate(sql: Sql, userId: string) {
+  const [r] = await sql<{ power_rate: number | null }[]>`select power_rate from users where id = ${userId}`;
+  return r?.power_rate != null ? { rate: Number(r.power_rate), set: true } : { rate: DEFAULT_POWER_RATE, set: false };
 }
 
 const dur = (j: StatsJob) => (j.endedAt ? (Date.parse(j.endedAt) - Date.parse(j.startedAt)) / 1000 : null);
@@ -338,7 +355,8 @@ export async function stats(sql: Sql, userId: string, raw?: RawArchive): Promise
     counters,
     unmatchedFiles: unmatched.map((u) => ({ printerId: u.printer_id, path: u.path, at: u.modified_at.toISOString() })),
   });
-  return { printers, jobs, checks, plates, shelf, hms, counters, spoolEvents, generatedAt: new Date().toISOString() };
+  const rate = await powerRate(sql, userId);
+  return { printers, jobs, checks, plates, shelf, hms, counters, spoolEvents, powerRate: rate.rate, powerRateSet: rate.set, generatedAt: new Date().toISOString() };
 }
 
 export async function jobDetail(sql: Sql, userId: string, jobId: number): Promise<JobDetail | null> {

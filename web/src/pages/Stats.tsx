@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { JobDetail, PrinterSeries, StatsCheck, StatsJob, StatsPrinter, StatsResponse } from "../../../src/shared/stats.ts";
 import { Bars, Calendar, HBar, Legend, Lines, SERIES, Scatter, type BarDatum, type Dot } from "../components/charts.tsx";
@@ -55,6 +55,20 @@ const h1 = (s: number) => (s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.ro
 const hrsShort = (h: number) => (h >= 100 ? `${Math.round(h)}` : h >= 10 ? h.toFixed(0) : h.toFixed(1));
 const kgOrG = (g: number) => (g >= 1000 ? `${(g / 1000).toFixed(g >= 10_000 ? 0 : 1)} kg` : `${Math.round(g)} g`);
 const money = (v: number) => `$${v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2)}`;
+
+/** What electricity costs the viewer, $/kWh (Settings → Electricity). */
+const RateCtx = createContext(0.17);
+const kwh = (wh: number) => (wh >= 10_000 ? `${Math.round(wh / 1000).toLocaleString()} kWh` : `${(wh / 1000).toFixed(2)} kWh`);
+const powerCost = (j: StatsJob, rate: number) => (j.energy ? (j.energy.wh / 1000) * rate : null);
+/** Filament (from the print file) plus electricity (from the heater readings, or roughed out). */
+const totalCost = (j: StatsJob, rate: number) => {
+  const p = powerCost(j, rate);
+  return j.cost === null && p === null ? null : (j.cost ?? 0) + (p ?? 0);
+};
+const costNote = (j: StatsJob, rate: number) => {
+  const p = powerCost(j, rate);
+  return `${j.cost !== null ? `${money(j.cost)} filament` : "Filament not priced"}${p !== null ? ` + ${money(p)} electricity (${kwh(j.energy!.wh)}${j.energy!.rough ? ", rough" : ""})` : ""}`;
+};
 const dayKey = (t: number) => {
   const d = new Date(t);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -120,6 +134,7 @@ export function Stats() {
   const checks = data.checks.filter((c) => printer === "all" || c.printerId === null || String(c.printerId) === printer);
   const toLook = checks.filter((c) => c.severity === "warn").length;
   return (
+    <RateCtx.Provider value={data.powerRate}>
     <div className="space-y-6">
       <PrintersTabs />
       <PageHead title="Stats" sub="Every print your printers have done: watched live, and rebuilt from their storage cards, checked against Parsec's own records.">
@@ -174,6 +189,7 @@ export function Stats() {
       {tab === "checks" && <Checks checks={checks} onPick={setOpen} />}
       {open !== null && <JobDrawer id={open} printers={data.printers} onClose={() => setOpen(null)} />}
     </div>
+    </RateCtx.Provider>
   );
 }
 
@@ -187,8 +203,11 @@ function Headline({ jobs, printers }: { jobs: StatsJob[]; printers: StatsPrinter
   const withGrams = used.filter((j) => gramsOf(j) !== null);
   const grams = withGrams.reduce((a, j) => a + gramsOf(j)!, 0);
   const metres = used.reduce((a, j) => a + (j.filaments?.length ? j.filaments.reduce((x, f) => x + f.metres, 0) : gramsOf(j) ? metresFromGrams(gramsOf(j)!) : 0), 0);
+  const rate = useContext(RateCtx);
   const costed = used.filter((j) => j.cost !== null);
   const cost = costed.reduce((a, j) => a + j.cost!, 0);
+  const powered = used.filter((j) => j.energy);
+  const wh = powered.reduce((a, j) => a + j.energy!.wh, 0);
   const lifetime = printers.reduce((a, p) => a + (p.printHours ?? 0), 0);
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
@@ -196,7 +215,11 @@ function Headline({ jobs, printers }: { jobs: StatsJob[]; printers: StatsPrinter
       <Stat label="Finished" value={known.length ? `${Math.round((ok / known.length) * 100)}%` : "—"} sub={known.length ? `${ok} of ${known.length} with a known result` : "No results yet"} />
       <Stat label="Filament" value={kgOrG(grams)} sub={`${withGrams.length} of ${used.length} prints weighed`} />
       <Stat label="Length" value={metres >= 1000 ? `${(metres / 1000).toFixed(2)} km` : `${Math.round(metres)} m`} sub="of 1.75 mm filament" />
-      <Stat label="Filament cost" value={costed.length ? money(cost) : "—"} sub={costed.length ? `${costed.length} prints priced by their file` : "No priced print files yet"} />
+      <Stat
+        label="Print cost"
+        value={costed.length || powered.length ? money(cost + (wh / 1000) * rate) : "—"}
+        sub={`${money(cost)} filament + ${money((wh / 1000) * rate)} electricity (${kwh(wh)} at $${rate.toFixed(2)}/kWh)`}
+      />
       <Stat label="Lifetime" value={lifetime ? `${lifetime.toLocaleString()} h` : "—"} sub="The printers' own hour counters" />
     </div>
   );
@@ -821,6 +844,7 @@ function Checks({ checks, onPick }: { checks: StatsCheck[]; onPick: (id: number)
 }
 
 function History({ jobs, printers, onPick }: { jobs: StatsJob[]; printers: StatsPrinter[]; onPick: (id: number) => void }) {
+  const rate = useContext(RateCtx);
   const [source, setSource] = useState<"all" | StatsJob["source"]>("all");
   const [limit, setLimit] = useState(50);
   const list = jobs.filter((j) => source === "all" || j.source === source);
@@ -892,7 +916,9 @@ function History({ jobs, printers, onPick }: { jobs: StatsJob[]; printers: Stats
                       {gramsOf(j) !== null ? kgOrG(gramsOf(j)!) : "—"}
                     </span>
                   </td>
-                  <td className="px-5 py-2 text-right tabular-nums">{j.cost !== null ? money(j.cost) : "—"}</td>
+                  <td className="px-5 py-2 text-right tabular-nums" title={costNote(j, rate)}>
+                    {totalCost(j, rate) !== null ? money(totalCost(j, rate)!) : "—"}
+                  </td>
                 </tr>
               );
             })}
@@ -936,6 +962,7 @@ const LOG_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
 };
 
 function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrinter[]; onClose: () => void }) {
+  const rate = useContext(RateCtx);
   const q = useQuery({ queryKey: ["stats-job", id], queryFn: () => api<JobDetail>(`/api/stats/jobs/${id}`) });
   const d = q.data;
   const j = d?.job;
@@ -979,7 +1006,12 @@ function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrint
                 <Fact label="Slicer's estimate" value={j.estSeconds ? h1(j.estSeconds) : "—"} />
                 <Fact label="Parsec's plan" value={j.plate ? h1(j.plate.planSeconds) : "—"} />
                 <Fact label="Filament" value={gramsOf(j) !== null ? kgOrG(gramsOf(j)!) : "—"} note={j.plate ? `Plan ${Math.round(j.plate.planGrams)} g${j.plate.charged !== null ? `, charged ${Math.round(j.plate.charged)} g` : ""}` : undefined} />
-                <Fact label="Cost" value={j.cost !== null ? money(j.cost) : "—"} />
+                <Fact label="Cost" value={totalCost(j, rate) !== null ? money(totalCost(j, rate)!) : "—"} note={costNote(j, rate)} />
+                <Fact
+                  label="Electricity"
+                  value={j.energy ? kwh(j.energy.wh) : "—"}
+                  note={j.energy ? (j.energy.rough ? `Rough: no heater readings, ~${j.energy.avgW} W for its length and material` : `~${j.energy.avgW} W average, ${j.energy.peakW} W peak, from its heater readings`) : undefined}
+                />
                 <Fact label="Source" value={SOURCE[j.source].label} note={SOURCE[j.source].note} />
                 <Fact label="Layers" value={j.layers ? `${j.lastLayer ?? "?"} of ${j.layers}` : "—"} />
               </div>

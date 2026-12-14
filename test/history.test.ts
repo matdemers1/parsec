@@ -212,6 +212,7 @@ const job = (over: Partial<StatsJob> = {}): StatsJob => ({
   estGrams: 100,
   filaments: null,
   cost: null,
+  energy: null,
   fileId: null,
   thumb: false,
   timelapseId: null,

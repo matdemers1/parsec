@@ -2,6 +2,7 @@ import { CONNECTION_NAME, ConnectionSettings } from "../components/printerConnec
 import { BambuAccount } from "../components/BambuAccount.tsx";
 import { AlertsSettings } from "../components/AlertsSettings.tsx";
 import { HandsOnSettings } from "../components/HandsOnSettings.tsx";
+import { PowerSettings } from "../components/PowerSettings.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -28,6 +29,7 @@ export default function Account() {
     ...(can("printers.manage") ? ([["bambu", "Bambu account"]] as [string, string][]) : []),
     ["alerts", "Alerts"],
     ["hands-on", "Hands-on hours"],
+    ["electricity", "Electricity"],
     ["storage", "Storage"],
     ["api", "API & Claude"],
     ...(session.isAdmin ? ([["admin", "Admin"]] as [string, string][]) : []),
@@ -58,6 +60,7 @@ export default function Account() {
           {can("printers.manage") && <BambuAccount />}
           <AlertsSettings />
           <HandsOnSettings />
+          <PowerSettings />
           <Storage />
           <ApiAccess />
           {session.isAdmin && (

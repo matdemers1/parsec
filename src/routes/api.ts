@@ -70,6 +70,7 @@ import { printerForCommand, printerReport, printersLive } from "../domain/printe
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
 import { SendInput, sendRefusal, startSend } from "../domain/sendPlate.ts";
 import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn } from "../domain/handsOn.ts";
+import { powerRate } from "../domain/stats.ts";
 import { alertSettings, parseBarkUrl, saveAlertSettings, sendBark, sendWeb, vapidKeys } from "../domain/alerts.ts";
 import { downloadFromPrinter, listTimelapses, safeName } from "../domain/printerFiles.ts";
 import { backendFromEnv } from "../domain/slicing.ts";
@@ -1587,6 +1588,15 @@ function accountRoutes() {
     if (!b.success) return bad(c, b.error);
     await saveHandsOn(sql, c.get("userId")!, b.data as HandsOn);
     return c.json(await handsOn(sql, c.get("userId")!));
+  });
+
+  // ---------- electricity (PARSEC-P-20): $/kWh for the Stats page's print costs; null goes back to the US average ----------
+  r.get("/me/power-rate", requireUser, async (c) => c.json(await powerRate(sql, c.get("userId")!)));
+  r.put("/me/power-rate", requireUser, async (c) => {
+    const b = z.object({ rate: z.number().min(0).max(9.99).nullable() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await sql`update users set power_rate = ${b.data.rate} where id = ${c.get("userId")!}`;
+    return c.json(await powerRate(sql, c.get("userId")!));
   });
 
   r.get("/me/tokens", requireUser, async (c) => c.json(await listTokens(sql, c.get("userId")!)));

@@ -5,6 +5,7 @@ import { createGzip } from "node:zlib";
 import type { Sql } from "../db/index.ts";
 import type { Telemetry } from "../shared/telemetry.ts";
 import type { JobSummary } from "../shared/stats.ts";
+import { measureEnergy } from "./power.ts";
 export type { JobSummary };
 
 /**
@@ -355,8 +356,8 @@ export async function record(sql: Sql, printerId: number, st: RecorderState, rep
 
 /** A job's summary, worked out from its readings and log when it ends (and again on demand). */
 export async function summarizeJob(sql: Sql, jobId: number) {
-  const [job] = await sql<{ id: number; printer_id: number; started_at: Date; ended_at: Date | null; running_at: Date | null }[]>`
-    select id, printer_id, started_at, ended_at, running_at from printer_jobs where id = ${jobId}`;
+  const [job] = await sql<{ id: number; printer_id: number; started_at: Date; ended_at: Date | null; running_at: Date | null; model: string }[]>`
+    select j.id, j.printer_id, j.started_at, j.ended_at, j.running_at, p.model from printer_jobs j join printers p on p.id = j.printer_id where j.id = ${jobId}`;
   if (!job) return null;
   const end = job.ended_at ?? new Date();
   const samples = await sql<(SampleRow & { at: Date })[]>`
@@ -364,6 +365,7 @@ export async function summarizeJob(sql: Sql, jobId: number) {
   const log = await sql<{ at: Date; kind: string; detail: Record<string, unknown> }[]>`
     select at, kind, detail from printer_log where printer_id = ${job.printer_id} and at >= ${job.started_at} and at <= ${end} order by at`;
   const summary = summarize(samples, log, job.started_at, end);
+  summary.energy = measureEnergy(samples, job.started_at, end, job.model);
   await sql`update printer_jobs set summary = ${sql.json(summary as never)} where id = ${jobId}`;
   return summary;
 }
