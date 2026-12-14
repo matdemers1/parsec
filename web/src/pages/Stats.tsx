@@ -8,6 +8,7 @@ import { PageHead, Panel, Pill, Segmented, type Tone } from "../components/ui.ts
 import { api } from "../lib/api.ts";
 import { usePrintersLive } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
+import { PrintersTabs } from "../components/Layout.tsx";
 
 /**
  * Stats (PARSEC-P-20): everything the printers have done, from what the watcher saw live and what was rebuilt from
@@ -120,6 +121,7 @@ export function Stats() {
   const toLook = checks.filter((c) => c.severity === "warn").length;
   return (
     <div className="space-y-6">
+      <PrintersTabs />
       <PageHead title="Stats" sub="Every print your printers have done: watched live, and rebuilt from their storage cards, checked against Parsec's own records.">
         <Segmented label="Printer" value={printer} onChange={setPrinter} options={[{ id: "all", label: "All printers" }, ...known.map((p) => ({ id: String(p.id), label: p.name }))]} />
         <Segmented label="Range" value={range} onChange={setRange} options={RANGES} />

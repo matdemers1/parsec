@@ -8,6 +8,7 @@ import { api, type AmsSpool, type CommonItem, type CommonPlate, type CommonView,
 import { usePrintersLive } from "../lib/printers.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
+import { LibraryTabs } from "../components/Layout.tsx";
 
 /**
  * Common prints (PARSEC-T-14.3, 8 Dec 2026): the simple models you print over and over, uploaded once and printed next
@@ -80,6 +81,7 @@ export default function Common() {
   };
   return (
     <div className="space-y-5">
+      <LibraryTabs />
       <PageHead title="Common prints" sub="The simple prints you make over and over. Upload them once; print one next on any printer, in any filament, and send it from here." />
       {d.plates.length > 0 && <OnPrinters plates={d.plates} />}
       <div className="flex gap-1 border-b border-edge" role="tablist">

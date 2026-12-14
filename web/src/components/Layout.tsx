@@ -279,7 +279,8 @@ function ThemeSwitch({ rail }: { rail: boolean }) {
   );
 }
 
-type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
+/** `also`: other paths that light this item up, such as the tabs inside it. */
+type NavItem = { to: string; label: string; icon: IconName; end?: boolean; also?: string[] };
 
 /** Whether to show Printers: to roles that run them, and to anyone a printer is shared with (PARSEC-P-19). */
 function useSeesPrinters() {
@@ -289,29 +290,69 @@ function useSeesPrinters() {
   return runs || (q.data?.length ?? 0) > 0;
 }
 
-/** The workshop's pages, the same on every screen (PARSEC-T-16.2). */
+/**
+ * The workshop's pages, the same on every screen (PARSEC-T-16.2). Stats is a tab of Printers and Common prints a tab of
+ * Library, so the list stays short; their own URLs still work and light up the page they sit under.
+ */
 function workspaceNav(hasLibrary: boolean, runsPrinters = true, seesPrinters = runsPrinters): NavItem[] {
   return [
     { to: "/", label: "Home", icon: "home", end: true },
     { to: "/projects", label: "Projects", icon: "projects" },
     { to: "/schedule", label: "Schedule", icon: "schedule" },
-    // Printers, the shelf and common prints are for roles that run printers (PARSEC-P-18).
-    // Someone a printer is shared with sees Printers too (PARSEC-P-19).
-    ...(seesPrinters
-      ? ([
-          { to: "/printers", label: "Printers", icon: "printer" },
-          { to: "/stats", label: "Stats", icon: "stats" },
-        ] as NavItem[])
-      : []),
-    ...(runsPrinters
-      ? ([
-          { to: "/filament", label: "Filament", icon: "filament" },
-          { to: "/common", label: "Common prints", icon: "repeat" },
-        ] as NavItem[])
-      : []),
-    ...(hasLibrary ? [{ to: "/library", label: "Library", icon: "library" as const }] : []),
+    // Printers (with Stats) for roles that run them, and for anyone a printer is shared with (PARSEC-P-18, P-19).
+    ...(seesPrinters ? ([{ to: "/printers", label: "Printers", icon: "printer", also: ["/stats"] }] as NavItem[]) : []),
+    ...(runsPrinters ? ([{ to: "/filament", label: "Filament", icon: "filament" }] as NavItem[]) : []),
+    // Library holds model libraries and, for roles that run printers, Common prints.
+    ...(hasLibrary || runsPrinters ? ([{ to: hasLibrary ? "/library" : "/common", label: "Library", icon: "library", also: ["/library", "/common"] }] as NavItem[]) : []),
     { to: "/dropoffs", label: "Drop-offs", icon: "inbox" },
   ];
+}
+
+/** Links between the pages that share one sidebar item. Hidden when there's only one to show. */
+function SectionTabs({ label, tabs }: { label: string; tabs: { to: string; label: string; end?: boolean }[] }) {
+  if (tabs.length < 2) return null;
+  return (
+    <nav aria-label={label} className="flex w-fit gap-0.5 rounded-lg bg-surface-control p-0.5">
+      {tabs.map((t) => (
+        <NavLink
+          key={t.to}
+          to={t.to}
+          end={t.end}
+          className={({ isActive }) => `whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${isActive ? "bg-surface-raised text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
+        >
+          {t.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+/** Printers · Stats, at the top of both pages. */
+export function PrintersTabs() {
+  return (
+    <SectionTabs
+      label="Printers sections"
+      tabs={[
+        { to: "/printers", label: "Printers", end: true },
+        { to: "/stats", label: "Stats" },
+      ]}
+    />
+  );
+}
+
+/** Library · Common prints, at the top of both pages, each only to those who have it. */
+export function LibraryTabs() {
+  const { can } = useSession();
+  const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<unknown[]>("/api/libraries"), staleTime: 5 * 60_000 });
+  return (
+    <SectionTabs
+      label="Library sections"
+      tabs={[
+        ...((libs.data?.length ?? 0) > 0 ? [{ to: "/library", label: "Model libraries" }] : []),
+        ...(can("printers.manage") ? [{ to: "/common", label: "Common prints" }] : []),
+      ]}
+    />
+  );
 }
 
 const RAIL_KEY = "parsec.sidebar.rail";
@@ -330,6 +371,7 @@ function readRail() {
 function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: () => void; drawer?: boolean; onClose?: () => void }) {
   const { can } = useSession();
   const { slug } = useProject();
+  const { pathname } = useLocation();
   const seesPrinters = useSeesPrinters();
   const libs = useQuery({
     queryKey: ["libraries"],
@@ -364,15 +406,25 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
       <nav className="-mx-1 flex-1 space-y-4 overflow-y-auto px-1" aria-label="Pages">
         <div className="space-y-0.5">
           {workspaceNav((libs.data?.length ?? 0) > 0, can("printers.manage"), seesPrinters).map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} title={rail ? n.label : undefined} aria-label={rail ? n.label : undefined} className={({ isActive }) => `group ${row(isActive)}`}>
-              {({ isActive }) => (
-                <>
-                  <span className={isActive ? "text-accent-teal" : "text-fg-muted group-hover:text-fg"}>
-                    <Icon name={n.icon} className="h-[18px] w-[18px]" />
-                  </span>
-                  {!rail && <span className="truncate">{n.label}</span>}
-                </>
-              )}
+            <NavLink
+              key={n.to}
+              to={n.to}
+              end={n.end}
+              title={rail ? n.label : undefined}
+              aria-label={rail ? n.label : undefined}
+              className={({ isActive }) => `group ${row(isActive || !!n.also?.some((a) => pathname.startsWith(a)))}`}
+            >
+              {({ isActive: exact }) => {
+                const isActive = exact || !!n.also?.some((a) => pathname.startsWith(a));
+                return (
+                  <>
+                    <span className={isActive ? "text-accent-teal" : "text-fg-muted group-hover:text-fg"}>
+                      <Icon name={n.icon} className="h-[18px] w-[18px]" />
+                    </span>
+                    {!rail && <span className="truncate">{n.label}</span>}
+                  </>
+                );
+              }}
             </NavLink>
           ))}
         </div>
@@ -431,6 +483,8 @@ function JumpTo() {
   const items = useMemo(() => {
     const pages: Jump[] = [
       ...workspaceNav((libs.data?.length ?? 0) > 0, can("printers.manage"), seesPrinters),
+      ...(seesPrinters ? [{ to: "/stats", label: "Stats", icon: "stats" as const }] : []),
+      ...(can("printers.manage") ? [{ to: "/common", label: "Common prints", icon: "repeat" as const }] : []),
       { to: "/account", label: "Settings", icon: "settings" as const },
       ...(can("admin.users") ? [{ to: "/admin", label: "Admin", icon: "lock" as const }] : []),
     ].map((n) => ({ label: n.label, hint: "Page", to: n.to }));

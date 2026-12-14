@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Bar, Empty, PlateLink, Spinner } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
-import { Icon } from "../components/Layout.tsx";
+import { Icon, PrintersTabs } from "../components/Layout.tsx";
 import { RecentJobs, SendPlateDialog, Timelapses, type SendablePlate } from "../components/printerJobs.tsx";
 import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintButtons, SpeedControl, TemperaturesPanel, usePrinterCommand } from "../components/printerControls.tsx";
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
@@ -32,6 +32,7 @@ export function Printers() {
   const printing = printers.filter((p) => liveBy.get(p.id)?.telemetry?.state === "RUNNING" || (!p.watched && p.printing)).length;
   return (
     <div className="space-y-6">
+      <PrintersTabs />
       <PageHead
         title="Printers"
         sub={`${printers.length} ${printers.length === 1 ? "printer" : "printers"} · ${printing} printing${needs.length ? `, ${needs.length} ${needs.length === 1 ? "needs" : "need"} you` : ""}${printers.length && !unwatched.length ? " · watched live over the LAN" : ""}`}

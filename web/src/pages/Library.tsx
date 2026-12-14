@@ -8,6 +8,7 @@ import { int } from "../lib/format.ts";
 import { Addons } from "./Addons.tsx";
 import { MakeGridfinity } from "./Gridfinity.tsx";
 import { KitsTab } from "./Kits.tsx";
+import { LibraryTabs } from "../components/Layout.tsx";
 
 /**
  * The model library (PARSEC-REQ-030, PARSEC-T-10.2): every file of a purchased archive, read into its place in the
@@ -97,6 +98,7 @@ export function LibraryIndex() {
   if (!q.data) return <Spinner />;
   return (
     <div className="mx-auto max-w-3xl space-y-4">
+      <LibraryTabs />
       <h1 className="text-[28px] font-semibold leading-tight">Library</h1>
       {q.data.length === 0 && <Empty>No model libraries yet. A library is a purchased archive the admin adds on the server.</Empty>}
       <ul className="grid gap-3 sm:grid-cols-2">
