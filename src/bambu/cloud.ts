@@ -20,6 +20,8 @@ export type BambuErrorKind =
   | "unauthorized"
   | "blocked"
   | "rate_limited"
+  /** Bambu wants a human to pass a robot check (HTTP 418 + a GeeTest captcha), usually after several wrong tries. Parsec can't. */
+  | "captcha"
   | "csrf"
   | "network"
   | "unexpected";
@@ -85,11 +87,18 @@ async function call(url: string, init: RequestInit & { token?: string; headers?:
   }
 }
 
+export const ROBOT_CHECK =
+  "Bambu wants a robot check before it takes another sign-in, usually after a few wrong passwords. Parsec can't do that check for you: wait an hour or so before trying again. If you sign in to Bambu with Google or Apple, leave the password blank to get a code by email.";
+const WRONG_PASSWORD =
+  "Bambu says that email and password don't match. If you sign in to Bambu with Google or Apple there's no Bambu password: leave it blank and Parsec emails you a code.";
+
 /** Turn Bambu's (and Cloudflare's) refusals into kinds. Returns the body text for callers that look further. */
 async function refuse(res: Response, where: string): Promise<never> {
   const text = await res.text().catch(() => "");
   if ((res.status === 403 || res.status === 429) && /cloudflare/i.test(text))
     throw new BambuError("blocked", "Bambu's firewall (Cloudflare) turned the request away; try again later", res.status);
+  if (res.status === 418 || /not a robot|captchaId/i.test(text))
+    throw new BambuError("captcha", ROBOT_CHECK, res.status);
   if (res.status === 429) throw new BambuError("rate_limited", "Bambu says too many requests; wait a few minutes and try again", 429);
   if (res.status === 403 && text.includes("missing_cookie")) throw new BambuError("csrf", "Bambu wanted a browser cookie for this step", 403);
   if (res.status === 401 || res.status === 403) throw new BambuError("unauthorized", "Bambu didn't accept the sign-in; sign in again", res.status);
@@ -134,7 +143,8 @@ export async function passwordSignIn(region: Region, email: string, password: st
   const res = await call(`${hostsFor(region).api}/v1/user-service/user/login`, { method: "POST", body: JSON.stringify({ account: email, password, apiError: "" }) });
   if (res.status === 400) {
     const text = await res.text().catch(() => "");
-    if (/incorrect password|password.*(wrong|incorrect)|account.*not.*exist/i.test(text)) throw new BambuError("bad_password", "Bambu says that email and password don't match", 400);
+    // Bambu's text has been "Incorrect password" and "Incorrect account or password." (2026-12-13).
+    if (/incorrect|password|account.*(not.*exist|not.*registered)/i.test(text)) throw new BambuError("bad_password", WRONG_PASSWORD, 400);
     throw new BambuError("unexpected", `Bambu refused the sign-in: ${text.slice(0, 200)}`, 400);
   }
   const b = await json<LoginBody>(res, "sign-in");

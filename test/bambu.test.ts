@@ -21,17 +21,20 @@ const PASSWORD = "bambu-password-do-not-log";
 const sent: { email: string; type: string }[] = [];
 let csrfWorks = true;
 let firewall = false;
+let robotCheck = false;
 const dead = new Set<string>();
 const bambu = new Hono();
 bambu.post("/v1/user-service/user/login", async (c) => {
   if (firewall) return c.html("<html>Attention Required! | Cloudflare</html>", 403);
+  if (robotCheck) return c.json({ error: "We need to confirm that you are not a robot.", captchaId: "abc", apiServers: ["gcaptcha4.geetest.com"] }, 418);
   const b = await c.req.json<{ account: string; password?: string; code?: string }>();
   if (b.code !== undefined) {
     if (b.code === "123456") return c.json({ accessToken: TOKEN, refreshToken: TOKEN, expiresIn: 7776000, loginType: "" });
     if (b.code === "111111") return c.json({ code: 1, error: "expired" }, 400);
     return c.json({ code: 2, error: "incorrect" }, 400);
   }
-  if (b.password !== PASSWORD) return c.json({ code: 3, error: "Incorrect password" }, 400);
+  // Bambu's own wording, 2026-12-13.
+  if (b.password !== PASSWORD) return c.json({ code: 1, error: "Incorrect account or password." }, 400);
   if (b.account.startsWith("code")) return c.json({ loginType: "verifyCode", accessToken: "" });
   if (b.account.startsWith("tfa")) return c.json({ loginType: "tfa", tfaKey: "tfa-key-1" });
   return c.json({ accessToken: b.account.startsWith("dead") ? DEAD_TOKEN : TOKEN, refreshToken: TOKEN, expiresIn: 7776000, loginType: "" });
@@ -198,7 +201,13 @@ describe("signing in", () => {
 
   it("wrong passwords slow down; Bambu's firewall doesn't count against the person", async () => {
     const from = "10.32.0.1";
-    for (let i = 0; i < 4; i++) expect((await signin({ email: "maker@example.com", password: "nope" }, from)).status).toBe(400);
+    for (let i = 0; i < 4; i++) {
+      const r = await signin({ email: "maker@example.com", password: "nope" }, from);
+      expect(r.status).toBe(400);
+      const b = await j(r);
+      expect(b.kind).toBe("bad_password");
+      expect(b.error).toMatch(/Google or Apple/);
+    }
     const slowed = await signin({ email: "maker@example.com", password: PASSWORD }, from);
     expect(slowed.status).toBe(429);
     expect(slowed.headers.get("retry-after")).toBeTruthy();
@@ -207,11 +216,29 @@ describe("signing in", () => {
     firewall = true;
     for (let i = 0; i < 5; i++) {
       const r = await signin({ email: "maker@example.com", password: PASSWORD }, from);
-      expect(r.status).toBe(503);
+      expect(r.status).toBe(424);
       expect((await j(r)).kind).toBe("blocked");
     }
+    firewall = false;
     const events = await sql<{ kind: string }[]>`select kind from diag_events where kind = 'bambu.signin.failed'`;
     expect(events.length).toBeGreaterThanOrEqual(9);
+  });
+
+  it("Bambu's robot check says so plainly, and slows further tries", async () => {
+    await sql`delete from auth_throttle`;
+    robotCheck = true;
+    try {
+      const r = await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.2");
+      expect(r.status).toBe(429);
+      const b = await j(r);
+      expect(b.kind).toBe("captcha");
+      expect(b.error).toMatch(/robot check/);
+      for (let i = 0; i < 3; i++) await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.2");
+      expect((await signin({ email: "maker@example.com", password: PASSWORD }, "10.32.0.2")).headers.get("retry-after")).toBeTruthy();
+    } finally {
+      robotCheck = false;
+      await sql`delete from auth_throttle`;
+    }
   });
 });
 

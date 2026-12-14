@@ -20,19 +20,22 @@ import { clientIp, type Env } from "./auth.ts";
  * address, the same doubling delay as Parsec's own sign-in, so Parsec never hammers Bambu with someone's password.
  */
 
-const STATUS: Record<BambuError["kind"], 400 | 409 | 429 | 502 | 503> = {
+// Never 502/503/504: Cloudflare swaps those for its own page, and the person sees no reason at all (a friend, 2026-12-13).
+const STATUS: Record<BambuError["kind"], 400 | 409 | 424 | 429> = {
   bad_password: 400,
   code_incorrect: 400,
   code_expired: 400,
   unauthorized: 400,
   csrf: 409,
   rate_limited: 429,
-  blocked: 503,
-  network: 502,
-  unexpected: 502,
+  captcha: 429,
+  blocked: 424,
+  network: 424,
+  unexpected: 424,
 };
-// Wrong answers from the person count towards the slow-down; Bambu's own trouble doesn't.
-const THEIR_FAULT = new Set<BambuError["kind"]>(["bad_password", "code_incorrect", "code_expired", "unauthorized"]);
+// Wrong answers from the person count towards the slow-down, and so does Bambu's robot check (more tries only
+// prolong it); Bambu's other trouble doesn't.
+const THEIR_FAULT = new Set<BambuError["kind"]>(["bad_password", "code_incorrect", "code_expired", "unauthorized", "captcha"]);
 
 const Region = z.enum(["global", "cn"]);
 const SignIn = z.object({ email: z.string().trim().email().max(200), password: z.string().max(200).optional(), region: Region.default("global") });

@@ -34,7 +34,8 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const requestId = (body as { requestId?: string }).requestId ?? res.headers.get("x-request-id") ?? undefined;
-    const error = (body as { error?: string }).error ?? res.statusText;
+    // HTTP/2 has no status text, and a page from Cloudflare isn't JSON: never let the message be blank.
+    const error = (body as { error?: string }).error || res.statusText || `Parsec's server answered ${res.status}${requestId ? ` (request ${requestId})` : ""}; try again in a minute`;
     noteFailedRequest({ method, path, status: res.status, requestId, error });
     throw new ApiError(res.status, error, requestId);
   }

@@ -93,6 +93,8 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (go.isPending) return;
+    setError(null);
     go.mutate(!!password);
   };
   return (
@@ -106,6 +108,7 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
           <span className="text-sm font-medium">Bambu password</span>
           {/* Not autocomplete="current-password": the browser would offer Parsec's own password. */}
           <input className="input" type="password" autoComplete="new-password" value={password} placeholder="Blank: email me a code" onChange={(e) => setPassword(e.target.value)} />
+          <span className="block text-xs text-fg-muted">Sign in to Bambu with Google or Apple? Leave this blank.</span>
         </label>
       </div>
       <label className="flex flex-wrap items-center gap-2 text-sm">
@@ -116,7 +119,11 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
         </select>
       </label>
       <p className="text-xs text-fg-muted">Your password goes from Parsec's server to Bambu over HTTPS for this one sign-in and is never stored or logged. Bambu may email you a code or ask for your authenticator app next.</p>
-      {error && <p className="text-sm text-status-bad">{error}</p>}
+      {error !== null && (
+        <p role="alert" className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
+          {error || "Bambu didn't link: try again in a minute"}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={go.isPending || !email}>
           {go.isPending ? "Signing in…" : password ? "Sign in to Bambu" : "Email me a code"}
