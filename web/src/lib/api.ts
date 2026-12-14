@@ -362,6 +362,14 @@ export interface Member {
   since: string;
 }
 
+/** A password reset link, for the page that uses it (PARSEC-T-18.6). */
+export interface ResetInfo {
+  email: string;
+  displayName: string;
+  madeBy: string;
+  expiresAt: string;
+}
+
 export interface InviteInfo {
   projectName: string | null;
   role: "edit" | "view" | null;

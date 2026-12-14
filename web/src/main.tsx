@@ -15,6 +15,7 @@ import ProjectOverview from "./pages/ProjectOverview.tsx";
 import Import from "./pages/Import.tsx";
 import ImportReview from "./pages/ImportReview.tsx";
 import Invite from "./pages/Invite.tsx";
+import ResetPassword from "./pages/ResetPassword.tsx";
 import { KitPage } from "./pages/Kits.tsx";
 import Library, { LibraryIndex } from "./pages/Library.tsx";
 import Materials from "./pages/Materials.tsx";
@@ -74,6 +75,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/signin" element={<SignIn />} />
             <Route path="/signup" element={<SignUp />} />
             <Route path="/invite/:token" element={<Invite />} />
+            <Route path="/reset/:token" element={<ResetPassword />} />
             <Route path="/s/:token" element={<Share />} />
             {LEGACY.map((p) => (
               <Route key={p} path={`/${p}`} element={<LegacyRedirect />} />

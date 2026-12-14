@@ -13,7 +13,7 @@ export default function SignIn() {
   const qc = useQueryClient();
   const { session } = useSession();
   const def = useDefaultProject();
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(params.get("email") ?? "");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [needCode, setNeedCode] = useState(false);
@@ -51,6 +51,12 @@ export default function SignIn() {
             <h1 className="text-[28px] font-semibold leading-tight">Sign in</h1>
             <p className="mt-1 text-sm text-fg-muted">Your projects, printers and schedule.</p>
           </div>
+          {/* A fixed message, not text from the URL, so a crafted link can't put words on the sign-in page. */}
+          {params.get("reset") === "done" && !error && (
+            <p role="status" className="rounded-lg border border-status-good/40 bg-status-good/10 px-3 py-2 text-sm text-status-good">
+              Your password is changed. Sign in with the new one.
+            </p>
+          )}
           {!needCode ? (
             <>
               <label className="block space-y-1">

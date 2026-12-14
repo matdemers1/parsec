@@ -93,7 +93,13 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
   const [q, setQ] = useState("");
   const [show, setShow] = useState<"all" | "active" | "disabled">("all");
   const [inviting, setInviting] = useState(false);
+  const [resets, setResets] = useState<Record<string, { url: string; expiresAt: string }>>({});
   const act = useAdminAction();
+  const makeReset = (u: AdminUser) =>
+    act(async () => {
+      const link = await api<{ url: string; expiresAt: string }>(`/api/admin/users/${u.id}/reset-link`, { method: "POST" });
+      setResets((r) => ({ ...r, [u.id]: link }));
+    }, `Reset link made for ${nameOf(u)}`);
   const list = useMemo(
     () =>
       (users ?? [])
@@ -125,7 +131,7 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
       </div>
       {inviting && <AdminInvite />}
       <section className="card divide-y divide-edge" aria-label="People">
-        <div className="hidden grid-cols-[minmax(0,1fr)_140px_minmax(0,180px)_220px] gap-4 px-4 py-2.5 text-xs font-medium text-fg-muted xl:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_140px_minmax(0,180px)_310px] gap-4 px-4 py-2.5 text-xs font-medium text-fg-muted xl:grid">
           <span>Person</span>
           <span>Role</span>
           <span>Activity</span>
@@ -136,7 +142,7 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
           const self = u.id === me;
           const btn = "btn-ghost min-h-[32px] whitespace-nowrap px-2.5 py-0.5 text-xs";
           return (
-            <div key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3 xl:grid xl:grid-cols-[minmax(0,1fr)_140px_minmax(0,180px)_220px]">
+            <div key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3 xl:grid xl:grid-cols-[minmax(0,1fr)_140px_minmax(0,180px)_310px]">
               <div className="flex min-w-0 basis-full items-center gap-3 xl:basis-auto">
                 <Initials u={u} />
                 <div className="min-w-0">
@@ -192,6 +198,15 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
                     <>
                       <button
                         className={btn}
+                        title="A link that lets them choose a new password. Parsec doesn't email it: send it to them yourself."
+                        onClick={() =>
+                          (!resets[u.id] || confirm(`Make a new reset link for ${nameOf(u)}? The one you made before stops working.`)) && void makeReset(u)
+                        }
+                      >
+                        Reset password
+                      </button>
+                      <button
+                        className={btn}
                         title="End every session they have; they sign in again"
                         onClick={() => void act(() => api(`/api/admin/users/${u.id}/sign-out`, { method: "POST" }), `${nameOf(u)} is signed out everywhere`)}
                       >
@@ -209,10 +224,40 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
                     </>
                   ))}
               </div>
+              {resets[u.id] && <ResetLink name={nameOf(u)} link={resets[u.id]} onClose={() => setResets(({ [u.id]: _, ...rest }) => rest)} />}
             </div>
           );
         })}
       </section>
+    </div>
+  );
+}
+
+/** A reset link, shown once under the person's row (PARSEC-T-18.6). */
+function ResetLink({ name, link, onClose }: { name: string; link: { url: string; expiresAt: string }; onClose: () => void }) {
+  const toast = useToast();
+  return (
+    <div className="basis-full space-y-2 rounded-lg border border-edge bg-surface-sunken p-3 xl:col-span-4">
+      <div className="flex items-center gap-2">
+        <input className="input min-w-0 flex-1 font-mono text-xs" readOnly aria-label={`Password reset link for ${name}`} value={link.url} onFocus={(e) => e.target.select()} />
+        <button
+          className="btn-primary min-h-[34px] px-3 py-1 text-sm"
+          onClick={() =>
+            void navigator.clipboard.writeText(link.url).then(
+              () => toast({ text: "Link copied", tone: "good" }),
+              () => toast({ text: "Couldn't copy; select the link and copy it", tone: "bad" }),
+            )
+          }
+        >
+          Copy
+        </button>
+        <button className="btn-ghost min-h-[34px] px-2.5 py-1 text-sm" aria-label="Hide the link" onClick={onClose}>
+          Done
+        </button>
+      </div>
+      <p className="text-xs text-status-warn">
+        Send this to {name} yourself. It's shown once, works once, until {date(link.expiresAt)}. Setting a password signs them out everywhere.
+      </p>
     </div>
   );
 }

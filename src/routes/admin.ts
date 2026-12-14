@@ -7,6 +7,7 @@ import { PERMISSIONS, permissionsOf, requirePermission, ROLE_INFO, ROLES } from 
 import { turnstileKeys } from "../auth/turnstile.ts";
 import { approve, auditLog, decline, listUsers, pendingCount, saveSiteSettings, setDisabled, setRole, signOutEverywhere, siteSettings } from "../domain/admin.ts";
 import { Forbidden, NotFound } from "../domain/projects.ts";
+import { createResetLink } from "../domain/passwordReset.ts";
 import { closeProblemReport, connectionHealth, listDiag, listProblemReports, openProblemCount, problemReport } from "../domain/diag.ts";
 import { bad, body, param } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
@@ -59,6 +60,12 @@ export function adminRoutes() {
   });
 
   r.post("/users/:id/sign-out", users, async (c) => c.json({ sessions: await signOutEverywhere(sql, who(c), param(c, "id")) }));
+
+  /** A link that lets them set a new password (PARSEC-T-18.6). Shown once: only its hash is kept. */
+  r.post("/users/:id/reset-link", users, async (c) => {
+    const link = await createResetLink(sql, who(c), param(c, "id"));
+    return c.json({ url: new URL(`/reset/${link.token}`, config.baseUrl).toString(), expiresAt: link.expiresAt });
+  });
 
   r.get("/settings", settings, async (c) => c.json({ ...(await siteSettings(sql)), turnstile: turnstileKeys() !== null, baseUrl: config.baseUrl }));
 

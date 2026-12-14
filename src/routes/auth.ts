@@ -14,7 +14,8 @@ import { audit, can, permissionsOf, type SiteRole } from "../auth/rbac.ts";
 import { humanMessage, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
 import { notifyAdmins, pendingCount, siteSettings } from "../domain/admin.ts";
 import { resolveToken, type Scope } from "../auth/tokens.ts";
-import { findInvite, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
+import { findInvite, Forbidden, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
+import { findResetLink, MIN_PASSWORD, redeemResetLink } from "../domain/passwordReset.ts";
 
 export type Env = { Variables: { requestId?: string; userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null; host?: boolean } };
 
@@ -174,6 +175,25 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const s = await sessions.issue(sql, userId, "password", { ip, userAgent: c.req.header("user-agent") });
     sessions.writeSessionCookie(c, s.token, config.secure);
     return c.json({ status: "signed_in" });
+  });
+
+  /** A password reset link an admin made (PARSEC-T-18.6): who it's for, so the page can say so. */
+  r.get("/reset/:token", async (c) => {
+    const link = await findResetLink(sql, c.req.param("token"));
+    if (!link) return c.json({ error: "this reset link has been used, replaced or has expired; ask an admin for a new one" }, 404);
+    return c.json(link);
+  });
+
+  r.post("/reset/:token", async (c) => {
+    const parsed = z.object({ password: z.string().min(MIN_PASSWORD).max(1024) }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: `the password needs at least ${MIN_PASSWORD} characters` }, 400);
+    try {
+      return c.json(await redeemResetLink(sql, config.pepper, c.req.param("token"), parsed.data.password, clientIp(c)));
+    } catch (e) {
+      if (e instanceof NotFound) return c.json({ error: e.message }, 404);
+      if (e instanceof Forbidden) return c.json({ error: e.message }, 400);
+      throw e;
+    }
   });
 
   r.post("/logout", async (c) => {
