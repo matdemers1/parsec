@@ -16,7 +16,7 @@ import { notifyAdmins, pendingCount, siteSettings } from "../domain/admin.ts";
 import { resolveToken, type Scope } from "../auth/tokens.ts";
 import { findInvite, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 
-export type Env = { Variables: { userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null; host?: boolean } };
+export type Env = { Variables: { requestId?: string; userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null; host?: boolean } };
 
 const deps: login.AuthDeps = { sql, secretKey: config.secretKey, pepper: config.pepper };
 

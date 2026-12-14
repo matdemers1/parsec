@@ -1,4 +1,6 @@
 import { serve } from "@hono/node-server";
+import { bridgeConsole, log } from "./obs/log.ts";
+import { startDiagPrune } from "./domain/diag.ts";
 import { config } from "./config.ts";
 import { migrate } from "./db/index.ts";
 import { createOidcClient, type OidcClient } from "./auth/oidc.ts";
@@ -16,6 +18,8 @@ import { SEED_DIR, setWatcher } from "./routes/api.ts";
 import { setRawArchive } from "./routes/stats.ts";
 import { createApp } from "./server.ts";
 
+// Structured logs (PARSEC-T-21.2): the server's console.* lines come out as JSON with a component and request id.
+bridgeConsole();
 await migrate();
 await bootstrap(SEED_DIR);
 let oidc: OidcClient | null = null;
@@ -46,5 +50,7 @@ if (process.env.PARSEC_WATCH !== "off") {
 printerEvents.on("alerts", (printerId: number, alerts: Alert[]) => void notify(sql, config.secretKey, config.baseUrl, printerId, alerts));
 // Live camera (PARSEC-T-17.3): off unless GO2RTC_URL points at the camera service.
 startCameraSync(sql, config.secretKey);
-process.on("unhandledRejection", (e) => console.error("[unhandled]", e));
+process.on("unhandledRejection", (e) => log.error({ component: "unhandled", err: e }, "unhandled rejection"));
+// Diagnostics are kept 30 days (PARSEC-T-21.2).
+startDiagPrune(sql);
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));

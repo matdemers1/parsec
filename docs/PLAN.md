@@ -449,6 +449,16 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   - Optional and needing the owner's OK (homelab change): ship the container's JSON logs to Loki on nebula (:3101).
     The in-app tables are the primary record either way.
 
+  **T-21.2 built (2026-12-13, branch `cloud`, not deployed).** `src/obs/` holds the pino logger (`createLog`, `logger(component)`,
+  `bridgeConsole()` turning the old `[tag]` console lines into JSON), `redact.ts` (secret keys, URL credentials, bearer tokens,
+  JWTs, `pst_` tokens), `context.ts` (AsyncLocalStorage request id + user) and `http.ts` (`requestContext`, `requestUser`,
+  `serverError`). Migration 043 adds `diag_events` and `problem_reports`; `src/domain/diag.ts` writes events, throttles
+  repeats, prunes after 30 days and works out uptime from `printer_log`. The watcher records conn.up/down/error (errors
+  at most once per printer per 10 min), sends record send.failed, commands record command.refused/failed. The web app adds
+  Problem IDs to 5xx/offline errors, catches page crashes and browser errors, has Report a problem in the sidebar and an
+  Admin → Diagnostics tab (summary, connections with "up, quiet" after 15 min without a report, reports, events).
+  `LOG_LEVEL=debug` adds successful reads to the access log; `LOG_FORMAT=text` prints readable lines in a dev terminal.
+
 - **T-21.3 Bambu account sign-in (migration 044).**
   - `bambu_accounts`: `user_id`, `region` (global|cn), `bambu_uid` (`u_…`, from the token), a masked email for
     display, sealed `access_token` and `refresh_token` (`encryptSecret`), `expires_at`, `status`

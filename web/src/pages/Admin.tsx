@@ -10,13 +10,14 @@ import { ago, date } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { AdminInvite, ROLE_BLURBS, ROLE_NAMES } from "./Account.tsx";
+import { Diagnostics } from "./Diagnostics.tsx";
 
 /**
  * The admin panel (PARSEC-P-18): people and their roles, sign-up requests, what each role may do, who may ask for an
  * account, and the audit log. Only for accounts whose role carries the admin permissions; the server checks each call.
  */
 
-type Tab = "people" | "requests" | "roles" | "signup" | "audit";
+type Tab = "people" | "requests" | "roles" | "signup" | "audit" | "diagnostics";
 const ROLES: SiteRole[] = ["admin", "maker", "member", "viewer"];
 
 export default function Admin() {
@@ -39,6 +40,7 @@ export default function Admin() {
     { id: "roles", label: "Roles" },
     ...(can("admin.settings") ? [{ id: "signup" as const, label: "Sign-up" }] : []),
     ...(can("admin.audit") ? [{ id: "audit" as const, label: "Audit log" }] : []),
+    ...(can("admin.audit") ? [{ id: "diagnostics" as const, label: "Diagnostics" }] : []),
   ];
   return (
     <div className="space-y-6">
@@ -51,6 +53,7 @@ export default function Admin() {
       {tab === "roles" && <Roles users={users.data?.users} />}
       {tab === "signup" && <SignUpSettings />}
       {tab === "audit" && <Audit />}
+      {tab === "diagnostics" && <Diagnostics />}
     </div>
   );
 }

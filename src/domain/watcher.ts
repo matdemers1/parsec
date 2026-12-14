@@ -9,6 +9,7 @@ import { familyPrefix, jobName, mergeReport, parseTelemetry } from "./telemetry.
 import { alertsFor, type AlertState } from "./alerts.ts";
 import { newRecorderState, record, summarizeJob, type RawArchive, type RecorderState } from "./history.ts";
 import { syncCardSoon } from "./printerArchive.ts";
+import { diag, Throttle } from "./diag.ts";
 
 /**
  * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
@@ -217,6 +218,8 @@ interface Conn {
   alert: AlertState | null;
   /** What the history recorder last kept (PARSEC-P-20). */
   rec: RecorderState;
+  /** When this connection last came up, for how long it lasted (PARSEC-T-21.2). */
+  upAt: number | null;
 }
 
 /**
@@ -244,6 +247,8 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
   const log = opts.log ?? console.log;
   const conns = new Map<number, Conn>();
   let stopped = false;
+  // A printer that can't be reached fails every 15 s: one conn.error per printer and reason every 10 minutes.
+  const errThrottle = new Throttle(10 * 60_000);
 
   const setStatus = (printerId: number, connected: boolean, error: string | null) =>
     sql`insert into printer_status (printer_id, connected, error) values (${printerId}, ${connected}, ${error})
@@ -272,7 +277,7 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       connectTimeout: 10_000,
       protocolVersion: 4,
     });
-    const c: Conn = { client, serial: row.serial, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null, rec: newRecorderState() };
+    const c: Conn = { client, serial: row.serial, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null, rec: newRecorderState(), upAt: null };
     client.on("connect", async () => {
       const cert = (client.stream as TLSSocket).getPeerCertificate?.();
       const fp = cert?.fingerprint256 ?? null;
@@ -280,12 +285,16 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       if (cur?.cert_sha256 && fp && cur.cert_sha256 !== fp) {
         log(`[watch] printer ${row.printer_id}: certificate changed; not trusting it`);
         void setStatus(row.printer_id, false, "the printer's certificate changed since it was first seen; re-save its LAN settings if that's expected");
+        void diag(sql, "conn.error", { level: "error", printerId: row.printer_id, userId: null, requestId: null, message: "certificate changed; not trusting it", detail: { transport: "lan", host: row.host, pinned: cur.cert_sha256, seen: fp } });
         client.end(true);
         return;
       }
       if (!cur?.cert_sha256 && fp) await sql`update printer_lan set cert_sha256 = ${fp} where printer_id = ${row.printer_id}`;
       void setStatus(row.printer_id, true, null);
       log(`[watch] printer ${row.printer_id}: connected to ${row.host}`);
+      c.upAt = Date.now();
+      errThrottle.reset(`${row.printer_id}`);
+      void diag(sql, "conn.up", { printerId: row.printer_id, userId: null, requestId: null, message: `connected over LAN to ${row.host}`, detail: { transport: "lan", host: row.host } });
       // A fresh baseline for the change log: the first report after connecting is logged as `connected`.
       c.rec = newRecorderState();
       c.seen = { ...c.seen, jobId: undefined };
@@ -338,13 +347,23 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
         if (telemetry) await record(sql, row.printer_id, c.rec, snapshot, telemetry, c.seen.jobId ?? null).catch((e) => log(`[watch] printer ${row.printer_id}: history: ${(e as Error).message}`));
       }).catch((e) => log(`[watch] printer ${row.printer_id}: ${(e as Error).message}`));
     });
-    client.on("error", (e) => void setStatus(row.printer_id, false, lanError(e.message, row.host)));
+    client.on("error", (e) => {
+      const reason = lanError(e.message, row.host);
+      void setStatus(row.printer_id, false, reason);
+      const held = errThrottle.take(`${row.printer_id}`);
+      if (held !== null)
+        void diag(sql, "conn.error", { level: "warn", printerId: row.printer_id, userId: null, requestId: null, message: reason, detail: { transport: "lan", host: row.host, error: e.message, code: (e as { code?: unknown }).code, repeatsSinceLast: held } });
+    });
     // A refused login closes too: keep the error that said why.
     client.on("close", () => {
       void sql`update printer_status set connected = false, updated_at = now() where printer_id = ${row.printer_id}`
         .then(() => printerEvents.emit("status", row.printer_id))
         .catch(() => {});
       // Only a connection that was up counts as a disconnect in the log (reconnect attempts close too).
+      if (c.upAt !== null) {
+        void diag(sql, "conn.down", { level: "warn", printerId: row.printer_id, userId: null, requestId: null, message: `LAN connection to ${row.host} closed`, detail: { transport: "lan", host: row.host, connectedForMs: Date.now() - c.upAt, hadReport: !!c.rec.facts } });
+        c.upAt = null;
+      }
       if (c.rec.facts) {
         c.rec = newRecorderState();
         void sql`insert into printer_log (printer_id, kind, detail) values (${row.printer_id}, 'disconnected', '{}')`.catch(() => {});

@@ -1,3 +1,5 @@
+import { diag } from "../domain/diag.ts";
+import { serverError } from "../obs/http.ts";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -1316,6 +1318,7 @@ function accountRoutes() {
       sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok, error) values (${p.id}, ${userId}, ${b.data.kind}, ${label}, ${sql.json(payloads as never)}, ${ok}, ${error})`;
     const why = refusal(b.data, p.telemetry, p.prefix);
     if (why) {
+      void diag(sql, "command.refused", { level: "info", printerId: p.id, message: why, detail: { kind: b.data.kind, label } });
       await log(false, why);
       return c.json({ error: `Not sent: ${why}.` }, 409);
     }
@@ -1326,6 +1329,7 @@ function accountRoutes() {
     try {
       await watcher.command(p.id, payloads);
     } catch (e) {
+      void diag(sql, "command.failed", { level: "warn", printerId: p.id, message: (e as Error).message, detail: { kind: b.data.kind, label, err: e } });
       await log(false, (e as Error).message);
       return c.json({ error: `Not sent: ${(e as Error).message}.` }, 502);
     }
@@ -1598,8 +1602,7 @@ export function apiRoutes() {
     if (e instanceof NotFound) return c.json({ error: e.message }, 404);
     if (e instanceof Forbidden || e instanceof PermissionDenied) return c.json({ error: e.message }, 403);
     if (e instanceof ShelfError) return c.json({ error: e.message }, 400);
-    console.error("[api]", e);
-    return c.json({ error: e instanceof Error ? e.message : String(e) }, 500);
+    return serverError(c, e, "api");
   });
   r.route("/", accountRoutes());
   r.route("/", libraryRoutes());

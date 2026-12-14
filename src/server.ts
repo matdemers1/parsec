@@ -11,9 +11,14 @@ import { attachAuth, authRoutes, oidcRoutes, sameOrigin, tokenGuard, type Env } 
 import { adminRoutes } from "./routes/admin.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { shareRoutes } from "./routes/share.ts";
+import { diagRoutes } from "./routes/diag.ts";
+import { requestContext, requestUser, serverError } from "./obs/http.ts";
 
 export function createApp(oidc: () => OidcClient | null) {
   const app = new Hono<Env>();
+  // Request ids, the access log and the request's log context (PARSEC-T-21.2): first, so everything below has them.
+  app.use("*", requestContext);
+  app.onError((e, c) => serverError(c, e, "app", "something went wrong on Parsec's side"));
   app.use(
     "*",
     secureHeaders({
@@ -42,11 +47,13 @@ export function createApp(oidc: () => OidcClient | null) {
   });
   app.use("*", sameOrigin);
   app.use("*", attachAuth);
+  app.use("*", requestUser);
   app.use("*", tokenGuard);
   app.route("/api/auth", authRoutes(oidc));
   app.route("/auth/oidc", oidcRoutes(oidc));
   app.route("/api/share", shareRoutes());
   app.route("/api/admin", adminRoutes());
+  app.route("/api/diag", diagRoutes());
   app.route("/api", apiRoutes());
   app.route("/files", fileRoutes());
   app.route("/mcp", mcpRoutes((req) => app.fetch(req)));

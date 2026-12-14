@@ -6,6 +6,7 @@ import { useProject } from "../lib/project.tsx";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { useSession, useSignOut } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
+import { ErrorBoundary, ReportProblemDialog } from "./ReportProblem.tsx";
 
 /** The Parsec mark: a spool on a teal tile. Fixed colours, the same in both themes (PARSEC-T-16.1). */
 export function Logo({ className = "" }: { className?: string }) {
@@ -330,6 +331,7 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
   const signOut = useSignOut();
   const { session, can } = useSession();
   const { slug } = useProject();
+  const [reporting, setReporting] = useState(false);
   const seesPrinters = useSeesPrinters();
   const libs = useQuery({
     queryKey: ["libraries"],
@@ -417,6 +419,11 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
           <Icon name="settings" className="h-[18px] w-[18px]" />
           {!rail && "Settings"}
         </NavLink>
+        <button className={`w-full ${row(false)}`} onClick={() => setReporting(true)} title={rail ? "Report a problem" : undefined} aria-label={rail ? "Report a problem" : undefined}>
+          <Icon name="alert" className="h-[18px] w-[18px]" />
+          {!rail && "Report a problem"}
+        </button>
+        {reporting && <ReportProblemDialog onClose={() => setReporting(false)} />}
         <button className={`w-full ${row(false)}`} onClick={signOut} title={rail ? "Sign out" : undefined} aria-label={rail ? "Sign out" : undefined}>
           <Icon name="signout" className="h-[18px] w-[18px]" />
           {!rail && "Sign out"}
@@ -629,7 +636,9 @@ function AppShell() {
           </div>
         )}
         <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
-          <Outlet />
+          <ErrorBoundary resetKey={loc.pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
       <TabBar more={drawer} onMore={() => setDrawer(true)} />
@@ -683,7 +692,9 @@ function PublicShell() {
         </Link>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
-        <Outlet />
+        <ErrorBoundary resetKey={loc.pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
     </div>
   );

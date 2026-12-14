@@ -33,7 +33,7 @@ async function upload(slug: string, file: File, source: string) {
   const q = new URLSearchParams({ name: file.name, ...(source.trim() ? { source: source.trim() } : {}) });
   const res = await fetch(`/api/libraries/${slug}/addons?${q}`, { method: "POST", credentials: "same-origin", body: file });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, (body as { error?: string }).error ?? res.statusText);
+  if (!res.ok) throw new ApiError(res.status, (body as { error?: string }).error ?? res.statusText, res.headers.get("x-request-id") ?? undefined);
   return body as { files: (LibFile & { shape: Shape })[]; notes: string[] };
 }
 

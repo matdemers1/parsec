@@ -1,3 +1,5 @@
+import { diag } from "../domain/diag.ts";
+import { sql } from "../db/index.ts";
 import { Hono } from "hono";
 import { config } from "../config.ts";
 import type { Env } from "./auth.ts";
@@ -317,7 +319,7 @@ export function mcpRoutes(fetchApp: Fetch) {
             return ok({ content: [{ type: "text", text: JSON.stringify(result, null, 1) }] });
           } catch (e) {
             if (e instanceof ToolFailed) return ok({ content: [{ type: "text", text: e.message }], isError: true });
-            console.error(`[mcp] ${tool.name}:`, e);
+            void diag(sql, "api.5xx", { level: "error", message: e instanceof Error ? e.message : String(e), detail: { component: "mcp", tool: tool.name, err: e } });
             return ok({ content: [{ type: "text", text: `${tool.name} went wrong inside Parsec; the server log has the details` }], isError: true });
           }
         }

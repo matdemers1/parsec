@@ -1,19 +1,43 @@
+import { noteFailedRequest } from "./diag.ts";
+
+/**
+ * A call Parsec answered with an error. When the failure was Parsec's (5xx) or the server couldn't be reached, the
+ * message ends with the request's Problem ID, which matches the server's logs and Admin → Diagnostics (PARSEC-T-21.2).
+ */
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
+  constructor(
+    public status: number,
+    message: string,
+    public requestId?: string,
+  ) {
+    super(status >= 500 || status === 0 ? `${message}${requestId ? ` (Problem ID ${requestId})` : ""}` : message);
   }
 }
 
 export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    credentials: "same-origin",
-    headers: { ...(init?.json !== undefined ? { "Content-Type": "application/json" } : {}), ...init?.headers },
-    body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
-  });
+  const method = (init?.method ?? "GET").toUpperCase();
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...init,
+      credentials: "same-origin",
+      headers: { ...(init?.json !== undefined ? { "Content-Type": "application/json" } : {}), ...init?.headers },
+      body: init?.json !== undefined ? JSON.stringify(init.json) : init?.body,
+    });
+  } catch (e) {
+    // Offline, or the server is restarting: no request id, but still worth keeping for a report.
+    if ((e as Error).name === "AbortError") throw e;
+    noteFailedRequest({ method, path, status: 0, error: (e as Error).message });
+    throw new ApiError(0, "couldn't reach Parsec; check your connection and try again");
+  }
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, (body as { error?: string }).error ?? res.statusText);
+  if (!res.ok) {
+    const requestId = (body as { requestId?: string }).requestId ?? res.headers.get("x-request-id") ?? undefined;
+    const error = (body as { error?: string }).error ?? res.statusText;
+    noteFailedRequest({ method, path, status: res.status, requestId, error });
+    throw new ApiError(res.status, error, requestId);
+  }
   return body as T;
 }
 

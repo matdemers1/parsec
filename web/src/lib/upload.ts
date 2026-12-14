@@ -45,9 +45,9 @@ export async function uploadFile(
     if (signal?.aborted) throw new DOMException("stopped", "AbortError");
     const chunk = f.file.slice(at, Math.min(at + s.chunk, f.file.size));
     const res = await fetch(`${base}/uploads/${s.id}?offset=${at}`, { method: "PUT", body: chunk, credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, signal });
-    const body = (await res.json().catch(() => ({}))) as { received?: number; error?: string };
+    const body = (await res.json().catch(() => ({}))) as { received?: number; error?: string; requestId?: string };
     if (res.status === 409 && typeof body.received === "number") at = body.received;
-    else if (!res.ok) throw new ApiError(res.status, body.error ?? res.statusText);
+    else if (!res.ok) throw new ApiError(res.status, body.error ?? res.statusText, body.requestId ?? res.headers.get("x-request-id") ?? undefined);
     else at = body.received!;
     onProgress(at);
   }

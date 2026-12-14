@@ -6,6 +6,7 @@ import { Layout, LegacyRedirect, ProjectGate } from "./components/Layout.tsx";
 import { ProjectFrame } from "./components/ProjectFrame.tsx";
 import "./index.css";
 import { ToastProvider } from "./lib/toast.tsx";
+import { installDiagnostics } from "./lib/diag.ts";
 import Account from "./pages/Account.tsx";
 import Board from "./pages/Board.tsx";
 import Build from "./pages/Build.tsx";
@@ -34,6 +35,9 @@ import Timeline from "./pages/Timeline.tsx";
 import { DropOffs, Schedule, WorkspaceHome } from "./pages/Workspace.tsx";
 import { PrinterPage, Printers } from "./pages/Printers.tsx";
 import { Stats } from "./pages/Stats.tsx";
+
+// Browser errors go to Admin → Diagnostics (PARSEC-T-21.2).
+installDiagnostics();
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 

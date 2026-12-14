@@ -1,3 +1,4 @@
+import { serverError } from "../obs/http.ts";
 import { Hono, type Context, type Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -32,8 +33,7 @@ export function shareRoutes() {
   r.onError((e, c) => {
     if (e instanceof NotFound) return c.json({ error: e.message }, 404);
     if (e instanceof Forbidden) return c.json({ error: e.message }, 403);
-    console.error("[share]", e);
-    return c.json({ error: "something went wrong on Parsec's side" }, 500);
+    return serverError(c, e, "share", "something went wrong on Parsec's side");
   });
   r.use("/:token/*", linked);
   r.use("/:token", linked);

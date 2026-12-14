@@ -1,3 +1,4 @@
+import { diag } from "./diag.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
@@ -132,6 +133,8 @@ async function runSend(deps: SendDeps, id: number, plate: PlateRow, prefix: stri
   } catch (e) {
     const msg = (e as Error).message;
     await status("failed", { error: msg }).catch(() => {});
+    // The send runs after its request returned; the request's context (and id) carries over (PARSEC-T-21.2).
+    void diag(sql, "send.failed", { level: "error", printerId: plate.printer_id, userId, message: msg, detail: { sendId: id, plateId: plate.id, file, err: e } });
     await sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok, error) values (${plate.printer_id}, ${userId}, 'send', ${`Send plate #${String(plate.seq).padStart(4, "0")}`}, ${sql.json({ file } as never)}, false, ${msg})`.catch(() => {});
   }
 }
