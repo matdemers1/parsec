@@ -310,6 +310,9 @@ export interface AdminUser {
   totp: boolean;
   hasPassword: boolean;
   d3Auth: boolean;
+  bambu: { status: "linked" | "needs_signin" | "error"; email: string; region: string; linkedAt: string; expiresAt: string | null; lastError: string | null } | null;
+  printerList: { id: number; name: string; model: string; connection: "none" | "lan" | "cloud"; connected: boolean; reportAt: string | null }[];
+  openReports: number;
 }
 
 export interface AuditEntry {

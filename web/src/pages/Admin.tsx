@@ -232,11 +232,76 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
                     </RowMenu>
                   ))}
               </div>
+              <PersonDetails u={u} />
               {resets[u.id] && <ResetLink name={nameOf(u)} link={resets[u.id]} onClose={() => setResets(({ [u.id]: _, ...rest }) => rest)} />}
             </div>
           );
         })}
       </section>
+    </div>
+  );
+}
+
+const BAMBU: Record<NonNullable<AdminUser["bambu"]>["status"], { label: string; tone: Tone }> = {
+  linked: { label: "Bambu linked", tone: "good" },
+  needs_signin: { label: "Bambu: sign in again", tone: "warn" },
+  error: { label: "Bambu: problem", tone: "bad" },
+};
+const VIA = { lan: "LAN", cloud: "cloud", none: "not watched" } as const;
+
+/**
+ * A person's printers and how each is watched, their Bambu link and open problem reports (PARSEC-T-21.6), so a
+ * second printer owner can be helped from here and Diagnostics. Never their tokens: unlinking deletes them unseen.
+ */
+function PersonDetails({ u }: { u: AdminUser }) {
+  const act = useAdminAction();
+  if (!u.printerList.length && !u.bambu && !u.openReports) return null;
+  const off = u.status === "disabled";
+  return (
+    <div className="flex basis-full flex-wrap items-center gap-x-4 gap-y-2 pl-12 text-xs text-fg-secondary xl:col-span-4">
+      {u.printerList.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" aria-label={`${nameOf(u)}'s printers`}>
+          {u.printerList.map((p) => {
+            const live = p.connection !== "none" && p.connected && !off;
+            return (
+              <span key={p.id} className="inline-flex items-center gap-1.5 rounded-full border border-edge px-2 py-0.5" title={p.reportAt ? `Last report ${ago(p.reportAt)}` : "No report yet"}>
+                <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-status-good" : p.connection === "none" || off ? "bg-fg-muted/50" : "bg-status-bad"}`} />
+                {p.name}
+                <span className="text-fg-muted">· {off && p.connection !== "none" ? "paused, account off" : VIA[p.connection]}</span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {u.bambu && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Pill tone={BAMBU[u.bambu.status].tone} dot>
+            {BAMBU[u.bambu.status].label}
+          </Pill>
+          <span className="text-fg-muted" title={u.bambu.lastError ?? undefined}>
+            {u.bambu.email}
+            {u.bambu.region === "cn" ? " · China" : ""}
+            {u.bambu.expiresAt ? ` · until ${date(u.bambu.expiresAt)}` : ""}
+          </span>
+          <button
+            className="btn-ghost min-h-[26px] px-2 py-0 text-xs text-status-bad"
+            onClick={() => {
+              if (confirm(`Unlink ${nameOf(u)}'s Bambu account? Parsec deletes its sign-in at once and stops watching their cloud printers. They can sign in to Bambu again from Settings.`))
+                void act(() => api(`/api/admin/users/${u.id}/bambu`, { method: "DELETE" }), `${nameOf(u)}'s Bambu account is unlinked`);
+            }}
+          >
+            Unlink
+          </button>
+        </div>
+      )}
+      {u.openReports > 0 && (
+        <Link className="text-accent-ginger hover:underline" to="/admin/diagnostics">
+          {u.openReports} open {u.openReports === 1 ? "report" : "reports"}
+        </Link>
+      )}
+      <Link className="text-fg-muted hover:text-fg hover:underline" to={`/admin/diagnostics?user=${u.id}`}>
+        Their events
+      </Link>
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { turnstileKeys } from "../auth/turnstile.ts";
 import { approve, auditLog, decline, listUsers, pendingCount, saveSiteSettings, setDisabled, setRole, signOutEverywhere, siteSettings } from "../domain/admin.ts";
 import { Forbidden, NotFound } from "../domain/projects.ts";
 import { createResetLink } from "../domain/passwordReset.ts";
+import { getWatcher } from "./api.ts";
 import { unlink as unlinkBambu } from "../domain/bambuAccounts.ts";
 import { closeProblemReport, connectionHealth, listDiag, listProblemReports, openProblemCount, problemReport } from "../domain/diag.ts";
 import { bad, body, param } from "./access.ts";
@@ -59,7 +60,11 @@ export function adminRoutes() {
     const b = z.object({ role: Role.optional(), disabled: z.boolean().optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     if (b.data.role) await setRole(sql, who(c), param(c, "id"), b.data.role);
-    if (b.data.disabled !== undefined) await setDisabled(sql, who(c), param(c, "id"), b.data.disabled);
+    if (b.data.disabled !== undefined) {
+      await setDisabled(sql, who(c), param(c, "id"), b.data.disabled);
+      // Their cloud printers stop (or start) being watched now, not at the next sync (PARSEC-T-21.6).
+      void getWatcher()?.sync();
+    }
     return c.body(null, 204);
   });
 

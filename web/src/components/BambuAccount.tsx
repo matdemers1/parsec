@@ -119,6 +119,9 @@ function SignInForm({ email: initial, region: initialRegion, onCancel, onDone }:
         </select>
       </label>
       <p className="text-xs text-fg-muted">Your password goes from Parsec's server to Bambu over HTTPS for this one sign-in and is never stored or logged. Bambu may email you a code or ask for your authenticator app next.</p>
+      <p className="text-xs text-fg-muted">
+        Parsec's admins can see your printers' status, errors and project names when they help with a problem, but never your Bambu password or sign-in. They can unlink it.
+      </p>
       {error !== null && (
         <p role="alert" className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
           {error || "Bambu didn't link: try again in a minute"}

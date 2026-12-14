@@ -693,7 +693,9 @@ async function cloudAccounts(sql: Sql): Promise<Map<number, CloudAccount>> {
   const rows = await sql<(Omit<CloudAccount, "printers"> & { printer_id: number; serial: string; printer_name: string; model: string })[]>`
     select a.id, a.user_id, a.region, a.email, a.bambu_uid, a.access_token, a.status, a.updated_at, c.printer_id, c.serial, p.name as printer_name, p.model
     from printer_cloud c join bambu_accounts a on a.id = c.bambu_account_id join printers p on p.id = c.printer_id
-    where p.connection = 'cloud' and a.status = 'linked' order by a.id, c.printer_id`;
+      join users u on u.id = a.user_id
+    -- A turned-off account's printers aren't watched (PARSEC-T-21.6); they come back when it's turned on.
+    where p.connection = 'cloud' and a.status = 'linked' and u.status = 'active' order by a.id, c.printer_id`;
   const out = new Map<number, CloudAccount>();
   for (const r of rows) {
     const { printer_id, serial, printer_name, model, ...a } = r;

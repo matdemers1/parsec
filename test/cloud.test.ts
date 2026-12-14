@@ -262,6 +262,28 @@ describe("watching through the cloud", () => {
     online = true;
   });
 
+  it("Admin → People shows each person's printers, connections, Bambu link and open reports, never tokens", async () => {
+    await sql`insert into problem_reports (user_id, note) values (${ownerId}, 'the A1 went quiet')`;
+    const { users } = await j(req("/api/admin/users", { cookie: owner }));
+    const me = users.find((u: { id: string }) => u.id === ownerId);
+    expect(me.bambu.status).toBe("linked");
+    expect(me.bambu.email).toContain("•");
+    expect(JSON.stringify(me)).not.toContain(TOKEN.slice(0, 20));
+    expect(me.printerList.find((p: { id: number }) => p.id === a1)).toMatchObject({ connection: "cloud", connected: true });
+    expect(me.openReports).toBe(1);
+  });
+
+  it("a turned-off account's cloud printers stop being watched, and come back when it's on", async () => {
+    await waitFor(async () => broker.connectedClients > 0);
+    await sql`update users set status = 'disabled' where id = ${ownerId}`;
+    await watch!.sync();
+    await waitFor(async () => broker.connectedClients === 0);
+    await waitFor(async () => (await sql<{ connected: boolean }[]>`select connected from printer_status where printer_id = ${a1}`)[0]?.connected === false);
+    await sql`update users set status = 'active' where id = ${ownerId}`;
+    await watch!.sync();
+    await waitFor(async () => broker.connectedClients > 0);
+  });
+
   it("a token the broker refuses stops the connection and asks for a new sign-in", async () => {
     refuse = true;
     // Kick the connection (as a new sign-in would), with Bambu now refusing.

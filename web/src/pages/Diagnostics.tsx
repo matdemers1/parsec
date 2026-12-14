@@ -264,12 +264,15 @@ function ReportDetail({ id }: { id: number }) {
 }
 
 function Events() {
+  // ?user=… from Admin → People (PARSEC-T-21.6): one person's events.
+  const [params, setParams] = useSearchParams();
+  const user = params.get("user") ?? "";
   const [kind, setKind] = useState("");
   const [level, setLevel] = useState<Level | "">("");
   const [printer, setPrinter] = useState("");
   const [request, setRequest] = useState("");
   const health = useQuery({ queryKey: ["admin", "diag", "health"], queryFn: () => api<{ printers: Health[] }>("/api/admin/diag/health") });
-  const qs = new URLSearchParams({ limit: "50", ...(kind ? { kind } : {}), ...(level ? { level } : {}), ...(printer ? { printer } : {}), ...(request.trim() ? { request: request.trim() } : {}) });
+  const qs = new URLSearchParams({ limit: "50", ...(kind ? { kind } : {}), ...(level ? { level } : {}), ...(printer ? { printer } : {}), ...(request.trim() ? { request: request.trim() } : {}), ...(user ? { user } : {}) });
   const q = useInfiniteQuery({
     queryKey: ["admin", "diag", "events", qs.toString()],
     initialPageParam: 0,
@@ -303,6 +306,18 @@ function Events() {
           ))}
         </select>
         <input className="input w-44 font-mono" placeholder="Problem ID" value={request} onChange={(e) => setRequest(e.target.value)} aria-label="Problem ID" />
+        {user && (
+          <button
+            className="btn-ghost text-xs"
+            onClick={() => {
+              const next = new URLSearchParams(params);
+              next.delete("user");
+              setParams(next, { replace: true });
+            }}
+          >
+            One person's events · show everyone's
+          </button>
+        )}
       </div>
       {q.isLoading && <Spinner />}
       {!q.isLoading && !events.length && <p className="px-4 py-6 text-sm text-fg-muted">Nothing matches.</p>}

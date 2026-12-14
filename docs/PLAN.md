@@ -584,6 +584,19 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   - Honest caveat for the friend: his Bambu password passes through Parsec's server once, on its way to Bambu over
     HTTPS. It is the same trust he'd give Home Assistant's Bambu integration.
 
+  **T-21.6 built (2026-12-13, branch `cloud`).** No migration.
+  - `listUsers` adds `bambu` (status, masked email, region, linked, expiry, last error; never tokens),
+    `printerList` (each printer's connection, connected, last report) and `openReports`. Admin → People shows them
+    under each person: printer chips with a health dot, the Bambu pill with **Unlink** (the existing audited
+    `DELETE /api/admin/users/:id/bambu`), "N open reports" and **Their events** (`/admin/diagnostics?user=…`,
+    which Diagnostics → Events now reads).
+  - A turned-off account's cloud printers aren't watched: the watcher's `cloudAccounts`, `checkAccounts` and
+    `syncCloud` only take active users, and turning an account off or on re-syncs the watcher at once. Its Bambu
+    link stays, so turning it back on resumes watching. Last seen stays from sessions (there's no
+    `users.last_seen_at`).
+  - The Bambu sign-in form tells people what admins can see (status, errors, project names; never the password
+    or sign-in) and that admins can unlink it. The invite path for a Maker was already there.
+
 - **T-21.7 The trial week.**
   1. Deploy T-21.2 and record the LAN baseline.
   2. Deploy T-21.3 to T-21.5. Don't switch the printers before this, or Parsec loses them until it ships.

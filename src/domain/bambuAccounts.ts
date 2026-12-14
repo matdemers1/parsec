@@ -213,7 +213,8 @@ export async function markNeedsSignIn(sql: Sql, accountId: number, why: string) 
  * Network trouble and Bambu's firewall don't count against the account.
  */
 export async function checkAccounts(sql: Sql, secretKey: string, baseUrl: string, now = new Date()) {
-  const rows = await sql<Row[]>`select * from bambu_accounts where status = 'linked'`;
+  // Not for turned-off accounts (PARSEC-T-21.6): nobody to tell, and nothing to watch.
+  const rows = await sql<Row[]>`select a.* from bambu_accounts a join users u on u.id = a.user_id where a.status = 'linked' and u.status = 'active'`;
   for (const r of rows) {
     const token = accessToken(r, secretKey);
     if (!token) {

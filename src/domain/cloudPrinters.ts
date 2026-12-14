@@ -200,8 +200,8 @@ export async function backfillTasks(sql: Sql, printerId: number, tasks: Task[]):
 /** One pass over every linked account with printers in Parsec. */
 export async function syncCloud(sql: Sql, secretKey: string) {
   const accounts = await sql<{ id: number; user_id: string; region: bambu.Region; access_token: string; status: "linked" | "needs_signin" | "error" }[]>`
-    select a.id, a.user_id, a.region, a.access_token, a.status from bambu_accounts a
-    where a.status = 'linked' and exists (select 1 from printer_cloud c where c.bambu_account_id = a.id)`;
+    select a.id, a.user_id, a.region, a.access_token, a.status from bambu_accounts a join users u on u.id = a.user_id
+    where a.status = 'linked' and u.status = 'active' and exists (select 1 from printer_cloud c where c.bambu_account_id = a.id)`;
   for (const a of accounts) {
     const token = accessToken(a, secretKey);
     if (!token) continue;

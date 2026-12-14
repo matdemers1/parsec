@@ -3,6 +3,7 @@ import { audit, type SiteRole, type UserStatus } from "../auth/rbac.ts";
 import { revokeAllForUser } from "../auth/sessions.ts";
 import { alertSettings, sendBark, sendWeb } from "./alerts.ts";
 import { Forbidden, NotFound } from "./projects.ts";
+import { maskEmail } from "../bambu/cloud.ts";
 
 /** The admin panel's people and settings (PARSEC-P-18). Every change is written to the audit log by the caller's id. */
 
@@ -24,10 +25,15 @@ export interface AdminUser {
   totp: boolean;
   hasPassword: boolean;
   d3Auth: boolean;
+  /** Their Bambu link (PARSEC-T-21.6): state only, never tokens; the Bambu email masked. */
+  bambu: { status: "linked" | "needs_signin" | "error"; email: string; region: string; linkedAt: Date; expiresAt: Date | null; lastError: string | null } | null;
+  /** The printers they own, how each is watched, and whether it's reporting. */
+  printerList: { id: number; name: string; model: string; connection: "none" | "lan" | "cloud"; connected: boolean; reportAt: string | null }[];
+  openReports: number;
 }
 
 export async function listUsers(sql: Sql, opts: { status?: UserStatus } = {}): Promise<AdminUser[]> {
-  return sql<AdminUser[]>`
+  const rows = await sql<AdminUser[]>`
     select u.id, u.email, u.display_name as "displayName", u.role, u.status, u.signup_note as "signupNote",
       u.created_at as "createdAt", u.reviewed_at as "reviewedAt", u.disabled_at as "disabledAt",
       coalesce(nullif(r.display_name, ''), r.email) as "reviewedBy",
@@ -36,12 +42,20 @@ export async function listUsers(sql: Sql, opts: { status?: UserStatus } = {}): P
       (select count(*)::int from printers pr where pr.owner_id = u.id) as printers,
       (select count(*)::int from api_tokens t where t.user_id = u.id and t.revoked_at is null) as tokens,
       c.totp_confirmed_at is not null as totp, c.password_hash is not null as "hasPassword",
-      exists (select 1 from identities i where i.user_id = u.id) as "d3Auth"
+      exists (select 1 from identities i where i.user_id = u.id) as "d3Auth",
+      (select json_build_object('status', a.status, 'email', a.email, 'region', a.region, 'linkedAt', a.linked_at, 'expiresAt', a.expires_at, 'lastError', a.last_error)
+        from bambu_accounts a where a.user_id = u.id) as bambu,
+      coalesce((select json_agg(json_build_object('id', pr.id, 'name', pr.name, 'model', pr.model, 'connection', pr.connection,
+          'connected', coalesce(s.connected, false), 'reportAt', s.report_at) order by pr.id)
+        from printers pr left join printer_status s on s.printer_id = pr.id where pr.owner_id = u.id), '[]') as "printerList",
+      (select count(*)::int from problem_reports pr where pr.user_id = u.id and pr.status = 'open') as "openReports"
     from users u
     left join credentials c on c.user_id = u.id
     left join users r on r.id = u.reviewed_by
     where ${opts.status ?? null}::text is null or u.status = ${opts.status ?? null}
     order by (u.status = 'pending') desc, u.created_at`;
+  for (const r of rows) if (r.bambu) r.bambu.email = maskEmail(r.bambu.email);
+  return rows;
 }
 
 export async function pendingCount(sql: Sql): Promise<number> {
