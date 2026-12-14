@@ -16,14 +16,14 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 async function jobsFor(sql: Sql, userId: string, opts: { printerIds?: number[]; jobId?: number } = {}): Promise<StatsJob[]> {
   const see = sql`(pr.owner_id = ${userId} or pj.public or exists (select 1 from project_members m where m.project_id = pj.id and m.user_id = ${userId}))`;
   const rows = await sql<Record<string, unknown>[]>`
-    select j.*, pr.model, l.serial,
+    select j.*, pr.model, coalesce(l.serial, pc.serial) as serial,
       pf.meta->>'thumbnail' = 'true' as thumb,
       pl.id as pl_id, pl.seq as pl_seq, pl.status as pl_status, pl.seconds as pl_seconds, pl.grams as pl_grams, pl.pieces as pl_pieces,
       pl.started_at as pl_started, pl.done_at as pl_done, f.name as pl_filament, f.hex as pl_hex,
       case when ${see} then pj.slug else '' end as pj_slug,
       case when pj.id is null or ${see} then pj.name else 'Someone else''s project' end as pj_name,
       (select sum(c.grams) from spool_charges c where c.plate_id = pl.id) as pl_charged
-    from printer_jobs j join printers pr on pr.id = j.printer_id left join printer_lan l on l.printer_id = pr.id
+    from printer_jobs j join printers pr on pr.id = j.printer_id left join printer_lan l on l.printer_id = pr.id left join printer_cloud pc on pc.printer_id = pr.id
       left join printer_files pf on pf.id = j.file_id
       left join plates pl on pl.id = j.plate_id left join projects pj on pj.id = pl.project_id left join filaments f on f.code = pl.filament_code
     where pr.id in ${reachablePrinters(sql, userId)}
@@ -190,9 +190,9 @@ export function buildChecks(input: {
 
 export async function stats(sql: Sql, userId: string, raw?: RawArchive): Promise<StatsResponse> {
   const printerRows = await sql<Record<string, unknown>[]>`
-    select p.id, p.name, p.model, p.code, p.clock_offset_min, s.connected, s.report, l.serial,
+    select p.id, p.name, p.model, p.code, p.clock_offset_min, p.connection, s.connected, s.report, coalesce(l.serial, pc.serial) as serial,
       (select min(started_at) from printer_jobs j where j.printer_id = p.id and j.source = 'watcher') as watched_since
-    from printers p left join printer_status s on s.printer_id = p.id left join printer_lan l on l.printer_id = p.id
+    from printers p left join printer_status s on s.printer_id = p.id left join printer_lan l on l.printer_id = p.id left join printer_cloud pc on pc.printer_id = p.id
     where p.id in ${reachablePrinters(sql, userId)} order by p.id`;
   const ids = printerRows.map((r) => Number(r.id));
   const files = ids.length

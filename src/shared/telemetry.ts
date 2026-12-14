@@ -92,8 +92,10 @@ export interface PrinterLive {
   code: string;
   name: string;
   model: string;
-  /** LAN settings saved and switched on. */
+  /** Watched over the LAN or through Bambu's cloud (PARSEC-T-21.4). */
   watched: boolean;
+  /** How: controls, sends, the camera and the card need "lan". */
+  connection: "none" | "lan" | "cloud";
   connected: boolean;
   /** Why it isn't connected, in words. */
   error: string | null;

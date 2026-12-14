@@ -221,9 +221,10 @@ describe("a linked account", () => {
     const r = await req("/api/bambu/devices", { cookie: admin });
     const text = await r.text();
     expect(text).not.toContain("SECRET9");
+    const extra = { libraryKey: "a1", attached: null, sameSerial: null };
     expect(JSON.parse(text).devices).toEqual([
-      { serial: "03919D000000001", name: "A1 one", online: true, printStatus: "RUNNING", modelCode: "N2S", productName: "A1", nozzle: 0.4 },
-      { serial: "03919D000000002", name: "A1 two", online: false, printStatus: "IDLE", modelCode: "N2S", productName: "A1", nozzle: 0.4 },
+      { serial: "03919D000000001", name: "A1 one", online: true, printStatus: "RUNNING", modelCode: "N2S", productName: "A1", nozzle: 0.4, ...extra },
+      { serial: "03919D000000002", name: "A1 two", online: false, printStatus: "IDLE", modelCode: "N2S", productName: "A1", nozzle: 0.4, ...extra },
     ]);
   });
 

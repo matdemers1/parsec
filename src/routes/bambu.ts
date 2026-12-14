@@ -5,8 +5,11 @@ import * as throttle from "../auth/throttle.ts";
 import { BambuError, userId as bambuUserId } from "../bambu/cloud.ts";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
-import { accessToken, accountDevices, accountRow, accountState, cancelSignIn, finishSignIn, NoPendingSignIn, resendCode, startSignIn, unlink } from "../domain/bambuAccounts.ts";
+import { accessToken, accountRow, accountState, cancelSignIn, finishSignIn, NoPendingSignIn, resendCode, startSignIn, unlink } from "../domain/bambuAccounts.ts";
+import { addDevice, attachDevice, accountDevices, detachDevice } from "../domain/cloudPrinters.ts";
 import { diag } from "../domain/diag.ts";
+import { Forbidden, NotFound } from "../domain/projects.ts";
+import { getWatcher, SEED_DIR } from "./api.ts";
 import { serverError } from "../obs/http.ts";
 import { bad, body } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
@@ -102,7 +105,7 @@ export function bambuRoutes() {
 
   r.get("/devices", async (c) => {
     try {
-      const d = await accountDevices(sql, config.secretKey, me(c));
+      const d = await accountDevices(sql, config.secretKey, SEED_DIR, me(c));
       return d ? c.json({ devices: d }) : c.json({ error: "no Bambu account linked" }, 404);
     } catch (e) {
       if (!(e instanceof BambuError)) throw e;
@@ -110,6 +113,48 @@ export function bambuRoutes() {
       return c.json({ error: e.message, kind: e.kind }, STATUS[e.kind]);
     }
   });
+
+  /** Watch one of your printers through the cloud as this Bambu device (PARSEC-T-21.4). */
+  r.post("/devices/:serial/attach", async (c) => {
+    const b = z.object({ printerId: z.number().int(), use: z.boolean().default(true) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return cloudStep(c, async () => {
+      await attachDevice(sql, config.secretKey, me(c), c.req.param("serial"), b.data.printerId, b.data.use);
+      await getWatcher()?.sync();
+      return { ok: true };
+    });
+  });
+
+  /** Add this Bambu device as a new printer, watched through the cloud. */
+  r.post("/devices/:serial/add", async (c) => {
+    const b = z.object({ model: z.string().min(1).max(40).optional(), name: z.string().trim().min(1).max(60).optional() }).safeParse((await body(c)) ?? {});
+    if (!b.success) return bad(c, b.error);
+    return cloudStep(c, async () => {
+      const p = await addDevice(sql, config.secretKey, SEED_DIR, me(c), c.req.param("serial"), b.data);
+      await getWatcher()?.sync();
+      return { printer: p };
+    });
+  });
+
+  /** Stop watching a printer through the cloud. */
+  r.delete("/printers/:id", async (c) => {
+    const ok = await detachDevice(sql, me(c), Number(c.req.param("id")));
+    await getWatcher()?.sync();
+    return ok ? c.json({ ok: true }) : c.json({ error: "that printer isn't attached to Bambu" }, 404);
+  });
+
+  /** Bambu's refusals as clear answers; Parsec's own (not found, not allowed) as theirs. */
+  async function cloudStep<T>(c: Context<Env>, fn: () => Promise<T>) {
+    try {
+      return c.json(await fn());
+    } catch (e) {
+      if (e instanceof NotFound) return c.json({ error: e.message }, 404);
+      if (e instanceof Forbidden) return c.json({ error: e.message }, 403);
+      if (!(e instanceof BambuError)) throw e;
+      void diag(sql, "bambu.devices.failed", { level: "warn", message: e.message, detail: { kind: e.kind } });
+      return c.json({ error: e.message, kind: e.kind }, STATUS[e.kind]);
+    }
+  }
 
   r.delete("/", async (c) => (await unlink(sql, me(c), me(c), clientIp(c))) ? c.json({ ok: true }) : c.json({ error: "no Bambu account linked" }, 404));
 

@@ -81,12 +81,19 @@ export async function removePrinter(sql: Sql, userId: string, id: number) {
 
 /** A printer's LAN settings for watching it (PARSEC-T-9.2), without the access code, plus what it last said. */
 export async function printerLan(sql: Sql, userId: string, id: number) {
-  const [p] = await sql`select 1 from printers where id = ${id} and owner_id = ${userId}`;
+  const [p] = await sql<{ connection: ConnectionKind }[]>`select connection from printers where id = ${id} and owner_id = ${userId}`;
   if (!p) throw new NotFound("no such printer");
+  const [cloud] = await sql<{ serial: string; device_name: string | null; product_name: string | null; online: boolean | null; email: string; status: string }[]>`
+    select c.serial, c.device_name, c.product_name, c.online, a.email, a.status from printer_cloud c join bambu_accounts a on a.id = c.bambu_account_id where c.printer_id = ${id}`;
   const [lan] = await sql<{ host: string; serial: string; enabled: boolean; cert_sha256: string | null }[]>`select host, serial, enabled, cert_sha256 from printer_lan where printer_id = ${id}`;
   const [status] = await sql<{ connected: boolean; error: string | null; state: string | null; job: string | null; percent: number | null; updated_at: Date }[]>`
     select connected, error, state, job, percent, updated_at from printer_status where printer_id = ${id}`;
-  return { lan: lan ? { host: lan.host, serial: lan.serial, enabled: lan.enabled, pinned: !!lan.cert_sha256, hasCode: true } : null, status: status ?? null };
+  return {
+    connection: p.connection,
+    lan: lan ? { host: lan.host, serial: lan.serial, enabled: lan.enabled, pinned: !!lan.cert_sha256, hasCode: true } : null,
+    cloud: cloud ? { serial: cloud.serial, deviceName: cloud.device_name, productName: cloud.product_name, online: cloud.online, account: cloud.email, accountStatus: cloud.status } : null,
+    status: status ?? null,
+  };
 }
 
 /** Where the serial reader dials: the printer's own MQTT port, unless a test points it at a stand-in. */
@@ -133,6 +140,7 @@ export async function savePrinterLan(sql: Sql, secretKey: string, userId: string
   const sealed = input.accessCode ? encryptSecret(input.accessCode, secretKey) : null;
   if (!cur) {
     await sql`insert into printer_lan (printer_id, host, serial, access_code, enabled) values (${id}, ${input.host}, ${serial}, ${sealed!}, ${input.enabled})`;
+    await lanSwitched(sql, id, input.enabled);
     return;
   }
   const fresh = cur.host !== input.host || sealed !== null;
@@ -140,11 +148,45 @@ export async function savePrinterLan(sql: Sql, secretKey: string, userId: string
     update printer_lan set host = ${input.host}, serial = ${serial}, enabled = ${input.enabled}, access_code = coalesce(${sealed}, access_code),
       cert_sha256 = ${fresh ? null : sql`cert_sha256`}, updated_at = now()
     where printer_id = ${id}`;
+  await lanSwitched(sql, id, input.enabled);
+}
+
+/** Watching over the LAN turned on or off from the LAN form: on switches the printer to LAN, off to none (PARSEC-T-21.4). */
+async function lanSwitched(sql: Sql, id: number, enabled: boolean) {
+  await sql`update printers set connection = case when ${enabled} then 'lan' when connection = 'lan' then 'none' else connection end where id = ${id}`;
+}
+
+export type ConnectionKind = "none" | "lan" | "cloud";
+
+/**
+ * Switch how a printer is watched (PARSEC-T-21.4). Both sets of settings are kept, so switching back is instant.
+ * printer_lan.enabled follows (connection = 'lan'), which keeps the LAN-only features (camera, files, card sync,
+ * controls) behind their existing checks.
+ */
+export async function setConnection(sql: Sql, userId: string, id: number, kind: ConnectionKind) {
+  const [p] = await sql<{ connection: ConnectionKind }[]>`select connection from printers where id = ${id} and owner_id = ${userId}`;
+  if (!p) throw new NotFound("no such printer");
+  if (kind === "lan") {
+    const [l] = await sql`select 1 from printer_lan where printer_id = ${id}`;
+    if (!l) throw new Forbidden("set up its LAN settings first (address and access code)");
+  }
+  if (kind === "cloud") {
+    const [c] = await sql<{ status: string }[]>`select a.status from printer_cloud c join bambu_accounts a on a.id = c.bambu_account_id where c.printer_id = ${id}`;
+    if (!c) throw new Forbidden("attach it to a printer on your Bambu account first (Settings → Bambu account)");
+    if (c.status !== "linked") throw new Forbidden("sign in to Bambu again first (Settings → Bambu account)");
+  }
+  await sql.begin(async (tx) => {
+    await tx`update printers set connection = ${kind} where id = ${id}`;
+    await tx`update printer_lan set enabled = ${kind === "lan"} where printer_id = ${id}`;
+    if (kind !== p.connection) await tx`update printer_status set connected = false, error = null, updated_at = now() where printer_id = ${id}`;
+  });
+  return { from: p.connection, to: kind };
 }
 
 export async function deletePrinterLan(sql: Sql, userId: string, id: number) {
   const [p] = await sql`select 1 from printers where id = ${id} and owner_id = ${userId}`;
   if (!p) throw new NotFound("no such printer");
   await sql`delete from printer_lan where printer_id = ${id}`;
+  await sql`update printers set connection = 'none' where id = ${id} and connection = 'lan'`;
   await sql`delete from printer_status where printer_id = ${id}`;
 }

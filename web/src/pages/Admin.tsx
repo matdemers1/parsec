@@ -604,6 +604,24 @@ const describe = (e: AuditEntry): ReactNode => {
       );
     case "printer.lan_removed":
       return <>removed LAN settings from printer #{d.printerId as number}</>;
+    case "printer.connection":
+      return (
+        <>
+          switched printer #{d.printerId as number} from {d.from as string} to {d.to as string}
+        </>
+      );
+    case "printer.cloud_attached":
+      return (
+        <>
+          linked <b className="font-medium text-fg">{d.printer as string}</b> to Bambu printer {d.device as string}
+        </>
+      );
+    case "printer.cloud_detached":
+      return (
+        <>
+          unlinked <b className="font-medium text-fg">{d.printer as string}</b> from Bambu
+        </>
+      );
     case "bambu.linked":
       return "linked their Bambu account";
     case "bambu.relinked":

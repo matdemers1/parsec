@@ -179,6 +179,9 @@ async function saveAccount(sql: Sql, secretKey: string, userId: string, region: 
 }
 
 export async function unlink(sql: Sql, userId: string, actorId: string, ip?: string | null): Promise<boolean> {
+  // Its printers stop being watched through the cloud; their LAN settings, if any, are still there to switch back to.
+  await sql`update printers set connection = 'none' where connection = 'cloud' and id in (
+    select c.printer_id from printer_cloud c join bambu_accounts a on a.id = c.bambu_account_id where a.user_id = ${userId})`;
   const [r] = await sql<{ id: number }[]>`delete from bambu_accounts where user_id = ${userId} returning id`;
   pending.delete(userId);
   if (!r) return false;
@@ -197,23 +200,11 @@ export function accessToken(r: Pick<Row, "access_token" | "status">, secretKey: 
   }
 }
 
-/** The printers on the person's Bambu account, without their LAN codes. */
-export async function accountDevices(sql: Sql, secretKey: string, userId: string) {
-  const r = await accountRow(sql, userId);
-  if (!r) return null;
-  const token = accessToken(r, secretKey);
-  if (!token) throw new BambuError("unauthorized", "sign in to Bambu again first");
-  try {
-    return (await bambu.devices(r.region, token)).map(({ accessCode: _drop, ...d }) => d);
-  } catch (e) {
-    if (e instanceof BambuError && e.kind === "unauthorized") await markNeedsSignIn(sql, r, e.message);
-    throw e;
-  }
-}
-
-async function markNeedsSignIn(sql: Sql, r: Row, why: string) {
-  await sql`update bambu_accounts set status = 'needs_signin', last_error = ${why}, last_checked_at = now(), updated_at = now() where id = ${r.id}`;
-  void diag(sql, "bambu.token.rejected", { level: "warn", userId: r.user_id, bambuAccountId: r.id, requestId: null, message: why });
+/** Bambu refused the stored token: stop using it until the person signs in again. */
+export async function markNeedsSignIn(sql: Sql, accountId: number, why: string) {
+  const [r] = await sql<{ user_id: string }[]>`
+    update bambu_accounts set status = 'needs_signin', last_error = ${why}, last_checked_at = now(), updated_at = now() where id = ${accountId} returning user_id`;
+  if (r) void diag(sql, "bambu.token.rejected", { level: "warn", userId: r.user_id, bambuAccountId: accountId, requestId: null, message: why });
 }
 
 /**
@@ -226,7 +217,7 @@ export async function checkAccounts(sql: Sql, secretKey: string, baseUrl: string
   for (const r of rows) {
     const token = accessToken(r, secretKey);
     if (!token) {
-      await markNeedsSignIn(sql, r, "Parsec couldn't read the stored token");
+      await markNeedsSignIn(sql, r.id, "Parsec couldn't read the stored token");
       continue;
     }
     try {
@@ -234,7 +225,7 @@ export async function checkAccounts(sql: Sql, secretKey: string, baseUrl: string
       await sql`update bambu_accounts set last_checked_at = now(), last_error = null, bambu_uid = coalesce(bambu_uid, ${uid}) where id = ${r.id}`;
     } catch (e) {
       if (e instanceof BambuError && e.kind === "unauthorized") {
-        await markNeedsSignIn(sql, r, "Bambu no longer accepts Parsec's sign-in");
+        await markNeedsSignIn(sql, r.id, "Bambu no longer accepts Parsec's sign-in");
         await notifyUser(sql, secretKey, baseUrl, r.user_id, { title: "Sign in to Bambu again", body: "Parsec's link to your Bambu account stopped working, so your cloud printers aren't being watched.", key: `bambu-signin:${r.id}` }, "/account#bambu");
         continue;
       }

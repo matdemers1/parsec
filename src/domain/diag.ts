@@ -188,11 +188,10 @@ export function uptimeWithin(marks: Mark[], from: Date, to: Date, upNow: boolean
 export async function connectionHealth(sql: Sql, windowsHours = [24, 168], now = new Date()): Promise<PrinterHealth[]> {
   const longest = Math.max(...windowsHours);
   const from = new Date(now.getTime() - longest * 3_600_000);
-  const printers = await sql<{ id: number; name: string; email: string; lan: boolean | null; connected: boolean | null; error: string | null; report_at: Date | null; updated_at: Date | null }[]>`
-    select p.id, p.name, u.email, l.enabled as lan, s.connected, s.error, s.report_at, s.updated_at
+  const printers = await sql<{ id: number; name: string; email: string; connection: "none" | "lan" | "cloud"; connected: boolean | null; error: string | null; report_at: Date | null; updated_at: Date | null }[]>`
+    select p.id, p.name, u.email, p.connection, s.connected, s.error, s.report_at, s.updated_at
     from printers p
     join users u on u.id = p.owner_id
-    left join printer_lan l on l.printer_id = p.id
     left join printer_status s on s.printer_id = p.id
     order by p.id`;
   if (!printers.length) return [];
@@ -214,7 +213,7 @@ export async function connectionHealth(sql: Sql, windowsHours = [24, 168], now =
       printerId: p.id,
       name: p.name,
       ownerEmail: p.email,
-      transport: p.lan ? "lan" : "none",
+      transport: p.connection,
       connected: !!p.connected,
       error: p.error,
       lastReportAt: p.report_at ?? null,
@@ -222,7 +221,7 @@ export async function connectionHealth(sql: Sql, windowsHours = [24, 168], now =
         const f = new Date(now.getTime() - h * 3_600_000);
         return {
           hours: h,
-          uptime: p.lan || m.length ? uptimeWithin(m, f, now, !!p.connected) : null,
+          uptime: p.connection !== "none" || m.length ? uptimeWithin(m, f, now, !!p.connected) : null,
           drops: m.filter((x) => !x.up && x.at >= f).length,
           errors: e.filter((x) => x.at >= f).length,
         };

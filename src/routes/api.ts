@@ -30,7 +30,7 @@ import {
 import { DEFAULT_SETTINGS, projectPrinters, saveSettings } from "../domain/settings.ts";
 import { buildableTo, pagePath } from "../domain/booklet.ts";
 import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
-import { addPrinter, deletePrinterLan, printerLan, printerLibrary, removePrinter, renamePrinter, savePrinterLan, userPrinters } from "../domain/printers.ts";
+import { addPrinter, deletePrinterLan, printerLan, printerLibrary, removePrinter, renamePrinter, savePrinterLan, setConnection, userPrinters } from "../domain/printers.ts";
 import {
   createInvite,
   createProject,
@@ -90,6 +90,9 @@ import { audit, can, siteRole } from "../auth/rbac.ts";
 
 /** Site permissions on top of signing in (PARSEC-P-18). */
 const runPrinters = requirePermission(sql, "printers.manage");
+// Bambu's authorization firmware refuses anything but its own apps over the cloud (PARSEC-T-21.4).
+const CLOUD_CONTROL = "Controls need the printer on LAN Only with Developer Mode. Through the cloud, Bambu only lets its own apps control the printer.";
+const CLOUD_SEND = "Parsec can't start prints through Bambu's cloud: download the plate and print it from Bambu Studio or Handy. Parsec spots the job by its file name.";
 const makeTokens = requirePermission(sql, "tokens.create");
 
 /** Where imported models came from (PARSEC-T-12.2). */
@@ -273,7 +276,7 @@ function projectRoutes() {
       // What the printer itself last said, when it's watched (PARSEC-T-9.2). The question is only for this project's plate.
       const [st] = await sql<{ connected: boolean; state: string | null; job: string | null; percent: number | null; remaining_min: number | null; layer: number | null; layers: number | null; updated_at: Date; prompt: string | null; prompt_plate_id: number | null; seq: number | null; watched: boolean; plate_id: number | null }[]>`
         select s.connected, s.state, s.job, s.percent, s.remaining_min, s.layer, s.layers, s.updated_at, s.prompt, s.prompt_plate_id, pl.seq, s.plate_id,
-          exists (select 1 from printer_lan l where l.printer_id = s.printer_id and l.enabled) as watched
+          exists (select 1 from printers w where w.id = s.printer_id and w.connection <> 'none') as watched
         from printer_status s left join plates pl on pl.id = s.prompt_plate_id and pl.project_id = ${pid(c)} where s.printer_id = ${pr.id}`;
       out.push({
         id: pr.id,
@@ -501,6 +504,7 @@ function projectRoutes() {
     if (!p) return c.json({ error: "no such plate" }, 404);
     const printer = await printerForCommand(sql, uid(c)!, p.printer_id);
     if (!printer) return c.json({ error: "only the printer's owner, or someone it's shared with at Control, can send plates to it" }, 403);
+    if (printer.connection === "cloud") return c.json({ error: CLOUD_SEND, connection: "cloud" }, 409);
     if (!printer.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
     const why = sendRefusal(p, printer.telemetry, b.data);
     if (why) return c.json({ error: `Not sent: ${why}.` }, 409);
@@ -1312,6 +1316,7 @@ function accountRoutes() {
     const userId = c.get("userId")!;
     const p = await printerForCommand(sql, userId, Number(param(c, "id")));
     if (!p) return c.json({ error: "no such printer" }, 404);
+    if (p.connection === "cloud") return c.json({ error: CLOUD_CONTROL, connection: "cloud" }, 409);
     if (!p.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
     const { label, payloads } = buildCommand(b.data, p.prefix, p.report);
     const log = (ok: boolean, error: string | null) =>
@@ -1369,6 +1374,7 @@ function accountRoutes() {
   const ownsWatched = async (c: Context<Env>) => {
     const id = Number(param(c, "id"));
     if (!reaches(await printerAccess(sql, c.get("userId"), id), "watch")) return null;
+    // The printer's storage is only reachable over the LAN.
     const [l] = await sql`select 1 from printer_lan where printer_id = ${id} and enabled`;
     return l ? id : null;
   };
@@ -1480,6 +1486,21 @@ function accountRoutes() {
     await watcher?.sync();
     void syncCamerasNow();
     return c.json({ ok: true });
+  });
+
+  /** Watch it over the LAN, through Bambu's cloud, or not at all (PARSEC-T-21.4). Both sets of settings are kept. */
+  r.put("/printers/:id/connection", runPrinters, async (c) => {
+    const b = z.object({ kind: z.enum(["none", "lan", "cloud"]) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const id = Number(param(c, "id"));
+    const { from, to } = await setConnection(sql, c.get("userId")!, id, b.data.kind);
+    if (from !== to) {
+      await audit(sql, { actorId: c.get("userId"), action: "printer.connection", ip: clientIp(c), detail: { printerId: id, from, to } });
+      void diag(sql, "conn.switched", { printerId: id, message: `switched from ${from} to ${to}`, detail: { from, to } });
+    }
+    await watcher?.sync();
+    void syncCamerasNow();
+    return c.json(await printerLan(sql, c.get("userId")!, id));
   });
 
   r.get("/me/storage", requireUser, async (c) => c.json(await storageUsage(sql, c.get("userId")!)));
@@ -1599,6 +1620,7 @@ function accountRoutes() {
 /** The running printer watcher, if any, so saving LAN settings takes effect at once. */
 let watcher: { sync: () => Promise<unknown>; command?: (printerId: number, payloads: Record<string, unknown>[]) => Promise<void> } | null = null;
 export const setWatcher = (w: typeof watcher) => (watcher = w);
+export const getWatcher = () => watcher;
 
 export function apiRoutes() {
   const r = new Hono<Env>();

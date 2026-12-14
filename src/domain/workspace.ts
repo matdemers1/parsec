@@ -124,7 +124,7 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
   const live = ids.length
     ? await sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; updated_at: Date }[]>`
         select s.printer_id, s.connected, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.updated_at from printer_status s
-        where s.printer_id = any(${ids}::int[]) and exists (select 1 from printer_lan l where l.printer_id = s.printer_id and l.enabled)`
+        where s.printer_id = any(${ids}::int[]) and exists (select 1 from printers w where w.id = s.printer_id and w.connection <> 'none')`
     : [];
   const liveBy = new Map(live.map((l) => [l.printer_id, l]));
   const material = new Map([...all.values()].map((x) => [x.p.id, x.p.material as string]));

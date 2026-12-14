@@ -520,6 +520,31 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
   - Tests: an aedes stand-in for the cloud broker (username/password auth, several serials on one connection), and
     recorded HTTP fixtures for sign-in (token, emailed code, 2FA, wrong password, expired refresh).
 
+  **T-21.4 built (2026-12-13, branch `cloud`, not deployed).** Migration 045: `printers.connection`
+  (none/lan/cloud, back-filled to `lan` where LAN watching was on), `printer_cloud`, `printer_jobs.source` gains
+  `cloud` plus a `cloud` jsonb, `bambu_accounts.tasks_synced_at`. `printer_lan.enabled` is kept equal to
+  `connection = 'lan'`, so the LAN-only features (camera, files, card sync, controls, sends) kept their checks
+  unchanged instead of all nine being rewritten; only the "is it watched" checks (live page, queues, workspace,
+  stats, diagnostics) now read `connection`. Saving the LAN form with watching on switches a printer to LAN.
+  - `watcher.ts`: a `Feed` per printer (merge → alerts → `applyReport` → `record`, unchanged) fed by a LAN
+    connection per printer or one cloud connection per Bambu account (`u_<uid>` / token, system CAs). The cloud
+    marks a printer connected on its first report, not on the broker connecting. A refused cloud login stops
+    retrying, marks the account `needs_signin` and notifies its owner. Reconnects back off from 15 s with ±20 %
+    jitter: to 5 min for the cloud, to **60 s for the LAN** (a deviation: a local printer back from a reboot
+    shouldn't wait 5 minutes).
+  - `PUT /api/printers/:id/connection` switches (audited, browser-only); commands and sends on a cloud printer
+    answer 409 with why. `src/domain/cloudPrinters.ts`: the account's devices with Parsec's model
+    (product name, then Bambu's model code), **attach** (only to the printer whose LAN serial matches; Bambu is
+    asked first, so only a printer really on the account can be attached), **add**, **detach**; unlinking the
+    account switches its printers to none. Every 10 minutes: Bambu's device list (online/offline, as diag events
+    and the printer's status line) and print history (last 50 tasks): a task joins the watcher's job by task id or
+    a start within 10 minutes, a finished one Parsec never saw becomes a `cloud` job, running ones are left to the
+    watcher.
+  - Settings → Bambu account lists the account's printers with Switch to the cloud / Add to Parsec / Unlink.
+  - Not done: downloading cover images (the links expire; kept for reference only), `history rebuild` learning
+    from cloud jobs. Untested against the real Bambu: the cloud broker's password being the access token is
+    community knowledge (ha-bambulab), not something Parsec has seen work yet.
+
 - **T-21.5 Screens for either connection.** Dark and light, dark by default, neutral grey, phone layouts.
   - Printers → **Add printer**: "Sign in with Bambu" (recommended for anyone whose printers aren't on Parsec's
     network) or "Local network (LAN Only + Developer Mode)". The Bambu path signs in, or reuses the linked account,

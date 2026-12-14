@@ -10,6 +10,10 @@ import { alertsFor, type AlertState } from "./alerts.ts";
 import { newRecorderState, record, summarizeJob, type RawArchive, type RecorderState } from "./history.ts";
 import { syncCardSoon } from "./printerArchive.ts";
 import { diag, Throttle } from "./diag.ts";
+import { hostsFor, maskEmail, type Region } from "../bambu/cloud.ts";
+import { config } from "../config.ts";
+import { notifyUser } from "./admin.ts";
+import { accessToken, markNeedsSignIn } from "./bambuAccounts.ts";
 
 /**
  * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
@@ -203,10 +207,19 @@ interface LanRow {
   updated_at: Date;
 }
 
-interface Conn {
-  client: MqttClient;
+/**
+ * One printer's stream of reports, whichever way they arrive (PARSEC-T-21.4): over the LAN from the printer's own
+ * broker, or through Bambu's cloud broker. Everything after the message arrives is the same for both.
+ */
+interface Feed {
+  printerId: number;
+  printerName: string;
+  model: string;
   serial: string;
-  version: string;
+  transport: "lan" | "cloud";
+  /** Where it comes from, for log lines: the printer's address, or the Bambu account. */
+  via: string;
+  bambuAccountId: number | null;
   seen: Seen;
   /** The merged report: the last pushall with every partial update since folded in. */
   report: Record<string, unknown>;
@@ -222,6 +235,26 @@ interface Conn {
   upAt: number | null;
 }
 
+interface LanConn {
+  client: MqttClient;
+  feed: Feed;
+  version: string;
+  ended: boolean;
+}
+
+/** One connection per Bambu account, carrying every printer on it that Parsec watches. */
+interface CloudConn {
+  client: MqttClient;
+  accountId: number;
+  version: string;
+  ended: boolean;
+  /** By serial. */
+  feeds: Map<string, Feed>;
+  /** Per printer: name|model|serial, to notice a rename or a different printer attached. */
+  feedVersions: Map<string, string>;
+  upAt: number | null;
+}
+
 /**
  * Live reports for the Printers page (PARSEC-T-17.2): the watcher emits "report" with a printer id whenever one
  * arrives, and "status" when a connection opens or drops. `latestReports` holds the newest merged report per printer.
@@ -231,10 +264,6 @@ printerEvents.setMaxListeners(200);
 export const latestReports = new Map<number, { report: Record<string, unknown>; at: Date }>();
 const SAVE_EVERY_MS = 15_000;
 
-/**
- * Keep one MQTT connection per enabled printer, picking up changes every `pollMs`. Reports are merged (printers send
- * partial updates) and applied one at a time per printer.
- */
 /** What a failed connection means, in words the owner can act on. */
 export function lanError(message: string, host: string): string {
   if (message.includes("Not authorized") || message.includes("Bad username")) return "the printer refused the access code";
@@ -243,9 +272,50 @@ export function lanError(message: string, host: string): string {
   return message;
 }
 
-export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: number; port?: number; log?: (s: string) => void; /** Tests: dial this instead of the saved host. */ host?: string; /** Every message, as it arrived (PARSEC-P-20). */ raw?: RawArchive } = {}) {
+/** The same for Bambu's cloud broker. */
+export function cloudError(message: string): string {
+  if (refusedLogin(message)) return "Bambu's cloud refused Parsec's sign-in: sign in to Bambu again in Settings → Bambu account";
+  if (/connack timeout|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/.test(message)) return `couldn't reach Bambu's cloud (${message}); Parsec keeps trying`;
+  return `Bambu's cloud: ${message}`;
+}
+
+const refusedLogin = (message: string) => message.includes("Not authorized") || message.includes("Bad username");
+
+/**
+ * How long to wait before reconnecting: 15 s, doubling to `capMs`, ±20 % so many connections don't retry in step.
+ * Bambu's cloud broker gets a 5-minute cap, so a long outage never looks like Parsec hammering it.
+ */
+export function backoffMs(attempt: number, capMs: number, rand = Math.random): number {
+  const base = Math.min(capMs, 15_000 * 2 ** Math.min(attempt, 10));
+  return Math.round(base * (0.8 + 0.4 * rand()));
+}
+
+export interface CloudTarget {
+  /** Tests: dial this broker instead of Bambu's. */
+  host?: string;
+  port?: number;
+  /** Tests: the stand-in broker's certificate. Bambu's own is checked against the system's CAs. */
+  ca?: string | Buffer;
+}
+
+export function startWatcher(
+  sql: Sql,
+  secretKey: string,
+  opts: {
+    pollMs?: number;
+    port?: number;
+    log?: (s: string) => void;
+    /** Tests: dial this instead of the saved host. */ host?: string;
+    /** Every message, as it arrived (PARSEC-P-20). */ raw?: RawArchive;
+    /** Tests: where Bambu's cloud broker is. */ cloud?: CloudTarget;
+    /** Tests: how long to wait before reconnecting. */ backoff?: (attempt: number, capMs: number) => number;
+  } = {},
+) {
   const log = opts.log ?? console.log;
-  const conns = new Map<number, Conn>();
+  const backoff = opts.backoff ?? backoffMs;
+  const lans = new Map<number, LanConn>();
+  const clouds = new Map<number, CloudConn>();
+  let stranded = new Set<number>();
   let stopped = false;
   // A printer that can't be reached fails every 15 s: one conn.error per printer and reason every 10 minutes.
   const errThrottle = new Throttle(10 * 60_000);
@@ -256,7 +326,126 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       .then(() => printerEvents.emit("status", printerId))
       .catch(() => {});
 
-  function connect(row: LanRow): Conn {
+  /** Reconnect after a close, waiting longer each time it fails, until the connection is ended on purpose. */
+  function keepTrying(client: MqttClient, isEnded: () => boolean, capMs: number) {
+    let attempt = 0;
+    let timer: NodeJS.Timeout | null = null;
+    client.on("connect", () => {
+      attempt = 0;
+    });
+    client.on("close", () => {
+      if (stopped || isEnded()) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (!stopped && !isEnded()) client.reconnect();
+      }, backoff(attempt++, capMs));
+      timer.unref?.();
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }
+
+  function newFeed(f: Pick<Feed, "printerId" | "printerName" | "model" | "serial" | "transport" | "via" | "bambuAccountId">): Feed {
+    return { ...f, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null, rec: newRecorderState(), upAt: null };
+  }
+
+  const where = (f: Feed) => (f.transport === "lan" ? `over LAN to ${f.via}` : `through Bambu's cloud (${f.via})`);
+
+  function feedUp(f: Feed) {
+    void setStatus(f.printerId, true, null);
+    log(`[watch] printer ${f.printerId}: connected ${where(f)}`);
+    f.upAt = Date.now();
+    errThrottle.reset(`${f.printerId}`);
+    void diag(sql, "conn.up", { printerId: f.printerId, bambuAccountId: f.bambuAccountId, userId: null, requestId: null, message: `connected ${where(f)}`, detail: { transport: f.transport, via: f.via } });
+    // A fresh baseline for the change log: the first report after connecting is logged as `connected`.
+    f.rec = newRecorderState();
+    f.seen = { ...f.seen, jobId: undefined };
+  }
+
+  function feedError(f: Feed, reason: string, error: Error) {
+    void setStatus(f.printerId, false, reason);
+    const held = errThrottle.take(`${f.printerId}`);
+    if (held !== null)
+      void diag(sql, "conn.error", { level: "warn", printerId: f.printerId, bambuAccountId: f.bambuAccountId, userId: null, requestId: null, message: reason, detail: { transport: f.transport, via: f.via, error: error.message, code: (error as { code?: unknown }).code, repeatsSinceLast: held } });
+  }
+
+  function feedDown(f: Feed, why: string) {
+    void sql`update printer_status set connected = false, updated_at = now() where printer_id = ${f.printerId}`
+      .then(() => printerEvents.emit("status", f.printerId))
+      .catch(() => {});
+    // Only a connection that was up counts as a disconnect in the log (reconnect attempts close too).
+    if (f.upAt !== null) {
+      void diag(sql, "conn.down", { level: "warn", printerId: f.printerId, bambuAccountId: f.bambuAccountId, userId: null, requestId: null, message: why, detail: { transport: f.transport, via: f.via, connectedForMs: Date.now() - f.upAt, hadReport: !!f.rec.facts } });
+      f.upAt = null;
+    }
+    if (f.rec.facts) {
+      f.rec = newRecorderState();
+      void sql`insert into printer_log (printer_id, kind, detail) values (${f.printerId}, 'disconnected', ${sql.json({ transport: f.transport })})`.catch(() => {});
+    }
+  }
+
+  /** A message from the printer: merge it, publish it, and apply it in order. */
+  function feedMessage(f: Feed, msg: { print?: unknown; info?: { command?: string; module?: unknown } }) {
+    // Everything, as it arrived, before anything is picked out of it (PARSEC-P-20).
+    try {
+      opts.raw?.write(f.printerId, msg);
+    } catch (e) {
+      log(`[watch] printer ${f.printerId}: raw archive: ${(e as Error).message}`);
+    }
+    if (msg.info?.command === "get_version" && Array.isArray(msg.info.module)) {
+      // Firmware versions and AMS units, kept beside the report as `_modules` (names, products, versions only).
+      const modules = (msg.info.module as Record<string, unknown>[]).map((m) => ({ name: m.name, product_name: m.product_name, sw_ver: m.sw_ver }));
+      f.report = { ...f.report, _modules: modules };
+    } else if (msg.print && typeof msg.print === "object" && !Array.isArray(msg.print)) {
+      // Commands the printer echoes back aren't status.
+      const { command: _command, sequence_id: _seq, msg: _m, ...rest } = msg.print as Record<string, unknown>;
+      f.report = mergeReport(f.report, rest);
+    } else return;
+    const snapshot = f.report;
+    latestReports.set(f.printerId, { report: snapshot, at: new Date() });
+    printerEvents.emit("report", f.printerId);
+    // Alerts (PARSEC-T-17.6): only once the full report is in, so a partial first message isn't the baseline.
+    const telemetry = snapshot.gcode_state !== undefined ? parseTelemetry(snapshot, familyPrefix(f.model, f.serial)) : null;
+    if (telemetry) {
+      const { alerts, next } = alertsFor(f.alert, telemetry, f.printerName);
+      f.alert = next;
+      if (alerts.length) printerEvents.emit("alerts", f.printerId, alerts);
+    }
+    const save = Date.now() - f.savedAt > SAVE_EVERY_MS || snapshot.gcode_state !== f.savedState;
+    if (save) {
+      f.savedAt = Date.now();
+      f.savedState = snapshot.gcode_state;
+    }
+    f.queue = f.queue
+      .then(async () => {
+        f.seen = await applyReport(sql, f.printerId, f.seen, snapshot as PrintReport, log, save ? snapshot : undefined);
+        // History (PARSEC-P-20): readings and changes, once the full report is in.
+        if (telemetry) await record(sql, f.printerId, f.rec, snapshot, telemetry, f.seen.jobId ?? null).catch((e) => log(`[watch] printer ${f.printerId}: history: ${(e as Error).message}`));
+      })
+      .catch((e) => log(`[watch] printer ${f.printerId}: ${(e as Error).message}`));
+  }
+
+  const parse = (payload: Buffer) => {
+    try {
+      return JSON.parse(payload.toString("utf8")) as { print?: unknown; info?: { command?: string; module?: unknown } };
+    } catch {
+      return null;
+    }
+  };
+
+  /** Status queries, not commands: one full report, and which firmware and AMS units the printer has. */
+  const askForEverything = (client: MqttClient, serial: string) => {
+    client.publish(`device/${serial}/request`, JSON.stringify({ pushing: { sequence_id: "0", command: "pushall" } }));
+    client.publish(`device/${serial}/request`, JSON.stringify({ info: { sequence_id: "0", command: "get_version" } }));
+  };
+
+  // ---------- over the LAN (PARSEC-T-9.2) ----------
+
+  const lanVersion = (r: LanRow) => `${r.host}|${r.serial}|${r.access_code}|${r.updated_at.getTime()}`;
+
+  function connectLan(row: LanRow): LanConn {
     let code: string;
     try {
       code = decryptSecret(row.access_code, secretKey);
@@ -273,11 +462,14 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
       clientId: `parsec-${randomBytes(4).toString("hex")}`,
       // The printer's certificate is self-signed: checked by pinning its fingerprint below instead.
       rejectUnauthorized: false,
-      reconnectPeriod: 15_000,
+      // Reconnects are paced by keepTrying.
+      reconnectPeriod: 0,
       connectTimeout: 10_000,
       protocolVersion: 4,
     });
-    const c: Conn = { client, serial: row.serial, version: `${row.host}|${row.serial}|${row.access_code}|${row.updated_at.getTime()}`, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null, rec: newRecorderState(), upAt: null };
+    const feed = newFeed({ printerId: row.printer_id, printerName: row.printer_name, model: row.model, serial: row.serial, transport: "lan", via: row.host, bambuAccountId: null });
+    const c: LanConn = { client, feed, version: lanVersion(row), ended: false };
+    keepTrying(client, () => c.ended, 60_000);
     client.on("connect", async () => {
       const cert = (client.stream as TLSSocket).getPeerCertificate?.();
       const fp = cert?.fingerprint256 ?? null;
@@ -286,110 +478,165 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
         log(`[watch] printer ${row.printer_id}: certificate changed; not trusting it`);
         void setStatus(row.printer_id, false, "the printer's certificate changed since it was first seen; re-save its LAN settings if that's expected");
         void diag(sql, "conn.error", { level: "error", printerId: row.printer_id, userId: null, requestId: null, message: "certificate changed; not trusting it", detail: { transport: "lan", host: row.host, pinned: cur.cert_sha256, seen: fp } });
+        c.ended = true;
         client.end(true);
         return;
       }
       if (!cur?.cert_sha256 && fp) await sql`update printer_lan set cert_sha256 = ${fp} where printer_id = ${row.printer_id}`;
-      void setStatus(row.printer_id, true, null);
-      log(`[watch] printer ${row.printer_id}: connected to ${row.host}`);
-      c.upAt = Date.now();
-      errThrottle.reset(`${row.printer_id}`);
-      void diag(sql, "conn.up", { printerId: row.printer_id, userId: null, requestId: null, message: `connected over LAN to ${row.host}`, detail: { transport: "lan", host: row.host } });
-      // A fresh baseline for the change log: the first report after connecting is logged as `connected`.
-      c.rec = newRecorderState();
-      c.seen = { ...c.seen, jobId: undefined };
+      feedUp(feed);
       client.subscribe(`device/${row.serial}/report`, { qos: 0 });
-      // A status query, not a command: the printer replies with one full report.
-      client.publish(`device/${row.serial}/request`, JSON.stringify({ pushing: { sequence_id: "0", command: "pushall" } }));
-      // Also a query: which firmware it runs and which AMS units it has.
-      client.publish(`device/${row.serial}/request`, JSON.stringify({ info: { sequence_id: "0", command: "get_version" } }));
+      askForEverything(client, row.serial);
     });
     client.on("message", (_topic, payload) => {
-      let msg: { print?: unknown; info?: { command?: string; module?: unknown } };
-      try {
-        msg = JSON.parse(payload.toString("utf8"));
-      } catch {
-        return;
+      const msg = parse(payload);
+      if (msg) feedMessage(feed, msg);
+    });
+    client.on("error", (e) => feedError(feed, lanError(e.message, row.host), e));
+    // A refused login closes too: keep the error that said why.
+    client.on("close", () => feedDown(feed, `LAN connection to ${row.host} closed`));
+    return c;
+  }
+
+  // ---------- through Bambu's cloud (PARSEC-T-21.4) ----------
+
+  /**
+   * One MQTT connection per Bambu account: user u_<uid>, password the account's token, Bambu's certificate checked
+   * normally. It subscribes to each watched printer's reports and asks each for a full report once. Read-only: on the
+   * cloud, Bambu's firmware refuses commands from anything but its own apps, so Parsec sends none.
+   */
+  function connectCloud(a: CloudAccount): CloudConn | null {
+    const token = accessToken({ access_token: a.access_token, status: a.status }, secretKey);
+    const uid = a.bambu_uid;
+    if (!token || !uid) {
+      for (const p of a.printers) void setStatus(p.printer_id, false, !token ? "sign in to Bambu again in Settings → Bambu account" : "Parsec doesn't know this Bambu account's id yet; it checks again within 6 hours");
+      return null;
+    }
+    const target = opts.cloud ?? {};
+    const host = target.host ?? hostsFor(a.region).mqtt;
+    const client = mqtt.connect({
+      protocol: "mqtts",
+      host,
+      port: target.port ?? 8883,
+      username: `u_${uid}`,
+      password: token,
+      clientId: `parsec-${randomBytes(6).toString("hex")}`,
+      ...(target.ca ? { ca: target.ca } : {}),
+      rejectUnauthorized: true,
+      reconnectPeriod: 0,
+      connectTimeout: 20_000,
+      protocolVersion: 4,
+    });
+    const c: CloudConn = { client, accountId: a.id, version: `${a.id}|${a.updated_at.getTime()}`, ended: false, feeds: new Map(), feedVersions: new Map(), upAt: null };
+    const label = maskEmail(a.email);
+    keepTrying(client, () => c.ended, 5 * 60_000);
+    syncCloudFeeds(c, a, label);
+    client.on("connect", () => {
+      c.upAt = Date.now();
+      log(`[watch] Bambu account ${a.id}: connected to ${host}`);
+      void diag(sql, "cloud.up", { bambuAccountId: a.id, userId: a.user_id, requestId: null, message: `connected to Bambu's cloud (${host})`, detail: { printers: [...c.feeds.values()].map((f) => f.printerId) } });
+      for (const f of c.feeds.values()) {
+        client.subscribe(`device/${f.serial}/report`, { qos: 0 });
+        askForEverything(client, f.serial);
+        // Up until a report says otherwise: the broker doesn't say whether the printer itself is online.
+        void setStatus(f.printerId, false, null);
       }
-      // Everything, as it arrived, before anything is picked out of it (PARSEC-P-20).
-      try {
-        opts.raw?.write(row.printer_id, msg);
-      } catch (e) {
-        log(`[watch] printer ${row.printer_id}: raw archive: ${(e as Error).message}`);
-      }
-      if (msg.info?.command === "get_version" && Array.isArray(msg.info.module)) {
-        // Firmware versions and AMS units, kept beside the report as `_modules` (names, products, versions only).
-        const modules = (msg.info.module as Record<string, unknown>[]).map((m) => ({ name: m.name, product_name: m.product_name, sw_ver: m.sw_ver }));
-        c.report = { ...c.report, _modules: modules };
-      } else if (msg.print && typeof msg.print === "object" && !Array.isArray(msg.print)) {
-        // Commands the printer echoes back aren't status.
-        const { command: _command, sequence_id: _seq, msg: _m, ...rest } = msg.print as Record<string, unknown>;
-        c.report = mergeReport(c.report, rest);
-      } else return;
-      const snapshot = c.report;
-      latestReports.set(row.printer_id, { report: snapshot, at: new Date() });
-      printerEvents.emit("report", row.printer_id);
-      // Alerts (PARSEC-T-17.6): only once the full report is in, so a partial first message isn't the baseline.
-      const telemetry = snapshot.gcode_state !== undefined ? parseTelemetry(snapshot, familyPrefix(row.model, row.serial)) : null;
-      if (telemetry) {
-        const { alerts, next } = alertsFor(c.alert, telemetry, row.printer_name);
-        c.alert = next;
-        if (alerts.length) printerEvents.emit("alerts", row.printer_id, alerts);
-      }
-      const save = Date.now() - c.savedAt > SAVE_EVERY_MS || snapshot.gcode_state !== c.savedState;
-      if (save) {
-        c.savedAt = Date.now();
-        c.savedState = snapshot.gcode_state;
-      }
-      c.queue = c.queue.then(async () => {
-        c.seen = await applyReport(sql, row.printer_id, c.seen, snapshot as PrintReport, log, save ? snapshot : undefined);
-        // History (PARSEC-P-20): readings and changes, once the full report is in.
-        if (telemetry) await record(sql, row.printer_id, c.rec, snapshot, telemetry, c.seen.jobId ?? null).catch((e) => log(`[watch] printer ${row.printer_id}: history: ${(e as Error).message}`));
-      }).catch((e) => log(`[watch] printer ${row.printer_id}: ${(e as Error).message}`));
+    });
+    client.on("message", (topic, payload) => {
+      const serial = /^device\/([^/]+)\/report$/.exec(topic)?.[1];
+      const f = serial ? c.feeds.get(serial) : undefined;
+      if (!f) return;
+      const msg = parse(payload);
+      if (!msg) return;
+      if (f.upAt === null) feedUp(f);
+      feedMessage(f, msg);
     });
     client.on("error", (e) => {
-      const reason = lanError(e.message, row.host);
-      void setStatus(row.printer_id, false, reason);
-      const held = errThrottle.take(`${row.printer_id}`);
-      if (held !== null)
-        void diag(sql, "conn.error", { level: "warn", printerId: row.printer_id, userId: null, requestId: null, message: reason, detail: { transport: "lan", host: row.host, error: e.message, code: (e as { code?: unknown }).code, repeatsSinceLast: held } });
-    });
-    // A refused login closes too: keep the error that said why.
-    client.on("close", () => {
-      void sql`update printer_status set connected = false, updated_at = now() where printer_id = ${row.printer_id}`
-        .then(() => printerEvents.emit("status", row.printer_id))
-        .catch(() => {});
-      // Only a connection that was up counts as a disconnect in the log (reconnect attempts close too).
-      if (c.upAt !== null) {
-        void diag(sql, "conn.down", { level: "warn", printerId: row.printer_id, userId: null, requestId: null, message: `LAN connection to ${row.host} closed`, detail: { transport: "lan", host: row.host, connectedForMs: Date.now() - c.upAt, hadReport: !!c.rec.facts } });
-        c.upAt = null;
+      const reason = cloudError(e.message);
+      for (const f of c.feeds.values()) feedError(f, reason, e);
+      if (refusedLogin(e.message)) {
+        // Retrying a refused token only looks like an attack to Bambu: stop, and ask the person to sign in again.
+        c.ended = true;
+        client.end(true);
+        void markNeedsSignIn(sql, a.id, "Bambu's cloud refused Parsec's sign-in")
+          .then(() => notifyUser(sql, secretKey, config.baseUrl, a.user_id, { title: "Sign in to Bambu again", body: "Bambu's cloud stopped accepting Parsec's sign-in, so your cloud printers aren't being watched.", key: `bambu-signin:${a.id}` }, "/account#bambu"))
+          .catch((err) => log(`[watch] Bambu account ${a.id}: ${(err as Error).message}`));
       }
-      if (c.rec.facts) {
-        c.rec = newRecorderState();
-        void sql`insert into printer_log (printer_id, kind, detail) values (${row.printer_id}, 'disconnected', '{}')`.catch(() => {});
+    });
+    client.on("close", () => {
+      for (const f of c.feeds.values()) feedDown(f, `Bambu cloud connection (${label}) closed`);
+      if (c.upAt !== null) {
+        void diag(sql, "cloud.down", { level: "warn", bambuAccountId: a.id, userId: a.user_id, requestId: null, message: "Bambu cloud connection closed", detail: { connectedForMs: Date.now() - c.upAt } });
+        c.upAt = null;
       }
     });
     return c;
   }
 
+  /** Bring a cloud connection's printers in line with what's wanted: new ones subscribed, removed ones dropped. */
+  function syncCloudFeeds(c: CloudConn, a: CloudAccount, label: string) {
+    const want = new Map(a.printers.map((p) => [p.serial, p]));
+    for (const [serial, f] of c.feeds) {
+      const p = want.get(serial);
+      if (!p || c.feedVersions.get(serial) !== `${p.printer_id}|${p.printer_name}|${p.model}`) {
+        if (c.client.connected) c.client.unsubscribe(`device/${serial}/report`);
+        feedDown(f, "no longer watched through the cloud");
+        c.feeds.delete(serial);
+        c.feedVersions.delete(serial);
+        if (!p) void setStatus(f.printerId, false, null);
+      }
+    }
+    for (const [serial, p] of want) {
+      if (c.feeds.has(serial)) continue;
+      c.feeds.set(serial, newFeed({ printerId: p.printer_id, printerName: p.printer_name, model: p.model, serial, transport: "cloud", via: label, bambuAccountId: a.id }));
+      c.feedVersions.set(serial, `${p.printer_id}|${p.printer_name}|${p.model}`);
+      if (c.client.connected) {
+        c.client.subscribe(`device/${serial}/report`, { qos: 0 });
+        askForEverything(c.client, serial);
+      }
+    }
+  }
+
   async function sync() {
     if (stopped) return;
-    const rows = await sql<LanRow[]>`select l.*, p.name as printer_name, p.model from printer_lan l join printers p on p.id = l.printer_id`;
+    const rows = await sql<LanRow[]>`select l.*, p.name as printer_name, p.model from printer_lan l join printers p on p.id = l.printer_id where p.connection = 'lan'`;
     const want = new Map(rows.filter((r) => r.enabled).map((r) => [r.printer_id, r]));
-    for (const [id, c] of conns) {
+    for (const [id, c] of lans) {
       const r = want.get(id);
-      if (!r || `${r.host}|${r.serial}|${r.access_code}|${r.updated_at.getTime()}` !== c.version) {
+      if (!r || lanVersion(r) !== c.version) {
+        c.ended = true;
         c.client.end(true);
-        conns.delete(id);
+        lans.delete(id);
         if (!r) void setStatus(id, false, null);
       }
     }
-    for (const [id, r] of want) if (!conns.has(id)) {
-      try {
-        conns.set(id, connect(r));
-      } catch {
-        /* status already says why */
+    for (const [id, r] of want)
+      if (!lans.has(id)) {
+        try {
+          lans.set(id, connectLan(r));
+        } catch {
+          /* status already says why */
+        }
       }
+
+    const accounts = await cloudAccounts(sql);
+    // Cloud printers whose Bambu sign-in stopped working: they say so until it's fixed.
+    const stuck = new Set((await sql<{ id: number }[]>`
+      select p.id from printers p join printer_cloud c on c.printer_id = p.id join bambu_accounts a on a.id = c.bambu_account_id
+      where p.connection = 'cloud' and a.status <> 'linked'`).map((r) => r.id));
+    for (const [id, c] of clouds) {
+      const a = accounts.get(id);
+      if (!a || `${a.id}|${a.updated_at.getTime()}` !== c.version || !a.printers.length) {
+        c.ended = true;
+        c.client.end(true);
+        clouds.delete(id);
+        for (const f of c.feeds.values()) if (!a?.printers.some((p) => p.printer_id === f.printerId) && !stuck.has(f.printerId)) void setStatus(f.printerId, false, null);
+      } else syncCloudFeeds(c, a, maskEmail(a.email));
+    }
+    for (const id of stuck) if (!stranded.has(id)) void setStatus(id, false, cloudError("Not authorized"));
+    stranded = stuck;
+    for (const [id, a] of accounts) if (!clouds.has(id) && a.printers.length) {
+      const c = connectCloud(a);
+      if (c) clouds.set(id, c);
     }
   }
 
@@ -401,22 +648,58 @@ export function startWatcher(sql: Sql, secretKey: string, opts: { pollMs?: numbe
     sync: tick,
     /**
      * Send commands to a printer (PARSEC-T-17.4): the caller has already checked who may and whether the printer's
-     * state allows it. Each payload gets a sequence id and goes out with delivery confirmed (QoS 1).
+     * state allows it. Each payload gets a sequence id and goes out with delivery confirmed (QoS 1). LAN only.
      */
     async command(printerId: number, payloads: Record<string, unknown>[]) {
-      const c = conns.get(printerId);
-      if (!c || !c.client.connected) throw new Error("the printer isn't connected right now");
+      const c = lans.get(printerId);
+      if (!c || !c.client.connected) throw new Error("the printer isn't connected over the LAN right now");
       for (const p of payloads) {
         const [[top, body]] = Object.entries(p) as [string, Record<string, unknown>][];
         const msg = JSON.stringify({ [top]: { sequence_id: String(++seq), ...body } });
-        await new Promise<void>((done, fail) => c.client.publish(`device/${c.serial}/request`, msg, { qos: 1 }, (e) => (e ? fail(e) : done())));
+        await new Promise<void>((done, fail) => c.client.publish(`device/${c.feed.serial}/request`, msg, { qos: 1 }, (e) => (e ? fail(e) : done())));
       }
     },
     async stop() {
       stopped = true;
       clearInterval(timer);
-      for (const c of conns.values()) c.client.end(true);
-      conns.clear();
+      for (const c of lans.values()) {
+        c.ended = true;
+        c.client.end(true);
+      }
+      for (const c of clouds.values()) {
+        c.ended = true;
+        c.client.end(true);
+      }
+      lans.clear();
+      clouds.clear();
     },
   };
+}
+
+interface CloudAccount {
+  id: number;
+  user_id: string;
+  region: Region;
+  email: string;
+  bambu_uid: string | null;
+  access_token: string;
+  status: "linked" | "needs_signin" | "error";
+  updated_at: Date;
+  printers: { printer_id: number; serial: string; printer_name: string; model: string }[];
+}
+
+/** Linked Bambu accounts with at least one printer watched through the cloud. */
+async function cloudAccounts(sql: Sql): Promise<Map<number, CloudAccount>> {
+  const rows = await sql<(Omit<CloudAccount, "printers"> & { printer_id: number; serial: string; printer_name: string; model: string })[]>`
+    select a.id, a.user_id, a.region, a.email, a.bambu_uid, a.access_token, a.status, a.updated_at, c.printer_id, c.serial, p.name as printer_name, p.model
+    from printer_cloud c join bambu_accounts a on a.id = c.bambu_account_id join printers p on p.id = c.printer_id
+    where p.connection = 'cloud' and a.status = 'linked' order by a.id, c.printer_id`;
+  const out = new Map<number, CloudAccount>();
+  for (const r of rows) {
+    const { printer_id, serial, printer_name, model, ...a } = r;
+    const acc = out.get(a.id) ?? { ...a, printers: [] };
+    acc.printers.push({ printer_id, serial, printer_name, model });
+    out.set(a.id, acc);
+  }
+  return out;
 }

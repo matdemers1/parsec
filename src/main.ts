@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { bridgeConsole, log } from "./obs/log.ts";
 import { startDiagPrune } from "./domain/diag.ts";
 import { startAccountChecks } from "./domain/bambuAccounts.ts";
+import { startCloudSync } from "./domain/cloudPrinters.ts";
 import { config } from "./config.ts";
 import { migrate } from "./db/index.ts";
 import { createOidcClient, type OidcClient } from "./auth/oidc.ts";
@@ -38,13 +39,15 @@ const backend = backendFromEnv();
 if (backend)
   startSliceWorker(sql, backend, { seedDir: SEED_DIR, concurrency: Number(process.env.SLICE_CONCURRENCY ?? 2), onDrained: (id) => replan(sql, id, null, "slices ready") });
 else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are estimated from their volume");
-// Printer watching (PARSEC-T-9.2): only printers whose owner saved LAN settings; PARSEC_WATCH=off turns it off.
+// Printer watching (PARSEC-T-9.2, T-21.4): over the LAN or through Bambu's cloud; PARSEC_WATCH=off turns it off.
 // Printer history (PARSEC-P-20): every message the printers send, kept as it arrived, and their storage cards copied.
 const raw = new RawArchive(join(config.dataDir, "printer-history"));
 setRawArchive(raw);
 if (process.env.PARSEC_WATCH !== "off") {
   setWatcher(startWatcher(sql, config.secretKey, { raw }));
   startCardSync(sql, config.secretKey, config.dataDir);
+  // Cloud printers (PARSEC-T-21.4): who is online, and Bambu's print history, every 10 minutes.
+  startCloudSync(sql, config.secretKey);
   void sql<{ id: number }[]>`select id from printers`.then((rows) => rows.forEach((r) => void raw.compress(r.id))).catch(() => {});
 }
 // Alerts (PARSEC-T-17.6): what the watcher sees go to each printer's owner by Bark and browser notification.

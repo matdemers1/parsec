@@ -35,6 +35,11 @@ interface Device {
   modelCode: string | null;
   productName: string | null;
   nozzle: number | null;
+  /** Parsec's model for it, when known. */
+  libraryKey: string | null;
+  attached: { id: number; name: string; using: boolean } | null;
+  /** One of your printers with the same serial (on the LAN today). */
+  sameSerial: { id: number; name: string } | null;
 }
 
 const KEY = ["bambu", "account"];
@@ -255,15 +260,12 @@ function Linked({ a, onRelink }: { a: Account; onRelink: () => void }) {
           {devices.isLoading && <p className="text-sm text-fg-muted">Asking Bambu…</p>}
           {devices.error && <p className="text-sm text-status-bad">{(devices.error as Error).message}</p>}
           {devices.data && !devices.data.devices.length && <p className="text-sm text-fg-muted">No printers are bound to this Bambu account.</p>}
-          {devices.data?.devices.map((d) => (
-            <div key={d.serial} className="flex flex-wrap items-center gap-2 text-sm">
-              <span className={`h-2 w-2 rounded-full ${d.online ? "bg-status-good" : "bg-fg-muted"}`} aria-label={d.online ? "online" : "offline"} />
-              <span className="font-medium">{d.name}</span>
-              <span className="text-fg-muted">{d.productName ?? d.modelCode}</span>
-              <span className="font-mono text-xs text-fg-muted">{d.serial}</span>
-            </div>
-          ))}
-          {!!devices.data?.devices.length && <p className="text-xs text-fg-muted">Adding these as Parsec printers comes with the next update.</p>}
+          {devices.data?.devices.map((d) => <DeviceRow key={d.serial} d={d} />)}
+          {!!devices.data?.devices.length && (
+            <p className="text-xs text-fg-muted">
+              Through the cloud Parsec watches: status, progress, the AMS, errors and print history. Controls, sending prints, the camera and the printer's storage need LAN Only with Developer Mode.
+            </p>
+          )}
         </div>
       )}
       <div className="flex flex-wrap gap-2">
@@ -290,6 +292,88 @@ function Linked({ a, onRelink }: { a: Account; onRelink: () => void }) {
           <button className="btn-bad" onClick={() => setConfirm(true)}>
             Unlink
           </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One printer on the Bambu account, and what it is in Parsec (PARSEC-T-21.4). */
+function DeviceRow({ d }: { d: Device }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [model, setModel] = useState(d.libraryKey ?? "");
+  const lib = useQuery({ queryKey: ["printer-library"], queryFn: () => api<{ key: string; name: string }[]>("/api/printer-library"), staleTime: Infinity, enabled: !d.libraryKey && !d.attached && !d.sameSerial });
+  const done = (text: string) => {
+    toast({ text, tone: "good" });
+    void qc.invalidateQueries({ queryKey: ["bambu"] });
+    void qc.invalidateQueries({ queryKey: ["printers"] });
+  };
+  const fail = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
+  const attach = useMutation({
+    mutationFn: (printerId: number) => api(`/api/bambu/devices/${encodeURIComponent(d.serial)}/attach`, { method: "POST", json: { printerId } }),
+    onSuccess: () => done(`${d.sameSerial?.name ?? d.name} is now watched through Bambu's cloud`),
+    onError: fail,
+  });
+  const add = useMutation({
+    mutationFn: () => api<{ printer: { name: string } }>(`/api/bambu/devices/${encodeURIComponent(d.serial)}/add`, { method: "POST", json: { model: model || undefined } }),
+    onSuccess: (r) => done(`Added ${r.printer.name}, watched through Bambu's cloud`),
+    onError: fail,
+  });
+  const use = useMutation({
+    mutationFn: (kind: "cloud" | "none") => api(`/api/printers/${d.attached!.id}/connection`, { method: "PUT", json: { kind } }),
+    onSuccess: (_r, kind) => done(kind === "cloud" ? `${d.attached!.name} is watched through the cloud again` : `Stopped watching ${d.attached!.name}`),
+    onError: fail,
+  });
+  const detach = useMutation({
+    mutationFn: () => api(`/api/bambu/printers/${d.attached!.id}`, { method: "DELETE" }),
+    onSuccess: () => done(`${d.attached!.name} is no longer linked to Bambu`),
+    onError: fail,
+  });
+  const busy = attach.isPending || add.isPending || use.isPending || detach.isPending;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border px-3 py-2 text-sm">
+      <span className={`h-2 w-2 shrink-0 rounded-full ${d.online ? "bg-status-good" : "bg-fg-muted"}`} aria-label={d.online ? "online" : "offline"} title={d.online ? "Online" : "Offline"} />
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">
+          {d.name} <span className="font-normal text-fg-muted">{d.productName ?? d.modelCode}</span>
+        </div>
+        <div className="text-xs text-fg-muted">
+          {d.attached ? (d.attached.using ? `Watched as ${d.attached.name}` : `Linked to ${d.attached.name}, not in use`) : d.sameSerial ? `Same printer as ${d.sameSerial.name} (on the LAN now)` : <span className="font-mono">{d.serial}</span>}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {d.attached && !d.attached.using && (
+          <button className="btn-ghost" disabled={busy} onClick={() => use.mutate("cloud")}>
+            Watch through the cloud
+          </button>
+        )}
+        {d.attached && (
+          <button className="btn-ghost" disabled={busy} onClick={() => detach.mutate()}>
+            Unlink
+          </button>
+        )}
+        {!d.attached && d.sameSerial && (
+          <button className="btn-primary" disabled={busy} onClick={() => attach.mutate(d.sameSerial!.id)}>
+            Switch {d.sameSerial.name} to the cloud
+          </button>
+        )}
+        {!d.attached && !d.sameSerial && (
+          <>
+            {!d.libraryKey && (
+              <select className="input w-auto" value={model} onChange={(e) => setModel(e.target.value)} aria-label="Printer model">
+                <option value="">Which model?</option>
+                {lib.data?.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button className="btn-primary" disabled={busy || !model} onClick={() => add.mutate()}>
+              Add to Parsec
+            </button>
+          </>
         )}
       </div>
     </div>
