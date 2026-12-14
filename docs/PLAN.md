@@ -372,6 +372,173 @@ beyond "add a spool by hand".
   - **CLI:** `history sync <id> [MB]`, `history rebuild [id]`, `history summarize [jobId]`.
   - **Not done:** Bambu Cloud task history (Gonk before 5 Dec) would need the owner's own cloud token.
 
+### P-21: Bambu Cloud connections, a cloud trial week, and a second printer owner (planned 2026-12-13)
+
+**Why.** Two things. R2D2 (X1C) has been flaky since it went LAN Only on 2026-12-06. Every failure traced so far was the
+SD card, and the 2026-12-13 format fixed the FTP server, but the owner wants to run both printers through Bambu Cloud for
+about a week and compare. And a friend with two A1s wants to use Parsec. His printers are on his own network, which
+nebula can't reach, so for him "sign in with Bambu" is the only connection that needs nothing set up at his house.
+
+**Exit demo.** The friend signs up, gets approved as a Maker, signs in to his Bambu account inside Parsec (email,
+password, the code Bambu emails him), and both A1s appear with live status. He starts a Parsec plate from Bambu Handy,
+and Parsec marks it printing and then done and charges his filament. R2D2 and Gonk run on the cloud connection for a
+week. Admin → Diagnostics then shows each printer's connections, drops and errors for the cloud week next to the LAN
+week before it, plus every problem the friend reported, with the server events behind each one. Switching a printer
+back to LAN is one setting in Parsec plus the printer's own LAN Only and Developer Mode switches.
+
+#### What the cloud gives and what it takes away
+
+Bambu's authorization firmware (2025 onwards) refuses unsigned print starts and controls (motion, temperatures, fans,
+AMS) over both cloud and LAN. Developer Mode, which only exists inside LAN Only, is the one way round it. So a printer
+on the cloud connection is **watch-only** in Parsec:
+
+| Feature | LAN + Developer Mode (today) | Cloud |
+|---|---|---|
+| Live status, AMS, HMS errors, alerts, stats, history | yes | yes: the same report JSON over Bambu's broker |
+| Controls (pause, stop, temperatures, light…) | yes | no (unsigned commands refused; `refusal()` already explains it) |
+| Send a plate from Parsec | yes (FTPS + `project_file`) | no: download the plate and print it from Bambu Studio or Handy |
+| Camera | yes (RTSP :322 via go2rtc) | no: cloud video is Bambu's own P2P service. LAN RTSP is unknown, see T-21.1 |
+| Card sync, timelapses | yes (FTPS :990) | unknown, see T-21.1 |
+| Print history from Bambu | no | yes: `user-service/my/tasks`, which also fills Gonk's gap before 2026-12-05 and covers the friend's A1s |
+
+Bambu Connect's `bambu-connect://import-file?path=…&name=…&version=1.0.0` link needs an absolute path on the user's
+own computer, so a web page can't hand it a plate. The cloud send path is "download the 3MF, open it in Studio or
+Handy, send". The watcher already matches jobs by file name (`parsec-<slug>-<CODE>-NNNN`), so that should be enough
+for Parsec to track the job. T-21.1 checks it.
+
+The cloud API is unofficial and reverse-engineered (OpenBambuAPI, ha-bambulab, the openHAB binding). Bambu has broken
+third-party clients before, and ha-bambulab needed 2.4.0 to reconnect. So every Bambu-specific call lives in one
+module, backed by recorded fixtures, so that a change on Bambu's side is fixed in one place.
+
+#### Tasks
+
+- **T-21.1 Spike: what still works in cloud mode (day 1 of the trial, on R2D2 and Gonk).** Write the answers here.
+  - Does LAN MQTT on 8883 with the access code still give reports? (Sources disagree, especially for the H2 series.)
+  - Which commands are refused, and with what error?
+  - Do FTPS :990 and RTSP :322 still answer? (The X1C has a "LAN mode liveview" setting.)
+  - When a Parsec 3MF is printed from Studio and from Handy, is `subtask_name` still `parsec-…-NNNN`?
+  - Does the cloud report carry everything `parseTelemetry` reads (AMS `tray_uuid`/`remain`, `print_time`, storage)?
+  - How long does the access token last, and does refreshing it work?
+
+  If LAN reads still work, the owner's printers can keep the LAN watcher for status and use the cloud only for history.
+  The trial would then test the printers' cloud mode rather than Parsec's cloud connection.
+  Tooling: `parsec probe lan <printerId>` and `parsec probe cloud <printerId>` (run in the container) log what each
+  path answers.
+
+- **T-21.2 Logging and diagnostics (first: it also records a LAN baseline before anything switches).**
+  - Structured JSON logs (pino) replace `console.*`, with levels and the existing `[watch]`/`[camera]`/`[card]` tags
+    as `component`. Redaction paths cover `password`, `code`, `accessToken`, `refreshToken`, `access_code`,
+    `authorization` and `cookie`, and a test asserts that a sign-in with a known password never prints it.
+  - Request ids: middleware sets `X-Request-Id` and logs method, route, user, status and ms. Error toasts show
+    "Problem ID ab12cd" so the friend can quote it.
+  - `diag_events` table (migration 043): `at`, `level`, `kind`, `user_id`, `printer_id`, `bambu_account_id`,
+    `request_id`, `detail` jsonb. It is kept 30 days (nightly prune), indexed by user, printer and kind. Kinds include
+    `conn.up`/`conn.down`/`conn.error` (with reason and transport), `bambu.signin.*`, `bambu.token.*`, `send.*`,
+    `command.refused`, `client.error`, `api.5xx`. Today only the latest `printer_status.error` survives. With this,
+    "flaky" becomes a number: drops per day, minutes connected, time since the last report.
+  - LAN baseline: back-fill `conn.*` from `printer_log` `disconnected` rows and the raw ndjson gaps for the 7 days
+    before the switch.
+  - Client errors: a React error boundary plus `window.onerror`/`unhandledrejection` → `POST /api/diag/client`. It is
+    throttled per user, capped at 8 KB, and carries route, build, user agent and the last failed request ids.
+  - **Report a problem** (header menu, every signed-in user): a note plus, attached automatically, that user's last 50
+    diag events and client errors and the page they were on. It is saved as a `problem_reports` row, and the owner
+    gets a Bark and Web Push alert.
+  - Admin → **Diagnostics** tab: an event stream filtered by user, printer, kind and level; problem reports
+    (open/closed, with their events); and a connection-health table per printer (transport, uptime % over 24 h and
+    7 days, drops, last report).
+  - Optional and needing the owner's OK (homelab change): ship the container's JSON logs to Loki on nebula (:3101).
+    The in-app tables are the primary record either way.
+
+- **T-21.3 Bambu account sign-in (migration 044).**
+  - `bambu_accounts`: `user_id`, `region` (global|cn), `bambu_uid` (`u_…`, from the token), a masked email for
+    display, sealed `access_token` and `refresh_token` (`encryptSecret`), `expires_at`, `status`
+    (linked | needs_signin | error), `last_error`, `last_refresh_at`. One per user for now.
+  - `src/bambu/cloud.ts` holds login, the emailed code, app-based 2FA (`tfaKey`), refresh, `iot-service/api/user/bind`
+    and `user-service/my/tasks`, with hosts per region (api.bambulab.com / .cn).
+  - Flow: `POST /api/bambu/signin {email, password, region}` returns a token, `needs_code` (Parsec asks Bambu to email
+    it) or `needs_2fa`. Then `POST /api/bambu/signin/code {code}` finishes it. The password is held for that one
+    request only: never stored, never logged. Attempts are rate-limited per user and IP.
+  - A refresh job runs hourly and refreshes when under 7 days are left. A failure sets `needs_signin`, alerts the
+    account's user and stops that account's cloud watcher cleanly.
+  - Unlinking deletes the tokens. The printers stay, with their history, with connection `none`.
+  - Audit (`audit()`): `bambu.linked`, `bambu.unlinked`, `bambu.signin_failed`, `bambu.refresh_failed`. Also start
+    auditing what isn't today: printer add/remove and LAN settings saved/removed.
+  - Like LAN codes: API tokens can't reach `/api/bambu/*` (`TOKEN_OFF_LIMITS`), and no route ever returns a token.
+  - If Bambu blocks scripted sign-in (Cloudflare and the like have hit other clients), the fallback is an owner-only
+    "paste a token" form. It is built only if needed.
+
+- **T-21.4 Connections: one pipeline, two transports.**
+  - Migration 045: `printers.connection` is `none | lan | cloud`. `printer_cloud` holds `printer_id`, `bambu_account_id`, `serial`
+    (dev_id), Bambu's device name and model, and `online`. `printer_lan` is untouched, so both configs are kept and a
+    switch is instant.
+  - `watcher.ts` is split into transports feeding the same `onReport(printerId, msg)`, which runs raw archive →
+    `mergeReport` → `parseTelemetry` → `applyReport` → `record` (all unchanged):
+    - The LAN transport is today's code.
+    - The cloud transport opens one MQTT connection per Bambu account: `us.mqtt.bambulab.com:8883` (cn for China),
+      user `u_<uid>`, password = the access token, normal CA checks (no TOFU). It subscribes to
+      `device/<serial>/report` for each printer on that account, sends `pushall` once on connect, and reconnects after
+      a token refresh.
+  - Reconnects back off exponentially with jitter (15 s → 5 min) for both transports. Today's fixed 15 s retry would
+    hammer Bambu's broker and risk getting the account flagged.
+  - `printerConnection(id)` returns `{kind, can: {telemetry, commands, send, camera, card}}` and replaces the nine
+    `printer_lan.enabled` checks (`printerLive`, `api.ts` 274/1368, `workspace`, `stats`, `camera`, `printerFiles`,
+    `printerArchive`).
+  - The commands, send, camera and card-sync routes refuse with the reason when `can` says no. That covers LAN without
+    Developer Mode too (`commandsSigned`). `lanError`'s hard-coded LAN advice becomes connection-aware.
+  - Cloud task history is polled every 10 minutes into `printer_jobs`, which back-fills jobs and cover images.
+    `history rebuild` learns from it.
+  - Adding printers: after sign-in, the device list shows the account's printers (model mapped to
+    `seed/printer-library.json`: A1, A1 mini, P1S, X1C, H2S…). For each one the user can **attach** it to an existing
+    Parsec printer with the same serial (R2D2 and Gonk keep their history) or **add** it as new. The bind response
+    includes each printer's LAN access code: Parsec never stores it.
+  - Tests: an aedes stand-in for the cloud broker (username/password auth, several serials on one connection), and
+    recorded HTTP fixtures for sign-in (token, emailed code, 2FA, wrong password, expired refresh).
+
+- **T-21.5 Screens for either connection.** Dark and light, dark by default, neutral grey, phone layouts.
+  - Printers → **Add printer**: "Sign in with Bambu" (recommended for anyone whose printers aren't on Parsec's
+    network) or "Local network (LAN Only + Developer Mode)". The Bambu path signs in, or reuses the linked account,
+    then shows the device picker (online dot, model, attach or add).
+  - Printer cards and the printer page: a connection badge (Cloud · LAN · Not connected), a health dot, and "last
+    report 8 s ago". Features the connection can't do stay visible but disabled, with one line on why. For example:
+    "Controls need LAN with Developer Mode. On the cloud, Bambu only lets its own apps control the printer."
+  - Send dialog on a cloud printer: **Print it from Bambu**. Download the plate 3MF (file name kept, which is how
+    Parsec spots the job), then numbered steps for Studio and Handy. "Started it myself" stays as the fallback.
+  - Printer settings → **Connection**: switch Cloud ↔ LAN, with the printer-side switches spelled out for each
+    direction. A Connection tab shows the `conn.*` history and uptime.
+  - Account → **Bambu account**: status, masked email, region, last refresh, Sign in again, Unlink.
+
+- **T-21.6 User management for a second printer owner.**
+  - The friend comes in by invite (`signup.invited`) as a **Maker**, which already covers his own printers, projects,
+    shelf and tokens. His projects are private by default. Dispatch rule 10 (guests after the printer owner) only
+    applies to shared printers, and nothing is shared unless one of them shares it.
+  - Admin → People gains Bambu link status, printers and their connections, last seen (`users.last_seen_at`) and open
+    problem reports for each user. Admins can unlink a user's Bambu account (audited) but never see the tokens.
+  - Disabling a user stops their cloud watcher and refresh job.
+  - No "view as" impersonation. The owner debugs from Diagnostics instead. The friend should be told that as admin
+    the owner can see his diagnostic events (printer status, errors, project names), but never his Bambu password or
+    tokens.
+  - Honest caveat for the friend: his Bambu password passes through Parsec's server once, on its way to Bambu over
+    HTTPS. It is the same trust he'd give Home Assistant's Bambu integration.
+
+- **T-21.7 The trial week.**
+  1. Deploy T-21.2 and record the LAN baseline.
+  2. Deploy T-21.3 to T-21.5. Don't switch the printers before this, or Parsec loses them until it ships.
+  3. The owner turns off Developer Mode and LAN Only on R2D2 and Gonk, checks they're bound to his Bambu account in
+     Handy, signs in to Bambu in Parsec, and attaches both by serial. Then run T-21.1.
+  4. Invite the friend. He links his account and adds both A1s, and prints one Parsec plate from Handy.
+  5. Check Diagnostics and problem reports daily. Fixes ship as they're found.
+  6. After about 7 days, compare cloud with LAN per printer (drops per day, minutes without a report, send failures).
+     The owner picks each of his printers' connection. The friend stays on cloud.
+
+**Order.** T-21.2 → T-21.3 → T-21.4 → T-21.5 → T-21.6, then T-21.7. Build on branch `cloud` in a worktree
+(~/workspace/dormice/parsec-cloud). Back up the DB before each migration, as usual.
+
+**Open for the owner.**
+- Is the friend's account (and the owner's) on Bambu's global region? Assumed yes.
+- Should the friend be a Maker? Assumed yes.
+- Ship logs to Loki: yes or no?
+- Should R2D2 and Gonk keep the LAN watcher for status if T-21.1 shows LAN reads still work in cloud mode?
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).
