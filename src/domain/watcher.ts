@@ -91,7 +91,9 @@ export function decide(prev: Seen, next: Seen, plate: Pick<PlateRow, "id" | "sta
  */
 export function jobRef(job: string, printerCode: string): { slug: string | null; seq: number } | null {
   const esc = printerCode.replace(/[^A-Za-z0-9]/g, "");
-  const m = new RegExp(`parsec-(?:(.+?)-)?${esc}-(\\d{4})(?:[-._]|$)`, "i").exec(job);
+  // Undouble first, and try "no slug" before a slug: a Falcon name sent twice ("parsec-X1C-0007-black_parsec-X1C-0007-black")
+  // otherwise reads "X1C-0007-black_parsec" as the slug and finds no plate.
+  const m = new RegExp(`parsec-(?:(.+?)-)??${esc}-(\\d{4})(?:[-._]|$)`, "i").exec(jobName(job) ?? job);
   return m ? { slug: m[1]?.toLowerCase() ?? null, seq: Number(m[2]) } : null;
 }
 

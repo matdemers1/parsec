@@ -193,4 +193,8 @@ describe("what real printers sent (R2D2 and Gonk, 5 Dec 2026)", () => {
     expect(jobRef("parsec-X1C-0042-black.3mf", "x1c")).toEqual({ slug: null, seq: 42 });
     expect(jobRef("Stackable Storage Bin", "x1c")).toBeNull();
   });
+  it("X1C: a Falcon job name (no slug) sent twice still finds its plate", () => {
+    expect(jobRef("parsec-X1C-0007-black_parsec-X1C-0007-black", "x1c")).toEqual({ slug: null, seq: 7 });
+    expect(jobRef("parsec-off-shoot-print-queue-H2S-0010-black_parsec-off-shoot-print-queue-H2S-0010-black", "h2s")).toEqual({ slug: "off-shoot-print-queue", seq: 10 });
+  });
 });
