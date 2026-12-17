@@ -7,6 +7,7 @@ members sign in to check off plates, download each plate's ready-to-print 3MF, a
 
 Plan of record: Foreman project **PARSEC** (`foreman_brief PARSEC`). Reasoning and numbers: [docs/PLAN.md](docs/PLAN.md).
 Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
+Coding agents: follow [AGENTS.md](AGENTS.md).
 
 ## Projects, people and printers (P-5)
 

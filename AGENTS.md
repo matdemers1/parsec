@@ -1,0 +1,173 @@
+# AGENTS.md: Parsec
+
+Instructions for coding agents. Humans: start with [README.md](README.md).
+
+## What this is
+
+- Parsec plans and tracks big multi-part 3D prints on Bambu printers: projects hold parts, Parsec packs them onto
+  plates per printer, slices them for grams and hours, writes ready-to-print 3MFs, watches the printers, and tracks
+  what's printed and built. Project 1 (`freighter`, kind `falcon`) is the original brick-built freighter build.
+- Live at https://parsec.dormice.ai (production on the home server "Nebula", reached as `ssh homelab`).
+- One npm package, not a monorepo: TypeScript (ESM) Hono API in `src/`, React 19 + Vite + Tailwind 3 SPA in `web/`,
+  PostgreSQL 16 via `postgres` (tagged-template SQL, no ORM), zod, pino. Two small Python HTTP wrappers run as
+  separate containers in production: `slicer/` (Bambu Studio CLI) and `scad/` (OpenSCAD).
+- Plan of record: Foreman project **PARSEC**. Reasoning, decisions (D1–D15) and numbers: `docs/PLAN.md`.
+
+## Setup
+
+Prerequisites: Node 22 (`engines: >=22`, CI and the Dockerfile use 22), npm (lockfile is `package-lock.json`),
+Docker for the dev database. Optional: Bambu Studio on a Mac (`BAMBU_CLI`) for local slicing.
+
+1. Start the dev database (Postgres 16 on `127.0.0.1:5435`, user/password/db `parsec`):
+   ```bash
+   docker compose -f docker-compose.dev.yml up -d
+   ```
+2. Install: `npm install` (CI uses `npm ci`).
+3. Optional: `cp .env.example .env` and uncomment only what you need. With no `.env`, every default already points at
+   the dev database and `./tmp/…` folders.
+4. Run: `npm run dev` → API on `:8795`, web on `:5183` (Vite proxies `/api`, `/files`, `/auth`, `/healthz`, `/mcp`).
+   The server migrates the database and bootstraps seed data on every start.
+5. Dev-only account (local DB only, never production), from `.env.example`:
+   ```bash
+   PARSEC_OWNER_PASSWORD=parsec-dev-owner-2026 npm run cli -- owner dev@parsec.test
+   ```
+6. **Verify:** `curl -fsS http://localhost:8795/healthz`, then `npm run typecheck && npm run lint`.
+   For `npm test` see the test database note under Gotchas.
+
+## Environment
+
+Names only; never commit values. Local dev needs none of these. Production values live only in the server's
+`/DATA/parsec/.env` (template: `deploy/server.env.example`) and `docker-compose.yml`. **Ask the owner; never invent
+or generate a production secret.**
+
+| Var | Purpose | Required? |
+|---|---|---|
+| `DATABASE_URL` | Postgres URL | Defaults to the dev DB on :5435 |
+| `PARSEC_SECRET_KEY` | KEK sealing TOTP secrets, printer LAN codes, Bambu tokens, share links (32 bytes, base64) | **Required in production** (dev fallback outside it) |
+| `AUTH_PEPPER` | HMAC'd into passwords before Argon2id | **Required in production** |
+| `BASE_URL` | Public origin; `https://` turns on secure cookies | Default `http://localhost:5183` |
+| `NODE_ENV` | `production` disables dev fallbacks | Set by the Dockerfile |
+| `PORT` | API port | Default 8795 |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile for sign-up requests and drop-off links | Production; outside it Cloudflare's always-pass test keys |
+| `D3AUTH_ISSUER`, `D3AUTH_CLIENT_ID`, `D3AUTH_CLIENT_SECRET` | Sign in with D3 Auth; dormant unless all three are set | Optional |
+| `FILES_DIR` | v1 build's source files (STLs, `Print Order.md`, booklet), read-only | Defaults to the owner's iCloud folder |
+| `DATA_DIR`, `PROJECTS_DIR`, `LIBRARY_DIR` | Writable app data / per-project files / purchased model libraries (read-only) | Default `./tmp/data`, `./tmp/projects`, `./tmp/library` |
+| `SEED_DIR` | Seed folder | Default `seed` |
+| `DEFAULT_PROJECT` | Project shown at `/` | Default `freighter` |
+| `SLICER_URL` / `BAMBU_CLI` | Slicer service (production) / local Bambu Studio binary; neither set = estimate from volume | Optional |
+| `SLICE_CONCURRENCY`, `SLICE_MAX_TRIS`, `IMPORT_MAX_TRIS`, `IMPORT_THIN_MAX_CELL` | Slicing and import limits | Optional |
+| `SCAD_URL` | OpenSCAD service for generated libraries (Gridfinity) | Default `http://127.0.0.1:8797` |
+| `GO2RTC_URL` | Live camera service; unset = camera off | Optional |
+| `PARSEC_WATCH` | `off` disables printer watching, card sync and cloud sync | Optional |
+| `BED_TYPE` | Bed type written into 3MFs | Default `Textured PEI Plate` |
+| `LOG_LEVEL`, `LOG_FORMAT` | pino level (tests default silent); `text` for readable lines | Optional |
+| `PARSEC_PROJECT` | CLI: which project a command acts on | Optional |
+| `PARSEC_OWNER_PASSWORD` | CLI `owner`: password to set (else written to a mode-600 file) | Optional |
+| `WEB_PORT`, `API_PORT` | Vite dev port / proxy target, for a second checkout beside the usual one | Optional |
+| `PARSEC_BUILD` | Build label baked into the web bundle for error reports | Optional |
+| `TEST_DATABASE_URL` | Database the tests use (see Gotchas) | Default `…@127.0.0.1:5435/parsec_test` |
+
+Compose-only (production): `POSTGRES_PASSWORD`, `TUNNEL_TOKEN`, plus path overrides in `docker-compose.yml`.
+
+## Commands
+
+```bash
+npm run dev          # API (tsx watch, :8795) + web (Vite, :5183)
+npm run typecheck    # tsc --noEmit -p . && tsc --noEmit -p web
+npm run lint         # eslint .
+npm test             # vitest run (needs Postgres; see Gotchas)
+npm test -- test/planner.test.ts          # one file
+npm test -- test/planner.test.ts -t "name" # one test by name
+npm run build        # typecheck + vite build + esbuild dist/server.js and dist/cli.js
+npm run cli -- <cmd> # CLI; run with no command for usage (import, plan, owner, plate3mf, library …, history …)
+```
+
+There is no formatter configured; match the surrounding style.
+
+## Definition of done
+
+Mirror `.github/workflows/ci.yml` (Node 22, Postgres 16 service), in this order, all green:
+
+```bash
+npm ci && npm run typecheck && npm run lint && npm test && npm run build
+```
+
+Also: tests added or updated for behaviour you changed; `docs/API.md` updated when an API or MCP route changes;
+README section updated when a user-visible feature changes.
+
+## Layout
+
+- `src/main.ts` server entry (migrate → bootstrap → serve, then slicer worker, watcher, syncs); `src/server.ts` builds
+  the Hono app; `src/config.ts` reads env.
+- `src/routes/` HTTP routes (`api.ts`, `auth.ts`, `admin.ts`, `library.ts`, `mcp.ts`, `stats.ts`, …).
+- `src/domain/` all the logic: planner/packing/nesting, importers (`importers/`), slicing, 3MF writing, watcher,
+  printer commands, library and kits, stats. `src/bambu/cloud.ts` is the only place for Bambu cloud API calls.
+- `src/auth/` passwords, TOTP, sessions, RBAC, tokens, OIDC, Turnstile. `src/obs/` logging and request context.
+- `src/shared/` code shared with the web app (geometry, telemetry, stats). `src/cli/main.ts` the CLI.
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–047 so far).
+- `web/src/{pages,components,lib}` the SPA; `web/public/` static files (`sw.js`, `theme-init.js`).
+- `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
+- `seed/` printer library, flattened Bambu profiles and 3MF templates, slice data, booklet steps. **Generated**:
+  `seed/printer-library.json` and `seed/profiles/` come from `tools/profiles/flatten.py` and
+  `tools/profiles/make-templates.sh` (need Bambu Studio on a Mac); `seed/oriented_250.json` from
+  `tools/profiles/reslice.ts`; `src/domain/hms-text.json` from `node scripts/hms-text.mjs`. Regenerate, don't hand-edit.
+- `slicer/`, `scad/` service images; `deploy/` server env template, D3 Auth client, go2rtc config; `scripts/` deploy.
+- `docs/` PLAN, API, DEPLOY-LOG, spikes. Ignored/build output: `dist/`, `tmp/`, `node_modules/`.
+
+## Conventions
+
+- TypeScript strict, ESM, imports carry the `.ts` extension. Unused vars/args must start with `_`.
+- SQL is written inline with `sql\`…\`` from `src/db/index.ts`; bigint and numeric come back as JS numbers.
+- Validate request bodies with zod. Log through `src/obs/log.ts` (console is bridged to structured JSON).
+- Comments cite Foreman IDs for why code exists: `PARSEC-T-21.2`, `PARSEC-REQ-023`, `PARSEC-P-18`.
+- Web: TanStack Query for data, react-router 7. In new code use the design tokens (`surface-*`, `edge`, `fg-*`,
+  `accent-*`, `status-*` in `web/tailwind.config.js`, values in `web/src/index.css`), not the older aliases. Every
+  screen must work in dark and light; dark is the default; greys stay neutral.
+- Tests: integration tests run against real Postgres (they recreate the schema) and call the app with
+  `createApp(...).request()`; MQTT brokers are faked with `aedes` (plus a local TLS server in `test/cloud.test.ts`). No STL files needed:
+  `test/fixtures/parts.json` and `seed/*.json` stand in for the catalogue.
+- Docs and UI copy: plain English, short sentences.
+- Commits: one-line subject in plain English, often prefixed by area or task (`Watcher: …`, `P-21 T-21.9: …`,
+  `Stats: …`); body says what broke and why. A deploy is followed by a separate `Deploy log: <what>` commit.
+
+## Rules / never do
+
+- **Don't deploy unless the owner asks.** `scripts/deploy.sh` rsyncs to Nebula and rebuilds with sudo. Sudo on Nebula
+  is allowed for this project's deploy only (PLAN.md D12), and every sudo command must go through
+  `scripts/nebula-sudo.sh "why" "command"`, which logs it to `docs/DEPLOY-LOG.md`. Commit that log afterwards.
+- Before deploying a new migration, take a `pg_dump` of the live DB to `/tank/backups/parsec` (see DEPLOY-LOG for the
+  pattern). Write to production data only when the owner asks.
+- Migrations are forward-only: never edit or renumber one that is already on `main`. Add the next free number; if a
+  parallel branch took it, renumber yours before merging (see commit 92ff3bb).
+- Never point `TEST_DATABASE_URL` at a database you care about: tests run `drop schema if exists public cascade`.
+- Never commit `.env`, secrets, printer access codes, tokens or the owner password file.
+- Never send commands to real printers while developing (`src/domain/commands.ts`, `sendPlate.ts`, the watcher).
+  Run locally with no printers configured, or `PARSEC_WATCH=off`.
+- Keep the copyright line (D10): booklet pages, booklet images and booklet-derived thumbnails stay owner-only; the
+  public side uses Parsec's own STL renders. Purchased library files are never copied into projects or shown to
+  non-members.
+- Keep token limits: API tokens must never reach sign-in, tokens, invites, members, the admin panel or LAN codes
+  (`docs/API.md`). Sealed secrets (LAN codes, Bambu tokens) are never returned by any route.
+- Don't change CI's runner: personal repo, GitHub-hosted runners only (Nebula's runners belong to another org).
+
+## Gotchas
+
+- **Tests need a `parsec_test` database.** `vitest.config.ts` defaults to `parsec_test` on `:5435`, but
+  `docker-compose.dev.yml` only creates `parsec`. Create it once on the dev container (unverified:
+  `docker compose -f docker-compose.dev.yml exec postgres createdb -U parsec parsec_test`) or set `TEST_DATABASE_URL`.
+- `docker-compose.dev.yml` uses `network_mode: bridge` because the Mac's Docker ran out of address pools.
+- `FILES_DIR` defaults to an iCloud folder whose files are often dataless until read; without `Print Order.md` the
+  boot leaves the freighter catalogue empty, which is fine for most work.
+- Bambu Studio CLI: `--export-3mf` takes a bare filename joined onto `--outputdir`; a full path fails with
+  "Unable to open the file …tmp".
+- STLs in the freighter set use LDraw axes (+Y up).
+- The four dual-nozzle printers (H2C, H2D, H2D Pro, X2D) aren't verified headless.
+- `npm run dev` pins the API to `PORT=8795`; `API_PORT` only moves Vite's proxy target. A second checkout needs its
+  server started on another port by hand (unverified).
+- A merge to `main` runs CI only; it does not deploy.
+
+## Related
+
+- Foreman project **PARSEC** (requirements, phases, tasks; guidelines GL-001, GL-002, GL-007 are cited in PLAN.md).
+- `@d3cloudio/auth-client` (D3 Auth sign-in), `homelab-infra` (Nebula firewall, backups, monitoring for Parsec).
+- MCP endpoint `/mcp` and personal API tokens: `docs/API.md`.
