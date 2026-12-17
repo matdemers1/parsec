@@ -16,7 +16,7 @@ export const config = {
   secretKey: req("PARSEC_SECRET_KEY", process.env.NODE_ENV === "production" ? undefined : "ZGV2LW9ubHktc2VjcmV0LWtleS1ub3QtZm9yLXByb2Q="),
   pepper: req("AUTH_PEPPER", process.env.NODE_ENV === "production" ? undefined : "dev-only-pepper"),
   /** Where the source files live: STLs, Print Order.md, the booklet, print_order_thumbs. Read-only. */
-  filesDir: process.env.FILES_DIR ?? `${process.env.HOME}/Documents/3D_Models/06_Brick_Millennium_Falcon_Set`,
+  filesDir: process.env.FILES_DIR ?? "./tmp/files",
   /** Writable: the v1 build's renders, plate 3MF cache, photos. */
   dataDir: process.env.DATA_DIR ?? "./tmp/data",
   /** Writable: every other project's uploads and data, one folder per project id (PARSEC-T-5.5). */

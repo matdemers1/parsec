@@ -18,13 +18,13 @@ A tracker for 3D-printing the brick-built Millennium Falcon (UCS 75192) at 250% 
 | D10 | **Copyright line:** the booklet PDF, its page images and the booklet-derived thumbnails (`print_order_thumbs/`) are only shown behind the login. The public side uses our own renders of the STLs and owner-uploaded photos, with no LEGO or Lucasfilm logos | Personal use of a booklet the owner has is fine; republishing it is not |
 | D11 | Stack matches Teacup Fleet: TypeScript, Hono API, React/Vite SPA, PostgreSQL 16 (GL-002), cloudflared tunnel, docker compose under `/DATA/parsec`; files on a new `tank/parsec` dataset | Known pattern on Nebula |
 | D12 | Overnight deploy is allowed to use **sudo on Nebula for this project only** (zfs create, docker compose, cloudflared), and must log every sudo command it runs in `docs/DEPLOY-LOG.md` | Owner granted it 2026-11-09 |
-| D13 | After the files are on Nebula and checksums match, **delete `~/Downloads/Brick+Millennium+Falcon+Set`**. Keep the iCloud copy in `~/Documents/3D_Models/06_Brick_Millennium_Falcon_Set` | Owner's choice |
+| D13 | After the files are on Nebula and checksums match, **delete `~/Downloads/Brick+Millennium+Falcon+Set`**. Keep the iCloud copy in `~/Documents/…/06_Brick_Millennium_Falcon_Set` | Owner's choice |
 | D14 | **250% is final** (confirmed 2026-11-09), legs off. About 2.1 × 1.4 m and an estimated 38–43 cm tall without landing gear. It will hang from the two-story entryway ceiling or go on the office wall | Owner's choice |
 | D15 | **Pieces are welded with heavy PLA glue**, not held by clutch. The assembly tracker gets two states per step: *dry-fit* (placed and checked against the booklet) and *glued* (permanent). Gluing is the point of no return, so the tracker nudges a dry-fit check first | A hung or wall-mounted model can't rely on stud grip; glue also makes Standard viable on more parts, since strength comes from the bond |
 
 ## Source files
 
-- Canonical folder (iCloud, files are mostly *dataless* until read): `~/Documents/3D_Models/06_Brick_Millennium_Falcon_Set/`. It holds 669 STLs (3 not in the inventory), 669 thumbnails, `Instruction Booklet.pdf` (348 MB, 495 pages), `Print Plates 1.3mf` (an early test layout, nothing printed yet), and `Print Order.md`.
+- Canonical folder (iCloud, files are mostly *dataless* until read): `~/Documents/…/06_Brick_Millennium_Falcon_Set/`. It holds 669 STLs (3 not in the inventory), 669 thumbnails, `Instruction Booklet.pdf` (348 MB, 495 pages), `Print Plates 1.3mf` (an early test layout, nothing printed yet), and `Print Order.md`.
 - `Print Order.md` already has the build-order schedule (part, element ID, colour, total quantity, print-before page and steps, and a confidence flag), the colour groups (Appendix A), rows to verify (B), parts with no STL (C) and the split list (D, computed for 300% and a 350 mm bed, so out of date). **Import it; don't redo the image matching.**
 - `~/Downloads/Brick+Millennium+Falcon+Set` is a duplicate of the STLs plus the booklet (667 MB). It is missing `302401.stl` and `4211063.stl`; the Documents copy has them.
 

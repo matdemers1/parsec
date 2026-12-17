@@ -10,7 +10,7 @@ PR=seed/profiles
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 # Any real part will do; the template only keeps the settings. (The CLI rejects tiny hand-written STLs.)
-cp "${FILES_DIR:-$HOME/Documents/3D_Models/06_Brick_Millennium_Falcon_Set}/4211445.stl" "$WORK/t.stl"
+cp "${FILES_DIR:?set FILES_DIR to the freighter source folder}/4211445.stl" "$WORK/t.stl"
 MATERIALS=${MATERIALS:-pla-basic petg-hf}
 for material in $MATERIALS; do
 sfx=$([ "$material" = pla-basic ] && echo "" || echo "-$material")

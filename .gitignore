@@ -7,3 +7,4 @@ pgdata
 /out
 /tmp
 coverage
+docs/DEPLOY-LOG.md

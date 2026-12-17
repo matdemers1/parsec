@@ -101,7 +101,7 @@ export const serialProbe: { host: string | null; port: number; timeoutMs: number
 
 /**
  * A Bambu printer's serial number, read from the certificate its MQTT port presents (PARSEC-T-9.2): Bambu's CA issues
- * each printer a certificate whose common name is its serial (the owner's X1C: 00M09A350100456). No login is needed,
+ * each printer a certificate whose common name is its serial (for example 00M09A350100456). No login is needed,
  * so the serial field can be left blank. Null with a reason when the printer can't be reached or doesn't say.
  */
 export function readPrinterSerial(host: string): Promise<{ serial: string } | { error: string }> {

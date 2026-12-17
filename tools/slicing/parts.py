@@ -3,7 +3,7 @@ from concurrent.futures import ProcessPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stlinfo import info
 S=os.path.expanduser('~/Downloads/Brick+Millennium+Falcon+Set')
-md=open(os.path.expanduser('~/Documents/3D_Models/06_Brick_Millennium_Falcon_Set/Print Order.md')).read()
+md=open(os.path.join(os.environ['FILES_DIR'], 'Print Order.md')).read()
 sec=md.split('## Print order')[1].split('## Appendix A')[0]
 rows=[]
 for l in sec.splitlines():

@@ -50,7 +50,7 @@ or generate a production secret.**
 | `PORT` | API port | Default 8795 |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile for sign-up requests and drop-off links | Production; outside it Cloudflare's always-pass test keys |
 | `D3AUTH_ISSUER`, `D3AUTH_CLIENT_ID`, `D3AUTH_CLIENT_SECRET` | Sign in with D3 Auth; dormant unless all three are set | Optional |
-| `FILES_DIR` | v1 build's source files (STLs, `Print Order.md`, booklet), read-only | Defaults to the owner's iCloud folder |
+| `FILES_DIR` | v1 build's source files (STLs, `Print Order.md`, booklet), read-only | Defaults to `./tmp/files`; the owner's `.env` points it at their copy |
 | `DATA_DIR`, `PROJECTS_DIR`, `LIBRARY_DIR` | Writable app data / per-project files / purchased model libraries (read-only) | Default `./tmp/data`, `./tmp/projects`, `./tmp/library` |
 | `SEED_DIR` | Seed folder | Default `seed` |
 | `DEFAULT_PROJECT` | Project shown at `/` | Default `freighter` |
@@ -112,7 +112,7 @@ README section updated when a user-visible feature changes.
   `tools/profiles/make-templates.sh` (need Bambu Studio on a Mac); `seed/oriented_250.json` from
   `tools/profiles/reslice.ts`; `src/domain/hms-text.json` from `node scripts/hms-text.mjs`. Regenerate, don't hand-edit.
 - `slicer/`, `scad/` service images; `deploy/` server env template, D3 Auth client, go2rtc config; `scripts/` deploy.
-- `docs/` PLAN, API, DEPLOY-LOG, spikes. Ignored/build output: `dist/`, `tmp/`, `node_modules/`.
+- `docs/` PLAN, API, spikes. Ignored/build output: `dist/`, `tmp/`, `node_modules/`.
 
 ## Conventions
 
@@ -128,19 +128,22 @@ README section updated when a user-visible feature changes.
   `test/fixtures/parts.json` and `seed/*.json` stand in for the catalogue.
 - Docs and UI copy: plain English, short sentences.
 - Commits: one-line subject in plain English, often prefixed by area or task (`Watcher: …`, `P-21 T-21.9: …`,
-  `Stats: …`); body says what broke and why. A deploy is followed by a separate `Deploy log: <what>` commit.
+  `Stats: …`); body says what broke and why. Deploys are logged on the server, not in commits.
 
 ## Rules / never do
 
 - **Don't deploy unless the owner asks.** `scripts/deploy.sh` rsyncs to Nebula and rebuilds with sudo. Sudo on Nebula
   is allowed for this project's deploy only (PLAN.md D12), and every sudo command must go through
-  `scripts/nebula-sudo.sh "why" "command"`, which logs it to `docs/DEPLOY-LOG.md`. Commit that log afterwards.
-- Before deploying a new migration, take a `pg_dump` of the live DB to `/tank/backups/parsec` (see DEPLOY-LOG for the
-  pattern). Write to production data only when the owner asks.
+  `scripts/nebula-sudo.sh "why" "command"`, which appends it to the deploy log on the server
+  (`~/parsec-ops/DEPLOY-LOG.md` on Nebula). The log is private: never copy it into this public repository.
+- Before deploying a new migration, take a `pg_dump` of the live DB to `/tank/backups/parsec` (see the server's deploy
+  log for the pattern). Write to production data only when the owner asks.
 - Migrations are forward-only: never edit or renumber one that is already on `main`. Add the next free number; if a
   parallel branch took it, renumber yours before merging (see commit 92ff3bb).
 - Never point `TEST_DATABASE_URL` at a database you care about: tests run `drop schema if exists public cascade`.
-- Never commit `.env`, secrets, printer access codes, tokens or the owner password file.
+- This repository is public (AGPL-3.0). Never commit `.env`, secrets, printer serials or access codes, tokens, the
+  owner password file, email addresses, LAN addresses or other details of the owner's home network; use made-up values
+  in tests and docs.
 - Never send commands to real printers while developing (`src/domain/commands.ts`, `sendPlate.ts`, the watcher).
   Run locally with no printers configured, or `PARSEC_WATCH=off`.
 - Keep the copyright line (D10): booklet pages, booklet images and booklet-derived thumbnails stay owner-only; the
@@ -156,7 +159,7 @@ README section updated when a user-visible feature changes.
   `docker-compose.dev.yml` only creates `parsec`. Create it once on the dev container (unverified:
   `docker compose -f docker-compose.dev.yml exec postgres createdb -U parsec parsec_test`) or set `TEST_DATABASE_URL`.
 - `docker-compose.dev.yml` uses `network_mode: bridge` because the Mac's Docker ran out of address pools.
-- `FILES_DIR` defaults to an iCloud folder whose files are often dataless until read; without `Print Order.md` the
+- The owner's `FILES_DIR` is an iCloud folder whose files are often dataless until read; without `Print Order.md` the
   boot leaves the freighter catalogue empty, which is fine for most work.
 - Bambu Studio CLI: `--export-3mf` takes a bare filename joined onto `--outputdir`; a full path fails with
   "Unable to open the file …tmp".

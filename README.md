@@ -6,7 +6,6 @@ project 1 and the site's front page. Live at **https://parsec.dormice.ai**: anyo
 members sign in to check off plates, download each plate's ready-to-print 3MF, and (for the freighter) open the booklet.
 
 Plan of record: Foreman project **PARSEC** (`foreman_brief PARSEC`). Reasoning and numbers: [docs/PLAN.md](docs/PLAN.md).
-Every sudo command on Nebula: [docs/DEPLOY-LOG.md](docs/DEPLOY-LOG.md).
 Coding agents: follow [AGENTS.md](AGENTS.md).
 
 ## Projects, people and printers (P-5)
@@ -156,7 +155,7 @@ npm run dev                                      # API :8795, web :5183 (imports
 npm run typecheck && npm run lint && npm test && npm run build
 ```
 
-`FILES_DIR` defaults to the iCloud folder (`~/Documents/3D_Models/06_Brick_Millennium_Falcon_Set`).
+`FILES_DIR` (the freighter's source files) defaults to `./tmp/files`; point it at your own copy in `.env`.
 A dev-only owner: see `.env.example`.
 
 CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container; `PARSEC_PROJECT=<slug>` picks the project):
@@ -182,3 +181,18 @@ and 3MFs live in `/tank/parsec/app`; other projects in `/tank/parsec/projects`. 
 
 Sign in with D3 Auth is built but dormant until `deploy/d3auth-client.json` is imported in the D3 Auth console and the
 three `D3AUTH_*` values go in `.env`.
+
+## License
+
+Parsec is free software under the [GNU Affero General Public License v3.0](LICENSE) or (at your option) any later
+version. If you run a modified Parsec as a service for other people, the AGPL asks you to offer them its source.
+
+Third-party material in this repository:
+
+- `seed/profiles/`, `seed/printer-library.json`, `seed/bambu-*.json` are flattened from the printer, process and
+  filament profiles that ship with [Bambu Studio](https://github.com/bambulab/BambuStudio) (AGPL-3.0).
+- `src/domain/hms-text.json` holds Bambu Lab's published printer error texts, fetched by `scripts/hms-text.mjs`.
+- Bambu Lab, Bambu Studio and Bambu Handy are trademarks of Bambu Lab. LEGO is a trademark of the LEGO Group, and
+  Star Wars and Millennium Falcon are trademarks of Lucasfilm. Parsec is a fan-made tool, not affiliated with or
+  endorsed by any of them. No STL files, instruction booklets or purchased model libraries are included; the freighter
+  project reads them from the owner's own files at run time.
