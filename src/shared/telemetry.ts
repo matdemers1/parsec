@@ -36,6 +36,11 @@ export interface AmsUnit {
   /** Relative humidity in percent (AMS 2 Pro and HT report it). */
   humidity: number | null;
   temp: number | null;
+  /**
+   * On a two-nozzle printer (H2D), the nozzle this AMS feeds; null on a one-nozzle printer or when it doesn't say
+   * (PARSEC-T-22.6). From the unit's `info` bits 8-11: 0 the right (main) nozzle, 1 the left.
+   */
+  nozzle?: "left" | "right" | null;
   trays: AmsTray[];
 }
 

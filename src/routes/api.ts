@@ -27,7 +27,7 @@ import {
   type PlateAction,
   type PlateRow,
 } from "../domain/service.ts";
-import { DEFAULT_SETTINGS, projectPrinters, saveSettings } from "../domain/settings.ts";
+import { DEFAULT_SETTINGS, projectPrinters, saveSettings, towerSpot, type Rect } from "../domain/settings.ts";
 import { buildableTo, pagePath } from "../domain/booklet.ts";
 import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
 import { addPrinter, deletePrinterLan, printerLan, printerLibrary, removePrinter, renamePrinter, savePrinterLan, setConnection, setNozzle, userPrinters } from "../domain/printers.ts";
@@ -68,7 +68,7 @@ import { requireUser, type Env, clientIp } from "./auth.ts";
 import { overviewWithFinish, schedule, workspace } from "../domain/workspace.ts";
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
-import { SendInput, sendRefusal, startSend } from "../domain/sendPlate.ts";
+import { SendInput, sendRefusal, startSend, nozzleMapFor } from "../domain/sendPlate.ts";
 import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn } from "../domain/handsOn.ts";
 import { powerRate } from "../domain/stats.ts";
 import { alertSettings, parseBarkUrl, saveAlertSettings, sendBark, sendWeb, vapidKeys } from "../domain/alerts.ts";
@@ -324,7 +324,7 @@ function projectRoutes() {
   r.get("/plates/:id", pub, async (c) => {
     const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
     if (!p) return c.json({ error: "no such plate" }, 404);
-    const [pr] = await sql<{ bed_x: number; bed_y: number; bed_z: number; exclude: unknown }[]>`select bed_x, bed_y, bed_z, exclude from printers where id = ${p.printer_id}`;
+    const [pr] = await sql<{ model: string; bed_x: number; bed_y: number; bed_z: number; exclude: Rect[] }[]>`select model, bed_x, bed_y, bed_z, exclude from printers where id = ${p.printer_id}`;
     const s = c.get("project").settings;
     // Outlines for the editor: each piece's footprint at 1:1, keyed elem|down; draw it at `scale`, turned by `rot`.
     const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
@@ -344,7 +344,9 @@ function projectRoutes() {
       items: view.items.map((i) => ({ ...i, reprint: scrapped.get(i.elem) ?? 0, supports: withSupports.has(i.elem) })),
       layout: p.layout,
       bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z },
-      exclude: pr.exclude,
+      // A multi-colour plate's prime tower corner is kept free like an excluded area (PARSEC-T-22.6).
+      exclude: (p.filaments?.length ?? 0) > 1 ? [...pr.exclude, towerSpot({ model: pr.model, bed: { x: pr.bed_x, y: pr.bed_y } })] : pr.exclude,
+      tower: (p.filaments?.length ?? 0) > 1 ? towerSpot({ model: pr.model, bed: { x: pr.bed_x, y: pr.bed_y } }) : null,
       scale: Number(p.scale),
       spacing: s.spacingMm,
       minGap: EDIT_MIN_GAP,
@@ -528,6 +530,7 @@ function projectRoutes() {
         printer.prefix,
         uid(c)!,
         b.data,
+        nozzleMapFor(printer.telemetry, b.data),
       );
       return c.json({ sendId: id, printerId: p.printer_id });
     } catch (e) {

@@ -57,6 +57,25 @@ export interface PrinterProfile {
 }
 
 /**
+ * On two-nozzle printers each nozzle misses a strip at one side of the bed: where both reach, as x from-to in mm, from
+ * Bambu Studio 02.09's extruder_printable_area (PARSEC-T-22.6). One-nozzle printers reach the whole bed.
+ */
+const BOTH_REACH: Record<string, [number, number]> = { h2d: [25, 325], "h2d-pro": [25, 325], h2c: [25, 325], x2d: [20.5, 256] };
+
+/** Room kept for the prime tower on a multi-colour plate: Bambu's tower is 60 mm wide, plus its brim and some depth. */
+export const TOWER_ROOM = 70;
+
+/**
+ * Where a multi-colour plate's prime tower goes (PARSEC-T-22.6): the back-left corner, inside what every nozzle reaches.
+ * The planner keeps this square free of pieces and the plate 3MF puts the tower in it (wipe_tower_x/y, its front-left
+ * corner, 5 mm in). Bambu's own default (15, 220) is out of the right nozzle's reach on an H2D.
+ */
+export function towerSpot(p: { model: string; bed: { x: number; y: number } }): Rect {
+  const [x0] = BOTH_REACH[p.model] ?? [0, p.bed.x];
+  return { x: x0 + 5, y: Math.max(0, p.bed.y - TOWER_ROOM - 5), w: TOWER_ROOM, h: TOWER_ROOM };
+}
+
+/**
  * The key a part's slices are kept under for a printer (part_slices.model): its model for a 0.4 nozzle, as every slice
  * before PARSEC-T-22.3 was, else model@nozzle ('x1c@0.6'). Printers of one model and nozzle share their slices.
  */

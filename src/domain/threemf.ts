@@ -43,6 +43,14 @@ export interface ThreeMfInput {
   extruders?: Map<string, number>;
   /** Per element: painted triangles, index -> paint_color, already numbered in this plate's slots (paint.ts). */
   paint?: Map<string, Map<number, string>>;
+  /**
+   * On a two-nozzle printer (H2D), the nozzle each filament prints from, in slot order: 1 = left, 2 = right, as in
+   * Bambu Studio's filament_map. Sending sets it from the trays picked, since each AMS feeds one nozzle (PARSEC-T-22.6).
+   * Left out, the slicer chooses ("Auto For Flush").
+   */
+  nozzleMap?: (1 | 2)[];
+  /** A multi-colour plate's prime tower corner (settings.ts towerSpot): the tower goes 5 mm inside it (PARSEC-T-22.6). */
+  tower?: { x: number; y: number };
   bedType: string;
   pieces: ThreeMfPiece[];
   /** Mesh per element, 1:1 (clearance fit already applied), in the STL's own axes. Each piece rests on the bed at its own height. */
@@ -84,18 +92,28 @@ export function projectTemplate(seedDir: string, model: string, preset: Preset, 
 }
 
 /**
- * Sizes the settings that go with the filament count to `n` slots (PARSEC-T-22.5). Bambu Studio's window recomputes
- * these when a filament is added, but its CLI only checks them ("Flush volumes matrix do not match to the correct
- * size") and a saved template keeps the one-filament values: the purge matrix is n×n per nozzle (0 on the diagonal,
- * the template's purge volume elsewhere), the purge vector two per filament, and each filament on nozzle 1.
+ * Fills in what Bambu Studio's window works out for itself but its CLI only checks, since a saved template keeps the
+ * one-filament values (PARSEC-T-22.5, T-22.6):
+ * - a two-nozzle printer (H2D) needs each extruder's nozzle count and stats ("No valid nozzle found. Please check
+ *   nozzle count" otherwise), which the template export leaves empty;
+ * - with `n` filaments the purge matrix is n×n, on one nozzle or two ("Flush volumes matrix do not match to the correct
+ *   size"; tried against the 02.09 CLI on an X1C and an H2D), 0 on the diagonal and the template's purge volume
+ *   elsewhere; the purge vector is two per filament; each filament starts on extruder 1.
  */
 export function fitSlots(project: Record<string, unknown>, n: number): Record<string, unknown> {
+  const extruders = Array.isArray(project.nozzle_diameter) ? project.nozzle_diameter.length : 1;
+  if (extruders > 1) {
+    const kinds = Array.isArray(project.nozzle_volume_type) ? (project.nozzle_volume_type as string[]) : [];
+    const stats = Array.isArray(project.extruder_nozzle_stats) ? (project.extruder_nozzle_stats as string[]) : [];
+    if (stats.length !== extruders) project.extruder_nozzle_stats = Array.from({ length: extruders }, (_, i) => `${kinds[i] ?? kinds[0] ?? "Standard"}#1`);
+    const counts = Array.isArray(project.extruder_nozzle_count) ? (project.extruder_nozzle_count as string[]) : [];
+    if (counts.length !== extruders) project.extruder_nozzle_count = Array.from({ length: extruders }, (_, i) => counts[i] ?? "1");
+  }
   if (n <= 1) return project;
-  const nozzles = Array.isArray(project.nozzle_diameter) ? Math.max(1, project.nozzle_diameter.length) : 1;
   const m = Array.isArray(project.flush_volumes_matrix) ? (project.flush_volumes_matrix as string[]) : [];
-  if (m.length !== n * n * nozzles) {
+  if (m.length !== n * n) {
     const purge = m.find((v) => Number(v) > 0) ?? "280";
-    project.flush_volumes_matrix = Array.from({ length: n * n * nozzles }, (_, i) => (Math.floor((i % (n * n)) / n) === i % n ? "0" : purge));
+    project.flush_volumes_matrix = Array.from({ length: n * n }, (_, i) => (Math.floor(i / n) === i % n ? "0" : purge));
   }
   const v = Array.isArray(project.flush_volumes_vector) ? (project.flush_volumes_vector as string[]) : [];
   if (v.length !== 2 * n) project.flush_volumes_vector = Array.from({ length: 2 * n }, (_, i) => v[i] ?? v[0] ?? "140");
@@ -103,6 +121,10 @@ export function fitSlots(project: Record<string, unknown>, n: number): Record<st
   if (map.length !== n) project.filament_map = Array.from({ length: n }, (_, i) => map[i] ?? map[0] ?? "1");
   return project;
 }
+
+/** The plate's own filament-to-nozzle map: the CLI reads it from the plate, not from project_settings (PARSEC-T-22.6). */
+const nozzleMapXml = (input: { nozzleMap?: (1 | 2)[] }) =>
+  input.nozzleMap?.length ? `    <metadata key="filament_map_mode" value="Manual"/>\n    <metadata key="filament_maps" value="${input.nozzleMap.join(" ")}"/>\n` : "";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const num = (v: number) => (Math.abs(v) < 1e-12 ? "0" : String(Number(v.toFixed(6))));
@@ -215,11 +237,15 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
   );
   files["Metadata/model_settings.config"] = strToU8(
     `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${settings.join("")}  <plate>\n    <metadata key="plater_id" value="1"/>\n` +
-      `    <metadata key="plater_name" value="${esc(input.title)}"/>\n    <metadata key="locked" value="false"/>\n${instances.join("")}  </plate>\n</config>\n`,
+      `    <metadata key="plater_name" value="${esc(input.title)}"/>\n    <metadata key="locked" value="false"/>\n${nozzleMapXml(input)}${instances.join("")}  </plate>\n</config>\n`,
   );
   const fils = input.filaments?.length ? input.filaments : [input.filament];
   const project = fitSlots({ ...projectTemplate(seedDir, input.model, input.preset, input.material, { nozzle: input.nozzle, slots: fils.length }) }, fils.length);
   project.filament_colour = fils.map((f) => f.hex.toUpperCase());
+  if (input.tower && fils.length > 1) {
+    project.wipe_tower_x = [String(input.tower.x + 5)];
+    project.wipe_tower_y = [String(input.tower.y + 5)];
+  }
   // Your own price for a colour (PARSEC-T-22.2) over Bambu's list price; the printer's history reads it back for cost.
   const listed = Array.isArray(project.filament_cost) ? (project.filament_cost as string[]) : [];
   if (input.filaments?.some((f) => f.costPerKg != null)) project.filament_cost = fils.map((f, i) => ("costPerKg" in f && f.costPerKg != null ? String(f.costPerKg) : (listed[i] ?? listed[0] ?? "0")));

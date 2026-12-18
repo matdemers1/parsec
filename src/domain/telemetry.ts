@@ -215,9 +215,13 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
     const id = num(u.id) ?? 0;
     const mod = modules.find((m) => typeof m.name === "string" && /^(ams|n3f|n3s|ams_f1)\//.test(m.name) && m.name.endsWith(`/${id}`));
     const product = str(mod?.product_name)?.replace(/\s*\(\d+\)$/, "") ?? null;
+    // Bambu Studio's DevFilaSystemParser::ParseAmsInfo: extruder id in bits 8-11 of the hex `info`; 0xE is "either".
+    const info = str(u.info);
+    const side = extruders.length > 1 && info && /^[0-9A-Fa-f]+$/.test(info) ? (Number.parseInt(info, 16) >> 8) & 0xf : null;
     return {
       id,
       name: product ?? (id >= 128 ? "AMS HT" : "AMS"),
+      nozzle: side === 0 ? "right" : side === 1 ? "left" : null,
       humidityLevel: num(u.humidity),
       humidity: num(u.humidity_raw),
       temp: num(u.temp),

@@ -685,6 +685,29 @@ G-code). That run found the purge-matrix size bug the fake slicer in tests could
 **Not checked.** Sending a multi-colour plate to a real printer (the tray mapping is tested against the MQTT payload,
 not a printer); the send dialog with live trays (needs a watched printer); thumbnails still draw one colour.
 
+- **T-22.6 Two nozzles, two AMS units.** Found with a user's 8-colour, 2-AMS test file on an H2D (built 2026-12-18):
+  - Bambu Studio's CLI wants `extruder_nozzle_count`/`extruder_nozzle_stats` on a two-nozzle template ("No valid
+    nozzle found"); `fitSlots` fills them. The purge matrix is N×N on two nozzles too.
+  - The filament → nozzle map is plate metadata in `model_settings.config` (`filament_map_mode` Manual,
+    `filament_maps` "1 2 …", 1 = left), not `filament_map` in the project settings, which the CLI ignores.
+  - Telemetry reads which nozzle each AMS feeds (`info` bits 8–11: 0 right, 1 left); a send builds the map from the
+    trays picked (`nozzleMapFor`), so each filament prints from the nozzle its AMS is on.
+  - Bambu's default prime tower (x 15) is outside the right nozzle's reach on an H2D (error -102, "G-code in unprintable
+    area"). `towerSpot` puts it at the back left inside both nozzles' reach; the planner, the layout editor and the
+    single-piece slices keep that corner free on multi-colour plates.
+  - Two slicer runs sharing a working folder mixed their outputs (a 2.7-tonne slice): each run now has its own folder,
+    and `saneSlice` refuses impossible numbers.
+  - A part's colour split comes from the slice of its own preset and printer, not whichever was read last.
+- **T-22.7 Plates in 3D, in colour.** The plate preview (`platePreview.ts`) carries the plate's filaments and a slot per
+  triangle (`PRV2`), from each part's palette and paint; each colour is thinned on its own so small painted details
+  keep their colour. The plate page opens on it, on the printer's bed with its no-print zones and the tower's corner;
+  Layout is the editor.
+
+**Checked (T-22.6, T-22.7).** The 8-colour file in an H2D project with the real CLI 02.09: Map (7 colours) and Frame
+(2) slice per piece in Standard and Strength and as plates; with a two-AMS nozzle map the G-code has
+`filament_map = 1,1,1,1,2,2,2`, Manual. The 3D view, dark and light. Not checked: a real H2D, and whether the H2D also
+wants `ams_mapping2` beyond the tray ids (Bambu Studio sends both; Parsec does too).
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).

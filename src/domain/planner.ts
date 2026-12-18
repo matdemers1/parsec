@@ -3,7 +3,7 @@ import { RasterNest } from "./nest.ts";
 import { centredBlock, MaxRects } from "./pack.ts";
 import { orientationFor } from "./fit.ts";
 import type { PartView } from "./model.ts";
-import type { Preset, PrinterProfile, Settings } from "./settings.ts";
+import { towerSpot, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import type { Down } from "./stl.ts";
 
 /**
@@ -166,11 +166,13 @@ export function plan(input: PlanInput): Plan {
       pick?.printer ??
       printers.filter((p) => seed.part.fit.on[p.id]).reduce((a, b) => (hours.get(b.id)! < hours.get(a.id)! ? b : a));
     const bed = printer.bed;
-    const obstacles = printer.exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm }));
+    const [code, preset] = seed.group.split("|") as [string, Preset];
+    // A multi-colour plate keeps the prime tower's corner free (PARSEC-T-22.6).
+    const exclude = code.includes("+") ? [...printer.exclude, towerSpot(printer)] : printer.exclude;
+    const obstacles = exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm }));
     const packer = new MaxRects(bed.x - s.spacingMm, bed.y - s.spacingMm, obstacles);
     // Outline nesting (PARSEC-T-8.4): the whole bed, pieces kept half the spacing from its edges by their own margin.
-    const nest = s.nesting === "outline" ? new RasterNest(bed.x, bed.y, printer.exclude, { spacing: s.spacingMm, res: NEST_RES }) : null;
-    const [code, preset] = seed.group.split("|") as [string, Preset];
+    const nest = s.nesting === "outline" ? new RasterNest(bed.x, bed.y, exclude, { spacing: s.spacingMm, res: NEST_RES }) : null;
     const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.at, layout: [], items: new Map() };
     // In colour runs a plate fills with its filament from anywhere in the build (within its kit group).
     const maxPage = s.colourRuns ? Infinity : seed.at + s.lookaheadPages;
@@ -209,7 +211,7 @@ export function plan(input: PlanInput): Plan {
       planned[i] = 1;
     }
     // The packer decides what fits; the plate is then laid out the way Bambu Studio's auto-arrange would.
-    if (nest) centreNested(plate.layout, bed, printer.exclude, half);
+    if (nest) centreNested(plate.layout, bed, exclude, half);
     const block = nest ? null : centredBlock(
       plate.layout.map((l) => ({ w: (l.rot ? l.d : l.w) + s.spacingMm, h: (l.rot ? l.w : l.d) + s.spacingMm })),
       packer.width,

@@ -5,6 +5,9 @@ import { decodePreview } from "../../../src/shared/preview.ts";
  * A library model in 3D (PARSEC-T-10.4): the indexer's light copy, as modelled, standing on a 10 mm bed grid. Drag to
  * turn it, scroll or pinch to zoom, double-click to put it back. Plain WebGL: one lit mesh and a grid, drawn only when
  * something changes.
+ *
+ * A plate (PARSEC-T-22.7) comes in its filaments, a colour per triangle, and with `bed` stands where it prints on the
+ * printer's own bed: its grid, its no-print zones and, on a multi-colour plate, the prime tower's corner.
  */
 
 type V3 = [number, number, number];
@@ -33,15 +36,16 @@ function mul(a: Float32Array, b: Float32Array) {
 }
 
 const MESH_VS = `
-attribute vec3 pos; attribute vec3 nrm; uniform mat4 mvp; varying vec3 vN;
-void main() { vN = nrm; gl_Position = mvp * vec4(pos, 1.0); }`;
+attribute vec3 pos; attribute vec3 nrm; attribute vec3 col; uniform mat4 mvp; varying vec3 vN; varying vec3 vC;
+void main() { vN = nrm; vC = col; gl_Position = mvp * vec4(pos, 1.0); }`;
 const MESH_FS = `
-precision mediump float; varying vec3 vN; uniform vec3 colour; uniform vec3 eye;
+precision mediump float; varying vec3 vN; varying vec3 vC; uniform vec3 eye;
 void main() {
   vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
   float key = max(dot(n, normalize(vec3(0.4, -0.6, 0.9))), 0.0);
   float head = max(dot(n, eye), 0.0);
-  gl_FragColor = vec4(colour * (0.32 + 0.45 * key + 0.3 * head), 1.0);
+  // A little white light on top, so a black filament still shows its shape.
+  gl_FragColor = vec4(vC * (0.32 + 0.45 * key + 0.3 * head) + vec3(0.07 * key + 0.05 * head), 1.0);
 }`;
 const LINE_VS = `attribute vec3 pos; uniform mat4 mvp; void main() { gl_Position = mvp * vec4(pos, 1.0); }`;
 const LINE_FS = `precision mediump float; uniform vec4 colour; void main() { gl_FragColor = vec4(colour.rgb * colour.a, colour.a); }`;
@@ -71,19 +75,42 @@ const cssRgb = (name: string): V3 => {
   return v.length === 3 && v.every((x) => !isNaN(x)) ? [v[0] / 255, v[1] / 255, v[2] / 255] : [0.5, 0.5, 0.5];
 };
 
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 interface Loaded {
   /** Flat-shaded, one normal per triangle: positions and normals, three corners each. */
   pos: Float32Array;
   nrm: Float32Array;
+  /** Each triangle's palette index, when it came in colour. */
+  tri: Uint8Array | null;
+  palette: string[];
   grid: Float32Array;
   major: Float32Array;
+  /** Flat shapes on the bed (its plate, no-print zones), as triangles; and outlines (the bed's edge, the tower). */
+  bedFill: Float32Array;
+  zones: Float32Array;
+  edges: Float32Array;
+  tower: Float32Array;
   size: V3;
+  /** How far the view has to take in: the part, or the whole bed. */
+  span: V3;
 }
 
-/** Centred on the bed (x, y) and standing on it (z = 0), as it prints. */
-function build(buf: ArrayBuffer): Loaded {
-  const { positions, triangles, min, max } = decodePreview(buf);
-  const c: V3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]];
+const quad = (r: Rect, z = 0) => [r.x, r.y, z, r.x + r.w, r.y, z, r.x + r.w, r.y + r.h, z, r.x, r.y, z, r.x + r.w, r.y + r.h, z, r.x, r.y + r.h, z];
+const outline = (r: Rect, z = 0) => [r.x, r.y, z, r.x + r.w, r.y, z, r.x + r.w, r.y, z, r.x + r.w, r.y + r.h, z, r.x + r.w, r.y + r.h, z, r.x, r.y + r.h, z, r.x, r.y + r.h, z, r.x, r.y, z];
+
+/**
+ * Centred on the bed (x, y) and standing on it (z = 0), as it prints. With a bed the plate keeps its place on it: the
+ * bed's middle is the origin, the grid covers the bed in 10 mm cells.
+ */
+function build(buf: ArrayBuffer, bed?: { x: number; y: number }, zones: Rect[] = [], tower?: Rect | null): Loaded {
+  const { positions, triangles, min, max, palette, colours } = decodePreview(buf);
+  const c: V3 = bed ? [bed.x / 2, bed.y / 2, 0] : [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]];
   const n = triangles.length / 3;
   const pos = new Float32Array(n * 9), nrm = new Float32Array(n * 9);
   for (let t = 0; t < n; t++) {
@@ -98,17 +125,60 @@ function build(buf: ArrayBuffer): Loaded {
     }
   }
   const size: V3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+  const minor: number[] = [], major: number[] = [];
+  const shift = (r: Rect): Rect => ({ x: r.x - c[0], y: r.y - c[1], w: r.w, h: r.h });
+  if (bed) {
+    const [hx, hy] = [bed.x / 2, bed.y / 2];
+    for (let x = 0; x <= bed.x; x += 10) (x % 50 === 0 ? major : minor).push(x - hx, -hy, 0, x - hx, hy, 0);
+    for (let y = 0; y <= bed.y; y += 10) (y % 50 === 0 ? major : minor).push(-hx, y - hy, 0, hx, y - hy, 0);
+    const top = Math.max(10, max[2]);
+    const t = tower ? shift(tower) : null;
+    return {
+      pos,
+      nrm,
+      tri: colours ?? null,
+      palette: palette ?? [],
+      grid: new Float32Array(minor),
+      major: new Float32Array(major),
+      bedFill: new Float32Array(quad({ x: -hx, y: -hy, w: bed.x, h: bed.y }, -0.05)),
+      zones: new Float32Array(zones.flatMap((z) => quad(shift(z), 0.02))),
+      edges: new Float32Array(outline({ x: -hx, y: -hy, w: bed.x, h: bed.y })),
+      // The tower's corner: its footprint and its height, as tall as the plate.
+      tower: new Float32Array(
+        t ? [...outline(t, 0.05), ...outline(t, top), ...[0, 1, 2, 3].flatMap((k) => { const [x, y] = [t.x + (k === 1 || k === 2 ? t.w : 0), t.y + (k >= 2 ? t.h : 0)]; return [x, y, 0, x, y, top]; })] : [],
+      ),
+      size,
+      span: [bed.x, bed.y, Math.max(size[2], 20)],
+    };
+  }
   // A square of 10 mm cells reaching a little past the part; every 50 mm drawn stronger.
   const half = Math.ceil(Math.max(size[0], size[1]) / 2 / 10 + 2) * 10;
-  const minor: number[] = [], major: number[] = [];
   for (let x = -half; x <= half; x += 10) {
     const into = x % 50 === 0 ? major : minor;
     into.push(x, -half, 0, x, half, 0, -half, x, 0, half, x, 0);
   }
-  return { pos, nrm, grid: new Float32Array(minor), major: new Float32Array(major), size };
+  const none = new Float32Array(0);
+  return { pos, nrm, tri: colours ?? null, palette: palette ?? [], grid: new Float32Array(minor), major: new Float32Array(major), bedFill: none, zones: none, edges: none, tower: none, size, span: size };
 }
 
-export function ModelView({ url, colour = "#c9cdd2", className = "" }: { url: string; colour?: string; className?: string }) {
+export function ModelView({
+  url,
+  colour = "#c9cdd2",
+  className = "",
+  bed,
+  zones,
+  tower,
+  label = "3D model",
+}: {
+  url: string;
+  colour?: string;
+  className?: string;
+  /** Show it on this bed, where it prints (a plate). */
+  bed?: { x: number; y: number };
+  zones?: Rect[];
+  tower?: Rect | null;
+  label?: string;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<{ status: "loading" } | { status: "error"; message: string } | { status: "ready"; model: Loaded }>({ status: "loading" });
 
@@ -118,13 +188,15 @@ export function ModelView({ url, colour = "#c9cdd2", className = "" }: { url: st
     fetch(url, { signal: ac.signal, credentials: "same-origin" })
       .then(async (r) => {
         if (!r.ok) throw new Error(r.status === 404 ? "No 3D preview for this file yet." : `Couldn't load the preview (${r.status}).`);
-        setState({ status: "ready", model: build(await r.arrayBuffer()) });
+        setState({ status: "ready", model: build(await r.arrayBuffer(), bed, zones, tower) });
       })
       .catch((e: Error) => !ac.signal.aborted && setState({ status: "error", message: e.message }));
     return () => ac.abort();
-  }, [url]);
+    // The bed's shapes are read once per load: they come with the plate, which changes the url when it changes.
+  }, [url, bed?.x, bed?.y]);
 
   const model = state.status === "ready" ? state.model : null;
+  const onBed = !!bed;
   useEffect(() => {
     const el = canvas.current;
     if (!el || !model) return;
@@ -140,7 +212,25 @@ export function ModelView({ url, colour = "#c9cdd2", className = "" }: { url: st
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
       return b;
     };
-    const bufs = { pos: buffer(model.pos), nrm: buffer(model.nrm), grid: buffer(model.grid), major: buffer(model.major) };
+    // A colour per corner: the triangle's filament, else the one colour given.
+    const fallback = rgb(colour);
+    const pal = model.palette.map(rgb);
+    const col = new Float32Array(model.pos.length);
+    for (let t = 0; t < col.length / 9; t++) {
+      const c = (model.tri && pal[model.tri[t]]) || fallback;
+      for (let k = 0; k < 3; k++) col.set(c, t * 9 + k * 3);
+    }
+    const bufs = {
+      pos: buffer(model.pos),
+      nrm: buffer(model.nrm),
+      col: buffer(col),
+      grid: buffer(model.grid),
+      major: buffer(model.major),
+      bedFill: buffer(model.bedFill),
+      zones: buffer(model.zones),
+      edges: buffer(model.edges),
+      tower: buffer(model.tower),
+    };
     const attr = (p: WebGLProgram, name: string, b: WebGLBuffer) => {
       const loc = gl.getAttribLocation(p, name);
       gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -153,12 +243,17 @@ export function ModelView({ url, colour = "#c9cdd2", className = "" }: { url: st
     // The canvas is see-through and premultiplied: the line shader multiplies its own colour by its alpha.
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    const [sx, sy, sz] = model.size;
+    const [sx, sy, sz] = model.span;
     const radius = Math.hypot(sx, sy, sz) / 2 || 10;
     const home = { yaw: -Math.PI / 2 - 0.6, pitch: 0.45, dist: radius * 3.2 };
     const cam = { ...home };
-    const target: V3 = [0, 0, sz / 2];
-    const ink = cssRgb("--ink"), base = rgb(colour);
+    const target: V3 = [0, 0, (onBed ? model.size[2] : sz) / 2];
+    const ink = cssRgb("--ink"), warn = cssRgb("--warn");
+    // A plate's bed is seen from the front, a little above.
+    if (onBed) {
+      Object.assign(home, { yaw: -Math.PI / 2 - 0.35, pitch: 0.75, dist: radius * 2.3 });
+      Object.assign(cam, home);
+    }
 
     let frame = 0;
     const draw = () => {
@@ -182,24 +277,29 @@ export function ModelView({ url, colour = "#c9cdd2", className = "" }: { url: st
       gl.uniformMatrix4fv(gl.getUniformLocation(lineP, "mvp"), false, mvp);
       // The grid sits just under the part so its bottom face doesn't flicker against it.
       gl.depthMask(false);
-      for (const [b, data, alpha] of [
-        [bufs.grid, model.grid, 0.12],
-        [bufs.major, model.major, 0.3],
+      for (const [b, data, alpha, mode, c] of [
+        [bufs.bedFill, model.bedFill, 0.06, gl.TRIANGLES, ink],
+        [bufs.zones, model.zones, 0.18, gl.TRIANGLES, ink],
+        [bufs.grid, model.grid, 0.12, gl.LINES, ink],
+        [bufs.major, model.major, 0.3, gl.LINES, ink],
+        [bufs.edges, model.edges, 0.5, gl.LINES, ink],
+        [bufs.tower, model.tower, 0.7, gl.LINES, warn],
       ] as const) {
+        if (!data.length) continue;
         attr(lineP, "pos", b);
-        gl.uniform4f(gl.getUniformLocation(lineP, "colour"), ink[0], ink[1], ink[2], alpha);
-        gl.drawArrays(gl.LINES, 0, data.length / 3);
+        gl.uniform4f(gl.getUniformLocation(lineP, "colour"), c[0], c[1], c[2], alpha);
+        gl.drawArrays(mode, 0, data.length / 3);
       }
       gl.depthMask(true);
 
       gl.useProgram(meshP);
       gl.uniformMatrix4fv(gl.getUniformLocation(meshP, "mvp"), false, mvp);
-      gl.uniform3f(gl.getUniformLocation(meshP, "colour"), ...base);
       gl.uniform3f(gl.getUniformLocation(meshP, "eye"), ...dir);
-      const a = attr(meshP, "pos", bufs.pos), b = attr(meshP, "nrm", bufs.nrm);
+      const a = attr(meshP, "pos", bufs.pos), b = attr(meshP, "nrm", bufs.nrm), cl = attr(meshP, "col", bufs.col);
       gl.drawArrays(gl.TRIANGLES, 0, model.pos.length / 3);
       gl.disableVertexAttribArray(a);
       gl.disableVertexAttribArray(b);
+      gl.disableVertexAttribArray(cl);
     };
     const redraw = () => {
       if (!frame) frame = requestAnimationFrame(draw);
@@ -289,11 +389,11 @@ export function ModelView({ url, colour = "#c9cdd2", className = "" }: { url: st
       gl.deleteProgram(meshP);
       gl.deleteProgram(lineP);
     };
-  }, [model, colour]);
+  }, [model, colour, onBed]);
 
   return (
     <div className={`relative ${className}`}>
-      {model && <canvas ref={canvas} tabIndex={0} aria-label="3D model: drag to turn, scroll or pinch to zoom, double-click to reset" className="h-full w-full cursor-grab touch-none rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ginger/50 active:cursor-grabbing" />}
+      {model && <canvas ref={canvas} tabIndex={0} aria-label={`${label}: drag to turn, scroll or pinch to zoom, double-click to reset`} className="h-full w-full cursor-grab touch-none rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ginger/50 active:cursor-grabbing" />}
       {state.status === "loading" && <div className="absolute inset-0 flex items-center justify-center text-sm text-muted">Loading the model…</div>}
       {state.status === "error" && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted">{state.message}</div>}
     </div>

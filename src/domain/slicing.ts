@@ -11,7 +11,7 @@ import { DEFAULT_MATERIAL, type Material, materialName } from "./materials.ts";
 import { cannotPrint, ensureTemplate, type ProfileSource, type TemplateRequest } from "./bambuProfiles.ts";
 import { printerLibrary } from "./printers.ts";
 import { projectById, projectDirs } from "./projects.ts";
-import { getSettings, parseSliceKey, projectPrinters, sliceKey, type Preset } from "./settings.ts";
+import { getSettings, parseSliceKey, projectPrinters, sliceKey, towerSpot, type Preset } from "./settings.ts";
 import { libraryFilePath } from "./library.ts";
 import { fitMesh, fitSize, readStl, readStlIndexed, type Down, type FitScale } from "./stl.ts";
 import { write3mf, write3mfFile } from "./threemf.ts";
@@ -49,7 +49,7 @@ export function httpBackend(url: string): SliceBackend {
       const res = await fetch(new URL("/slice", url), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
       const body = (await res.json().catch(() => ({}))) as { ok?: boolean; grams?: number; seconds?: number; each?: number[]; error?: string };
       if (!res.ok || !body.ok) throw new SliceError(body.error ?? `slicer said ${res.status}`);
-      return { grams: body.grams!, seconds: body.seconds!, ...(body.each && body.each.length > 1 ? { each: body.each } : {}) };
+      return saneSlice({ grams: body.grams!, seconds: body.seconds!, ...(body.each && body.each.length > 1 ? { each: body.each } : {}) });
     },
     async catalog() {
       const res = await fetch(new URL("/catalog", url), { signal: AbortSignal.timeout(60_000) });
@@ -99,6 +99,12 @@ function runScript(cli: string, args: string[], input?: string): Promise<string>
   });
 }
 
+/** A slice no printer could do (over 50 kg or 30 days) is a broken run, not a result: it fails and is retried. */
+export function saneSlice(r: SliceResult): SliceResult {
+  if (!(r.grams > 0 && r.grams < 50_000 && r.seconds > 0 && r.seconds < 30 * 86_400)) throw new SliceError(`the slicer gave ${Math.round(r.grams)} g and ${Math.round(r.seconds / 3600)} h, which can't be right`);
+  return r;
+}
+
 /** A local Bambu Studio CLI: the same thing the service does, for development on the Mac. */
 export function cliBackend(cli: string): SliceBackend {
   return {
@@ -107,13 +113,14 @@ export function cliBackend(cli: string): SliceBackend {
       const dir = mkdtempSync(join(tmpdir(), "parsec-slice-"));
       try {
         writeFileSync(join(dir, "in.3mf"), threeMf);
-        // The CLI exits non-zero on warnings too; whether it wrote G-code decides.
-        await run(cli, ["--slice", "0", "--outputdir", dir, join(dir, "in.3mf")], { timeout: 15 * 60_000, maxBuffer: 64 << 20 }).catch(() => {});
+        // The CLI exits non-zero on warnings too; whether it wrote G-code decides. It keeps a temporary file in its
+        // working directory, so each run gets its own: two at once in one folder once gave 2.7 tonnes of filament.
+        await run(cli, ["--slice", "0", "--outputdir", dir, join(dir, "in.3mf")], { cwd: dir, timeout: 15 * 60_000, maxBuffer: 64 << 20 }).catch(() => {});
         const gcode = readdirSync(dir).find((f) => f.endsWith(".gcode"));
         if (!gcode) throw new SliceError("Bambu Studio wrote no G-code");
         const r = parseGcodeHead(readFileSync(join(dir, gcode), "utf8").slice(0, 8000));
         if (!r) throw new SliceError("no weight or time in the G-code header");
-        return r;
+        return saneSlice(r);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -272,6 +279,19 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       rmSync(dir, { recursive: true, force: true });
     }
   }
+  // A multi-colour piece shares the bed with the prime tower (PARSEC-T-22.6): the tower in its corner, the piece in the
+  // middle of the rest when it's big enough to reach the corner.
+  const tower = paint ? towerSpot({ model: lib.key, bed: lib.bed }) : undefined;
+  let at = { x: lib.bed.x / 2, y: lib.bed.y / 2 };
+  if (tower) {
+    const [w, d] = [o.w, o.d];
+    const clear = (x: number, y: number) => x - w / 2 >= tower.x + tower.w || y + d / 2 <= tower.y;
+    if (!clear(at.x, at.y)) {
+      const right = { x: Math.min(lib.bed.x - w / 2 - 5, (tower.x + tower.w + lib.bed.x) / 2), y: at.y };
+      const front = { x: at.x, y: Math.max(d / 2 + 5, tower.y / 2) };
+      at = clear(right.x, right.y) ? right : clear(front.x, front.y) ? front : at;
+    }
+  }
   const path = stlPath(projectDirs(project).files, part.stl);
   if (!path) throw new SliceError(`STL ${part.stl} is missing`);
   const mesh = fitMesh(readStl(path), part.fit_scale);
@@ -285,9 +305,9 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       filament: { name: materialName(material), hex: "#808080" },
       material,
       bedType: "Textured PEI Plate",
-      pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
+      pieces: [{ elem: job.elem, x: at.x, y: at.y, rot: 0, down: o.down }],
       meshes: new Map([[job.elem, mesh]]),
-      ...(paint ? { filaments: fils, paint: new Map([[job.elem, new Map(paint.tris)]]) } : {}),
+      ...(paint ? { filaments: fils, paint: new Map([[job.elem, new Map(paint.tris)]]), tower } : {}),
       noBrim: part.no_brim ? new Set([job.elem]) : undefined,
       // Supports and negative parts weigh in the slice as they will on the plate.
       supports: part.supports ? new Set([job.elem]) : undefined,

@@ -49,7 +49,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
   const qc = useQueryClient();
   const toast = useToast();
   const loaded: { tray: Tray; label: string; t: AmsTray }[] = [
-    ...t.ams.units.flatMap((u) => u.trays.filter((x) => !x.empty).map((x) => ({ tray: { unit: u.id, slot: x.slot } as Tray, label: `${u.name} · slot ${x.slot + 1}`, t: x }))),
+    ...t.ams.units.flatMap((u) => u.trays.filter((x) => !x.empty).map((x) => ({ tray: { unit: u.id, slot: x.slot } as Tray, label: `${u.name}${u.nozzle ? ` (${u.nozzle} nozzle)` : ""} · slot ${x.slot + 1}`, t: x }))),
     ...(t.ams.external && !t.ams.external.empty ? [{ tray: "external" as Tray, label: "External spool", t: t.ams.external }] : []),
   ];
   // A tray for each of the plate's filaments, guessed by colour, no tray twice (PARSEC-T-22.5).

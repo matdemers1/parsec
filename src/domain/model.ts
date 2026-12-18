@@ -95,9 +95,16 @@ export async function loadParts(sql: Sql, projectId: number, s: Settings, printe
 
 export function buildParts(rows: PartRow[], slices: (Slice & { elem: string; grams_each?: number[] | null })[], s: Settings, printers: PrinterProfile[], material?: Material): PartView[] {
   const byElem = new Map<string, Slice[]>();
-  // Each slot's share of a multi-colour part's grams, from any slice of it (PARSEC-T-22.5).
-  const each = new Map<string, number[]>();
-  for (const sl of slices) if (sl.grams_each?.length) each.set(sl.elem, sl.grams_each);
+  // Each slot's share of a multi-colour part's grams (PARSEC-T-22.5): from the slice its estimate comes from (its first
+  // printer, its preset, the build's scale), else the nearest one; Strength and Standard split the colours differently.
+  const each = new Map<string, { model: string; preset: string; scale: number; grams: number[] }[]>();
+  for (const sl of slices)
+    if (sl.grams_each?.length) each.set(sl.elem, [...(each.get(sl.elem) ?? []), { model: sl.model ?? "", preset: sl.preset, scale: Number(sl.scale), grams: sl.grams_each }]);
+  const eachFor = (elem: string, model: string | undefined, preset: string) => {
+    const all = each.get(elem) ?? [];
+    const score = (e: (typeof all)[number]) => (e.preset === preset ? 4 : 0) + (e.model === model ? 2 : 0) + (Math.abs(e.scale - s.scale) < 1e-6 ? 1 : 0);
+    return [...all].sort((a, b) => score(b) - score(a))[0]?.grams;
+  };
   for (const sl of slices) {
     const a = byElem.get(sl.elem) ?? [];
     a.push({ scale: Number(sl.scale), preset: sl.preset, grams: sl.grams, seconds: sl.seconds, model: sl.model ?? "" });
@@ -123,7 +130,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string; gra
       colour: r.colour,
       filament: r.filament_code ?? null,
       palette: r.palette && r.palette.length > 1 ? r.palette : null,
-      shares: sharesOf(r.palette, each.get(r.elem)),
+      shares: sharesOf(r.palette, eachFor(r.elem, first ? sliceKey(first) : undefined, preset)),
       qty: r.qty,
       page: r.page,
       steps: r.steps,

@@ -226,7 +226,10 @@ function AmsStrip({ t }: { t: Telemetry }) {
       {t.ams.units.map((u) => (
         <div key={u.id} className="space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-medium uppercase tracking-wide text-fg-muted">{u.name}</span>
+            <span className="font-medium uppercase tracking-wide text-fg-muted">
+              {u.name}
+              {u.nozzle && <span className="ml-1.5 normal-case tracking-normal">→ {u.nozzle} nozzle</span>}
+            </span>
             <span className="text-fg-muted">{[u.humidity !== null ? `Humidity ${u.humidity}%` : u.humidityLevel !== null ? `Humidity level ${u.humidityLevel}/5` : null, u.temp !== null ? `${Math.round(u.temp)}°` : null].filter(Boolean).join(" · ")}</span>
           </div>
           <div className="flex flex-wrap gap-2.5">

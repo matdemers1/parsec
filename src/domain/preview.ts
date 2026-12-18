@@ -137,10 +137,15 @@ export function decimate(t: Triangles, budget = PREVIEW_TRIS): Mesh {
   return cluster(t, min, max, cells);
 }
 
-export function encodePreview(m: Mesh): Buffer {
+/**
+ * The light copy as bytes. With `colours` (a plate in its filaments, PARSEC-T-22.7) it's PRV2: after the triangles, the
+ * palette (a count, then #RRGGBB as 3 bytes each) and each triangle's palette index, one byte.
+ */
+export function encodePreview(m: Mesh, colours?: { palette: string[]; tri: Uint8Array }): Buffer {
   const v = m.positions.length / 3, n = m.triangles.length / 3;
-  const buf = Buffer.alloc(36 + v * 6 + (v * 6) % 4 + n * 12);
-  buf.write("PRV1", 0, "latin1");
+  const extra = colours ? 4 + colours.palette.length * 3 + n : 0;
+  const buf = Buffer.alloc(36 + v * 6 + (v * 6) % 4 + n * 12 + extra);
+  buf.write(colours ? "PRV2" : "PRV1", 0, "latin1");
   buf.writeUInt32LE(v, 4);
   buf.writeUInt32LE(n, 8);
   for (let k = 0; k < 3; k++) {
@@ -156,5 +161,16 @@ export function encodePreview(m: Mesh): Buffer {
     }
   o += (v * 6) % 4; // keep the triangles 4-byte aligned for a Uint32Array view
   for (let i = 0; i < m.triangles.length; i++, o += 4) buf.writeUInt32LE(m.triangles[i], o);
+  if (colours) {
+    buf.writeUInt32LE(colours.palette.length, o);
+    o += 4;
+    for (const hex of colours.palette) {
+      const c = parseInt(hex.replace("#", "").slice(0, 6), 16) || 0;
+      buf.writeUInt8((c >> 16) & 255, o++);
+      buf.writeUInt8((c >> 8) & 255, o++);
+      buf.writeUInt8(c & 255, o++);
+    }
+    buf.set(colours.tri, o);
+  }
   return buf;
 }

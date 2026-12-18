@@ -302,7 +302,7 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
               <PlateLink plate={printer.next[0]} className="text-accent-teal hover:underline">
                 {printer.next[0].project} #{printer.next[0].seq}
               </PlateLink>{" "}
-              · {printer.next[0].filament} · {hours(printer.next[0].hours)}
+              · {printer.next[0].slots && printer.next[0].slots.length > 1 ? `${printer.next[0].slots.length} colours` : printer.next[0].filament} · {hours(printer.next[0].hours)}
             </div>
           )}
         </div>

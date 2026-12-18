@@ -11,6 +11,7 @@ import { bounds, downRotation, fitMesh, indexMesh, meshCentre, readStl, readStlI
 import { write3mf, write3mfFile } from "./threemf.ts";
 import { ensureTemplate } from "./bambuProfiles.ts";
 import { remapPaint, type PartPaint } from "./paint.ts";
+import { towerSpot } from "./settings.ts";
 
 /** Renders and plate 3MFs, cached on disk (tank/parsec on the server). */
 
@@ -82,7 +83,7 @@ export function plateFilename(p: Pick<PlateRow, "seq">, printerCode: string, fil
 }
 
 /** Build (or reuse) a plate's 3MF. The cache key covers everything that changes the file. */
-export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string; seedDir: string; bedType: string }) {
+export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string; seedDir: string; bedType: string; nozzleMap?: (1 | 2)[] }) {
   // Every filament slot of the plate, in order (PARSEC-T-22.5): one on most plates.
   const codes = plate.filaments?.length ? plate.filaments : [plate.filament_code];
   const known = new Map(
@@ -90,7 +91,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   );
   const fils = codes.map((c) => known.get(c) ?? { name: c, hex: "#808080", cost_per_kg: null });
   const filament = { name: fils[0].name, hex: fils[0].hex };
-  const [printer] = await sql<{ code: string; model: string; nozzle: number }[]>`select code, model, nozzle from printers where id = ${plate.printer_id}`;
+  const [printer] = await sql<{ code: string; model: string; nozzle: number; bed_x: number; bed_y: number }[]>`select code, model, nozzle, bed_x, bed_y from printers where id = ${plate.printer_id}`;
   const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean; supports: boolean; hole_mm: number; library_file_id: number | null; cutter_stl: string | null; filament_code: string | null; palette: string[] | null; paint: string | null }[]>`
     select elem, stl, fit_scale, no_brim, supports, hole_mm, library_file_id, cutter_stl, filament_code, palette, paint from parts
     where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
@@ -116,7 +117,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   // PLA Basic projects keep the keys (and cached files) they had before materials (PARSEC-T-13.1).
   const generic = [...(project?.kind === "falcon" ? [] : [project?.slug]), ...(material === DEFAULT_MATERIAL ? [] : [material])];
   // A one-colour plate on a 0.4 nozzle keeps the key it always had; nozzle, slots and paint join it only when they're there.
-  const more = [...(printer.nozzle !== 0.4 ? [["nozzle", printer.nozzle]] : []), ...(fils.length > 1 || fils.some((f) => f.cost_per_kg !== null) ? [["filaments", fils]] : []), ...(paint.size ? [["paint", rows.map((r) => [r.elem, r.paint, r.palette])]] : [])];
+  const more = [...(printer.nozzle !== 0.4 ? [["nozzle", printer.nozzle]] : []), ...(fils.length > 1 || fils.some((f) => f.cost_per_kg !== null) ? [["filaments", fils]] : []), ...(paint.size ? [["paint", rows.map((r) => [r.elem, r.paint, r.palette])]] : []), ...(opts.nozzleMap?.length ? [["nozzles", opts.nozzleMap]] : []), ...(fils.length > 1 ? [["tower", 1]] : [])];
   const key = createHash("sha256")
     .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : []), ...(r.cutter_stl ? [r.cutter_stl] : [])]), 6, ...generic, ...more]))
     .digest("hex")
@@ -136,6 +137,8 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
       filaments: fils.map((f) => ({ name: f.name, hex: f.hex, costPerKg: f.cost_per_kg === null ? null : Number(f.cost_per_kg) })),
       extruders,
       paint,
+      nozzleMap: opts.nozzleMap,
+      tower: fils.length > 1 ? towerSpot({ model: printer.model, bed: { x: printer.bed_x, y: printer.bed_y } }) : undefined,
       material,
       bedType: opts.bedType,
       pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),

@@ -68,6 +68,8 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 | `GET parts` | Every part with size, quantity, preset, filament, fit, estimate, printed |
 | `GET stock` | Per filament this project uses: `onHand` on its owner's shelf, this project's `needNext` and `needAll`, `needAllProjects`, `short` (counts every project's next plates) |
 | `GET sources` | Models imported from elsewhere: `source { url, title, designer, license }`, `parts`, `committedAt` |
+| `GET plates/:id` | One plate: its view, `layout`, `bed`, `exclude` (no-print zones, plus the prime tower's corner on a multi-colour plate), `tower` (that corner, or null), `scale`, outlines for the layout editor |
+| `GET plates/:id/preview.bin` | The plate in 3D, every piece where the layout puts it: `PRV2`, the library preview format (`src/shared/preview.ts`) with the plate's filament colours and a colour per triangle. Add any `?v=` to skip the browser's hour of cache after a layout change |
 | `POST plates/:id/start` · `done` · `failed` | Check a plate off (the same undo window as the app) |
 | `POST plates/:id/reprint` `{elem, count}` | Print `count` of a started plate's `elem` again (unusable pieces); they stay on the plate and the re-plan queues them with the part's current fit. `count: 0` takes it back |
 | `PUT project/printers` | (owner) `{ printerIds, paused? }`: the project's printers in order, and which sit it out. A paused printer keeps its printed and printing plates; queued ones re-plan onto the others, and parts only it takes come back as `waiting`. A printer that has printed here can be paused, not removed |

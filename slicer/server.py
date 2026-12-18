@@ -232,7 +232,8 @@ def slice_3mf(data: bytes) -> dict:
         os.mkdir(out)
         t0 = time.time()
         # The CLI exits non-zero on warnings too; whether it wrote G-code decides.
-        p = subprocess.run([CLI, "--slice", "0", "--outputdir", out, src], capture_output=True, timeout=TIMEOUT)
+        # The CLI keeps a temporary file in its working directory: each job gets its own, or two at once collide.
+        p = subprocess.run([CLI, "--slice", "0", "--outputdir", out, src], cwd=out, capture_output=True, timeout=TIMEOUT)
         gcode = next((os.path.join(out, n) for n in os.listdir(out) if n.endswith(".gcode")), None)
         if not gcode:
             tail = (p.stdout + p.stderr).decode("utf-8", "replace").strip().splitlines()[-3:]

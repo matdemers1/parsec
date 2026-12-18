@@ -157,6 +157,8 @@ export interface Plate {
   layout?: { elem: string; x: number; y: number; w: number; d: number; h: number; rot: number; down: string }[];
   bed?: Bed;
   exclude?: Rect[];
+  /** A multi-colour plate's prime tower corner, kept free of pieces (PARSEC-T-22.6); it's in `exclude` too. */
+  tower?: Rect | null;
   /** Kept as is through re-plans (P-8). */
   pinned: boolean;
   editedAt: string | null;

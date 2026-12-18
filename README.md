@@ -56,6 +56,11 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
 - **Multi-colour models**: a MakerWorld 3MF's painted colours and multi-part objects come through import. Each piece
   keeps its palette, a plate holds pieces with the same palette, the plate 3MF carries the paint, and sending a plate
   asks for an AMS tray per filament. The shelf is charged per filament from the slicer's grams.
+- **Two nozzles, two AMS units (H2D, H2D Pro, H2C, X2D)**: Printers shows which nozzle each AMS feeds, and so does the
+  send dialog. A plate sent to one prints each filament from the nozzle its tray's AMS is on. Multi-colour plates keep
+  the back-left corner free for the prime tower, inside what both nozzles reach.
+- **Plates in 3D**: a plate's page opens on the plate in 3D, every piece in its colours where it will print on that
+  printer's bed, with the prime tower's corner marked; Layout switches to the top-down editor.
 
 ## Steps and stages (P-7)
 

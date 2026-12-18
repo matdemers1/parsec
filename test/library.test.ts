@@ -13,6 +13,8 @@ import { addonPath, readShape } from "../src/domain/addons.ts";
 import { createGeneratedLibrary } from "../src/domain/generate.ts";
 import { binPath, cellsIn, FILL_LAYOUTS, fillLayout, GRIDFINITY_SOURCE, platePath, readName, standardCatalog, unitsUnder, type BinOptions, type FillLayout } from "../src/domain/gridfinity.ts";
 import { decimate, encodePreview } from "../src/domain/preview.ts";
+import { decodePaint, wholeTriangle } from "../src/domain/paint.ts";
+import { mainState } from "../src/domain/platePreview.ts";
 import { resolveVault, type VaultFile } from "../src/domain/vault.ts";
 import { decodePreview } from "../src/shared/preview.ts";
 import { bounds, writeStl } from "../src/domain/stl.ts";
@@ -83,6 +85,24 @@ describe("3D previews (PARSEC-T-10.4)", () => {
     const d = decodePreview(new Uint8Array(buf).buffer);
     expect(Array.from(d.triangles)).toEqual(Array.from(m.triangles));
     for (let i = 0; i < m.positions.length; i++) expect(Math.abs(d.positions[i] - m.positions[i])).toBeLessThan(0.01);
+    expect(d.palette).toBeUndefined();
+  });
+
+  it("carries a plate's filaments, a colour per triangle (PARSEC-T-22.7)", () => {
+    const m = decimate(fineBox(50, 40, 30, 4), 1000);
+    const n = m.triangles.length / 3;
+    const tri = new Uint8Array(n).map((_, i) => i % 3);
+    const d = decodePreview(new Uint8Array(encodePreview(m, { palette: ["#000000", "#FFEE00", "#c12e1f"], tri })).buffer);
+    expect(Array.from(d.triangles)).toEqual(Array.from(m.triangles));
+    expect(d.palette).toEqual(["#000000", "#ffee00", "#c12e1f"]);
+    expect(Array.from(d.colours!)).toEqual(Array.from(tri));
+  });
+
+  it("colours a painted triangle by the filament covering most of it", () => {
+    expect(mainState({ state: 3 })).toBe(3);
+    // Split in two: half slot 2, half split again between 1 and 2.
+    expect(mainState({ special: 0, children: [{ state: 2 }, { special: 0, children: [{ state: 1 }, { state: 2 }] }] })).toBe(2);
+    expect(mainState(decodePaint(wholeTriangle(5)))).toBe(5);
   });
 });
 

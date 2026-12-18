@@ -19,8 +19,8 @@ import {
 } from "../src/domain/bambuProfiles.ts";
 import { allMaterials, materialDensity, materialName, parseMaterial } from "../src/domain/materials.ts";
 import { parseSliceKey, sliceKey } from "../src/domain/settings.ts";
-import { parseGcodeHead } from "../src/domain/slicing.ts";
-import { write3mf } from "../src/domain/threemf.ts";
+import { parseGcodeHead, saneSlice } from "../src/domain/slicing.ts";
+import { fitSlots, write3mf } from "../src/domain/threemf.ts";
 import { box } from "./helpers.ts";
 
 const SEED = "seed";
@@ -171,6 +171,49 @@ describe("Bambu Studio's catalogue (PARSEC-T-22.1)", () => {
     expect(project.filament_map).toEqual(["1", "1"]);
     const xml = Object.entries(files).filter(([k]) => k.endsWith(".model")).map(([, v]) => strFromU8(v)).join("");
     expect(xml.match(/paint_color="8"/g)).toHaveLength(1);
+    // No nozzle map or tower asked for: Bambu Studio's own.
+    expect(strFromU8(files["Metadata/model_settings.config"])).not.toContain("filament_maps");
+  });
+
+  it("writes a two-nozzle plate the way Bambu Studio's CLI takes it (PARSEC-T-22.6)", async () => {
+    const { src } = fakeSource();
+    await loadCatalogue(src, mkdtempSync(join(tmpdir(), "parsec-cat-")), SEED);
+    await ensureTemplate(SEED, { model: "x1c", nozzle: 0.4, preset: "standard", material: "pla-basic", slots: 3 });
+    const zip = write3mf(
+      {
+        model: "x1c",
+        preset: "standard",
+        scale: 1,
+        filament: { name: "Black", hex: "#000000" },
+        filaments: ["#000000", "#C12E1F", "#FFFFFF"].map((hex) => ({ name: hex, hex })),
+        material: "pla-basic",
+        bedType: "Textured PEI Plate",
+        pieces: [{ elem: "a", x: 100, y: 100, rot: 0, down: "-z" }],
+        meshes: new Map([["a", box(10, 10, 10)]]),
+        nozzleMap: [1, 2, 2],
+        tower: { x: 30, y: 245 },
+        title: "t",
+      },
+      SEED,
+    );
+    const files = unzipSync(zip);
+    // The filament -> nozzle map is plate metadata; Bambu Studio ignores filament_map in the project settings.
+    const plate = strFromU8(files["Metadata/model_settings.config"]);
+    expect(plate).toContain('<metadata key="filament_map_mode" value="Manual"/>');
+    expect(plate).toContain('<metadata key="filament_maps" value="1 2 2"/>');
+    const project = JSON.parse(strFromU8(files["Metadata/project_settings.config"])) as Record<string, string[]>;
+    expect(project.wipe_tower_x).toEqual(["35"]);
+    expect(project.wipe_tower_y).toEqual(["250"]);
+    // N x N purges whatever the nozzle count.
+    expect(project.flush_volumes_matrix).toHaveLength(9);
+  });
+
+  it("gives a two-nozzle template its nozzle counts", () => {
+    const h2d = fitSlots({ nozzle_diameter: ["0.4", "0.4"], extruder_nozzle_stats: [], extruder_nozzle_count: [], flush_volumes_matrix: ["0"], flush_volumes_vector: ["280", "280"], filament_map: ["1"] }, 2);
+    expect(h2d.extruder_nozzle_count).toEqual(["1", "1"]);
+    expect(h2d.extruder_nozzle_stats).toEqual(["Standard#1", "Standard#1"]);
+    expect(h2d.flush_volumes_matrix).toHaveLength(4);
+    expect(h2d.filament_map).toEqual(["1", "1"]);
   });
 });
 
@@ -184,6 +227,12 @@ describe("slices per nozzle (PARSEC-T-22.3)", () => {
 
   it("reads every filament's grams from a multi-colour G-code", () => {
     expect(parseGcodeHead("; total filament weight [g] : 22.79,1.71\n; model printing time: 1h 2m 3s; total estimated time: 1h 10m 0s")).toEqual({ grams: 24.5, each: [22.79, 1.71], seconds: 3723 });
+  });
+
+  it("refuses a slice no print could be (two slicer runs crossing in one folder gave 2.7 tonnes)", () => {
+    expect(saneSlice({ grams: 98, seconds: 18_000 }).grams).toBe(98);
+    expect(() => saneSlice({ grams: 2_714_426, seconds: 180_000_000 })).toThrow(/can't be right/);
+    expect(() => saneSlice({ grams: 0, seconds: 0 })).toThrow(/can't be right/);
   });
 });
 

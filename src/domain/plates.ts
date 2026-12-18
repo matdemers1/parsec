@@ -6,6 +6,7 @@ import { RasterNest } from "./nest.ts";
 import { centreNested, NEST_RES, type LayoutItem } from "./planner.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { ConflictError, projectModel, type PlateRow } from "./service.ts";
+import { towerSpot } from "./settings.ts";
 import { fitMesh, readStl, type Down, type FitScale } from "./stl.ts";
 
 /**
@@ -55,10 +56,12 @@ async function plateFor(sql: Sql, project: Project, id: number): Promise<PlateRo
   return p;
 }
 
-async function printerOf(sql: Sql, id: number) {
-  const [pr] = await sql<{ id: number; code: string; name: string; bed_x: number; bed_y: number; exclude: { x: number; y: number; w: number; h: number }[] }[]>`
-    select id, code, name, bed_x, bed_y, exclude from printers where id = ${id}`;
-  return { ...pr, bed: { x: pr.bed_x, y: pr.bed_y } };
+/** A printer's bed for laying out `plate`: a multi-colour plate also keeps the prime tower's corner free (PARSEC-T-22.6). */
+async function printerOf(sql: Sql, id: number, plate: Pick<PlateRow, "filaments">) {
+  const [pr] = await sql<{ id: number; code: string; name: string; model: string; bed_x: number; bed_y: number; exclude: { x: number; y: number; w: number; h: number }[] }[]>`
+    select id, code, name, model, bed_x, bed_y, exclude from printers where id = ${id}`;
+  const bed = { x: pr.bed_x, y: pr.bed_y };
+  return { ...pr, bed, exclude: (plate.filaments?.length ?? 0) > 1 ? [...pr.exclude, towerSpot({ model: pr.model, bed })] : pr.exclude };
 }
 
 /** Extents of a piece at its angle, from its outline. */
@@ -75,7 +78,7 @@ export async function saveLayout(sql: Sql, project: Project, plateId: number, it
   const seen = new Set(items.map((it) => it.i));
   if (items.length !== p.layout.length || seen.size !== items.length || items.some((it) => !(it.i >= 0 && it.i < p.layout.length)))
     throw new Forbidden("send every piece on the plate exactly once");
-  const pr = await printerOf(sql, p.printer_id);
+  const pr = await printerOf(sql, p.printer_id, p);
   const fps = await footprints(sql, project, p.layout);
   const scale = Number(p.scale);
   const next: LayoutItem[] = p.layout.map((l, i) => {
@@ -113,7 +116,7 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
   const { s, parts } = await projectModel(sql, project.id);
   const part = new Map(parts.map((p) => [p.elem, p]));
   const printerId = dst?.printer_id ?? src.printer_id;
-  const pr = await printerOf(sql, printerId);
+  const pr = await printerOf(sql, printerId, src);
   const scale = Number(src.scale);
   const moving = pick.map((i) => src.layout[i]);
   // The pieces rest the way that printer takes them.
@@ -194,7 +197,7 @@ export async function movePlate(sql: Sql, project: Project, plateId: number, pri
   if (p.printer_id === printerId) throw new Forbidden("the plate is already on that printer");
   const [link] = await sql<{ paused: boolean }[]>`select paused from project_printers where project_id = ${project.id} and printer_id = ${printerId}`;
   if (!link) throw new Forbidden("that printer isn't one of this project's");
-  const pr = await printerOf(sql, printerId);
+  const pr = await printerOf(sql, printerId, p);
   if (link.paused) throw new Forbidden(`${pr.name} is paused for this project; resume it first`);
   const { s, parts } = await projectModel(sql, project.id);
   const part = new Map(parts.map((x) => [x.elem, x]));

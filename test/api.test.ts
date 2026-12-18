@@ -1010,6 +1010,9 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     const xs = p.layout.map((l: { x: number }) => l.x);
     expect(m.min[0]).toBeLessThanOrEqual(Math.min(...xs));
     expect(m.max[0]).toBeGreaterThanOrEqual(Math.max(...xs));
+    // In its filament (PARSEC-T-22.7): one colour, every triangle in it.
+    expect(m.palette).toHaveLength(1);
+    expect(new Set(m.colours)).toEqual(new Set([0]));
     // Made once per layout.
     expect((await req(`${P}/plates/${a}/preview.bin`, { cookie: owner })).status).toBe(200);
   });

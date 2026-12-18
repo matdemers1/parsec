@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { PartThumb, Spinner } from "../components/bits.tsx";
+import { ModelView } from "../components/ModelView.tsx";
 import { PlateEditor } from "../components/PlateEditor.tsx";
 import { Switch } from "../components/printerControls.tsx";
 import { PlateSendPanel } from "../components/printerJobs.tsx";
@@ -69,7 +71,7 @@ export default function PlatePage() {
           </label>
         )}
       </div>
-      {p.bed && <PlateEditor plate={p} />}
+      {p.bed && <PlateView plate={p} />}
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h2 className="text-sm font-semibold">Pieces on this plate</h2>
         {canEdit && p.status === "queued" && (
@@ -122,3 +124,59 @@ export default function PlatePage() {
     </div>
   );
 }
+
+/** A short key for what a plate's 3D view shows, so an edited layout loads afresh rather than from the browser's cache. */
+function viewKey(p: Plate) {
+  const s = JSON.stringify([p.layout, p.filaments?.map((f) => f.code) ?? p.filament.code]);
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * The plate in 3D, in its filaments, on its printer's bed (PARSEC-T-22.7), or seen from above to move pieces about.
+ * 3D first: it's what will print; the layout view is for editing.
+ */
+function PlateView({ plate: p }: { plate: Plate }) {
+  const [view, setView] = useState<"3d" | "layout">("3d");
+  const { base } = useProject();
+  const tower = p.tower ?? null;
+  const zones = (p.exclude ?? []).filter((e) => !(tower && e.x === tower.x && e.y === tower.y && e.w === tower.w && e.h === tower.h));
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="tablist" aria-label="Plate view" className="inline-flex rounded-xl border border-line bg-bg2 p-0.5 text-sm">
+          {(
+            [
+              ["3d", "3D"],
+              ["layout", "Layout"],
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} role="tab" aria-selected={view === k} className={`rounded-lg px-3 py-1 ${view === k ? "bg-card font-medium shadow-sm" : "text-muted hover:text-ink"}`} onClick={() => setView(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {view === "3d" && (
+          <span className="text-xs text-muted">
+            Drag to turn · scroll or pinch to zoom · double-click to reset{tower ? " · amber: the prime tower's corner" : ""}
+          </span>
+        )}
+      </div>
+      {view === "3d" ? (
+        <ModelView
+          url={`${base}/plates/${p.id}/preview.bin?v=${viewKey(p)}`}
+          colour={p.filament.hex}
+          bed={p.bed}
+          zones={zones}
+          tower={tower}
+          label={`Plate ${p.seq} in 3D`}
+          className="h-[52vh] max-h-[560px] min-h-[300px] rounded-2xl bg-surface-sunken"
+        />
+      ) : (
+        <PlateEditor plate={p} />
+      )}
+    </div>
+  );
+}
+

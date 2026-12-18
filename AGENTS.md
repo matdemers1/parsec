@@ -165,7 +165,12 @@ README section updated when a user-visible feature changes.
 - Bambu Studio CLI: `--export-3mf` takes a bare filename joined onto `--outputdir`; a full path fails with
   "Unable to open the file …tmp".
 - STLs in the freighter set use LDraw axes (+Y up).
-- The four dual-nozzle printers (H2C, H2D, H2D Pro, X2D) aren't verified headless.
+- The four dual-nozzle printers (H2C, H2D, H2D Pro, X2D) slice headless with Bambu Studio 02.09 since T-22.6, given
+  `extruder_nozzle_count`/`extruder_nozzle_stats` (`fitSlots`). Their filament → nozzle map is plate metadata
+  (`filament_maps`, 1 = left), and the prime tower must sit where both nozzles reach (`towerSpot` in `settings.ts`;
+  `BOTH_REACH` comes from `extruder_printable_area`), or the CLI fails with -102. No real H2D has printed from Parsec.
+- The Bambu Studio CLI keeps temporary files in its working folder: give every run its own (`cwd`), or concurrent
+  slices read each other's output.
 - **Filament profiles (P-22).** The slicer service's `/catalog` and `/template` (`slicer/server.py catalog|template`
   locally, run by `cliBackend` with `BAMBU_CLI`) give every filament line and the project settings for a machine,
   nozzle and N filaments. They're cached in `DATA_DIR/bambu-catalogue.json` and `DATA_DIR/templates/`, keyed by the

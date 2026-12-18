@@ -66,6 +66,18 @@ export function projectFile(prefix: string, file: string, input: SendInput): Rec
   };
 }
 
+/**
+ * On a two-nozzle printer (H2D) each AMS feeds one nozzle, so a filament has to print from the nozzle its tray's AMS is
+ * on (PARSEC-T-22.6): 1 = left, 2 = right, as in Bambu Studio's filament_map. Undefined (the slicer chooses) on a
+ * one-nozzle printer, or when a tray is the external spool or its AMS doesn't say which nozzle it feeds.
+ */
+export function nozzleMapFor(t: Telemetry | null, input: SendInput): (1 | 2)[] | undefined {
+  if (!t) return undefined;
+  const sides = traysOf(input).map((tr) => (tr === "external" ? null : (t.ams.units.find((u) => u.id === tr.unit)?.nozzle ?? null)));
+  if (sides.some((x) => x === null)) return undefined;
+  return sides.map((x) => (x === "left" ? 1 : 2));
+}
+
 /** What's wrong with the printer's storage card for a send, in words; null when it's fine or unknown. */
 export function storageWords(storage: Telemetry["storage"]): string | null {
   if (storage === "none") return "the printer has no storage card in it, and a print sent over the network is saved there first: put one in and try again";
@@ -109,22 +121,23 @@ export interface SendDeps {
 }
 
 /** Start a send; returns its id at once and does the work in the background. */
-export async function startSend(deps: SendDeps, plate: PlateRow, prefix: string, userId: string, input: SendInput): Promise<number> {
+export async function startSend(deps: SendDeps, plate: PlateRow, prefix: string, userId: string, input: SendInput, nozzleMap?: (1 | 2)[]): Promise<number> {
   const { sql } = deps;
   if (!deps.backend?.exportPrintable) throw new Error("no slicer on this server: Parsec can't slice a plate to send it");
   if (!deps.command) throw new Error("printer watching is off on this server");
   const [row] = await sql<{ id: number }[]>`insert into printer_sends (printer_id, plate_id, user_id, status) values (${plate.printer_id}, ${plate.id}, ${userId}, 'slicing') returning id`;
-  void runSend(deps, row.id, plate, prefix, userId, input);
+  void runSend(deps, row.id, plate, prefix, userId, input, nozzleMap);
   return row.id;
 }
 
-async function runSend(deps: SendDeps, id: number, plate: PlateRow, prefix: string, userId: string, input: SendInput) {
+async function runSend(deps: SendDeps, id: number, plate: PlateRow, prefix: string, userId: string, input: SendInput, nozzleMap?: (1 | 2)[]) {
   const { sql } = deps;
   const status = (s: string, extra: { file?: string; error?: string } = {}) =>
     sql`update printer_sends set status = ${s}, file = coalesce(${extra.file ?? null}, file), error = ${extra.error ?? null}, updated_at = now() where id = ${id}`;
   let file = "";
   try {
-    const p3 = await plate3mf(sql, plate, deps.paths);
+    // Sliced for the nozzles the picked trays feed, on an H2D; the map joins the file's key.
+    const p3 = await plate3mf(sql, plate, { ...deps.paths, nozzleMap });
     file = p3.name;
     // Sliced once per plate file: the same key, the same G-code.
     const dir = join(deps.paths.dataDir, "printable");

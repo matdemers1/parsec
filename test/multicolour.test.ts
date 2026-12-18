@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readPieces, type PlacedPiece } from "../src/domain/importers/bambu3mf.ts";
 import { buildParts } from "../src/domain/model.ts";
 import { plan } from "../src/domain/planner.ts";
-import { projectFile, SendInput, sendRefusal } from "../src/domain/sendPlate.ts";
-import { DEFAULT_SETTINGS } from "../src/domain/settings.ts";
+import { nozzleMapFor, projectFile, SendInput, sendRefusal } from "../src/domain/sendPlate.ts";
+import { DEFAULT_SETTINGS, towerSpot } from "../src/domain/settings.ts";
 import { parseTelemetry } from "../src/domain/telemetry.ts";
 import { memoryZip } from "../src/domain/zipread.ts";
 import { paintedProject, X1C } from "./helpers.ts";
@@ -105,3 +105,81 @@ describe("multi-colour plates (PARSEC-T-22.5)", () => {
     expect(sendRefusal({ status: "queued", filaments: null }, idle, input())).toBeNull();
   });
 });
+
+describe("two AMS units on a two-nozzle H2D (PARSEC-T-22.6)", () => {
+  const H2D = { ...X1C, id: 9, code: "h2d", name: "H2D", model: "h2d", bed: { x: 350, y: 320, z: 325 }, exclude: [] };
+  const unit = (id: number, info: string) => ({ id: String(id), info, tray: [0, 1, 2, 3].map((i) => ({ id: String(i), tray_type: "PLA", tray_color: "FF0000FF" })) });
+  // AMS 0 feeds the right nozzle (info bits 8-11 = 0), AMS 1 the left (= 1), as Bambu Studio's ParseAmsInfo reads them.
+  const h2d = parseTelemetry(
+    {
+      gcode_state: "FINISH",
+      ams: { tray_now: "255", tray_exist_bits: "ff", ams: [unit(0, "0003"), unit(1, "0103")] },
+      device: { extruder: { info: [{ id: 0, temp: 0 }, { id: 1, temp: 0 }], state: 2 } },
+    },
+    "094",
+  );
+  const input = (trays: unknown[]) => SendInput.parse({ bedClear: true, tray: trays[0], trays });
+
+  it("reads which nozzle each AMS feeds, only on a printer with two", () => {
+    expect(h2d.ams.units.map((u) => u.nozzle)).toEqual(["right", "left"]);
+    const one = parseTelemetry({ ams: { ams: [unit(0, "0003")] } }, "00M");
+    expect(one.ams.units[0].nozzle).toBeNull();
+  });
+
+  it("maps 8 filaments across both AMS units and prints each from the nozzle its AMS feeds", () => {
+    const trays = [0, 1, 2, 3].flatMap((slot) => [{ unit: 1, slot }, { unit: 0, slot }]);
+    const eight = input(trays);
+    expect(projectFile("094", "x.3mf", eight).print).toMatchObject({ ams_mapping: [4, 0, 5, 1, 6, 2, 7, 3] });
+    expect(sendRefusal({ status: "queued", filaments: trays.map((_, i) => `1010${i}`) }, h2d, eight)).toBeNull();
+    expect(nozzleMapFor(h2d, eight)).toEqual([1, 2, 1, 2, 1, 2, 1, 2]);
+    // The external spool, or a one-nozzle printer: the slicer chooses.
+    expect(nozzleMapFor(h2d, SendInput.parse({ bedClear: true, tray: "external" }))).toBeUndefined();
+    expect(nozzleMapFor(parseTelemetry({ ams: { ams: [unit(0, "0003")] } }, "00M"), input([{ unit: 0, slot: 0 }]))).toBeUndefined();
+  });
+
+  it("keeps the prime tower's corner free on multi-colour plates, inside both nozzles' reach", () => {
+    expect(towerSpot(H2D)).toMatchObject({ x: 30, w: 70, h: 70 });
+    expect(towerSpot(X1C).x).toBe(5);
+    const big = (elem: string, palette: string[] | null) => ({
+      elem,
+      n: 1,
+      name: elem,
+      colour: "10101",
+      filament_code: "10101",
+      palette,
+      qty: 30,
+      page: 1,
+      steps: "All",
+      confidence: "",
+      stl: `${elem}.stl`,
+      size_x: 40,
+      size_y: 40,
+      size_z: 10,
+      vol_mm3: 100,
+      down: "-z" as const,
+      preset_auto: "standard" as const,
+      preset_rule: "",
+      preset_override: null,
+    });
+    const parts = buildParts([big("m", ["10101", "10200"]), big("s", null)], [], { ...DEFAULT_SETTINGS, scale: 1 }, [H2D]);
+    const { plates } = plan({ parts, colourMap: new Map(), settings: { ...DEFAULT_SETTINGS, scale: 1, targetPlateHours: 1000 }, printers: [H2D], locked: new Map() });
+    const t = towerSpot(H2D);
+    const hits = (p: (typeof plates)[number]) => p.layout.some((l) => l.x + l.w / 2 > t.x && l.x - l.w / 2 < t.x + t.w && l.y + l.d / 2 > t.y && l.y - l.d / 2 < t.y + t.h);
+    const multi = plates.filter((p) => p.filaments);
+    expect(multi.length).toBeGreaterThan(0);
+    expect(multi.some(hits)).toBe(false);
+    // One-colour plates use the whole bed.
+    expect(plates.filter((p) => !p.filaments).some(hits)).toBe(true);
+  });
+
+  it("splits a part's grams by the slice of its own preset", () => {
+    const r = {
+      elem: "a", n: 1, name: "a", colour: "10101", filament_code: "10101", palette: ["10101", "10200"], qty: 1, page: 1, steps: "All", confidence: "", stl: "a.stl",
+      size_x: 20, size_y: 20, size_z: 20, vol_mm3: 8000, down: "-z" as const, preset_auto: "standard" as const, preset_rule: "", preset_override: null,
+    };
+    const sl = (preset: "standard" | "strength", each: number[]) => ({ elem: "a", scale: 1, preset, grams: each[0] + each[1], seconds: 600, model: "x1c", grams_each: each });
+    const [p] = buildParts([r], [sl("standard", [9, 1]), sl("strength", [5, 5])], { ...DEFAULT_SETTINGS, scale: 1 }, [X1C]);
+    expect(p.shares).toEqual([0.9, 0.1]);
+  });
+});
+
