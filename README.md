@@ -109,6 +109,10 @@ One codebase, two editions, picked per install by `PARSEC_EDITION`:
   are added by model to plan with; plates are downloaded and printed from Bambu Studio or Handy. Printers will connect
   through a Parsec relay on the customer's own network (planned: docs/PLAN.md P-23).
 
+Hosted accounts have a plan (P-23, T-23.2): **Basic** plans, slices and tracks; **Farm** adds live printers, up to an
+allowance (10 unless set). A printer goes by its owner's plan. An admin sets plans in Admin → People until billing
+exists; Settings → Plan shows yours. Self-hosted Parsec has no plans.
+
 `/healthz` and the session say which edition a server is and what it can do (`edition`, `capabilities`).
 
 ## Model library (P-10)

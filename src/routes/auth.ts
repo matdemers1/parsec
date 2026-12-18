@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { capabilities, edition } from "../edition.ts";
+import { accountPlan } from "../domain/plans.ts";
 import { sql } from "../db/index.ts";
 import * as login from "../auth/login.ts";
 import { verifyPassword } from "../auth/passwords.ts";
@@ -231,6 +232,8 @@ export function authRoutes(oidc: () => OidcClient | null) {
       // Which edition this is and what it can do with printers (PARSEC-T-23.1).
       edition: edition(),
       capabilities: capabilities(),
+      // Their plan on hosted Parsec (PARSEC-T-23.2); null when self-hosted.
+      plan: await accountPlan(sql, userId),
     });
   });
 

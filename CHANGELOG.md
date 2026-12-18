@@ -7,6 +7,15 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.8.0 — 2026-12-18
+
+### New
+
+- Plans on hosted Parsec. Basic plans, slices and tracks prints; Farm adds live printers, up to an allowance (10
+  unless the admin sets another). A printer goes by its owner's plan, so someone it's shared with gets the owner's.
+  Admins set each person's plan in Admin → People, and Settings → Plan shows yours. Moving someone to a smaller
+  plan switches their newest live printers off to fit. Self-hosted Parsec has no plans and nothing changes there.
+
 ## 1.7.0 — 2026-12-18
 
 ### New

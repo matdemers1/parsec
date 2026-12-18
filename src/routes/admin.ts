@@ -7,6 +7,8 @@ import { PERMISSIONS, permissionsOf, requirePermission, ROLE_INFO, ROLES } from 
 import { turnstileKeys } from "../auth/turnstile.ts";
 import { approve, auditLog, decline, listUsers, pendingCount, saveSiteSettings, setDisabled, setRole, signOutEverywhere, siteSettings } from "../domain/admin.ts";
 import { Forbidden, NotFound } from "../domain/projects.ts";
+import { PLANS, setPlan } from "../domain/plans.ts";
+import { edition } from "../edition.ts";
 import { createResetLink } from "../domain/passwordReset.ts";
 import { getWatcher } from "./api.ts";
 import { unlink as unlinkBambu } from "../domain/bambuAccounts.ts";
@@ -57,9 +59,23 @@ export function adminRoutes() {
   });
 
   r.patch("/users/:id", users, async (c) => {
-    const b = z.object({ role: Role.optional(), disabled: z.boolean().optional() }).safeParse(await body(c));
+    const b = z
+      .object({
+        role: Role.optional(),
+        disabled: z.boolean().optional(),
+        // Hosted plans (PARSEC-T-23.2), set by hand until billing: the plan, and live printers allowed (null: the plan's own).
+        plan: z.enum(PLANS).optional(),
+        printers: z.number().int().min(0).max(1000).nullable().optional(),
+      })
+      .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
+    if ((b.data.plan !== undefined || b.data.printers !== undefined) && edition() !== "hosted") return c.json({ error: "plans are for hosted Parsec; self-hosted has everything" }, 400);
     if (b.data.role) await setRole(sql, who(c), param(c, "id"), b.data.role);
+    if (b.data.plan !== undefined || b.data.printers !== undefined) {
+      const r2 = await setPlan(sql, who(c), param(c, "id"), { plan: b.data.plan, printers: b.data.printers });
+      if (r2.switchedOff.length) void getWatcher()?.sync();
+      if (b.data.role === undefined && b.data.disabled === undefined) return c.json(r2);
+    }
     if (b.data.disabled !== undefined) {
       await setDisabled(sql, who(c), param(c, "id"), b.data.disabled);
       // Their cloud printers stop (or start) being watched now, not at the next sync (PARSEC-T-21.6).

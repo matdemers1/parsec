@@ -1,5 +1,6 @@
 import tls from "node:tls";
 import { capabilities, HOSTED_PRINTERS } from "../edition.ts";
+import { requireLiveRoom } from "./plans.ts";
 import type { Sql } from "../db/index.ts";
 import { encryptSecret } from "../auth/totp.ts";
 import { Forbidden, NotFound } from "./projects.ts";
@@ -171,6 +172,8 @@ export async function setConnection(sql: Sql, userId: string, id: number, kind: 
   if (!p) throw new NotFound("no such printer");
   // Hosted Parsec (PARSEC-T-23.1): no direct LAN, no Bambu cloud. Switching a printer off them stays allowed.
   if ((kind === "lan" && !capabilities().lan) || (kind === "cloud" && !capabilities().bambuCloud)) throw new Forbidden(HOSTED_PRINTERS);
+  // Hosted plans (PARSEC-T-23.2): a live printer needs Farm, with room in its allowance.
+  if (kind !== "none" && kind !== p.connection) await requireLiveRoom(sql, userId, id);
   if (kind === "lan") {
     const [l] = await sql`select 1 from printer_lan where printer_id = ${id}`;
     if (!l) throw new Forbidden("set up its LAN settings first (address and access code)");

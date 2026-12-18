@@ -116,7 +116,7 @@ no entry.
   printer commands, library and kits, stats. `src/bambu/cloud.ts` is the only place for Bambu cloud API calls.
 - `src/auth/` passwords, TOTP, sessions, RBAC, tokens, OIDC, Turnstile. `src/obs/` logging and request context.
 - `src/shared/` code shared with the web app (geometry, telemetry, stats). `src/cli/main.ts` the CLI.
-- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–047 so far).
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–050 so far).
 - `web/src/{pages,components,lib}` the SPA; `web/public/` static files (`sw.js`, `theme-init.js`).
 - `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
 - `seed/` printer library, flattened Bambu profiles and 3MF templates, slice data, booklet steps. **Generated**:
@@ -173,6 +173,8 @@ no entry.
 - **Hosted never reaches printers or Bambu itself (P-23).** Anything new that dials a printer (MQTT, FTPS, RTSP) or
   calls Bambu's cloud checks `capabilities()` from `src/edition.ts` on the server, not only in the web app, and a test
   covers it in `test/edition.test.ts`. Never gate anything on the self-hosted edition: it stays complete.
+  A new route that reaches a printer also calls `requireLivePrinter` (hosted plans, `src/domain/plans.ts`), and one
+  that makes a printer live calls `requireLiveRoom`; both pass on self-hosted.
 - Don't change CI's runner: personal repo, GitHub-hosted runners only (Nebula's runners belong to another org).
 
 ## Gotchas

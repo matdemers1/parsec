@@ -30,6 +30,9 @@ export interface AdminUser {
   /** The printers they own, how each is watched, and whether it's reporting. */
   printerList: { id: number; name: string; model: string; connection: "none" | "lan" | "cloud"; connected: boolean; reportAt: string | null }[];
   openReports: number;
+  /** Their plan on hosted Parsec (PARSEC-T-23.2) and its printer allowance (null: the plan's own). */
+  plan: "basic" | "farm";
+  planPrinters: number | null;
 }
 
 export async function listUsers(sql: Sql, opts: { status?: UserStatus } = {}): Promise<AdminUser[]> {
@@ -48,7 +51,8 @@ export async function listUsers(sql: Sql, opts: { status?: UserStatus } = {}): P
       coalesce((select json_agg(json_build_object('id', pr.id, 'name', pr.name, 'model', pr.model, 'connection', pr.connection,
           'connected', coalesce(s.connected, false), 'reportAt', s.report_at) order by pr.id)
         from printers pr left join printer_status s on s.printer_id = pr.id where pr.owner_id = u.id), '[]') as "printerList",
-      (select count(*)::int from problem_reports pr where pr.user_id = u.id and pr.status = 'open') as "openReports"
+      (select count(*)::int from problem_reports pr where pr.user_id = u.id and pr.status = 'open') as "openReports",
+      u.plan, u.plan_printers as "planPrinters"
     from users u
     left join credentials c on c.user_id = u.id
     left join users r on r.id = u.reviewed_by

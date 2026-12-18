@@ -5,12 +5,14 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { Spinner } from "../components/bits.tsx";
 import { Icon } from "../components/Layout.tsx";
 import { PageHead, Pill, Segmented, type Tone } from "../components/ui.tsx";
-import { api, type AdminUser, type AuditEntry, type Permission, type SiteRole } from "../lib/api.ts";
+import { api, PLAN_BLURBS, PLAN_NAMES, type AdminUser, type AuditEntry, type Permission, type Plan, type SiteRole } from "../lib/api.ts";
 import { ago, date } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { AdminInvite, ROLE_BLURBS, ROLE_NAMES } from "./Account.tsx";
 import { Diagnostics } from "./Diagnostics.tsx";
+
+const PLANS: Plan[] = ["basic", "farm"];
 
 /**
  * The admin panel (PARSEC-P-18): people and their roles, sign-up requests, what each role may do, who may ask for an
@@ -95,6 +97,13 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
   const [inviting, setInviting] = useState(false);
   const [resets, setResets] = useState<Record<string, { url: string; expiresAt: string }>>({});
   const act = useAdminAction();
+  // Plans on hosted Parsec (PARSEC-T-23.2), set by hand until billing.
+  const { hosted } = useSession();
+  const setPlan = (u: AdminUser, json: { plan?: Plan; printers?: number | null }, done: string) =>
+    act(async () => {
+      const r = await api<{ switchedOff: string[] }>(`/api/admin/users/${u.id}`, { method: "PATCH", json });
+      if (r.switchedOff.length) alert(`Switched off to fit the plan: ${r.switchedOff.join(", ")}`);
+    }, done);
   const makeReset = (u: AdminUser) =>
     act(async () => {
       const link = await api<{ url: string; expiresAt: string }>(`/api/admin/users/${u.id}/reset-link`, { method: "POST" });
@@ -159,6 +168,7 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
                   </div>
                 </div>
               </div>
+              <div className="flex flex-col gap-1.5">
               <select
                 className="input !w-[140px] min-h-[34px] py-1 text-sm"
                 aria-label={`${nameOf(u)}'s role`}
@@ -177,6 +187,43 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
                   </option>
                 ))}
               </select>
+              {hosted && (
+                <>
+                  <select
+                    className="input !w-[140px] min-h-[34px] py-1 text-sm"
+                    aria-label={`${nameOf(u)}'s plan`}
+                    value={u.plan}
+                    title={PLAN_BLURBS[u.plan]}
+                    onChange={(e) => {
+                      const plan = e.target.value as Plan;
+                      if (plan === "basic" && u.printerList.some((p) => p.connection !== "none") && !confirm(`Move ${nameOf(u)} to Basic? Their live printers will be switched off.`)) return;
+                      void setPlan(u, { plan }, `${nameOf(u)} is on ${PLAN_NAMES[plan]}`);
+                    }}
+                  >
+                    {PLANS.map((p) => (
+                      <option key={p} value={p}>
+                        {PLAN_NAMES[p]}
+                      </option>
+                    ))}
+                  </select>
+                  {u.plan === "farm" && (
+                    <button
+                      className="self-start text-xs text-accent-teal"
+                      title="How many printers may be live at once"
+                      onClick={() => {
+                        const v = prompt(`Live printers for ${nameOf(u)} (blank: the plan's 10)`, u.planPrinters === null ? "" : String(u.planPrinters));
+                        if (v === null) return;
+                        const printers = v.trim() === "" ? null : Number(v);
+                        if (printers !== null && !(Number.isInteger(printers) && printers >= 0 && printers <= 1000)) return alert("A whole number from 0 to 1000");
+                        void setPlan(u, { printers }, `${nameOf(u)} may have ${printers ?? 10} live printers`);
+                      }}
+                    >
+                      {u.planPrinters ?? 10} live printers
+                    </button>
+                  )}
+                </>
+              )}
+              </div>
               <div className="min-w-0 text-xs leading-5 text-fg-secondary">
                 <div>{u.lastSeenAt ? `Seen ${ago(u.lastSeenAt)}` : "Never signed in"}</div>
                 <div className="text-fg-muted">
@@ -597,6 +644,12 @@ const describe = (e: AuditEntry): ReactNode => {
       );
     case "signup.declined":
       return <>declined {d.email as string}'s request</>;
+    case "user.plan_changed":
+      return (
+        <>
+          put {who} on {PLAN_NAMES[d.to as Plan] ?? d.to} <span className="text-fg-muted">(was {PLAN_NAMES[d.from as Plan] ?? d.from})</span>
+        </>
+      );
     case "user.role_changed":
       return (
         <>

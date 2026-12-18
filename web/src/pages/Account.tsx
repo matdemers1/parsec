@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, Spinner } from "../components/bits.tsx";
-import { api, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
+import { api, PLAN_BLURBS, type AccountPlan, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
 import { PageHead, Pill } from "../components/ui.tsx";
@@ -25,6 +25,7 @@ export default function Account() {
   const sections: [string, string][] = [
     ["security", "Sign-in & security"],
     ["appearance", "Appearance"],
+    ...(session.plan ? ([["plan", "Plan"]] as [string, string][]) : []),
     ["printers", "Printers"],
     ...(can("printers.manage") && caps.bambuCloud ? ([["bambu", "Bambu account"]] as [string, string][]) : []),
     ["alerts", "Alerts"],
@@ -48,6 +49,7 @@ export default function Account() {
         <div className="max-w-3xl space-y-5">
           <Security />
           <Appearance />
+          {session.plan && <PlanCard plan={session.plan} />}
           <section id="printers" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold">Printers</h2>
@@ -219,6 +221,26 @@ function PasswordForm() {
 /** Your printers, added from Bambu Studio's printer list. A project prints on some of its owner's printers. */
 /** Your printers: add, rename, remove, and watch over the LAN (PARSEC-REQ-021, T-9.2). On the Printers page (T-16.7). */
 /** Two ways to add a printer (PARSEC-T-21.5). */
+/** Your plan on hosted Parsec (PARSEC-T-23.2). Changed by whoever runs the server, until billing. */
+function PlanCard({ plan }: { plan: AccountPlan }) {
+  return (
+    <section id="plan" className="card scroll-mt-20 space-y-1.5 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-base font-semibold">Plan</h2>
+        <Pill tone={plan.plan === "farm" ? "teal" : "muted"}>{plan.name}</Pill>
+        {plan.plan === "farm" && (
+          <span className="text-sm text-fg-muted tabular">
+            {plan.live} of {plan.printers} printers live
+          </span>
+        )}
+      </div>
+      <p className="text-sm text-fg-secondary">{PLAN_BLURBS[plan.plan]}</p>
+      {plan.plan === "basic" && <p className="text-sm text-fg-muted">Farm adds live printers through a Parsec relay: status, sending plates, controls and history.</p>}
+      <p className="text-xs text-fg-muted">To change your plan, ask whoever runs this Parsec.</p>
+    </section>
+  );
+}
+
 const ADD_WAYS = [
   ["bambu", "From your Bambu account", "Sign in with Bambu. Watched through the cloud, from anywhere: best for printers not on Parsec's network."],
   ["model", "By model", "Then watch it on the LAN (LAN Only + Developer Mode) for controls and sending, or just plan with it."],

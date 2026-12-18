@@ -30,6 +30,7 @@ import {
 import { DEFAULT_SETTINGS, projectPrinters, saveSettings, towerSpot, type Rect } from "../domain/settings.ts";
 import { buildableTo, pagePath } from "../domain/booklet.ts";
 import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
+import { PlanRequired, requireLivePrinter } from "../domain/plans.ts";
 import { addPrinter, deletePrinterLan, printerLan, printerLibrary, removePrinter, renamePrinter, savePrinterLan, setConnection, setNozzle, userPrinters } from "../domain/printers.ts";
 import {
   createInvite,
@@ -522,6 +523,7 @@ function projectRoutes() {
     if (!p) return c.json({ error: "no such plate" }, 404);
     const printer = await printerForCommand(sql, uid(c)!, p.printer_id);
     if (!printer) return c.json({ error: "only the printer's owner, or someone it's shared with at Control, can send plates to it" }, 403);
+    await requireLivePrinter(sql, printer.id);
     if (printer.connection === "cloud") return c.json({ error: CLOUD_SEND, connection: "cloud" }, 409);
     if (!printer.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
     const why = sendRefusal(p, printer.telemetry, b.data);
@@ -1396,6 +1398,7 @@ function accountRoutes() {
     if (!base) return c.json({ error: "the camera service isn't running" }, 503);
     const id = await ownedPrinter(sql, c.get("userId")!, Number(param(c, "id")));
     if (!id) return c.json({ error: "no such printer, or its live status isn't set up" }, 404);
+    await requireLivePrinter(sql, id);
     const res = await fetch(`${base}${path(streamName(id))}`, { signal: c.req.raw.signal }).catch(() => null);
     if (!res?.ok || !res.body) return c.json({ error: "the printer's camera didn't answer: check LAN Only Liveview is on at the printer" }, 502);
     return new Response(res.body, { headers: { "Content-Type": res.headers.get("content-type") ?? type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
@@ -1410,6 +1413,7 @@ function accountRoutes() {
     if (!base) return c.json({ error: "the camera service isn't running" }, 503);
     const id = await ownedPrinter(sql, c.get("userId")!, Number(param(c, "id")));
     if (!id) return c.json({ error: "no such printer, or its live status isn't set up" }, 404);
+    await requireLivePrinter(sql, id);
     let f = frames.get(id);
     if (!f || c.req.query("fresh") === "1" || Date.now() - f.at > FRAME_KEEP_MS) {
       const res = await fetch(`${base}/api/frame.jpeg?src=${streamName(id)}`, { signal: c.req.raw.signal }).catch(() => null);
@@ -1435,6 +1439,7 @@ function accountRoutes() {
     const userId = c.get("userId")!;
     const p = await printerForCommand(sql, userId, Number(param(c, "id")));
     if (!p) return c.json({ error: "no such printer" }, 404);
+    await requireLivePrinter(sql, p.id);
     if (p.connection === "cloud") return c.json({ error: CLOUD_CONTROL, connection: "cloud" }, 409);
     if (!p.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
     const { label, payloads } = buildCommand(b.data, p.prefix, p.report);
@@ -1493,8 +1498,9 @@ function accountRoutes() {
   const ownsWatched = async (c: Context<Env>) => {
     const id = Number(param(c, "id"));
     if (!reaches(await printerAccess(sql, c.get("userId"), id), "watch")) return null;
-    // The printer's storage is only reachable over the LAN.
+    // The printer's storage is only reachable over the LAN, and on hosted only on a plan with live printers.
     const [l] = await sql`select 1 from printer_lan where printer_id = ${id} and enabled`;
+    if (l) await requireLivePrinter(sql, id);
     return l ? id : null;
   };
   r.get("/printers/:id/timelapses", requireUser, async (c) => {
@@ -1782,6 +1788,8 @@ export function apiRoutes() {
     if (e instanceof ConflictError) return c.json({ error: e.message }, 409);
     if (e instanceof NotFound) return c.json({ error: e.message }, 404);
     if (e instanceof Forbidden || e instanceof PermissionDenied) return c.json({ error: e.message }, 403);
+    // Hosted plans (PARSEC-T-23.2): what the printer owner's plan doesn't include, and which plan does.
+    if (e instanceof PlanRequired) return c.json({ error: e.message, needs: e.needs }, 402);
     if (e instanceof ShelfError) return c.json({ error: e.message }, 400);
     return serverError(c, e, "api");
   });

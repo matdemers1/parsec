@@ -204,6 +204,14 @@ session `capabilities`: `{ lan, bambuCloud, relay, camera }`. Self-hosted has `l
 
 The error says how printers connect on hosted Parsec.
 
+**Plans (PARSEC-T-23.2), hosted only.** The session has `plan`: `{ plan: "basic" | "farm", name, printers, live }`
+(`printers` is how many may be live at once, `live` how many are); `null` when self-hosted. A printer goes by its
+owner's plan. On Basic, anything that reaches a printer (`POST /api/printers/:id/command`, `POST /api/p/:slug/plates/:id/send`,
+timelapses, the camera) is a `402` with `{ error, needs: "farm" }`, and so is switching a printer to a live connection
+when the plan has no room. Admins set plans with `PATCH /api/admin/users/:id { plan?, printers? }` (`printers`: a
+number, or `null` for the plan's own 10); it answers `{ plan, printers, switchedOff }`, the printers switched to not
+watched to fit. On self-hosted that's a `400`.
+
 ## Accounts and the admin panel (PARSEC-P-18)
 
 Browser only. `POST /api/auth/signup` takes `{ email, password, displayName?, note?, human }`, where `human` is a Cloudflare

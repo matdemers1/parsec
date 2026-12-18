@@ -317,7 +317,24 @@ export interface Session {
   /** Which edition this server is and what it can do with printers (PARSEC-T-23.1). */
   edition?: Edition;
   capabilities?: Capabilities;
+  /** Their plan on hosted Parsec (PARSEC-T-23.2); null when self-hosted. */
+  plan?: AccountPlan | null;
 }
+
+export type Plan = "basic" | "farm";
+export interface AccountPlan {
+  plan: Plan;
+  name: string;
+  /** Printers that may be live at once. */
+  printers: number;
+  /** Printers live now. */
+  live: number;
+}
+export const PLAN_NAMES: Record<Plan, string> = { basic: "Basic", farm: "Farm" };
+export const PLAN_BLURBS: Record<Plan, string> = {
+  basic: "Plan, slice and track prints. Printers are set up by hand, and plates are printed from Bambu Studio or Handy.",
+  farm: "Everything in Basic, plus live printers through a Parsec relay: status, sending plates, controls and history.",
+};
 
 /** `self` has everything; `hosted` (parsecprint.com) never reaches printers directly or signs in to Bambu. */
 export type Edition = "self" | "hosted";
@@ -352,6 +369,8 @@ export interface AdminUser {
   bambu: { status: "linked" | "needs_signin" | "error"; email: string; region: string; linkedAt: string; expiresAt: string | null; lastError: string | null } | null;
   printerList: { id: number; name: string; model: string; connection: "none" | "lan" | "cloud"; connected: boolean; reportAt: string | null }[];
   openReports: number;
+  plan: Plan;
+  planPrinters: number | null;
 }
 
 export interface AuditEntry {

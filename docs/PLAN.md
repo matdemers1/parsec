@@ -737,6 +737,14 @@ customer's network that speaks LAN + Developer Mode, the way SimplyPrint and Pri
   Relay printers are still to come, so a hosted install today plans and slices only.
 - **T-23.2 Plans and entitlements.** A plan per account on hosted (`basic`, `farm`; printer allowance), checked on
   every printer-control route and MCP tool, with the web app showing what a plan includes. No billing yet.
+  **Built 2026-12-18** (`src/domain/plans.ts`, migration 050, 1.8.0). `users.plan` (default `basic`) and
+  `users.plan_printers` (null: Farm's 10). A printer goes by its owner's plan, so someone it's shared with at Control
+  uses the owner's Farm. Commands, sends, the printer's storage and camera call `requireLivePrinter` (a 402 naming
+  Farm on Basic); switching a printer to a live connection calls `requireLiveRoom` (Farm, with room in the
+  allowance). An admin sets plans in Admin → People; a lower allowance or Basic switches the newest live printers to
+  not watched, in the audit log. MCP reaches printers only through these routes, so it's covered. Self-hosted has no
+  plans: every check passes and the admin panel refuses one. Checked: `test/plans.test.ts`, the full suite, Settings
+  → Plan and the admin controls in the browser (dark and light).
 - **T-23.3 Many customers on one server.** Today Parsec is one install per household: one site admin, global
   settings, project and library slugs unique across the install. Hosted needs each account's data kept apart (slugs
   per owner, settings per account, an operator role instead of a site admin). Its own phase if it grows.
