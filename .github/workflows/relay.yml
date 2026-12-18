@@ -1,0 +1,48 @@
+name: relay
+# The Parsec relay's Docker image (PARSEC-T-23.5), for arm64 (Raspberry Pi) and amd64.
+# - A push to canary or main that touches the relay builds the image for both, to check it still builds. Nothing is
+#   published.
+# - A tag relay-v<version> (e.g. relay-v1.10.0), or running this by hand, publishes it to
+#   ghcr.io/matdemers1/parsec-relay as that version and as latest, which relay/install.sh pulls.
+on:
+  push:
+    branches: [main, canary]
+    tags: ["relay-v*"]
+    paths: ["src/relay/**", "src/lan/**", "relay/**", "package.json", "package-lock.json", ".github/workflows/relay.yml"]
+  workflow_dispatch:
+
+jobs:
+  image:
+    # GitHub-hosted, like ci.yml: Nebula's runners can't serve a personal repo.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Publish?
+        id: pub
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] || [ "${GITHUB_REF_TYPE}" = "tag" ]; then echo "push=true" >> "$GITHUB_OUTPUT"; else echo "push=false" >> "$GITHUB_OUTPUT"; fi
+          echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+      - if: steps.pub.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: relay/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ steps.pub.outputs.push == 'true' }}
+          tags: |
+            ghcr.io/matdemers1/parsec-relay:${{ steps.pub.outputs.version }}
+            ghcr.io/matdemers1/parsec-relay:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/matdemers1/parsec
+            org.opencontainers.image.description=Parsec relay: connects the Bambu printers on your network to Parsec
+            org.opencontainers.image.licenses=AGPL-3.0-only

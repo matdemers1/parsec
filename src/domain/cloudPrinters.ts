@@ -8,6 +8,7 @@ import { diag } from "./diag.ts";
 import { addPrinter, printerLibrary, setConnection, type LibraryPrinter } from "./printers.ts";
 import { Forbidden, NotFound } from "./projects.ts";
 import { jobName } from "./telemetry.ts";
+import { MODEL_CODES } from "../lan/bambu.ts";
 import { plateForJob } from "./watcher.ts";
 
 /**
@@ -18,19 +19,6 @@ import { plateForJob } from "./watcher.ts";
  */
 
 const log = logger("bambu-cloud");
-
-// Bambu's model codes (ha-bambulab's list), for when the product name isn't one Parsec knows.
-const MODEL_CODES: Record<string, string> = {
-  "BL-P001": "x1c",
-  "BL-P002": "x1",
-  C13: "x1e",
-  C11: "p1p",
-  C12: "p1s",
-  N1: "a1-mini",
-  N2S: "a1",
-  O1D: "h2d",
-  O1S: "h2s",
-};
 
 const norm = (s: string) => s.toLowerCase().replace(/bambu\s*lab/g, "").replace(/[^a-z0-9]/g, "");
 

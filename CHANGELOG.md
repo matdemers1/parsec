@@ -7,6 +7,15 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.11.0 — 2026-12-18
+
+### New
+
+- The relay app. Run it on a Raspberry Pi or any computer at home (one install command, or Docker), open its setup
+  page, pair it with the code from Settings → Relays, and add your printers: it finds them on the network, and you
+  type each one's access code. Parsec then watches, controls and sends plates to them through it. The access codes
+  and your printers' addresses stay on the relay.
+
 ## 1.10.0 — 2026-12-18
 
 ### New

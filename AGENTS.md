@@ -116,6 +116,11 @@ no entry.
   printer commands, library and kits, stats. `src/bambu/cloud.ts` is the only place for Bambu cloud API calls.
 - `src/auth/` passwords, TOTP, sessions, RBAC, tokens, OIDC, Turnstile. `src/obs/` logging and request context.
 - `src/shared/` code shared with the web app (geometry, telemetry, stats). `src/cli/main.ts` the CLI.
+- `src/lan/bambu.ts` talking to a printer over the LAN (MQTT, FTPS, serial from the certificate), with no database or
+  config in it: the watcher and the relay both use it. `src/relay/` the relay app (PARSEC-T-23.5): its own entry
+  (`main.ts`, bundled whole into `dist/relay.js` by `npm run build:relay`), image in `relay/Dockerfile`, Pi install
+  script `relay/install.sh`. It must never import from `src/domain/`, `src/db/` or `src/config.ts` (it runs on a
+  customer's machine with none of that); `test/relayApp.test.ts` runs it end to end against a stand-in printer.
 - `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–051 so far).
 - `web/src/{pages,components,lib}` the SPA; `web/public/` static files (`sw.js`, `theme-init.js`).
 - `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
@@ -184,7 +189,8 @@ no entry.
   don't add one. A relay's secret (`prl_…`) is only ever read on `/api/relay/…`; `attachAuth` refuses it everywhere
   else. A relay only gets and only sends for printers its owner attached to it. Anything new a printer can do over
   the LAN goes through the watcher's `command` or `uploadToPrinter`, which pick the relay themselves, and gets a case
-  in `test/relay.test.ts` with the fake relay.
+  in `test/relay.test.ts` with the fake relay. On the relay side, error text bound for Parsec goes through `scrub`
+  (`src/relay/relay.ts`), which takes out the printer's address.
 - Don't change CI's runner: personal repo, GitHub-hosted runners only (Nebula's runners belong to another org).
 
 ## Gotchas

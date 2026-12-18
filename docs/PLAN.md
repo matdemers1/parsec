@@ -783,6 +783,20 @@ customer's network that speaks LAN + Developer Mode, the way SimplyPrint and Pri
   printers on the network, holds their access codes, reconnects on its own. Docker image for arm64 and amd64, a
   Raspberry Pi install script, later a Home Assistant add-on. Setup says plainly that Developer Mode takes the
   printer off Bambu Cloud and Handy. Test first on the X1C whether read-only status works without Developer Mode.
+  **Built 2026-12-18** (1.11.0). The LAN code moved to `src/lan/bambu.ts` (no database, no config) and the watcher
+  uses it from there. `src/relay/`: pairs with a code (`/api/relay/pair`), keeps the WebSocket open (reconnects with
+  backoff; stops for good when it's removed in Parsec or replaced by another copy), connects only to the printers
+  Parsec says to watch and passes their reports on, publishes commands, fetches a send from Parsec (only ever from the
+  Parsec it paired with, checking size and SHA-256) and puts it on the printer over FTPS. Certificates pinned like the
+  watcher; addresses taken out of every error it sends. Finds printers by their UDP 2021 announcements (checked on
+  the owner's network: the H2S and X1C both heard, model and LAN-only mode read right). Setup page on port 8796 (pair,
+  found printers, add by address, status; no login, Origin and Host checks) and a CLI that calls it. One-file bundle,
+  Docker image for arm64/amd64 (`relay/Dockerfile`, both built locally), `relay/install.sh` for a Pi,
+  `.github/workflows/relay.yml` publishes on a `relay-v*` tag. Checked: `test/relayApp.test.ts` (hosted Parsec on
+  Farm, the real relay and setup page, a stand-in printer: pair, discover, add, watch, a plate started and finished
+  by reports, a command, a send stored and started, a printer dropping off, removal) and the image run against the
+  dev server. **Not yet checked (needs the owner):** a real Pi with a real printer and a real print (the done-when),
+  the first image publish, and the X1C read-only test without Developer Mode. Home Assistant add-on: later.
 - **T-23.6 Billing.** A merchant of record (Paddle or Stripe Managed Payments) for plans, trials and invoices.
 - **T-23.7 Camera through the relay.** Later.
 

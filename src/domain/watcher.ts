@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import type { TLSSocket } from "node:tls";
 import mqtt, { type MqttClient } from "mqtt";
 import { decryptSecret } from "../auth/totp.ts";
 import type { Sql } from "../db/index.ts";
@@ -16,6 +15,7 @@ import { capabilities } from "../edition.ts";
 import { notifyUser } from "./admin.ts";
 import { accessToken, markNeedsSignIn } from "./bambuAccounts.ts";
 import { relayHub } from "./relay.ts";
+import { askForEverything, backoffMs, connectPrinter, isLanHost, lanError, peerFingerprint } from "../lan/bambu.ts";
 
 /**
  * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
@@ -189,16 +189,7 @@ export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: Pr
   return next;
 }
 
-/** Printer hosts must be on the local network: private IPv4, or a .local/.lan/.home name. Nebula never dials out. */
-export function isLanHost(host: string): boolean {
-  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (ip) {
-    const [a, b] = [Number(ip[1]), Number(ip[2])];
-    if (ip.slice(1).some((x) => Number(x) > 255)) return false;
-    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
-  }
-  return /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?)*\.(local|lan|home|internal)$/i.test(host);
-}
+export { isLanHost };
 
 interface LanRow {
   printer_id: number;
@@ -289,13 +280,7 @@ printerEvents.setMaxListeners(200);
 export const latestReports = new Map<number, { report: Record<string, unknown>; at: Date }>();
 const SAVE_EVERY_MS = 15_000;
 
-/** What a failed connection means, in words the owner can act on. */
-export function lanError(message: string, host: string): string {
-  if (message.includes("Not authorized") || message.includes("Bad username")) return "the printer refused the access code";
-  if (/connack timeout|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED/.test(message))
-    return `no answer from ${host} on port 8883: check the printer is on with LAN mode and Developer Mode on, and that Parsec's server can reach your printers' network (${message})`;
-  return message;
-}
+export { lanError };
 
 /** The same for Bambu's cloud broker. */
 export function cloudError(message: string): string {
@@ -306,14 +291,7 @@ export function cloudError(message: string): string {
 
 const refusedLogin = (message: string) => message.includes("Not authorized") || message.includes("Bad username");
 
-/**
- * How long to wait before reconnecting: 15 s, doubling to `capMs`, ±20 % so many connections don't retry in step.
- * Bambu's cloud broker gets a 5-minute cap, so a long outage never looks like Parsec hammering it.
- */
-export function backoffMs(attempt: number, capMs: number, rand = Math.random): number {
-  const base = Math.min(capMs, 15_000 * 2 ** Math.min(attempt, 10));
-  return Math.round(base * (0.8 + 0.4 * rand()));
-}
+export { backoffMs };
 
 export interface CloudTarget {
   /** Tests: dial this broker instead of Bambu's. */
@@ -465,11 +443,6 @@ export function startWatcher(
   };
 
   /** Status queries, not commands: one full report, and which firmware and AMS units the printer has. */
-  const askForEverything = (client: MqttClient, serial: string) => {
-    client.publish(`device/${serial}/request`, JSON.stringify({ pushing: { sequence_id: "0", command: "pushall" } }));
-    client.publish(`device/${serial}/request`, JSON.stringify({ info: { sequence_id: "0", command: "get_version" } }));
-  };
-
   // ---------- over the LAN (PARSEC-T-9.2) ----------
 
   const lanVersion = (r: LanRow) => `${r.host}|${r.serial}|${r.access_code}|${r.updated_at.getTime()}`;
@@ -482,26 +455,12 @@ export function startWatcher(
       void setStatus(row.printer_id, false, "can't read the stored access code; enter it again");
       throw new Error("bad access code");
     }
-    const client = mqtt.connect({
-      protocol: "mqtts",
-      host: opts.host ?? row.host,
-      port: opts.port ?? 8883,
-      username: "bblp",
-      password: code,
-      clientId: `parsec-${randomBytes(4).toString("hex")}`,
-      // The printer's certificate is self-signed: checked by pinning its fingerprint below instead.
-      rejectUnauthorized: false,
-      // Reconnects are paced by keepTrying.
-      reconnectPeriod: 0,
-      connectTimeout: 10_000,
-      protocolVersion: 4,
-    });
+    const client = connectPrinter({ host: opts.host ?? row.host, port: opts.port, code });
     const feed = newFeed({ printerId: row.printer_id, printerName: row.printer_name, model: row.model, serial: row.serial, transport: "lan", via: row.host, bambuAccountId: null });
     const c: LanConn = { client, feed, version: lanVersion(row), ended: false };
     keepTrying(client, () => c.ended, 60_000);
     client.on("connect", async () => {
-      const cert = (client.stream as TLSSocket).getPeerCertificate?.();
-      const fp = cert?.fingerprint256 ?? null;
+      const fp = peerFingerprint(client);
       const [cur] = await sql<{ cert_sha256: string | null }[]>`select cert_sha256 from printer_lan where printer_id = ${row.printer_id}`;
       if (cur?.cert_sha256 && fp && cur.cert_sha256 !== fp) {
         log(`[watch] printer ${row.printer_id}: certificate changed; not trusting it`);

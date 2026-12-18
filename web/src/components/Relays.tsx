@@ -11,6 +11,9 @@ import { Pill } from "./ui.tsx";
  * one connection out to Parsec. Settings pairs them and lists them; a printer's connection settings pick one.
  */
 
+/** A model key as people write it: x1c → X1C, a1-mini → A1 mini (relays send Parsec's keys, PARSEC-T-23.5). */
+const modelLabel = (m: string | null | undefined) => (m ? m.toUpperCase().replace(/-MINI$/, " mini") : null);
+
 const useRelays = () => useQuery({ queryKey: ["relays"], queryFn: () => api<RelayView[]>("/api/relays"), refetchInterval: 10_000 });
 
 /** Seconds left on a pairing code, counting down. */
@@ -107,7 +110,7 @@ export function Relays() {
                 <ul className="space-y-1 pl-5 text-xs">
                   {r.printers.map((p) => (
                     <li key={p.serial} className="flex flex-wrap items-center gap-x-2">
-                      <span className="text-fg-secondary">{p.name ?? p.model ?? "Printer"}</span>
+                      <span className="text-fg-secondary">{p.name ?? modelLabel(p.model) ?? "Printer"}</span>
                       <span className="font-mono text-muted">{p.serial}</span>
                       {p.printerId ? (
                         <Link className="text-accent-teal" to="/printers">
@@ -177,7 +180,7 @@ export function RelayPicker({ printerId, name, current, onDone }: { printerId: n
         <option value="">Pick the printer…</option>
         {options.map(({ r, p }) => (
           <option key={`${r.id}|${p.serial}`} value={`${r.id}|${p.serial}`}>
-            {p.name ?? p.model ?? "Printer"} ({p.serial}) on {r.name}
+            {p.name ?? modelLabel(p.model) ?? "Printer"} ({p.serial}) on {r.name}
           </option>
         ))}
       </select>

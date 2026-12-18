@@ -1,10 +1,9 @@
-import tls from "node:tls";
 import { capabilities, HOSTED_PRINTERS } from "../edition.ts";
 import { requireLiveRoom } from "./plans.ts";
 import type { Sql } from "../db/index.ts";
 import { encryptSecret } from "../auth/totp.ts";
 import { Forbidden, NotFound } from "./projects.ts";
-import { isLanHost } from "./watcher.ts";
+import { isLanHost, readPrinterSerial } from "../lan/bambu.ts";
 import { printerFromRow, type PrinterProfile } from "./settings.ts";
 import { reachablePrinters, type PrinterAccess } from "./sharing.ts";
 import { relayHub } from "./relay.ts";
@@ -106,29 +105,7 @@ export async function printerLan(sql: Sql, userId: string, id: number) {
   };
 }
 
-/** Where the serial reader dials: the printer's own MQTT port, unless a test points it at a stand-in. */
-export const serialProbe: { host: string | null; port: number; timeoutMs: number } = { host: null, port: 8883, timeoutMs: 6000 };
-
-/**
- * A Bambu printer's serial number, read from the certificate its MQTT port presents (PARSEC-T-9.2): Bambu's CA issues
- * each printer a certificate whose common name is its serial (for example 00M09A350100456). No login is needed,
- * so the serial field can be left blank. Null with a reason when the printer can't be reached or doesn't say.
- */
-export function readPrinterSerial(host: string): Promise<{ serial: string } | { error: string }> {
-  return new Promise((resolve) => {
-    const done = (r: { serial: string } | { error: string }) => {
-      sock.destroy();
-      resolve(r);
-    };
-    const sock = tls.connect({ host: serialProbe.host ?? host, port: serialProbe.port, rejectUnauthorized: false, timeout: serialProbe.timeoutMs }, () => {
-      const cn = sock.getPeerCertificate()?.subject?.CN;
-      const serial = Array.isArray(cn) ? cn[0] : cn;
-      done(serial && /^[A-Z0-9]{8,32}$/.test(serial) ? { serial } : { error: `the printer at ${host} didn't name its serial; type it in` });
-    });
-    sock.on("timeout", () => done({ error: `no answer from ${host} on port ${serialProbe.port}: check the address, that the printer is on, and that Parsec's server can reach your printers' network` }));
-    sock.on("error", (e) => done({ error: `couldn't reach ${host} on port ${serialProbe.port} (${(e as NodeJS.ErrnoException).code ?? e.message}): check the address and that Parsec's server can reach your printers' network` }));
-  });
-}
+export { readPrinterSerial, serialProbe } from "../lan/bambu.ts";
 
 /**
  * Save LAN settings. The access code is sealed before it's stored and never sent back; leave it out to keep the one

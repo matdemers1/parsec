@@ -95,7 +95,8 @@ export function bambuProject(): Uint8Array {
     "3D/Objects/object_2.model": strToU8(obj2),
     "Metadata/model_settings.config": strToU8(settings),
     "Metadata/project_settings.config": strToU8(project),
-  });
+    // A fixed time, so two copies are the same bytes even when they're made either side of a second.
+  }, { mtime: new Date(2026, 0, 1) });
 }
 
 const paintHead = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"><resources>`;

@@ -119,8 +119,31 @@ anyone else's projects, and the root has no project of its own. Colours you add 
 A **relay** (T-23.4, both editions) is a small program on your own network that holds your printers' access codes,
 talks to them over the LAN, and keeps one connection out to Parsec: pair it in Settings → Relays with a one-time code,
 then pick it in a printer's connection settings. Status, controls, sends, history and alerts work as over the LAN; the
-camera and the printer's storage don't come through yet. The relay app itself is T-23.5; the protocol is in
-docs/API.md.
+camera and the printer's storage don't come through yet. The protocol is in docs/API.md.
+
+### Running a relay (T-23.5)
+
+The relay is `src/relay/` in this repo, bundled into one file (`npm run build:relay` → `dist/relay.js`) and shipped as
+the Docker image `ghcr.io/matdemers1/parsec-relay` (arm64 and amd64, `relay/Dockerfile`). On a Raspberry Pi or any
+Linux machine on the printers' network:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/matdemers1/parsec/main/relay/install.sh | sh
+```
+
+That installs Docker if it's missing and runs the relay with host networking (it hears printers announce themselves
+on UDP 2021), starting with the machine; running it again updates it. Then open `http://<the machine>:8796`, the
+relay's setup page: pair it with the code from Parsec's Settings → Relays, and add printers (the ones it found, or by
+address) with their access codes. The same from a shell: `docker exec parsec-relay parsec-relay pair|add|remove|status`.
+Without Docker: `node dist/relay.js` (Node 22). Its settings and the printers' access codes are in one file,
+`relay.json`, readable only by its user (`/data` in Docker, else `~/.parsec-relay`); `PARSEC_RELAY_PORT`,
+`PARSEC_RELAY_PAGE` (`127.0.0.1` keeps the setup page to the machine) and `PARSEC_RELAY_NAME` change the defaults.
+
+For sends and controls a printer needs **LAN Only** mode and **Developer Mode** on, which takes it off Bambu's cloud:
+Bambu Handy and cloud printing stop working for it, Bambu Studio still prints to it over the network.
+
+The image is published by `.github/workflows/relay.yml` when a `relay-v<version>` tag is pushed (or it's run by
+hand); pushes only check that it builds.
 
 `/healthz` and the session say which edition a server is and what it can do (`edition`, `capabilities`).
 
