@@ -1,7 +1,8 @@
 name: ci
 on:
   push:
-    branches: [main]
+    # canary: what Nebula runs, checked before promote.yml may move main to it.
+    branches: [main, canary]
   pull_request:
 
 jobs:

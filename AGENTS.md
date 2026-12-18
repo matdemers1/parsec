@@ -133,13 +133,20 @@ README section updated when a user-visible feature changes.
 
 ## Rules / never do
 
+- **Work lands on `canary`, never straight on `main`.** Merge or push to `canary`; `main` is the stable branch other
+  installs pull, and only `.github/workflows/promote.yml` moves it, fast-forwarding to a canary deploy that has run on
+  Nebula for 48 hours (`scripts/promote.mjs`). Don't push to `main` or move `deployed/*` tags by hand.
+- **Deploy only from a clean checkout of `origin/canary`.** `scripts/deploy.sh` refuses anything else and tags the
+  deploy `deployed/<UTC time>` on GitHub, which is the promotion's record of what went live and when.
+  `--emergency "why"` (a rollback) deploys another clean commit and is tagged too; a deploy a later one dropped is
+  never promoted.
 - **Don't deploy unless the owner asks.** `scripts/deploy.sh` rsyncs to Nebula and rebuilds with sudo. Sudo on Nebula
   is allowed for this project's deploy only (PLAN.md D12), and every sudo command must go through
   `scripts/nebula-sudo.sh "why" "command"`, which appends it to the deploy log on the server
   (`~/parsec-ops/DEPLOY-LOG.md` on Nebula). The log is private: never copy it into this public repository.
 - Before deploying a new migration, take a `pg_dump` of the live DB to `/tank/backups/parsec` (see the server's deploy
   log for the pattern). Write to production data only when the owner asks.
-- Migrations are forward-only: never edit or renumber one that is already on `main`. Add the next free number; if a
+- Migrations are forward-only: never edit or renumber one that is already on `canary` (it may be live). Add the next free number; if a
   parallel branch took it, renumber yours before merging (see commit 92ff3bb).
 - Never point `TEST_DATABASE_URL` at a database you care about: tests run `drop schema if exists public cascade`.
 - This repository is public (AGPL-3.0). Never commit `.env`, secrets, printer serials or access codes, tokens, the
@@ -187,7 +194,8 @@ README section updated when a user-visible feature changes.
   `{NULL}` palette once unpinned plates in a re-plan.
 - `npm run dev` pins the API to `PORT=8795`; `API_PORT` only moves Vite's proxy target. A second checkout needs its
   server started on another port by hand (unverified).
-- A merge to `main` runs CI only; it does not deploy.
+- A push to `canary` or `main` runs CI only; neither deploys. Promotion pushes to `main` with the Actions token,
+  which by GitHub's design starts no new CI run there: the commit already passed CI on `canary`.
 
 ## Related
 

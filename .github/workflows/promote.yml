@@ -1,0 +1,26 @@
+name: promote
+# Canary → main. Nebula runs origin/canary and tags each deploy deployed/<UTC time> (scripts/deploy.sh). Every few
+# hours this moves main up to the newest deploy that has run there for 48 h, that no later deploy dropped, and that
+# passed CI. Main only fast-forwards; it is what other installs pull. Run by hand from the Actions tab too.
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency: promote
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: git fetch --force --tags origin
+      - run: node scripts/promote.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOAK_HOURS: "48"

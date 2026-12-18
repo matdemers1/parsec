@@ -192,6 +192,14 @@ CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container; `PARSEC_PRO
 - `npx tsx tools/profiles/reslice.ts 2.5`: slice every part in print orientation (~6 min) → `seed/oriented_250.json`.
 - `npx tsx tools/profiles/spike-3mf.ts <elem> <n> <x1c|h2s> <strength|standard> out.3mf`: the T-0.6 spike.
 
+## Branches: canary and main
+
+- **`canary`** is what runs at parsec.dormice.ai. New work lands here first, and only a clean checkout of
+  `origin/canary` deploys (`scripts/deploy.sh` refuses anything else). Each deploy is tagged `deployed/<UTC time>`.
+- **`main`** is the stable branch: install and update from it. It moves up to a canary deploy only after that deploy
+  has run for 48 hours, no later deploy rolled it back, and CI passed on it. `.github/workflows/promote.yml` checks
+  every three hours (or run it by hand from the Actions tab) and only ever fast-forwards `main`.
+
 ## Deploy (Nebula)
 
 `scripts/deploy.sh` syncs to `/DATA/parsec` and rebuilds with docker compose (app, Postgres 16, nightly `pg_dump` to
