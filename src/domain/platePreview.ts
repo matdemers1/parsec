@@ -8,7 +8,7 @@ import { previewPath } from "./library.ts";
 import { decodePaint, type PartPaint, type Tree } from "./paint.ts";
 import { decimate, encodePreview } from "./preview.ts";
 import type { PlateRow } from "./service.ts";
-import { bounds, downRotation, fitMesh, orientedSize, readStl, type FitScale, type Triangles } from "./stl.ts";
+import { bounds, downRotation, fitMesh, orientedSize, readStl, type FitScale, type FitZones, type Triangles } from "./stl.ts";
 
 /**
  * A plate in 3D for Home's printer cards: every piece where the plate's 3MF puts it (scale · turn · resting face, centred
@@ -44,8 +44,8 @@ export function mainState(tree: Tree): number {
 export async function platePreview(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string }): Promise<string | null> {
   if (!plate.layout.length) return null;
   const elems = [...new Set(plate.layout.map((l) => l.elem))];
-  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; library_file_id: number | null; slug: string | null; file_id: number | null; mtime: Date | null; filament_code: string | null; palette: string[] | null; paint: string | null }[]>`
-    select p.elem, p.stl, p.fit_scale, p.library_file_id, l.slug, f.id as file_id, f.mtime, p.filament_code, p.palette, p.paint from parts p
+  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; fit_zones: FitZones; library_file_id: number | null; slug: string | null; file_id: number | null; mtime: Date | null; filament_code: string | null; palette: string[] | null; paint: string | null }[]>`
+    select p.elem, p.stl, p.fit_scale, p.fit_zones, p.library_file_id, l.slug, f.id as file_id, f.mtime, p.filament_code, p.palette, p.paint from parts p
     left join library_files f on f.id = p.library_file_id left join libraries l on l.id = f.library_id
     where p.project_id = ${plate.project_id} and p.elem in ${sql(elems)}`;
   // The plate's slots and their colours, as its 3MF writes them (assets.ts plate3mf).
@@ -55,7 +55,7 @@ export async function platePreview(sql: Sql, plate: PlateRow, opts: { filesDir: 
   const slotOf = (code: string | null | undefined) => Math.max(0, codes.indexOf(code ?? ""));
   const scale = Number(plate.scale);
   const key = createHash("sha256")
-    .update(JSON.stringify([2, scale, plate.layout, palette, rows.map((r) => [r.elem, r.stl, r.fit_scale, r.library_file_id, r.mtime, r.palette, r.paint])]))
+    .update(JSON.stringify([2, scale, plate.layout, palette, rows.map((r) => [r.elem, r.stl, r.fit_scale, r.library_file_id, r.mtime, r.palette, r.paint, ...(r.fit_zones?.length ? [r.fit_zones] : [])])]))
     .digest("hex")
     .slice(0, 16);
   const dir = join(opts.dataDir, "plate-previews");
@@ -76,7 +76,7 @@ export async function platePreview(sql: Sql, plate: PlateRow, opts: { filesDir: 
       if (p && existsSync(p)) t = soupFromPreview(readFileSync(p));
     } else {
       const p = stlPath(opts.filesDir, r.stl);
-      if (p) t = fitMesh(readStl(p), r.fit_scale as FitScale);
+      if (p) t = fitMesh(readStl(p), r.fit_scale as FitScale, r.fit_zones);
     }
     if (!t || t.length === 0) continue;
     const b = bounds(t);

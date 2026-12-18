@@ -13,7 +13,7 @@ import { printerLibrary } from "./printers.ts";
 import { projectById, projectDirs } from "./projects.ts";
 import { getSettings, parseSliceKey, projectPrinters, sliceKey, towerSpot, type Preset } from "./settings.ts";
 import { libraryFilePath } from "./library.ts";
-import { fitMesh, fitSize, readStl, readStlIndexed, type Down, type FitScale } from "./stl.ts";
+import { fitMesh, fitSize, readStl, readStlIndexed, type Down, type FitScale, type FitZones } from "./stl.ts";
 import { write3mf, write3mfFile } from "./threemf.ts";
 import type { PartPaint } from "./paint.ts";
 
@@ -224,9 +224,9 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   if (!project) throw new SliceError("project is gone");
   const material = job.material ?? DEFAULT_MATERIAL;
   const [part] = await sql<
-    { stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null; hole_mm: number; cutter_stl: string | null; palette: string[] | null; paint: string | null }[]
+    { stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; fit_zones: FitZones; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null; hole_mm: number; cutter_stl: string | null; palette: string[] | null; paint: string | null }[]
   >`
-    select stl, size_x, size_y, size_z, down, fit_scale, no_brim, fixed_down, supports, library_file_id, hole_mm, cutter_stl, palette, paint from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
+    select stl, size_x, size_y, size_z, down, fit_scale, fit_zones, no_brim, fixed_down, supports, library_file_id, hole_mm, cutter_stl, palette, paint from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
   if (!part) throw new SliceError("part is gone");
   // A multi-colour part slices in all its filaments, so its grams come per filament (PARSEC-T-22.5).
   const paintFile = part.paint && part.palette && part.palette.length > 1 ? stlPath(projectDirs(project).files, part.paint) : null;
@@ -294,7 +294,7 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   }
   const path = stlPath(projectDirs(project).files, part.stl);
   if (!path) throw new SliceError(`STL ${part.stl} is missing`);
-  const mesh = fitMesh(readStl(path), part.fit_scale);
+  const mesh = fitMesh(readStl(path), part.fit_scale, part.fit_zones);
   const cutters = partCutters(projectDirs(project).files, part, mesh, Number(job.scale));
   return write3mf(
     {

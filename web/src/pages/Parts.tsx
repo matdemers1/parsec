@@ -158,6 +158,11 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
               Fit {p.fitScale.map((v) => Math.round(v * 1000) / 10).join(" · ")}%
             </span>
           )}
+          {p.fitZones && (
+            <span className="chip border-ginger/60 text-ginger tabular" title={p.fitNote || "Some of it (its pins) printed smaller across; the rest at the project scale"}>
+              {p.fitZones.length === 1 ? "1 zone" : `${p.fitZones.length} zones`} {[...new Set(p.fitZones.map((z) => Math.round(z.across * 1000) / 10))].join(" · ")}%
+            </span>
+          )}
           {p.holeMm !== 0 && (
             <span className="chip border-ginger/60 text-ginger tabular" title="Holes printed this much bigger per side: an axle hole is cut wider its whole length, other holes get Bambu's hole compensation; the outside is unchanged">
               Holes {p.holeMm > 0 ? "+" : ""}

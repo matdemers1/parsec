@@ -255,6 +255,7 @@ function projectRoutes() {
         presetRule: p.presetRule,
         presetOverridden: p.presetOverridden,
         fitScale: p.fitScale,
+        fitZones: p.fitZones,
         fitNote: p.fitNote,
         noBrim: p.noBrim,
         supports: p.supports,
@@ -615,16 +616,32 @@ function projectRoutes() {
         // Clearance fit in the STL's own axes (x, y, z) on top of the project scale; null resets to 1, 1, 1.
         fitScale: z.tuple([z.number().min(0.5).max(1.5), z.number().min(0.5).max(1.5), z.number().min(0.5).max(1.5)]).nullable().optional(),
         fitNote: z.string().max(300).optional(),
+        // Fit zones: cylinders in the STL's own axes (1:1 mm) that print smaller across, e.g. a connector's male pins
+        // while its hole stays (6055630). Applied before fitScale; null or [] removes them.
+        fitZones: z
+          .array(
+            z.object({
+              axis: z.enum(["x", "y", "z"]),
+              at: z.tuple([z.number(), z.number()]),
+              from: z.number(),
+              to: z.number(),
+              r: z.number().positive().max(100),
+              across: z.number().min(0.5).max(1.5),
+            }).refine((v) => v.to > v.from),
+          )
+          .max(16)
+          .nullable()
+          .optional(),
         noBrim: z.boolean().optional(),
         // Millimetres added to the part's holes at print size; the outside stays as it is.
         holeMm: z.number().min(-1).max(1).optional(),
         // Bambu's tree supports on this part, placed by the slicer where it overhangs.
         supports: z.boolean().optional(),
       })
-      .refine((v) => v.preset !== undefined || v.fitScale !== undefined || v.fitNote !== undefined || v.noBrim !== undefined || v.holeMm !== undefined || v.supports !== undefined)
+      .refine((v) => v.preset !== undefined || v.fitScale !== undefined || v.fitZones !== undefined || v.fitNote !== undefined || v.noBrim !== undefined || v.holeMm !== undefined || v.supports !== undefined)
       .safeParse(await body(c));
-    if (!b.success) return c.json({ error: "send preset (strength, standard or null), fitScale (three multipliers 0.5–1.5, or null), noBrim (true or false), holeMm (-1 to 1) or supports (true or false)" }, 400);
-    const { preset, fitScale, fitNote, noBrim, holeMm, supports } = b.data;
+    if (!b.success) return c.json({ error: "send preset (strength, standard or null), fitScale (three multipliers 0.5–1.5, or null), fitZones (cylinders that print smaller across, or null), noBrim (true or false), holeMm (-1 to 1) or supports (true or false)" }, 400);
+    const { preset, fitScale, fitZones, fitNote, noBrim, holeMm, supports } = b.data;
     const elem = param(c, "elem");
     const [part] = await sql<{ fit_scale: number[] | null }[]>`select fit_scale from parts where project_id = ${pid(c)} and elem = ${elem}`;
     if (!part) return c.json({ error: "no such part" }, 404);
@@ -634,7 +651,7 @@ function projectRoutes() {
       await sql`update parts set supports = ${supports} where project_id = ${pid(c)} and elem = ${elem}`;
       if (c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
       await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'part_supports', ${sql.json({ elem, supports })})`;
-      if (preset === undefined && fitScale === undefined && fitNote === undefined && noBrim === undefined && holeMm === undefined) return c.json({ ok: true, supports });
+      if (preset === undefined && fitScale === undefined && fitZones === undefined && fitNote === undefined && noBrim === undefined && holeMm === undefined) return c.json({ ok: true, supports });
     }
     if (preset !== undefined) await sql`update parts set preset_override = ${preset} where project_id = ${pid(c)} and elem = ${elem}`;
     if (noBrim !== undefined || holeMm !== undefined) {
@@ -642,7 +659,7 @@ function projectRoutes() {
       if (holeMm !== undefined) await sql`update parts set hole_mm = ${holeMm} where project_id = ${pid(c)} and elem = ${elem}`;
       // A Falcon part's brim or holes change only its 3MFs, never the plan. A generic part re-slices (replan queues it).
       if (c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
-      else if (preset === undefined && fitScale === undefined && fitNote === undefined) return c.json({ ok: true, noBrim, holeMm });
+      else if (preset === undefined && fitScale === undefined && fitZones === undefined && fitNote === undefined) return c.json({ ok: true, noBrim, holeMm });
     }
     if (fitScale !== undefined || fitNote !== undefined) {
       const note = fitScale === null ? "" : (fitNote ?? null);
@@ -651,9 +668,16 @@ function projectRoutes() {
       // Generic projects slice each part: a new fit needs new numbers (replan queues them). The Falcon's come from the seed and stay.
       if (fitScale !== undefined && c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
     }
+    if (fitZones !== undefined) {
+      // Zones move the part's vertices: its footprints and 3MFs change (their cache keys carry the zones), the plan's
+      // sizes don't (a zone only draws geometry inward). Generic parts slice again for their numbers.
+      await sql`update parts set fit_zones = ${fitZones?.length ? sql.json(fitZones) : null} where project_id = ${pid(c)} and elem = ${elem}`;
+      if (c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
+    }
     const what = [
       preset !== undefined && `preset ${elem} -> ${preset ?? "auto"}`,
       fitScale !== undefined && `fit ${elem} -> ${fitScale ? fitScale.join("/") : "1/1/1"}`,
+      fitZones !== undefined && `fit zones ${elem} -> ${fitZones?.length ? fitZones.map((z) => `${Math.round(z.across * 1000) / 10}% across`).join(", ") : "none"}`,
       noBrim !== undefined && `brim ${elem} -> ${noBrim ? "none" : "auto"}`,
       holeMm !== undefined && `holes ${elem} -> ${holeMm >= 0 ? "+" : ""}${holeMm} mm`,
     ]

@@ -14,7 +14,7 @@ import { stlPath } from "./assets.ts";
 import { footprintCached } from "./footprint.ts";
 import { DEFAULT_MATERIAL, MATERIALS, ensureColour, isLegacy, knownMaterial, materialFilaments, materialName, sameColour, type Material } from "./materials.ts";
 import { Forbidden, NotFound, projectById, projectDirs } from "./projects.ts";
-import { fitMesh, readStl } from "./stl.ts";
+import { fitKey, fitMesh, readStl } from "./stl.ts";
 
 /** Everything the routes do to plates, colours and progress, in one place so routes stay thin. Always per project. */
 
@@ -129,7 +129,7 @@ export async function attachOutlines(sql: Sql, projectId: number, parts: PartVie
     }
     const src = stlPath(dirs.files, p.stl);
     if (!src) continue;
-    p.outline = footprintCached(dirs.data, p.elem, p.down, JSON.stringify(p.fitScale), () => fitMesh(readStl(src), p.fitScale));
+    p.outline = footprintCached(dirs.data, p.elem, p.down, fitKey(p.fitScale, p.fitZones), () => fitMesh(readStl(src), p.fitScale, p.fitZones));
   }
 }
 

@@ -272,6 +272,8 @@ export interface Part {
   presetOverridden: boolean;
   /** Clearance fit: multipliers on the project scale in the STL's own axes (x, y, z), or null. */
   fitScale: [number, number, number] | null;
+  /** Cylinders of the part (its pins) printed smaller across, on top of fitScale; set through the API. */
+  fitZones: { axis: "x" | "y" | "z"; at: [number, number]; from: number; to: number; r: number; across: number }[] | null;
   fitNote: string;
   /** Printed with no brim, rather than Bambu's auto brim. */
   noBrim: boolean;

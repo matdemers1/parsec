@@ -4,7 +4,7 @@ import { estimate, fallbackRates, slicesFor, type Estimate, type Slice } from ".
 import { fitPart, type Fit } from "./fit.ts";
 import type { Material } from "./materials.ts";
 import { sliceKey, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
-import { fitSize, type Down, type FitScale } from "./stl.ts";
+import { fitSize, type Down, type FitScale, type FitZones } from "./stl.ts";
 
 /** A part with everything derived from the current settings (PARSEC-REQ-001): recomputed, never stored. */
 export interface PartView {
@@ -35,6 +35,8 @@ export interface PartView {
   vol: number;
   down: Down;
   fitScale: FitScale;
+  /** Cylinders of the part that print smaller across (its pins), on top of fitScale. */
+  fitZones: FitZones;
   /** Printed only on its modelled side (library parts); the fit check and planner don't try others. */
   fixedDown: boolean;
   /** Printed with supports on (library files marked "Turn On Supports"). */
@@ -78,6 +80,7 @@ interface PartRow {
   preset_rule: string;
   preset_override: Preset | null;
   fit_scale?: number[] | null;
+  fit_zones?: FitZones;
   fit_note?: string;
   no_brim?: boolean;
   hole_mm?: number;
@@ -140,6 +143,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string; gra
       vol,
       down: r.down,
       fitScale,
+      fitZones: r.fit_zones?.length ? r.fit_zones : null,
       fixedDown: r.fixed_down ?? false,
       supports: r.supports ?? false,
       libraryFileId: r.library_file_id ?? null,

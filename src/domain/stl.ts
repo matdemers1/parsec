@@ -56,10 +56,45 @@ export function fitSize(size: [number, number, number], f: FitScale): [number, n
   return f ? [size[0] * f[0], size[1] * f[1], size[2] * f[2]] : size;
 }
 
-export function fitMesh(t: Triangles, f: FitScale): Triangles {
-  if (!f) return t;
-  const out = new Float32Array(t.length);
-  for (let i = 0; i < t.length; i++) out[i] = t[i] * f[i % 3];
+/**
+ * A fit zone: a cylinder in the STL's own axes (1:1 mm) whose vertices are drawn toward its axis by `across`, length
+ * kept. For a part whose male pins print too tight while its holes fit (Technic pin connector 6055630): the pins
+ * shrink, the rest stays. `at` is the axis's position in the other two axes, in order (axis y: [x, z]).
+ */
+export interface FitZone {
+  axis: "x" | "y" | "z";
+  at: [number, number];
+  /** Along the axis, inclusive. */
+  from: number;
+  to: number;
+  /** Vertices this far from the axis or nearer move; the part around the zone stays. */
+  r: number;
+  across: number;
+}
+export type FitZones = FitZone[] | null;
+
+/** The cache key a part's fit gives: its scale alone unless it has zones, so parts without any keep their old keys. */
+export const fitKey = (f: FitScale, zones?: FitZones) => JSON.stringify(zones?.length ? [f, zones] : f);
+
+/** Fit zones first (they're in the STL's own coordinates), then the whole-part fit. Moves vertices only: a closed mesh stays closed. */
+export function fitMesh(t: Triangles, f: FitScale, zones: FitZones = null): Triangles {
+  if (!f && !zones?.length) return t;
+  const out = new Float32Array(t);
+  for (const z of zones ?? []) {
+    const a = "xyz".indexOf(z.axis);
+    const [u, v] = [0, 1, 2].filter((k) => k !== a);
+    const eps = 1e-3;
+    for (let i = 0; i < out.length; i += 3) {
+      const along = out[i + a];
+      if (along < z.from - eps || along > z.to + eps) continue;
+      const du = out[i + u] - z.at[0];
+      const dv = out[i + v] - z.at[1];
+      if (du * du + dv * dv > (z.r + eps) * (z.r + eps)) continue;
+      out[i + u] = z.at[0] + du * z.across;
+      out[i + v] = z.at[1] + dv * z.across;
+    }
+  }
+  if (f) for (let i = 0; i < out.length; i++) out[i] *= f[i % 3];
   return out;
 }
 

@@ -7,7 +7,7 @@ import { centreNested, NEST_RES, type LayoutItem } from "./planner.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { ConflictError, projectModel, type PlateRow } from "./service.ts";
 import { towerSpot } from "./settings.ts";
-import { fitMesh, readStl, type Down, type FitScale } from "./stl.ts";
+import { fitKey, fitMesh, readStl, type Down, type FitScale, type FitZones } from "./stl.ts";
 
 /**
  * Editing plates by hand (PARSEC-T-8.2, PARSEC-T-8.3): rearrange a plate's pieces, move some to another plate or a
@@ -27,8 +27,8 @@ export class LayoutProblem extends Error {
 /** Footprints (1:1) for these element × resting-side pairs, keyed `elem|down`. */
 export async function footprints(sql: Sql, project: Project, pairs: { elem: string; down: Down }[]): Promise<Map<string, Poly[]>> {
   const elems = [...new Set(pairs.map((p) => p.elem))];
-  const rows = await sql<{ elem: string; stl: string; fit_scale: FitScale; library_file_id: number | null; library_footprint: Poly[] | null; size_x: number; size_y: number }[]>`
-    select p.elem, p.stl, p.fit_scale, p.library_file_id, f.footprint as library_footprint, p.size_x, p.size_y
+  const rows = await sql<{ elem: string; stl: string; fit_scale: FitScale; fit_zones: FitZones; library_file_id: number | null; library_footprint: Poly[] | null; size_x: number; size_y: number }[]>`
+    select p.elem, p.stl, p.fit_scale, p.fit_zones, p.library_file_id, f.footprint as library_footprint, p.size_x, p.size_y
     from parts p left join library_files f on f.id = p.library_file_id where p.project_id = ${project.id} and p.elem in ${sql(elems.length ? elems : [""])}`;
   const byElem = new Map(rows.map((r) => [r.elem, r]));
   const dirs = projectDirs(project);
@@ -44,7 +44,7 @@ export async function footprints(sql: Sql, project: Project, pairs: { elem: stri
     }
     const src = r && stlPath(dirs.files, r.stl);
     if (!r || !src) throw new NotFound(`no STL for ${elem}`);
-    out.set(k, footprintCached(dirs.data, elem, down, JSON.stringify(r.fit_scale), () => fitMesh(readStl(src), r.fit_scale)));
+    out.set(k, footprintCached(dirs.data, elem, down, fitKey(r.fit_scale, r.fit_zones), () => fitMesh(readStl(src), r.fit_scale, r.fit_zones)));
   }
   return out;
 }

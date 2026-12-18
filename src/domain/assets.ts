@@ -7,7 +7,7 @@ import type { PlateRow } from "./service.ts";
 import { DEFAULT_MATERIAL, type Material } from "./materials.ts";
 import { libraryFilePath } from "./library.ts";
 import { axleHoleCutters } from "./axlehole.ts";
-import { bounds, downRotation, fitMesh, indexMesh, meshCentre, readStl, readStlIndexed, type Down, type FitScale, type IndexedMesh, type Triangles } from "./stl.ts";
+import { bounds, downRotation, fitMesh, indexMesh, meshCentre, readStl, readStlIndexed, type Down, type FitScale, type FitZones, type IndexedMesh, type Triangles } from "./stl.ts";
 import { write3mf, write3mfFile } from "./threemf.ts";
 import { ensureTemplate } from "./bambuProfiles.ts";
 import { remapPaint, type PartPaint } from "./paint.ts";
@@ -92,8 +92,8 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const fils = codes.map((c) => known.get(c) ?? { name: c, hex: "#808080", cost_per_kg: null });
   const filament = { name: fils[0].name, hex: fils[0].hex };
   const [printer] = await sql<{ code: string; model: string; nozzle: number; bed_x: number; bed_y: number }[]>`select code, model, nozzle, bed_x, bed_y from printers where id = ${plate.printer_id}`;
-  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; no_brim: boolean; supports: boolean; hole_mm: number; library_file_id: number | null; cutter_stl: string | null; filament_code: string | null; palette: string[] | null; paint: string | null }[]>`
-    select elem, stl, fit_scale, no_brim, supports, hole_mm, library_file_id, cutter_stl, filament_code, palette, paint from parts
+  const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; fit_zones: FitZones; no_brim: boolean; supports: boolean; hole_mm: number; library_file_id: number | null; cutter_stl: string | null; filament_code: string | null; palette: string[] | null; paint: string | null }[]>`
+    select elem, stl, fit_scale, fit_zones, no_brim, supports, hole_mm, library_file_id, cutter_stl, filament_code, palette, paint from parts
     where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
   // Each part's slots put in the plate's order: its unpainted triangles' slot, and its paint renumbered (PARSEC-T-22.4).
   const slotOf = (code: string | null | undefined) => Math.max(1, codes.indexOf(code ?? "") + 1);
@@ -109,6 +109,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   }
   const stls = new Map(rows.map((r) => [r.elem, r.stl]));
   const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
+  const zones = new Map(rows.map((r) => [r.elem, r.fit_zones]));
   // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim. 6: supports, library parts.
   // A hole allowance joins a part's entry only when it has one, so every other plate keeps its cached file; "cut" marks
   // the allowance cut as a negative part (migration 024) rather than written as xy_hole_compensation.
@@ -119,7 +120,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   // A one-colour plate on a 0.4 nozzle keeps the key it always had; nozzle, slots and paint join it only when they're there.
   const more = [...(printer.nozzle !== 0.4 ? [["nozzle", printer.nozzle]] : []), ...(fils.length > 1 || fils.some((f) => f.cost_per_kg !== null) ? [["filaments", fils]] : []), ...(paint.size ? [["paint", rows.map((r) => [r.elem, r.paint, r.palette])]] : []), ...(opts.nozzleMap?.length ? [["nozzles", opts.nozzleMap]] : []), ...(fils.length > 1 ? [["tower", 1]] : [])];
   const key = createHash("sha256")
-    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : []), ...(r.cutter_stl ? [r.cutter_stl] : [])]), 6, ...generic, ...more]))
+    .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : []), ...(r.cutter_stl ? [r.cutter_stl] : []), ...(r.fit_zones?.length ? [["zones", r.fit_zones]] : [])]), 6, ...generic, ...more]))
     .digest("hex")
     .slice(0, 16);
   const name = plateFilename(plate, printer.code, fils.length > 1 ? `${filament.name} ${fils.length} colour` : filament.name, project?.kind === "falcon" ? undefined : project?.slug);
@@ -171,7 +172,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
         const src = await meshFor(r);
         if (r.library_file_id) meshes.set(r.elem, readStlIndexed(src));
         else {
-          const t = fitMesh(readStl(src), fits.get(r.elem) ?? null);
+          const t = fitMesh(readStl(src), fits.get(r.elem) ?? null, zones.get(r.elem));
           meshes.set(r.elem, { ...indexMesh(t), size: bounds(t).size });
           cut(r, t);
         }
@@ -180,7 +181,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
     } else {
       const meshes = new Map<string, Triangles>();
       for (const r of rows) {
-        const t = fitMesh(readStl(await meshFor(r)), fits.get(r.elem) ?? null);
+        const t = fitMesh(readStl(await meshFor(r)), fits.get(r.elem) ?? null, zones.get(r.elem));
         meshes.set(r.elem, t);
         cut(r, t);
       }

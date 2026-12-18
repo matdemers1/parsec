@@ -258,6 +258,22 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(await pin()).toMatchObject({ fitScale: null, fitNote: "" });
   });
 
+  it("fit zones shrink part of a part (its pins), and come off again", async () => {
+    type P = { elem: string; size: number[]; fitZones: unknown[] | null; fitNote: string };
+    const part = async () => ((await j(req("/api/parts"))).parts as P[]).find((p) => p.elem === "4121715")!;
+    const before = await part();
+    expect(before.fitZones).toBeNull();
+    const zones = [{ axis: "y", at: [8, 0], from: 0, to: 8, r: 3.25, across: 0.95 }];
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { fitZones: zones, fitNote: "pins 95%" } })).status).toBe(200);
+    const zoned = await part();
+    expect(zoned).toMatchObject({ fitZones: zones, fitNote: "pins 95%" });
+    expect(zoned.size).toEqual(before.size);
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { fitZones: [{ ...zones[0], across: 0.2 }] } })).status).toBe(400);
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { fitZones: [{ ...zones[0], from: 8, to: 0 }] } })).status).toBe(400);
+    expect((await req("/api/parts/4121715", { method: "PATCH", cookie, json: { fitZones: null } })).status).toBe(200);
+    expect((await part()).fitZones).toBeNull();
+  });
+
   it("a part's brim can be turned off and back on without re-planning", async () => {
     const brim = async () => ((await j(req("/api/parts"))).parts as { elem: string; noBrim: boolean }[]).find((p) => p.elem === "4121715")!.noBrim;
     expect(await brim()).toBe(false);

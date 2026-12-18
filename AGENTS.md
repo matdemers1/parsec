@@ -165,6 +165,10 @@ README section updated when a user-visible feature changes.
 - Bambu Studio CLI: `--export-3mf` takes a bare filename joined onto `--outputdir`; a full path fails with
   "Unable to open the file …tmp".
 - STLs in the freighter set use LDraw axes (+Y up).
+- **Fitting a part's mesh goes through `fitMesh(t, fit_scale, fit_zones)`** (`src/domain/stl.ts`): zones (cylinders in
+  the STL's own axes that shrink across, e.g. only a connector's male pins) first, then the whole-part scale. Every
+  place that reads a part's mesh for printing or a footprint must pass both, and cache keys use `fitKey` so parts
+  without zones keep their old keys (and their cached 3MFs).
 - The four dual-nozzle printers (H2C, H2D, H2D Pro, X2D) slice headless with Bambu Studio 02.09 since T-22.6, given
   `extruder_nozzle_count`/`extruder_nozzle_stats` (`fitSlots`). Their filament → nozzle map is plate metadata
   (`filament_maps`, 1 = left), and the prime tower must sit where both nozzles reach (`towerSpot` in `settings.ts`;
