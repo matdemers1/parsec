@@ -9,6 +9,7 @@ import { ToastProvider } from "./lib/toast.tsx";
 import { installDiagnostics } from "./lib/diag.ts";
 import Account from "./pages/Account.tsx";
 import Board from "./pages/Board.tsx";
+import Changes from "./pages/Changes.tsx";
 import Build from "./pages/Build.tsx";
 import Colours from "./pages/Colours.tsx";
 import ProjectOverview from "./pages/ProjectOverview.tsx";
@@ -95,6 +96,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/printers/:code" element={<PrinterPage />} />
               <Route path="/dropoffs" element={<DropOffs />} />
               <Route path="/account" element={<Account />} />
+              <Route path="/changes" element={<Changes />} />
               <Route path="/admin" element={<Admin />} />
               <Route path="/admin/:tab" element={<Admin />} />
               <Route path="/filament" element={<Shelf />} />

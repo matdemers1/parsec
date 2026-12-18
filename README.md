@@ -196,6 +196,10 @@ CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container; `PARSEC_PRO
 
 ## Branches: canary and main
 
+Every change people can notice gets a version (`package.json`) and an entry in [CHANGELOG.md](CHANGELOG.md), which
+the app shows on its What's new page (the version at the foot of the sidebar, or the account menu). `/healthz` reports
+the running version.
+
 - **`canary`** is what runs at parsec.dormice.ai. New work lands here first, and only a clean checkout of
   `origin/canary` deploys (`scripts/deploy.sh` refuses anything else). Each deploy is tagged `deployed/<UTC time>`.
 - **`main`** is the stable branch: install and update from it. It moves up to a canary deploy only after that deploy

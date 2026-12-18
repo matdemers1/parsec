@@ -7,6 +7,7 @@ import { useProject } from "../lib/project.tsx";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { useSession, useSignOut } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
+import { useUnseen, VERSION } from "../lib/whatsNew.ts";
 import { ErrorBoundary, ReportProblemDialog } from "./ReportProblem.tsx";
 
 /** The Parsec mark: a spool on a teal tile. Fixed colours, the same in both themes (PARSEC-T-16.1). */
@@ -454,7 +455,26 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
           </div>
         )}
       </nav>
+      <VersionLink rail={rail} />
     </div>
+  );
+}
+
+/** The version, at the foot of the sidebar: opens What's new, with a dot until this browser has seen this version's changes. */
+function VersionLink({ rail }: { rail: boolean }) {
+  const unseen = useUnseen();
+  const label = unseen ? `Parsec ${VERSION}: see what's new` : `Parsec ${VERSION}: what's new`;
+  return (
+    <Link
+      to="/changes"
+      title={label}
+      aria-label={label}
+      className={`flex items-center gap-2 rounded-lg py-1.5 text-xs text-fg-muted hover:bg-surface-sunken/60 hover:text-fg ${rail ? "justify-center px-0" : "px-3"}`}
+    >
+      <span className="font-mono">{rail ? `v${VERSION.split(".").slice(0, 2).join(".")}` : `v${VERSION}`}</span>
+      {!rail && <span className="flex-1 truncate">What's new</span>}
+      {unseen && <span className="h-2 w-2 shrink-0 rounded-full bg-accent-ginger" aria-hidden />}
+    </Link>
   );
 }
 
@@ -592,6 +612,7 @@ function AccountMenu({ name }: { name: string }) {
   const [reporting, setReporting] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const waiting = can("admin.users") ? (session?.pendingRequests ?? 0) : 0;
+  const unseen = useUnseen();
   useEffect(() => setOpen(false), [loc.pathname]);
   useEffect(() => {
     if (!open) return;
@@ -644,6 +665,12 @@ function AccountMenu({ name }: { name: string }) {
             <ThemeSwitch rail={false} />
           </div>
           <div className="border-t border-edge" />
+          <Link role="menuitem" to="/changes" className={item}>
+            <Icon name="inbox" className="h-[18px] w-[18px]" />
+            <span className="flex-1">What's new</span>
+            <span className="font-mono text-xs text-fg-muted">{VERSION}</span>
+            {unseen && <span className="h-2 w-2 rounded-full bg-accent-ginger" aria-label="New changes" />}
+          </Link>
           <button
             role="menuitem"
             className={item}

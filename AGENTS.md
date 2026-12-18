@@ -96,6 +96,16 @@ npm ci && npm run typecheck && npm run lint && npm test && npm run build
 Also: tests added or updated for behaviour you changed; `docs/API.md` updated when an API or MCP route changes;
 README section updated when a user-visible feature changes.
 
+**Changelog and version, in the same commit as the change.** Every change someone using Parsec could notice (a
+screen, a setting, an API or MCP route, a planner or slicing result, a fix) adds a version to the top of
+`CHANGELOG.md` and sets the same version in `package.json`: minor (`1.6.0` → `1.7.0`) for something new, patch
+(`1.6.0` → `1.6.1`) for fixes and small improvements, major only when an install needs hands-on steps to upgrade.
+Several commits that deploy together can share one version: add to its entry instead of bumping again. Write the
+entries for the person at the printer, under New / Better / Fixed / Behind the scenes; the app shows them on What's new
+(`/changes`), so no internal task ids, file names or personal details. `test/changelog.test.ts` fails CI if the top
+version and `package.json` disagree or the file is malformed. Changes nobody can notice (refactors, tests, docs) need
+no entry.
+
 ## Layout
 
 - `src/main.ts` server entry (migrate → bootstrap → serve, then slicer worker, watcher, syncs); `src/server.ts` builds

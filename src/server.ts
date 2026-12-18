@@ -14,6 +14,7 @@ import { shareRoutes } from "./routes/share.ts";
 import { diagRoutes } from "./routes/diag.ts";
 import { bambuRoutes } from "./routes/bambu.ts";
 import { requestContext, requestUser, serverError } from "./obs/http.ts";
+import { VERSION } from "./version.ts";
 
 export function createApp(oidc: () => OidcClient | null) {
   const app = new Hono<Env>();
@@ -47,7 +48,7 @@ export function createApp(oidc: () => OidcClient | null) {
   );
   app.get("/healthz", async (c) => {
     await sql`select 1`;
-    return c.json({ ok: true });
+    return c.json({ ok: true, version: VERSION });
   });
   app.use("*", sameOrigin);
   app.use("*", attachAuth);

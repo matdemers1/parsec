@@ -6,6 +6,9 @@
 
 declare const __PARSEC_BUILD__: string;
 export const BUILD = typeof __PARSEC_BUILD__ === "string" ? __PARSEC_BUILD__ : "dev";
+declare const __PARSEC_VERSION__: string;
+/** package.json's version, as the newest entry in CHANGELOG.md. */
+export const VERSION = typeof __PARSEC_VERSION__ === "string" ? __PARSEC_VERSION__ : "dev";
 
 export interface FailedRequest {
   at: string;

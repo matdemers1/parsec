@@ -1,0 +1,91 @@
+# Changelog
+
+What changed in Parsec, newest first. The app shows this file on its What's new page, and the version at the top must
+match `version` in `package.json` (a test checks it). Each version lands on `canary` first and reaches `main` after 48
+hours live (see the README's "Branches: canary and main").
+
+Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
+better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
+
+## 1.6.0 — 2026-12-18
+
+### New
+
+- A What's new page with this changelog, and the version in the sidebar and the account menu. A dot on the version
+  means there are changes you haven't looked at yet.
+
+### Behind the scenes
+
+- `/healthz` reports the version, so you can tell which build a server is running.
+
+## 1.5.0 — 2026-12-18
+
+### New
+
+- Filters on the Plates page: by filament, by weight ("at most 180 g") and "Fits what's loaded", which keeps the
+  plates the printer's AMS already has enough filament for (a spool of each filament with 10% to spare). Use it to
+  start a plate out of build order without changing spools. The filters are part of the page address, so you can
+  bookmark them.
+- Each printer on the Plates page lists what it has loaded when a filter is on.
+
+### Behind the scenes
+
+- Two branches: the home server runs `canary`, and `main` (what other installs pull) follows after a build has been
+  live for 48 hours with CI passing. Deploys refuse anything but a clean, pushed `canary`, and each one is tagged
+  `deployed/<time>`.
+
+## 1.4.0 — 2026-12-18
+
+### New
+
+- Two more choices under Settings → Planner → Plate contents: **Own plates for big runs** (a part with at least N
+  pieces never shares a plate; smaller parts still share) and **One part per plate**.
+
+## 1.3.0 — 2026-12-18
+
+### New
+
+- **Like parts together**, a project setting: each plate holds as much of one part as fits, and a part prints in one
+  run of plates instead of a few pieces at a time through the build. Spare room fills with other parts of the same
+  filament. Build steps are ignored, so use it when you'd rather print everything and assemble later.
+
+## 1.2.0 — 2026-12-18
+
+### New
+
+- Fit zones: shrink only part of a part, such as a connector's male pins, and leave the rest (its hole) as it is. Set
+  on the part; the plates re-plan with it.
+
+## 1.1.0 — 2026-12-18
+
+### New
+
+- Any Bambu filament, not just PLA Basic: a filament picker with every line Bambu Studio knows, grouped by maker and
+  type.
+- Your own colours, with a price per kg, on the Materials page.
+- Nozzles per printer (size and type). A printer that can't take a project's filament sits it out, and the Plates page
+  says why.
+- Multi-colour models keep their colours: painted and multi-part 3MFs slice in all their filaments, go on plates with
+  the same filaments, send with an AMS tray per filament and charge each spool its own grams.
+- Two-nozzle printers with two AMS units: Parsec works out which nozzle each AMS feeds and keeps the prime tower's
+  corner free.
+- Plates open in 3D, in their colours, on the printer's bed.
+
+### Fixed
+
+- Multi-filament files the slicer refused ("Flush volumes matrix do not match").
+- Material totals that counted only a multi-colour part's first filament.
+
+## 1.0.0 — 2026-12-16
+
+The first numbered version. Everything before it is in the git history.
+
+### New
+
+- Parsec is open source, under the AGPL-3.0.
+- Electricity in each print's cost on Stats, estimated from the heater readings (Settings → Electricity sets your
+  price per kWh).
+
+### Fixed
+
+- Plates not showing as printing when the printer reports the job name twice.
