@@ -101,7 +101,7 @@ export interface PrinterLive {
   /** Watched over the LAN or through Bambu's cloud (PARSEC-T-21.4). */
   watched: boolean;
   /** How: controls, sends, the camera and the card need "lan". */
-  connection: "none" | "lan" | "cloud";
+  connection: "none" | "lan" | "cloud" | "relay";
   connected: boolean;
   /** Why it isn't connected, in words. */
   error: string | null;

@@ -55,8 +55,8 @@ describe("PARSEC_EDITION", () => {
   });
 
   it("self-hosted can do everything with printers; hosted nothing direct", () => {
-    expect(capabilities("self")).toEqual({ lan: true, bambuCloud: true, relay: false, camera: true });
-    expect(capabilities("hosted")).toEqual({ lan: false, bambuCloud: false, relay: false, camera: false });
+    expect(capabilities("self")).toEqual({ lan: true, bambuCloud: true, relay: true, camera: true });
+    expect(capabilities("hosted")).toEqual({ lan: false, bambuCloud: false, relay: true, camera: false });
   });
 });
 
@@ -82,7 +82,7 @@ describe("hosted", () => {
     for (const signedIn of [true, false]) {
       const s = await j(req("/api/auth/session", { signedIn }));
       expect(s.edition).toBe("hosted");
-      expect(s.capabilities).toEqual({ lan: false, bambuCloud: false, relay: false, camera: false });
+      expect(s.capabilities).toEqual({ lan: false, bambuCloud: false, relay: true, camera: false });
     }
   });
 

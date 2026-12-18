@@ -7,6 +7,20 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.10.0 — 2026-12-18
+
+### New
+
+- Relays: a small program on a computer at home that talks to your printers over your own network and keeps one
+  connection out to Parsec, so Parsec can watch, control and send plates to printers it can't reach itself (hosted
+  Parsec, or a server away from home). Pair one in Settings → Relays with a one-time code, then pick it in a
+  printer's connection settings. Your printers' access codes stay on the relay. The relay app itself comes next.
+
+### Fixed
+
+- A second printer of the same model (an "A1-2") now starts and finishes its plates by itself when it prints them,
+  like the first one always did.
+
 ## 1.9.0 — 2026-12-18
 
 ### New

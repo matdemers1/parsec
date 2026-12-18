@@ -16,6 +16,7 @@ import { audit, can, permissionsOf, type SiteRole } from "../auth/rbac.ts";
 import { humanMessage, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
 import { notifyAdmins, pendingCount, siteSettings } from "../domain/admin.ts";
 import { resolveToken, type Scope } from "../auth/tokens.ts";
+import { RELAY_PREFIX } from "../domain/relay.ts";
 import { findInvite, Forbidden, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 import { findResetLink, MIN_PASSWORD, redeemResetLink } from "../domain/passwordReset.ts";
 
@@ -37,6 +38,8 @@ export function clientIp(c: Context): string {
 /** Attach the session when a cookie presents one, or the user behind an API token (PARSEC-T-12.1). Never rejects; guards decide. */
 export async function attachAuth(c: Context<Env>, next: Next) {
   const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
+  // A relay's secret (PARSEC-T-23.4) is never a user: only the relay routes read it, and only on /api/relay.
+  if (bearer?.startsWith(RELAY_PREFIX)) return c.req.path.startsWith("/api/relay/") ? next() : c.json({ error: "a relay's secret only works for the relay itself" }, 401);
   if (bearer) {
     const t = await resolveToken(sql, bearer);
     if (!t) return c.json({ error: "that API token isn't valid (revoked, expired or mistyped)" }, 401);
@@ -60,7 +63,7 @@ export async function attachAuth(c: Context<Env>, next: Next) {
  * members and printer shares (who gets in), the admin panel, printers' LAN access codes, and alert settings (the Bark URL carries a device key). Those stay
  * in the browser.
  */
-const TOKEN_OFF_LIMITS = [/^\/api\/admin(\/|$)/, /^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/(lan|shares|connection)(\/|$)/, /^\/api\/people(\/|$)/, /^\/api\/me\/alerts(\/|$)/, /^\/api\/bambu(\/|$)/];
+const TOKEN_OFF_LIMITS = [/^\/api\/admin(\/|$)/, /^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/(lan|shares|connection|relay)(\/|$)/, /^\/api\/relays(\/|$)/, /^\/api\/people(\/|$)/, /^\/api\/me\/alerts(\/|$)/, /^\/api\/bambu(\/|$)/];
 
 /** Keep API tokens to their scope: read tokens only read (the MCP endpoint checks each tool itself). */
 export async function tokenGuard(c: Context<Env>, next: Next) {

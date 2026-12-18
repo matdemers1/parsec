@@ -9,19 +9,21 @@ import { useSession } from "../lib/session.tsx";
 import { Icon } from "./Layout.tsx";
 import type { SendablePlate } from "./printerJobs.tsx";
 import { Pill, type Tone } from "./ui.tsx";
+import { RelayLine, RelayPicker, type RelayState } from "./Relays.tsx";
 
 /**
  * A printer's connection in the screens (PARSEC-T-21.5): which way Parsec watches it, how that's going, and what each
- * way can and can't do. LAN (LAN Only + Developer Mode) does everything; Bambu's cloud is watch-only.
+ * way can and can't do. LAN (LAN Only + Developer Mode) does everything; Bambu's cloud is watch-only; a Parsec relay on
+ * your network (PARSEC-T-23.4) does everything but the camera and the printer's storage, for now.
  */
 
-export type ConnectionKind = "none" | "lan" | "cloud";
+export type ConnectionKind = "none" | "lan" | "cloud" | "relay";
 
-export const CONNECTION_NAME: Record<ConnectionKind, string> = { lan: "LAN", cloud: "Cloud", none: "Not watched" };
+export const CONNECTION_NAME: Record<ConnectionKind, string> = { lan: "LAN", cloud: "Cloud", relay: "Relay", none: "Not watched" };
 
 /** How printers connect on hosted Parsec (PARSEC-T-23.1): not directly, not through Bambu's cloud, but a relay. */
 export const HOSTED_PRINTERS =
-  "On hosted Parsec, printers connect through a Parsec relay on your own network, not directly or through Bambu's cloud. Relays are coming. Until then, download a plate and print it from Bambu Studio or Handy, then tick it off here.";
+  "On hosted Parsec, printers connect through a Parsec relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Relays, or download a plate and print it from Bambu Studio or Handy, then tick it off here.";
 
 export function HostedPrintersNote({ className = "" }: { className?: string }) {
   return <p className={`text-sm text-fg-secondary ${className}`}>{HOSTED_PRINTERS}</p>;
@@ -31,6 +33,7 @@ export function HostedPrintersNote({ className = "" }: { className?: string }) {
 export const LAN_ONLY = {
   controls: "Controls need the printer on LAN Only with Developer Mode. Through the cloud, Bambu only lets its own apps control the printer.",
   camera: "The camera needs LAN Only. Through the cloud, watch it in Bambu Handy or Studio.",
+  relayCamera: "The camera doesn't come through a relay yet. Watch it in Bambu Handy or Studio for now.",
   storage: "The printer's storage card is only reachable over the LAN.",
 };
 
@@ -66,10 +69,10 @@ export function ConnectionBadge({ live }: { live: PrinterLive | undefined }) {
   return (
     <span
       className="inline-flex min-w-0 items-center gap-2 text-xs text-fg-muted"
-      title={kind === "cloud" ? "Watched through Bambu's cloud" : kind === "lan" ? "Watched over your network" : "Not watched: Parsec shows the plan"}
+      title={kind === "cloud" ? "Watched through Bambu's cloud" : kind === "lan" ? "Watched over your network" : kind === "relay" ? "Watched through a Parsec relay on your network" : "Not watched: Parsec shows the plan"}
     >
       <Pill tone={kind === "none" ? "muted" : "teal"}>
-        <Icon name={kind === "cloud" ? "cloud" : kind === "lan" ? "wifi" : "eye"} className="h-3 w-3" />
+        <Icon name={kind === "cloud" ? "cloud" : kind === "lan" ? "wifi" : kind === "relay" ? "swap" : "eye"} className="h-3 w-3" />
         {CONNECTION_NAME[kind]}
       </Pill>
       {kind !== "none" && (
@@ -84,14 +87,14 @@ export function ConnectionBadge({ live }: { live: PrinterLive | undefined }) {
   );
 }
 
-/** Stand-in for the camera on a printer Parsec watches through the cloud. */
-export function CloudCamera() {
+/** Stand-in for the camera on a printer Parsec watches through the cloud, or through a relay (PARSEC-T-23.4). */
+export function CloudCamera({ relay = false }: { relay?: boolean }) {
   return (
     <div className="grid aspect-video w-full place-items-center bg-surface-sunken p-6 text-center text-sm text-fg-muted">
       <div className="max-w-xs space-y-1">
-        <Icon name="cloud" className="mx-auto h-6 w-6" />
-        <div className="font-medium text-fg-secondary">No camera through the cloud</div>
-        <div>{LAN_ONLY.camera}</div>
+        <Icon name={relay ? "swap" : "cloud"} className="mx-auto h-6 w-6" />
+        <div className="font-medium text-fg-secondary">{relay ? "No camera through a relay yet" : "No camera through the cloud"}</div>
+        <div>{relay ? LAN_ONLY.relayCamera : LAN_ONLY.camera}</div>
       </div>
     </div>
   );
@@ -225,6 +228,7 @@ interface ConnState {
     account: string;
     accountStatus: string;
   } | null;
+  relay: RelayState | null;
   status: { connected: boolean; error: string | null; updated_at: string } | null;
 }
 
@@ -277,7 +281,7 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
     mutationFn: (kind: ConnectionKind) => api(`/api/printers/${printerId}/connection`, { method: "PUT", json: { kind } }),
     onSuccess: (_r, kind) => {
       toast({
-        text: kind === "none" ? `Stopped watching ${name}` : `${name} is now watched ${kind === "cloud" ? "through Bambu's cloud" : "over the LAN"}`,
+        text: kind === "none" ? `Stopped watching ${name}` : `${name} is now watched ${kind === "cloud" ? "through Bambu's cloud" : kind === "relay" ? "through its relay" : "over the LAN"}`,
         tone: "good",
       });
       setWant(null);
@@ -287,8 +291,8 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
   });
   if (!q.data) return null;
   // What this edition offers, plus whatever the printer is set to now so it can be switched off (PARSEC-T-23.1).
-  const offered = (k: ConnectionKind) => k === "none" || k === cur || (k === "lan" ? caps.lan : caps.bambuCloud);
-  if (!offered("lan") && !offered("cloud"))
+  const offered = (k: ConnectionKind) => k === "none" || k === cur || (k === "lan" ? caps.lan : k === "relay" ? caps.relay : caps.bambuCloud);
+  if (!offered("lan") && !offered("cloud") && !offered("relay"))
     return (
       <div className="w-full border-t border-edge pt-3">
         <HostedPrintersNote />
@@ -316,6 +320,7 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
       <div role="radiogroup" aria-label={`How Parsec watches ${name}`} className="flex flex-col gap-2 sm:flex-row">
         {offered("lan") && opt("lan", "LAN", "Everything: watch, controls, send, camera")}
         {offered("cloud") && opt("cloud", "Bambu cloud", "Watch only, from anywhere")}
+        {offered("relay") && opt("relay", "Relay", "Watch, controls, send; no camera yet")}
         {opt("none", "Not watched", "Parsec shows the plan")}
       </div>
 
@@ -341,14 +346,23 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
             </p>
           )}
           {want === "lan" && !q.data.lan && <p className="text-status-warn">First enter its LAN settings below (address and access code).</p>}
+          {want === "relay" && (
+            <div className="space-y-2">
+              <div className="font-medium">Through a Parsec relay</div>
+              <p className="text-fg-secondary">The relay talks to {name} over your network, so the printer needs LAN Only and Developer Mode on, with its access code typed into the relay. Bambu Handy stops seeing it while LAN Only is on.</p>
+              <RelayPicker printerId={printerId} name={name} current={q.data.relay} onDone={() => setWant(null)} />
+            </div>
+          )}
           <div className="flex gap-2">
-            <button
-              className="btn-primary"
-              disabled={sw.isPending || (want === "cloud" && !c) || (want === "lan" && !q.data.lan)}
-              onClick={() => sw.mutate(want)}
-            >
-              {want === "none" ? `Stop watching ${name}` : `Switch to ${want === "cloud" ? "the cloud" : "the LAN"}`}
-            </button>
+            {(want !== "relay" || q.data.relay) && (
+              <button
+                className={want === "relay" ? "btn-ghost" : "btn-primary"}
+                disabled={sw.isPending || (want === "cloud" && !c) || (want === "lan" && !q.data.lan)}
+                onClick={() => sw.mutate(want)}
+              >
+                {want === "none" ? `Stop watching ${name}` : want === "relay" ? `Switch back to ${q.data.relay!.relayName}` : `Switch to ${want === "cloud" ? "the cloud" : "the LAN"}`}
+              </button>
+            )}
             <button className="btn-ghost" onClick={() => setWant(null)}>
               Cancel
             </button>
@@ -381,6 +395,13 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
               lists the printers on your account.
             </p>
           )}
+        </div>
+      )}
+      {show === "relay" && cur === "relay" && q.data.relay && (
+        <div className="space-y-1">
+          <div className="label">Relay</div>
+          <RelayLine relay={q.data.relay} />
+          <RelayPicker printerId={printerId} name={name} current={q.data.relay} onDone={() => {}} />
         </div>
       )}
       {show === "lan" && lanSettings}

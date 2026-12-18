@@ -152,7 +152,7 @@ export interface PrinterHealth {
   printerId: number;
   name: string;
   ownerEmail: string;
-  transport: "lan" | "cloud" | "none";
+  transport: "lan" | "cloud" | "relay" | "none";
   connected: boolean;
   error: string | null;
   lastReportAt: Date | null;
@@ -188,7 +188,7 @@ export function uptimeWithin(marks: Mark[], from: Date, to: Date, upNow: boolean
 export async function connectionHealth(sql: Sql, windowsHours = [24, 168], now = new Date(), onlyId?: number): Promise<PrinterHealth[]> {
   const longest = Math.max(...windowsHours);
   const from = new Date(now.getTime() - longest * 3_600_000);
-  const printers = await sql<{ id: number; name: string; email: string; connection: "none" | "lan" | "cloud"; connected: boolean | null; error: string | null; report_at: Date | null; updated_at: Date | null }[]>`
+  const printers = await sql<{ id: number; name: string; email: string; connection: "none" | "lan" | "cloud" | "relay"; connected: boolean | null; error: string | null; report_at: Date | null; updated_at: Date | null }[]>`
     select p.id, p.name, u.email, p.connection, s.connected, s.error, s.report_at, s.updated_at
     from printers p
     join users u on u.id = p.owner_id

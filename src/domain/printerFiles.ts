@@ -3,6 +3,7 @@ import { Client } from "basic-ftp";
 import { decryptSecret } from "../auth/totp.ts";
 import type { Sql } from "../db/index.ts";
 import { capabilities, HOSTED_PRINTERS } from "../edition.ts";
+import { relayFor, relayHub } from "./relay.ts";
 
 /**
  * A printer's own storage over FTPS (PARSEC-T-17.5): implicit TLS on port 990, user bblp, the access code, a
@@ -78,6 +79,10 @@ export async function withPrinterFtp<T>(sql: Sql, secretKey: string, printerId: 
 export const TRANSFER_IDLE_MS = 120_000;
 
 export async function uploadToPrinter(sql: Sql, secretKey: string, printerId: number, name: string, bytes: Uint8Array, idleMs = TRANSFER_IDLE_MS) {
+  // Through a relay (PARSEC-T-23.4): it fetches the file from Parsec and uploads it over FTPS itself, retrying as it
+  // sees fit; the access code never leaves the owner's network.
+  const relay = await relayFor(sql, printerId);
+  if (relay) return relayHub.upload(relay.relayId, relay.serial, name, bytes);
   // Big plates are tens of megabytes over Wi-Fi, at about half a megabyte a second. A stalled upload is tried once more:
   // STOR replaces the part that arrived.
   const once = () => withPrinterFtp(sql, secretKey, printerId, (c) => c.uploadFrom(Readable.from(Buffer.from(bytes)), `/${name}`), 10 * 60_000, idleMs);

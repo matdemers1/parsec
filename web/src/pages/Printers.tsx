@@ -449,7 +449,7 @@ export function PrinterPage() {
   const tl = sched.data?.printers.find((p) => p.id === printer.id);
   const plate = printer.printing;
   const off = cantControl(l);
-  const sub = [MODEL_NAMES[printer.model] ?? printer.model.toUpperCase(), t?.nozzle.label ? `${t.nozzle.label} nozzle` : null, t?.firmware ? `firmware ${t.firmware}` : null, t?.wifiDbm !== null && t?.wifiDbm !== undefined ? `Wi-Fi ${t.wifiDbm} dBm` : null, l?.connection === "cloud" ? "watched through Bambu's cloud" : l?.watched ? "watched over the LAN" : "live status off"]
+  const sub = [MODEL_NAMES[printer.model] ?? printer.model.toUpperCase(), t?.nozzle.label ? `${t.nozzle.label} nozzle` : null, t?.firmware ? `firmware ${t.firmware}` : null, t?.wifiDbm !== null && t?.wifiDbm !== undefined ? `Wi-Fi ${t.wifiDbm} dBm` : null, l?.connection === "cloud" ? "watched through Bambu's cloud" : l?.watched ? `watched ${l.connection === "relay" ? "through a relay" : "over the LAN"}` : "live status off"]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -501,8 +501,8 @@ export function PrinterPage() {
         <div className="min-w-0 space-y-5">
           {l?.watched && (
             <section className="card overflow-hidden">
-              {l.connection === "cloud" ? (
-                <CloudCamera />
+              {l.connection === "cloud" || l.connection === "relay" ? (
+                <CloudCamera relay={l.connection === "relay"} />
               ) : t?.camera.liveview === false ? (
                 <CameraOff />
               ) : watching ? (

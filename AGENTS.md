@@ -116,7 +116,7 @@ no entry.
   printer commands, library and kits, stats. `src/bambu/cloud.ts` is the only place for Bambu cloud API calls.
 - `src/auth/` passwords, TOTP, sessions, RBAC, tokens, OIDC, Turnstile. `src/obs/` logging and request context.
 - `src/shared/` code shared with the web app (geometry, telemetry, stats). `src/cli/main.ts` the CLI.
-- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–050 so far).
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–051 so far).
 - `web/src/{pages,components,lib}` the SPA; `web/public/` static files (`sw.js`, `theme-init.js`).
 - `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
 - `seed/` printer library, flattened Bambu profiles and 3MF templates, slice data, booklet steps. **Generated**:
@@ -179,6 +179,12 @@ no entry.
   `materialFilaments(…, scope)` or `scopedColour` (no scope means Bambu's only), never `select … from filaments` on its
   own; joining `filaments` to name codes a row already holds is fine. Never list across accounts without a membership
   or share check, and never return another person's email or a private project's name to someone who can't open it.
+- **Relays carry printers, never their secrets (PARSEC-T-23.4).** The server never receives or stores a relay
+  printer's access code or LAN address: the protocol (`src/domain/relay.ts`, docs/API.md) has no field for them, so
+  don't add one. A relay's secret (`prl_…`) is only ever read on `/api/relay/…`; `attachAuth` refuses it everywhere
+  else. A relay only gets and only sends for printers its owner attached to it. Anything new a printer can do over
+  the LAN goes through the watcher's `command` or `uploadToPrinter`, which pick the relay themselves, and gets a case
+  in `test/relay.test.ts` with the fake relay.
 - Don't change CI's runner: personal repo, GitHub-hosted runners only (Nebula's runners belong to another org).
 
 ## Gotchas

@@ -70,6 +70,7 @@ import { overviewWithFinish, schedule, workspace } from "../domain/workspace.ts"
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
 import { SendInput, sendRefusal, startSend, nozzleMapFor } from "../domain/sendPlate.ts";
+import { attachRelayPrinter, createPairing, detachRelayPrinter, listRelays, renameRelay, revokeRelay } from "../domain/relay.ts";
 import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn } from "../domain/handsOn.ts";
 import { powerRate } from "../domain/stats.ts";
 import { alertSettings, parseBarkUrl, saveAlertSettings, sendBark, sendWeb, vapidKeys } from "../domain/alerts.ts";
@@ -527,7 +528,7 @@ function projectRoutes() {
     if (!printer) return c.json({ error: "only the printer's owner, or someone it's shared with at Control, can send plates to it" }, 403);
     await requireLivePrinter(sql, printer.id);
     if (printer.connection === "cloud") return c.json({ error: CLOUD_SEND, connection: "cloud" }, 409);
-    if (!printer.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
+    if (!printer.watched) return c.json({ error: "set up live status for this printer first (over the LAN, or through a relay)" }, 409);
     const why = sendRefusal(p, printer.telemetry, b.data);
     if (why) return c.json({ error: `Not sent: ${why}.` }, 409);
     const dirs = projectDirs(c.get("project"));
@@ -1444,7 +1445,7 @@ function accountRoutes() {
     if (!p) return c.json({ error: "no such printer" }, 404);
     await requireLivePrinter(sql, p.id);
     if (p.connection === "cloud") return c.json({ error: CLOUD_CONTROL, connection: "cloud" }, 409);
-    if (!p.watched) return c.json({ error: "set up live status for this printer first (its IP and access code)" }, 409);
+    if (!p.watched) return c.json({ error: "set up live status for this printer first (over the LAN, or through a relay)" }, 409);
     const { label, payloads } = buildCommand(b.data, p.prefix, p.report);
     const log = (ok: boolean, error: string | null) =>
       sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok, error) values (${p.id}, ${userId}, ${b.data.kind}, ${label}, ${sql.json(payloads as never)}, ${ok}, ${error})`;
@@ -1631,7 +1632,7 @@ function accountRoutes() {
 
   /** Watch it over the LAN, through Bambu's cloud, or not at all (PARSEC-T-21.4). Both sets of settings are kept. */
   r.put("/printers/:id/connection", runPrinters, async (c) => {
-    const b = z.object({ kind: z.enum(["none", "lan", "cloud"]) }).safeParse(await body(c));
+    const b = z.object({ kind: z.enum(["none", "lan", "cloud", "relay"]) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const id = Number(param(c, "id"));
     const { from, to } = await setConnection(sql, c.get("userId")!, id, b.data.kind);
@@ -1642,6 +1643,57 @@ function accountRoutes() {
     await watcher?.sync();
     void syncCamerasNow();
     return c.json(await printerLan(sql, c.get("userId")!, id));
+  });
+
+  // ---------- relays (PARSEC-T-23.4) ----------
+
+  /** Your relays: whether each is connected, and the printers it reaches. */
+  r.get("/relays", runPrinters, async (c) => c.json(await listRelays(sql, c.get("userId")!)));
+
+  /** A one-time code to type into a new relay, good for 15 minutes. */
+  r.post("/relays/pairing", runPrinters, async (c) => {
+    const p = await createPairing(sql, c.get("userId")!);
+    await audit(sql, { actorId: c.get("userId"), action: "relay.pairing", ip: clientIp(c), detail: { expiresAt: p.expiresAt } });
+    return c.json(p);
+  });
+
+  r.patch("/relays/:id", runPrinters, async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(60) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await renameRelay(sql, c.get("userId")!, Number(param(c, "id")), b.data.name);
+    await watcher?.sync();
+    return c.json({ ok: true });
+  });
+
+  /** Remove a relay: its secret stops working and its printers go back to showing the plan. */
+  r.delete("/relays/:id", runPrinters, async (c) => {
+    const id = Number(param(c, "id"));
+    const printers = await revokeRelay(sql, c.get("userId")!, id);
+    await audit(sql, { actorId: c.get("userId"), action: "relay.removed", ip: clientIp(c), detail: { relayId: id, printers } });
+    await watcher?.sync();
+    return c.json({ ok: true, printers });
+  });
+
+  /** Watch this printer through one of your relays, as the printer it reaches with this serial. */
+  r.put("/printers/:id/relay", runPrinters, async (c) => {
+    const b = z.object({ relayId: z.number().int(), serial: z.string().trim().min(6).max(32), enabled: z.boolean().default(true) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const id = Number(param(c, "id"));
+    const userId = c.get("userId")!;
+    await attachRelayPrinter(sql, userId, id, b.data);
+    const { from, to } = b.data.enabled ? await setConnection(sql, userId, id, "relay") : { from: null, to: null };
+    await audit(sql, { actorId: userId, action: "printer.relay_saved", ip: clientIp(c), detail: { printerId: id, relayId: b.data.relayId, serial: b.data.serial, enabled: b.data.enabled } });
+    if (from !== to) void diag(sql, "conn.switched", { printerId: id, message: `switched from ${from} to ${to}`, detail: { from, to } });
+    await watcher?.sync();
+    return c.json(await printerLan(sql, userId, id));
+  });
+
+  r.delete("/printers/:id/relay", runPrinters, async (c) => {
+    const id = Number(param(c, "id"));
+    await detachRelayPrinter(sql, c.get("userId")!, id);
+    await audit(sql, { actorId: c.get("userId"), action: "printer.relay_removed", ip: clientIp(c), detail: { printerId: id } });
+    await watcher?.sync();
+    return c.json({ ok: true });
   });
 
   /** How a printer's connection has been (PARSEC-T-21.5): connects, drops and errors this week, and uptime. Owner only. */

@@ -16,6 +16,7 @@ import { printerEvents, startWatcher } from "./domain/watcher.ts";
 import { notify, type Alert } from "./domain/alerts.ts";
 import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
 import { RawArchive } from "./domain/history.ts";
+import { relayHub } from "./domain/relay.ts";
 import { startCardSync } from "./domain/printerArchive.ts";
 import { join } from "node:path";
 import { SEED_DIR, setWatcher } from "./routes/api.ts";
@@ -30,8 +31,11 @@ if (edition() === "self") await bootstrap(SEED_DIR);
 let oidc: OidcClient | null = null;
 const app = createApp(() => oidc);
 const server = serve({ fetch: app.fetch, port: config.port }, (i) => console.log(`[http] listening on :${i.port}`));
-// The camera's live view is a WebSocket (PARSEC-T-17.3); nothing else upgrades.
-server.on("upgrade", (req, socket, head) => void cameraUpgrade(sql, req, socket, head).catch(() => socket.destroy()));
+// Two WebSockets: the camera's live view (PARSEC-T-17.3) and relays (PARSEC-T-23.4); nothing else upgrades.
+server.on("upgrade", (req, socket, head) => {
+  const relay = /^\/api\/relay\/ws(?:\?|$)/.test(req.url ?? "");
+  void (relay ? relayHub.handleUpgrade(sql, req, socket, head) : cameraUpgrade(sql, req, socket, head)).catch(() => socket.destroy());
+});
 // D3 Auth stays dormant until configured; discovery never blocks the password path.
 void createOidcClient({ ...config.d3auth, baseUrl: config.baseUrl }).then((c) => {
   oidc = c;
@@ -50,9 +54,9 @@ else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are e
 const raw = new RawArchive(join(config.dataDir, "printer-history"));
 setRawArchive(raw);
 // Hosted Parsec (PARSEC-T-23.1) reaches no printer directly and never signs in to Bambu: no card sync, cloud sync,
-// account checks or camera. The watcher still runs (it opens nothing on hosted) for the relays to come.
+// account checks or camera. The watcher still runs: relay printers come to it through relayHub (PARSEC-T-23.4).
 const caps = capabilities();
-console.log(`[edition] ${edition()}: LAN ${caps.lan ? "on" : "off"}, Bambu cloud ${caps.bambuCloud ? "on" : "off"}, camera ${caps.camera ? "on" : "off"}`);
+console.log(`[edition] ${edition()}: LAN ${caps.lan ? "on" : "off"}, Bambu cloud ${caps.bambuCloud ? "on" : "off"}, relays ${caps.relay ? "on" : "off"}, camera ${caps.camera ? "on" : "off"}`);
 if (!caps.lan || !caps.bambuCloud)
   void sql<{ n: number }[]>`select count(*)::int as n from printers where (connection = 'lan' and ${!caps.lan}) or (connection = 'cloud' and ${!caps.bambuCloud})`
     .then(([r]) => r.n && console.warn(`[edition] ${r.n} printer(s) are set to watch over the LAN or Bambu's cloud, which this edition doesn't do: they show the plan only`))

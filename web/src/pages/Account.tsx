@@ -3,6 +3,7 @@ import { BambuAccount } from "../components/BambuAccount.tsx";
 import { AlertsSettings } from "../components/AlertsSettings.tsx";
 import { HandsOnSettings } from "../components/HandsOnSettings.tsx";
 import { PowerSettings } from "../components/PowerSettings.tsx";
+import { Relays } from "../components/Relays.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -28,6 +29,7 @@ export default function Account() {
     ...(session.plan ? ([["plan", "Plan"]] as [string, string][]) : []),
     ["printers", "Printers"],
     ...(can("printers.manage") && caps.bambuCloud ? ([["bambu", "Bambu account"]] as [string, string][]) : []),
+    ...(can("printers.manage") && caps.relay ? ([["relays", "Relays"]] as [string, string][]) : []),
     ["alerts", "Alerts"],
     ["hands-on", "Hands-on hours"],
     ["electricity", "Electricity"],
@@ -53,13 +55,14 @@ export default function Account() {
           <section id="printers" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold">Printers</h2>
-              <p className="text-sm text-muted">Add, rename and remove printers{caps.lan || caps.bambuCloud ? ", and set up live status," : ""} on the Printers page.</p>
+              <p className="text-sm text-muted">Add, rename and remove printers{caps.lan || caps.bambuCloud || caps.relay ? ", and set up live status," : ""} on the Printers page.</p>
             </div>
             <Link className="btn-ghost" to="/printers">
               Open Printers
             </Link>
           </section>
           {can("printers.manage") && caps.bambuCloud && <BambuAccount />}
+          {can("printers.manage") && caps.relay && <Relays />}
           <AlertsSettings />
           <HandsOnSettings />
           <PowerSettings />

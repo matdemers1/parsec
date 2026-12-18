@@ -13,6 +13,7 @@ import { mcpRoutes } from "./routes/mcp.ts";
 import { shareRoutes } from "./routes/share.ts";
 import { diagRoutes } from "./routes/diag.ts";
 import { bambuRoutes } from "./routes/bambu.ts";
+import { relayRoutes } from "./routes/relay.ts";
 import { requestContext, requestUser, serverError } from "./obs/http.ts";
 import { VERSION } from "./version.ts";
 import { capabilities, edition, HOSTED_PRINTERS } from "./edition.ts";
@@ -66,6 +67,8 @@ export function createApp(oidc: () => OidcClient | null) {
   app.use("/api/bambu", noBambu);
   app.use("/api/bambu/*", noBambu);
   app.route("/api/bambu", bambuRoutes());
+  // What relays call, with their own secret rather than a session (PARSEC-T-23.4).
+  app.route("/api/relay", relayRoutes());
   app.route("/api", apiRoutes());
   app.route("/files", fileRoutes());
   app.route("/mcp", mcpRoutes((req) => app.fetch(req)));

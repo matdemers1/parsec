@@ -194,8 +194,8 @@ it commits anything.
 ## Editions (PARSEC-T-23.1)
 
 `GET /healthz` and `GET /api/auth/session` (signed in or not) include `edition` (`"self"` or `"hosted"`) and the
-session `capabilities`: `{ lan, bambuCloud, relay, camera }`. Self-hosted has `lan`, `bambuCloud` and `camera`;
-`relay` is `false` until relays exist. On hosted:
+session `capabilities`: `{ lan, bambuCloud, relay, camera }`. Self-hosted has all four; hosted has only `relay`.
+On hosted:
 
 - every `/api/bambu…` route is a `404`;
 - `PUT /api/printers/:id/lan` and `PUT /api/printers/:id/connection` with `lan` or `cloud` are a `403`
@@ -217,6 +217,58 @@ watched to fit. On self-hosted that's a `400`.
 to anyone with its link); there's no default project, so `/api/project`, the root-mounted project routes and
 `/api/public/stats` are `404`. In both editions a custom colour is usable only by its owner and the members of their
 projects: an unknown or someone else's colour code is a `400`.
+
+## Relays (PARSEC-T-23.4)
+
+A relay is a small program on the customer's own network (T-23.5) that holds their printers' access codes, talks to
+the printers over the LAN, and keeps one outbound WebSocket to Parsec. Parsec never stores an access code for a relay
+printer and never dials the customer's network. Relays work in both editions.
+
+Signed in, browser only (API tokens are refused), `printers.manage`:
+
+- `GET /api/relays`: yours, `[{ id, name, prefix, version, connected, createdAt, lastSeenAt, printers }]`; `printers`
+  is what the relay reaches, `[{ serial, model, name, connected, error, printerId, printerName }]` (`connected` is
+  `null` for a printer it wasn't asked to watch).
+- `POST /api/relays/pairing`: a one-time code, `{ code: "ABCD-EFGH", expiresAt }`, good for 15 minutes, kept as a
+  hash. Five may be waiting at once; ten relays at most.
+- `PATCH /api/relays/:id { name }`, `DELETE /api/relays/:id` (its secret stops working, its socket closes with
+  `4001`, and its printers go back to not watched: `{ ok, printers }`).
+- `PUT /api/printers/:id/relay { relayId, serial, enabled? }`: watch this printer through that relay, as the printer
+  it reaches with that serial; `enabled` (default `true`) switches the connection to `relay`, with the hosted plan
+  check (`402` on Basic). A serial already attached to another Parsec printer is a `403`. Answers like
+  `GET /api/printers/:id/lan`, which now has `relay: { relayId, relayName, serial, relayConnected, printerConnected }`.
+  `DELETE /api/printers/:id/relay` detaches it. `PUT /api/printers/:id/connection` takes `relay` too.
+
+Commands, sends, the queue, job history and alerts work the same for a relay printer as for a LAN one. The camera and
+the printer's storage (timelapses, card sync) don't come through a relay yet.
+
+What the relay calls, with no session:
+
+- `POST /api/relay/pair { code, name?, version? }` → `{ relayId, name, token, ws, protocol }`. `token` (`prl_…`) is
+  the relay's secret, shown once and stored as a hash. A wrong or used code is a `401`; wrong codes slow down per
+  address like signing in (`429` with `Retry-After`).
+- `GET <ws>` (`/api/relay/ws`) with `Authorization: Bearer prl_…`: the WebSocket. A relay's secret works nowhere else
+  (any other route answers `401`). A second connection with the same secret replaces the first (`4002`).
+- `GET /api/relay/files/:key` with the same header: a plate file Parsec asked this relay to upload, until the upload
+  ends (or 30 minutes).
+
+The protocol (version 1) is JSON text frames:
+
+| From | `t` | Fields |
+| --- | --- | --- |
+| Parsec | `welcome` | `protocol`, `relayId`, `name`, `watch` (serials to watch) |
+| Parsec | `watch` | `serials`: the list changed |
+| Parsec | `command` | `id`, `serial`, `payloads`: MQTT messages to publish to `device/<serial>/request`, sequence ids set |
+| Parsec | `upload` | `id`, `serial`, `name`, `url`, `size`, `sha256`: fetch `url` with the bearer, put it on the printer over FTPS as `/<name>` |
+| relay | `hello` | `protocol`, `version`, `printers: [{ serial, model?, name? }]`: no addresses, no access codes |
+| relay | `printers` | `printers`: what it reaches changed |
+| relay | `state` | `serial`, `connected`, `error?`: its connection to one printer |
+| relay | `report` | `serial`, `msg`: the printer's MQTT report as it arrived (ask for `pushall` and `get_version` on connecting) |
+| relay | `progress` | `id`, `stage` (`fetching`, `uploading`, `starting`), `done?`, `total?` |
+| relay | `result` | `id`, `ok`, `error?`: a command published, or an upload on the printer |
+
+Parsec only takes `state` and `report` for printers in `watch`; anything else is dropped. A command with no `result`
+within 15 s fails, an upload within 20 minutes. Parsec pings every 30 s and drops a relay that misses one.
 
 ## Accounts and the admin panel (PARSEC-P-18)
 

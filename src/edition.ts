@@ -2,7 +2,7 @@
  * Which edition this install is (PARSEC-T-23.1), from `PARSEC_EDITION`.
  * - `self` (the default): everything. Printers over the LAN, through Bambu's cloud, the camera, every control.
  * - `hosted` (parsecprint.com): Parsec never talks to printers directly and never signs in to Bambu or holds Bambu
- *   tokens. Printers will connect through a Parsec relay on the customer's own network (PARSEC-T-23.4).
+ *   tokens. Printers connect through a Parsec relay on the customer's own network (PARSEC-T-23.4).
  * The server enforces this, not just the web app: routes refuse, and the watcher and syncs don't start what's off.
  */
 
@@ -13,7 +13,7 @@ export interface Capabilities {
   lan: boolean;
   /** Signing in to Bambu and watching printers through Bambu's cloud. */
   bambuCloud: boolean;
-  /** Printers connected through a Parsec relay (PARSEC-T-23.4; not built yet). */
+  /** Printers connected through a Parsec relay on the customer's network (PARSEC-T-23.4), on both editions. */
   relay: boolean;
   /** The live camera (go2rtc, which reaches printers over the LAN). */
   camera: boolean;
@@ -37,9 +37,9 @@ export function setEdition(e: Edition) {
 
 export function capabilities(e: Edition = current): Capabilities {
   const self = e === "self";
-  return { lan: self, bambuCloud: self, relay: false, camera: self };
+  return { lan: self, bambuCloud: self, relay: true, camera: self };
 }
 
 /** What a refused printer connection says on hosted Parsec. */
 export const HOSTED_PRINTERS =
-  "On hosted Parsec, printers connect through a Parsec relay on your own network, not directly or through Bambu's cloud. Until relays are ready, download a plate and print it from Bambu Studio or Handy, then tick it off here.";
+  "On hosted Parsec, printers connect through a Parsec relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Relays, or download a plate and print it from Bambu Studio or Handy, then tick it off here.";

@@ -106,8 +106,8 @@ One codebase, two editions, picked per install by `PARSEC_EDITION`:
 - **Hosted** (`hosted`, for parsecprint.com): Parsec never reaches a printer directly and never signs in to Bambu or
   keeps Bambu tokens. The server refuses it, not just the web app: the Bambu account routes are off, a printer can't
   be switched to LAN or cloud, and the watcher, card sync, cloud sync and camera don't connect to anything. Printers
-  are added by model to plan with; plates are downloaded and printed from Bambu Studio or Handy. Printers will connect
-  through a Parsec relay on the customer's own network (planned: docs/PLAN.md P-23).
+  are added by model to plan with; plates are downloaded and printed from Bambu Studio or Handy, or the printers
+  connect through a Parsec relay on the customer's own network.
 
 Hosted accounts have a plan (P-23, T-23.2): **Basic** plans, slices and tracks; **Farm** adds live printers, up to an
 allowance (10 unless set). A printer goes by its owner's plan. An admin sets plans in Admin → People until billing
@@ -115,6 +115,12 @@ exists; Settings → Plan shows yours. Self-hosted Parsec has no plans.
 
 Many customers share one hosted server (T-23.3): project addresses get a short random ending, nobody sees a list of
 anyone else's projects, and the root has no project of its own. Colours you add are yours in either edition.
+
+A **relay** (T-23.4, both editions) is a small program on your own network that holds your printers' access codes,
+talks to them over the LAN, and keeps one connection out to Parsec: pair it in Settings → Relays with a one-time code,
+then pick it in a printer's connection settings. Status, controls, sends, history and alerts work as over the LAN; the
+camera and the printer's storage don't come through yet. The relay app itself is T-23.5; the protocol is in
+docs/API.md.
 
 `/healthz` and the session say which edition a server is and what it can do (`edition`, `capabilities`).
 

@@ -766,6 +766,19 @@ customer's network that speaks LAN + Developer Mode, the way SimplyPrint and Pri
   fetches the plate 3MF over HTTPS and uploads it to the printer over FTPS). Access codes stay on the relay; the
   server never stores them. The watcher's report handling (`applyReport`, history, alerts) is shared, so the queue,
   history and send dialog don't change.
+  **Built 2026-12-18** (1.10.0, migration 051). `src/domain/relay.ts`: pairing codes (8 characters, 15 minutes, kept
+  as hashes) traded at `POST /api/relay/pair` for the relay's secret (`prl_…`, a hash too); `relayHub`, the live
+  sockets (`ws`, one per relay, pinged every 30 s), with `command` and `upload` that wait for the relay's `result`; a
+  plate file waits at `/api/relay/files/:key` for that relay only. The watcher treats a relay printer as one more feed
+  (`transport: "relay"`): reports run through `applyReport`, history and alerts unchanged, and `command` and
+  `uploadToPrinter` route through the relay when the printer is on one. Relays work on both editions; on hosted a
+  printer through one needs Farm (`requireLiveRoom`). Settings → Relays pairs and lists them; a printer's connection
+  settings pick one. Fixed on the way: a second printer of the same model ("a1-2") never matched its jobs to plates,
+  because `jobRef` dropped the dash from its code. Checked: `test/relay.test.ts` (a fake relay pairs, streams reports
+  that start and finish a plate, takes commands, and fetches and "uploads" a send; offline, replaced and removed
+  relays; hosted plans), the full suite, and the screens with a fake relay in the browser (dark and light).
+  Left for later: the camera (T-23.7) and the printer's storage (timelapses, card sync) through a relay, and its
+  progress shown on a send.
 - **T-23.5 The relay app.** A small Node program from this repo, reusing the LAN code (MQTT, FTPS, telemetry): finds
   printers on the network, holds their access codes, reconnects on its own. Docker image for arm64 and amd64, a
   Raspberry Pi install script, later a Home Assistant add-on. Setup says plainly that Developer Mode takes the

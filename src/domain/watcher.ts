@@ -15,6 +15,7 @@ import { config } from "../config.ts";
 import { capabilities } from "../edition.ts";
 import { notifyUser } from "./admin.ts";
 import { accessToken, markNeedsSignIn } from "./bambuAccounts.ts";
+import { relayHub } from "./relay.ts";
 
 /**
  * Printer watching over the LAN (PARSEC-T-9.1, PARSEC-T-9.2). A Bambu printer in LAN mode (with Developer Mode on, on
@@ -91,7 +92,9 @@ export function decide(prev: Seen, next: Seen, plate: Pick<PlateRow, "id" | "sta
  * some firmware reports the name twice ("name_name"), and a greedy match would run on into the second copy.
  */
 export function jobRef(job: string, printerCode: string): { slug: string | null; seq: number } | null {
-  const esc = printerCode.replace(/[^A-Za-z0-9]/g, "");
+  // The code as it's written in the file name, regex characters escaped: a second printer of a model is "a1-2", and
+  // dropping its dash (as this once did) matched no plate on it at all (2026-12-18).
+  const esc = printerCode.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Undouble first, and try "no slug" before a slug: a Falcon name sent twice ("parsec-X1C-0007-black_parsec-X1C-0007-black")
   // otherwise reads "X1C-0007-black_parsec" as the slug and finds no plate.
   const m = new RegExp(`parsec-(?:(.+?)-)??${esc}-(\\d{4})(?:[-._]|$)`, "i").exec(jobName(job) ?? job);
@@ -212,15 +215,16 @@ interface LanRow {
 
 /**
  * One printer's stream of reports, whichever way they arrive (PARSEC-T-21.4): over the LAN from the printer's own
- * broker, or through Bambu's cloud broker. Everything after the message arrives is the same for both.
+ * broker, through Bambu's cloud broker, or from a Parsec relay on the owner's network (PARSEC-T-23.4). Everything
+ * after the message arrives is the same for all three.
  */
 interface Feed {
   printerId: number;
   printerName: string;
   model: string;
   serial: string;
-  transport: "lan" | "cloud";
-  /** Where it comes from, for log lines: the printer's address, or the Bambu account. */
+  transport: "lan" | "cloud" | "relay";
+  /** Where it comes from, for log lines: the printer's address, the Bambu account, or the relay's name. */
   via: string;
   bambuAccountId: number | null;
   seen: Seen;
@@ -243,6 +247,24 @@ interface LanConn {
   feed: Feed;
   version: string;
   ended: boolean;
+}
+
+/** A printer watched through a relay: the relay's own connection lives in relayHub. */
+interface RelayFeed {
+  feed: Feed;
+  relayId: number;
+  relayName: string;
+  serial: string;
+  version: string;
+}
+
+interface RelayRow {
+  printer_id: number;
+  relay_id: number;
+  relay_name: string;
+  serial: string;
+  printer_name: string;
+  model: string;
 }
 
 /** One connection per Bambu account, carrying every printer on it that Parsec watches. */
@@ -318,6 +340,10 @@ export function startWatcher(
   const backoff = opts.backoff ?? backoffMs;
   const lans = new Map<number, LanConn>();
   const clouds = new Map<number, CloudConn>();
+  const relays = new Map<number, RelayFeed>();
+  const relayKey = (relayId: number, serial: string) => `${relayId}|${serial}`;
+  const byRelay = new Map<string, RelayFeed>();
+  let relayIds = new Set<number>();
   let stranded = new Set<number>();
   let stopped = false;
   // A printer that can't be reached fails every 15 s: one conn.error per printer and reason every 10 minutes.
@@ -354,7 +380,7 @@ export function startWatcher(
     return { ...f, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null, rec: newRecorderState(), upAt: null };
   }
 
-  const where = (f: Feed) => (f.transport === "lan" ? `over LAN to ${f.via}` : `through Bambu's cloud (${f.via})`);
+  const where = (f: Feed) => (f.transport === "lan" ? `over LAN to ${f.via}` : f.transport === "relay" ? `through the relay ${f.via}` : `through Bambu's cloud (${f.via})`);
 
   function feedUp(f: Feed) {
     void setStatus(f.printerId, true, null);
@@ -599,6 +625,87 @@ export function startWatcher(
     }
   }
 
+  // ---------- through a Parsec relay (PARSEC-T-23.4) ----------
+
+  const relayVersion = (r: RelayRow) => `${r.relay_id}|${r.serial}|${r.printer_name}|${r.model}|${r.relay_name}`;
+  const relayOffline = (name: string) => `the relay "${name}" isn't connected: check it's running and online`;
+  const relayCantReach = (error: string | null) => `the relay can't reach the printer${error ? `: ${error}` : ""}`;
+
+  /** Where a relay printer stands right now, from what its relay last said. */
+  function relayStatus(rf: RelayFeed) {
+    if (!relayHub.connected(rf.relayId)) {
+      void setStatus(rf.feed.printerId, false, relayOffline(rf.relayName));
+      return;
+    }
+    const st = relayHub.printerState(rf.relayId, rf.serial);
+    if (st?.connected) {
+      if (rf.feed.upAt === null) feedUp(rf.feed);
+    } else void setStatus(rf.feed.printerId, false, st ? relayCantReach(st.error) : null);
+  }
+
+  function syncRelays(rows: RelayRow[]) {
+    const want = new Map(rows.map((r) => [r.printer_id, r]));
+    for (const [id, rf] of relays) {
+      const r = want.get(id);
+      if (!r || relayVersion(r) !== rf.version) {
+        feedDown(rf.feed, "no longer watched through this relay");
+        relays.delete(id);
+        byRelay.delete(relayKey(rf.relayId, rf.serial));
+        if (!r) void setStatus(id, false, null);
+      }
+    }
+    for (const [id, r] of want) {
+      if (relays.has(id)) continue;
+      const rf: RelayFeed = {
+        feed: newFeed({ printerId: id, printerName: r.printer_name, model: r.model, serial: r.serial, transport: "relay", via: r.relay_name, bambuAccountId: null }),
+        relayId: r.relay_id,
+        relayName: r.relay_name,
+        serial: r.serial,
+        version: relayVersion(r),
+      };
+      relays.set(id, rf);
+      byRelay.set(relayKey(r.relay_id, r.serial), rf);
+      relayStatus(rf);
+    }
+    // Tell each relay what to watch, including relays that now watch nothing.
+    const lists = new Map<number, string[]>();
+    for (const rf of relays.values()) lists.set(rf.relayId, [...(lists.get(rf.relayId) ?? []), rf.serial]);
+    for (const id of relayIds) if (!lists.has(id)) relayHub.setWatch(id, []);
+    for (const [id, serials] of lists) relayHub.setWatch(id, serials);
+    relayIds = new Set(lists.keys());
+  }
+
+  const onRelay = (relayId: number, connected: boolean) => {
+    for (const rf of relays.values()) {
+      if (rf.relayId !== relayId) continue;
+      if (connected) relayStatus(rf);
+      else {
+        feedDown(rf.feed, `the relay ${rf.relayName} disconnected`);
+        void setStatus(rf.feed.printerId, false, relayOffline(rf.relayName));
+      }
+    }
+  };
+  const onRelayState = (relayId: number, serial: string, connected: boolean, error: string | null) => {
+    const rf = byRelay.get(relayKey(relayId, serial));
+    if (!rf) return;
+    if (connected) {
+      if (rf.feed.upAt === null) feedUp(rf.feed);
+      return;
+    }
+    const reason = relayCantReach(error);
+    feedError(rf.feed, reason, new Error(error ?? "not connected"));
+    feedDown(rf.feed, reason);
+  };
+  const onRelayReport = (relayId: number, serial: string, msg: { print?: unknown; info?: { command?: string; module?: unknown } }) => {
+    const rf = byRelay.get(relayKey(relayId, serial));
+    if (!rf) return;
+    if (rf.feed.upAt === null) feedUp(rf.feed);
+    feedMessage(rf.feed, msg);
+  };
+  relayHub.on("relay", onRelay);
+  relayHub.on("state", onRelayState);
+  relayHub.on("report", onRelayReport);
+
   async function sync() {
     if (stopped) return;
     // Hosted Parsec (PARSEC-T-23.1) opens no LAN or cloud connections, whatever the printers say.
@@ -643,6 +750,16 @@ export function startWatcher(
       const c = connectCloud(a);
       if (c) clouds.set(id, c);
     }
+
+    // Relay printers (PARSEC-T-23.4): on both editions; a turned-off account's printers aren't watched.
+    syncRelays(
+      caps.relay
+        ? await sql<RelayRow[]>`
+            select pr.printer_id, pr.relay_id, y.name as relay_name, pr.serial, p.name as printer_name, p.model
+            from printer_relay pr join printers p on p.id = pr.printer_id join relays y on y.id = pr.relay_id join users u on u.id = p.owner_id
+            where p.connection = 'relay' and y.revoked_at is null and u.status = 'active' order by pr.printer_id`
+        : [],
+    );
   }
 
   const tick = () => sync().catch((e) => log(`[watch] ${(e as Error).message}`));
@@ -653,9 +770,19 @@ export function startWatcher(
     sync: tick,
     /**
      * Send commands to a printer (PARSEC-T-17.4): the caller has already checked who may and whether the printer's
-     * state allows it. Each payload gets a sequence id and goes out with delivery confirmed (QoS 1). LAN only.
+     * state allows it. Each payload gets a sequence id and goes out with delivery confirmed (QoS 1). Over the LAN, or
+     * through the printer's relay (PARSEC-T-23.4), which publishes them the same way and says when it has.
      */
     async command(printerId: number, payloads: Record<string, unknown>[]) {
+      const rf = relays.get(printerId);
+      if (rf) {
+        const msgs = payloads.map((p) => {
+          const [[top, body]] = Object.entries(p) as [string, Record<string, unknown>][];
+          return { [top]: { sequence_id: String(++seq), ...body } };
+        });
+        await relayHub.command(rf.relayId, rf.serial, msgs);
+        return;
+      }
       const c = lans.get(printerId);
       if (!c || !c.client.connected) throw new Error("the printer isn't connected over the LAN right now");
       for (const p of payloads) {
@@ -667,6 +794,11 @@ export function startWatcher(
     async stop() {
       stopped = true;
       clearInterval(timer);
+      relayHub.off("relay", onRelay);
+      relayHub.off("state", onRelayState);
+      relayHub.off("report", onRelayReport);
+      relays.clear();
+      byRelay.clear();
       for (const c of lans.values()) {
         c.ended = true;
         c.client.end(true);

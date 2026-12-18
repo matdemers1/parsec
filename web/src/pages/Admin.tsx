@@ -294,7 +294,7 @@ const BAMBU: Record<NonNullable<AdminUser["bambu"]>["status"], { label: string; 
   needs_signin: { label: "Bambu: sign in again", tone: "warn" },
   error: { label: "Bambu: problem", tone: "bad" },
 };
-const VIA = { lan: "LAN", cloud: "cloud", none: "not watched" } as const;
+const VIA = { lan: "LAN", cloud: "cloud", relay: "relay", none: "not watched" } as const;
 
 /**
  * A person's printers and how each is watched, their Bambu link and open problem reports (PARSEC-T-21.6), so a

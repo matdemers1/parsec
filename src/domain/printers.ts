@@ -7,6 +7,7 @@ import { Forbidden, NotFound } from "./projects.ts";
 import { isLanHost } from "./watcher.ts";
 import { printerFromRow, type PrinterProfile } from "./settings.ts";
 import { reachablePrinters, type PrinterAccess } from "./sharing.ts";
+import { relayHub } from "./relay.ts";
 
 /**
  * Printers as data (PARSEC-REQ-021). seed/printer-library.json is every Bambu printer Bambu Studio ships a 0.4
@@ -89,12 +90,18 @@ export async function printerLan(sql: Sql, userId: string, id: number) {
   const [cloud] = await sql<{ serial: string; device_name: string | null; product_name: string | null; online: boolean | null; email: string; status: string }[]>`
     select c.serial, c.device_name, c.product_name, c.online, a.email, a.status from printer_cloud c join bambu_accounts a on a.id = c.bambu_account_id where c.printer_id = ${id}`;
   const [lan] = await sql<{ host: string; serial: string; enabled: boolean; cert_sha256: string | null }[]>`select host, serial, enabled, cert_sha256 from printer_lan where printer_id = ${id}`;
+  const [relay] = await sql<{ relay_id: number; name: string; serial: string }[]>`
+    select pr.relay_id, y.name, pr.serial from printer_relay pr join relays y on y.id = pr.relay_id where pr.printer_id = ${id} and y.revoked_at is null`;
   const [status] = await sql<{ connected: boolean; error: string | null; state: string | null; job: string | null; percent: number | null; updated_at: Date }[]>`
     select connected, error, state, job, percent, updated_at from printer_status where printer_id = ${id}`;
   return {
     connection: p.connection,
     lan: lan ? { host: lan.host, serial: lan.serial, enabled: lan.enabled, pinned: !!lan.cert_sha256, hasCode: true } : null,
     cloud: cloud ? { serial: cloud.serial, deviceName: cloud.device_name, productName: cloud.product_name, online: cloud.online, account: cloud.email, accountStatus: cloud.status } : null,
+    // Through a relay (PARSEC-T-23.4): which one, which printer it reaches, and whether both ends are up now.
+    relay: relay
+      ? { relayId: relay.relay_id, relayName: relay.name, serial: relay.serial, relayConnected: relayHub.connected(relay.relay_id), printerConnected: relayHub.printerState(relay.relay_id, relay.serial)?.connected ?? null }
+      : null,
     status: status ?? null,
   };
 }
@@ -160,7 +167,7 @@ async function lanSwitched(sql: Sql, id: number, enabled: boolean) {
   await sql`update printers set connection = case when ${enabled} then 'lan' when connection = 'lan' then 'none' else connection end where id = ${id}`;
 }
 
-export type ConnectionKind = "none" | "lan" | "cloud";
+export type ConnectionKind = "none" | "lan" | "cloud" | "relay";
 
 /**
  * Switch how a printer is watched (PARSEC-T-21.4). Both sets of settings are kept, so switching back is instant.
@@ -172,6 +179,7 @@ export async function setConnection(sql: Sql, userId: string, id: number, kind: 
   if (!p) throw new NotFound("no such printer");
   // Hosted Parsec (PARSEC-T-23.1): no direct LAN, no Bambu cloud. Switching a printer off them stays allowed.
   if ((kind === "lan" && !capabilities().lan) || (kind === "cloud" && !capabilities().bambuCloud)) throw new Forbidden(HOSTED_PRINTERS);
+  if (kind === "relay" && !capabilities().relay) throw new Forbidden("relays are off on this server");
   // Hosted plans (PARSEC-T-23.2): a live printer needs Farm, with room in its allowance.
   if (kind !== "none" && kind !== p.connection) await requireLiveRoom(sql, userId, id);
   if (kind === "lan") {
@@ -182,6 +190,10 @@ export async function setConnection(sql: Sql, userId: string, id: number, kind: 
     const [c] = await sql<{ status: string }[]>`select a.status from printer_cloud c join bambu_accounts a on a.id = c.bambu_account_id where c.printer_id = ${id}`;
     if (!c) throw new Forbidden("attach it to a printer on your Bambu account first (Settings → Bambu account)");
     if (c.status !== "linked") throw new Forbidden("sign in to Bambu again first (Settings → Bambu account)");
+  }
+  if (kind === "relay") {
+    const [r] = await sql`select 1 from printer_relay pr join relays y on y.id = pr.relay_id where pr.printer_id = ${id} and y.revoked_at is null`;
+    if (!r) throw new Forbidden("pick the relay and the printer it reaches first");
   }
   await sql.begin(async (tx) => {
     await tx`update printers set connection = ${kind} where id = ${id}`;

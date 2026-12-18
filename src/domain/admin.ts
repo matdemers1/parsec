@@ -28,7 +28,7 @@ export interface AdminUser {
   /** Their Bambu link (PARSEC-T-21.6): state only, never tokens; the Bambu email masked. */
   bambu: { status: "linked" | "needs_signin" | "error"; email: string; region: string; linkedAt: Date; expiresAt: Date | null; lastError: string | null } | null;
   /** The printers they own, how each is watched, and whether it's reporting. */
-  printerList: { id: number; name: string; model: string; connection: "none" | "lan" | "cloud"; connected: boolean; reportAt: string | null }[];
+  printerList: { id: number; name: string; model: string; connection: "none" | "lan" | "cloud" | "relay"; connected: boolean; reportAt: string | null }[];
   openReports: number;
   /** Their plan on hosted Parsec (PARSEC-T-23.2) and its printer allowance (null: the plan's own). */
   plan: "basic" | "farm";

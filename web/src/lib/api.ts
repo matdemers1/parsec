@@ -367,7 +367,7 @@ export interface AdminUser {
   hasPassword: boolean;
   d3Auth: boolean;
   bambu: { status: "linked" | "needs_signin" | "error"; email: string; region: string; linkedAt: string; expiresAt: string | null; lastError: string | null } | null;
-  printerList: { id: number; name: string; model: string; connection: "none" | "lan" | "cloud"; connected: boolean; reportAt: string | null }[];
+  printerList: { id: number; name: string; model: string; connection: "none" | "lan" | "cloud" | "relay"; connected: boolean; reportAt: string | null }[];
   openReports: number;
   plan: Plan;
   planPrinters: number | null;
@@ -402,7 +402,7 @@ export interface MyPrinter extends PrinterProfile {
   /** How many people it's shared with. */
   shares: number;
   /** How Parsec watches it (PARSEC-T-21.4). */
-  connection: "none" | "lan" | "cloud";
+  connection: "none" | "lan" | "cloud" | "relay";
 }
 
 export interface Person {
@@ -819,4 +819,16 @@ export interface CommonView {
   items: CommonItem[];
   spools: AmsSpool[];
   plates: CommonPlate[];
+}
+
+/** A Parsec relay on your own network (PARSEC-T-23.4), and the printers it reaches. */
+export interface RelayView {
+  id: number;
+  name: string;
+  prefix: string;
+  version: string | null;
+  connected: boolean;
+  createdAt: string;
+  lastSeenAt: string | null;
+  printers: { serial: string; model: string | null; name: string | null; connected: boolean | null; error: string | null; printerId: number | null; printerName: string | null }[];
 }

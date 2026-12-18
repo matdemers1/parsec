@@ -30,7 +30,7 @@ interface Health {
   printerId: number;
   name: string;
   ownerEmail: string;
-  transport: "lan" | "cloud" | "none";
+  transport: "lan" | "cloud" | "relay" | "none";
   connected: boolean;
   error: string | null;
   lastReportAt: string | null;
@@ -61,7 +61,7 @@ const KINDS = [
   { id: "problem.", label: "Reports" },
   { id: "bambu.", label: "Bambu account" },
 ];
-const TRANSPORT: Record<Health["transport"], string> = { lan: "LAN", cloud: "Cloud", none: "Not connected" };
+const TRANSPORT: Record<Health["transport"], string> = { lan: "LAN", cloud: "Cloud", relay: "Relay", none: "Not connected" };
 const pct = (v: number | null) => (v === null ? "—" : `${(v * 100).toFixed(v > 0.999 || v < 0.001 ? 0 : 1)}%`);
 
 export function Diagnostics() {
