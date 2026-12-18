@@ -60,7 +60,7 @@ import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
-import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
+import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, loadedSpools, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import type { Down } from "../domain/stl.ts";
 import { bad, body, edit, editOrHost, owner, param, pid, pub, uid } from "./access.ts";
@@ -275,6 +275,8 @@ function projectRoutes() {
   r.get("/queues", pub, async (c) => {
     const limit = Math.min(Number(c.req.query("limit") ?? 12), 500);
     const [filaments, names, steps] = [await filamentMap(), await printerNames(), await stepNames(pid(c))];
+    // What each printer has loaded, for the "fits what's loaded" filter: only for someone signed in who can see the printer.
+    const loaded = c.get("userId") ? await loadedSpools(sql, c.get("userId")!) : new Map();
     const out = [];
     for (const pr of await projectPrinters(sql, pid(c))) {
       const printing = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'printing'`;
@@ -314,6 +316,7 @@ function projectRoutes() {
                 ask: st.prompt && st.seq !== null ? { kind: st.prompt, plateId: st.prompt_plate_id, seq: st.seq } : null,
               }
             : null,
+        loaded: loaded.get(pr.id) ?? null,
         printing: printing.map((p) => plateView(p, filaments, names, steps)),
         queued: queued.map((p) => plateView(p, filaments, names, steps)),
         recent: recent.map((p) => plateView(p, filaments, names, steps)),

@@ -235,6 +235,39 @@ export async function trayFilament(sql: Sql, tray: Pick<AmsTray, "type" | "brand
   return f ? { material, code: f.code, name: f.name, hex: f.hex } : null;
 }
 
+/** A spool loaded on a printer, named as a filament: what the Plates page's "fits what's loaded" filter checks against. */
+export interface LoadedSpool {
+  filamentCode: string;
+  filament: string;
+  hex: string;
+  /** Grams left, from the spool's tag; null when the printer can't tell. */
+  grams: number | null;
+  /** "AMS 1 slot 2", or "external spool". */
+  where: string;
+}
+
+/** What each printer this user can see has loaded right now, by printer id. Printers that report no AMS are left out. */
+export async function loadedSpools(sql: Sql, userId: string): Promise<Map<number, LoadedSpool[]>> {
+  const out = new Map<number, LoadedSpool[]>();
+  for (const p of await printersLive(sql, userId)) {
+    const ams = p.telemetry?.ams;
+    if (!ams) continue;
+    const trays = [
+      ...ams.units.flatMap((u, ui) => u.trays.map((t) => ({ t, where: `${ams.units.length > 1 ? `AMS ${ui + 1} ` : ""}slot ${t.slot + 1}` }))),
+      ...(ams.external ? [{ t: ams.external, where: "external spool" }] : []),
+    ];
+    const list: LoadedSpool[] = [];
+    for (const { t, where } of trays) {
+      if (t.empty) continue;
+      const f = await trayFilament(sql, t);
+      if (!f) continue;
+      list.push({ filamentCode: f.code, filament: f.name, hex: f.hex, grams: t.remain !== null && t.remain >= 0 ? gramsLeft(t) : null, where });
+    }
+    out.set(p.id, list);
+  }
+  return out;
+}
+
 export interface AmsSpool {
   printerId: number;
   printer: string;

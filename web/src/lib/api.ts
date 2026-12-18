@@ -191,6 +191,8 @@ export interface Queue {
   /** Why it can't print the project's filament (PARSEC-T-22.3); null when it can. */
   unable?: string | null;
   busyElsewhere: { project: string; seq: number } | null;
+  /** The spools it has loaded right now, as filaments (grams null when unknown); null when it doesn't report an AMS. */
+  loaded?: { filamentCode: string; filament: string; hex: string; grams: number | null; where: string }[] | null;
   printing: Plate[];
   queued: Plate[];
   recent: Plate[];

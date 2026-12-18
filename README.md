@@ -157,7 +157,9 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
 - **Planner**: single-filament, single-preset plates, walking the booklet with a 40-page look-ahead, MaxRects packing
   with 90° turns, H2S-only parts to the H2S, everything else to whichever printer has fewer hours queued. Parts that fit
   neither bed are held out as "needs split". Re-planning never touches printing or done plates.
-- **Queues**: start / done / failed (back to the front), every change in an event log, undo for 10 minutes.
+- **Queues**: start / done / failed (back to the front), every change in an event log, undo for 10 minutes. The Plates
+  page filters by filament, by weight ("at most 180 g") and by what the printer's AMS already has loaded, to find a
+  plate you can send now even out of build order; the filters live in the address, so they can be bookmarked.
 - **3MF per plate**: Parsec writes the Bambu project itself; `project_settings.config` comes from templates Bambu
   Studio's CLI exported for each printer × preset, so files open with the right printer, preset and filament.
 - **Filament stock** (`/stock`): counts and spools added, minus finished plates; warns when the next plates need more.
