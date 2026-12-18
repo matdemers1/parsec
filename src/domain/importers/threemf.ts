@@ -4,7 +4,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { projectDirs } from "../projects.ts";
 import { writeStl } from "../stl.ts";
 import { addGeneratedFile } from "../uploads.ts";
-import { MATERIALS, type Material } from "../materials.ts";
+import { type Material, isLegacy, materialName } from "../materials.ts";
 import { soup } from "../meshtools.ts";
 import { openZip } from "../zipread.ts";
 import { readPieces, type PlacedPiece } from "./bambu3mf.ts";
@@ -278,7 +278,8 @@ export const threemfImporter: Importer = {
         let filament: string | undefined;
         if (piece.colour) {
           const f = nearestFilament(piece.colour, ctx.filaments, ctx.material);
-          if (f) {
+          // A material with no Bambu colour list takes the file's own colour when nothing close is there (imports.ts adds it).
+          if (f && (isLegacy(ctx.material) || f.distance <= COLOUR_WARN)) {
             filament = f.code;
             if (f.distance > COLOUR_WARN) far.set(piece.colour, { f, pieces: [...(far.get(piece.colour)?.pieces ?? []), name] });
           }
@@ -303,7 +304,7 @@ export const threemfImporter: Importer = {
       }
       for (const [colour, { f, pieces: names }] of far)
         warnings.push(
-          `${colour} has no close ${MATERIALS[ctx.material].name}; ${names.length === 1 ? names[0] : `${names.length} pieces (${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""})`} will print in ${f.name} (${f.hex}): change it if another suits better`,
+          `${colour} has no close ${materialName(ctx.material)}; ${names.length === 1 ? names[0] : `${names.length} pieces (${names.slice(0, 3).join(", ")}${names.length > 3 ? "…" : ""})`} will print in ${f.name} (${f.hex}): change it if another suits better`,
         );
     }
     return { parts: parts.map(({ plate: _plate, ...p }) => p), warnings };

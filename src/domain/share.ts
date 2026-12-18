@@ -3,7 +3,7 @@ import { decryptSecret, encryptSecret } from "../auth/totp.ts";
 import { config } from "../config.ts";
 import type { Sql } from "../db/index.ts";
 import { commitDraft, createDraft, discardDraft } from "./imports.ts";
-import { MATERIALS } from "./materials.ts";
+import { defaultFilament, materialName } from "./materials.ts";
 import { Forbidden, hashToken, NotFound, projectById, type Project } from "./projects.ts";
 import { printedByElem } from "./service.ts";
 import { projectPrinters } from "./settings.ts";
@@ -99,7 +99,7 @@ export async function sendFiles(sql: Sql, link: ShareLink, project: Project, sen
   if (paths.some((p) => !SHARE_ACCEPTED.test(p))) throw new Forbidden("send .stl, .3mf or .zip files");
   if (send.filament) {
     const [f] = await sql`select 1 from filaments where code = ${send.filament} and material = ${project.material}`;
-    if (!f) throw new Forbidden(`unknown filament: not a ${MATERIALS[project.material].name} colour code`);
+    if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
   }
   const clamp = (n: number | undefined) => Math.max(1, Math.min(MAX_COPIES, Math.trunc(n ?? 1)));
   const copiesOf = (path: string) => clamp(send.perFile?.[path] ?? send.copies);
@@ -192,10 +192,10 @@ export async function shareStatus(sql: Sql, link: ShareLink, project: Project) {
     sender: link.name,
     /** The link maker's display name, if they set one (never their email). */
     owner: owner?.name?.trim() || null,
-    material: MATERIALS[project.material].name,
+    material: materialName(project.material),
     printers: printers.map((p) => ({ name: p.name, bed: p.bed })),
     filaments,
-    defaultFilament: MATERIALS[project.material].black,
+    defaultFilament: (await defaultFilament(sql, project.material)) ?? filaments[0]?.code ?? null,
     room: v.room,
     maxCopies: MAX_COPIES,
     sends,

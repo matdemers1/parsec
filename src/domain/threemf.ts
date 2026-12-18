@@ -3,6 +3,7 @@ import { closeSync, openSync, readFileSync, renameSync, writeSync } from "node:f
 import { join } from "node:path";
 import { strToU8, Zip, ZipDeflate, zipSync } from "fflate";
 import { bounds, indexMesh, downRotation, orientedSize, type Down, type IndexedMesh, type Triangles } from "./stl.ts";
+import { readyTemplate, seedCovers, type TemplateSpec } from "./bambuProfiles.ts";
 import { DEFAULT_MATERIAL, MATERIALS, type Material } from "./materials.ts";
 import type { Preset } from "./settings.ts";
 
@@ -11,6 +12,10 @@ import type { Preset } from "./settings.ts";
  * carrying scale, rotation and position, and Metadata/project_settings.config taken from a template that
  * Bambu Studio's own CLI exported for that printer model, preset and material (tools/profiles/make-templates.sh). Only the
  * filament colour and bed type change, so the file opens with the right printer, preset and filament.
+ *
+ * Other nozzles, other filaments and plates of several filaments (PARSEC-P-22) take their settings from a template the
+ * slicer made (bambuProfiles.ts ensureTemplate, which the caller awaits first). A multi-colour part keeps its painted
+ * triangles (paint_color) and the filament slot its unpainted ones print in.
  */
 
 export interface ThreeMfPiece {
@@ -28,8 +33,16 @@ export interface ThreeMfInput {
   preset: Preset;
   scale: number;
   filament: { name: string; hex: string };
+  /** Every filament slot of the plate, in order (PARSEC-T-22.5); just `filament` if left out. */
+  filaments?: { name: string; hex: string }[];
   /** Picks the filament profile in the template; PLA Basic if left out. */
   material?: Material;
+  /** The printer's nozzle, mm; 0.4 if left out (PARSEC-T-22.3). */
+  nozzle?: number;
+  /** Per element: the filament slot (1-based) its unpainted triangles print in; 1 if left out. */
+  extruders?: Map<string, number>;
+  /** Per element: painted triangles, index -> paint_color, already numbered in this plate's slots (paint.ts). */
+  paint?: Map<string, Map<number, string>>;
   bedType: string;
   pieces: ThreeMfPiece[];
   /** Mesh per element, 1:1 (clearance fit already applied), in the STL's own axes. Each piece rests on the bed at its own height. */
@@ -53,9 +66,15 @@ const NS =
 const BAMBU_VERSION = "02.09.01.70";
 
 const templateCache = new Map<string, Record<string, unknown>>();
-export function projectTemplate(seedDir: string, model: string, preset: Preset, material: Material = DEFAULT_MATERIAL): Record<string, unknown> {
+export function projectTemplate(seedDir: string, model: string, preset: Preset, material: Material = DEFAULT_MATERIAL, opts: { nozzle?: number; slots?: number } = {}): Record<string, unknown> {
   if (!/^[a-z0-9-]+$/.test(model)) throw new Error(`bad printer model ${model}`);
-  const key = `${model}-${preset}${MATERIALS[material].suffix}`;
+  const spec: TemplateSpec = { model, nozzle: opts.nozzle ?? 0.4, preset, material, slots: opts.slots ?? 1 };
+  if (!seedCovers(spec)) {
+    const ready = readyTemplate(spec);
+    if (!ready) throw new Error(`no settings ready for ${model} with a ${spec.nozzle} mm nozzle in ${spec.slots} × ${material}: await ensureTemplate first`);
+    return ready;
+  }
+  const key = `${model}-${preset}${MATERIALS[material as keyof typeof MATERIALS].suffix}`;
   let t = templateCache.get(key);
   if (!t) {
     t = JSON.parse(readFileSync(join(seedDir, "profiles", `project-${key}.json`), "utf8")) as Record<string, unknown>;
@@ -82,7 +101,7 @@ export function itemTransform(scale: number, down: Down, rot: number, x: number,
 }
 
 /** One object's model file, in pieces small enough to stream (a VAULT module's is hundreds of MB of XML). */
-function* meshXml(objectId: number, mesh: IndexedMesh): Generator<string> {
+function* meshXml(objectId: number, mesh: IndexedMesh, paint?: Map<number, string>): Generator<string> {
   const { vertices, triangles } = mesh;
   yield `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS}>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n`;
   yield `  <object id="${objectId}" p:UUID="${randomUUID()}" type="model">\n   <mesh>\n    <vertices>\n`;
@@ -95,7 +114,10 @@ function* meshXml(objectId: number, mesh: IndexedMesh): Generator<string> {
   yield "    </vertices>\n    <triangles>\n";
   for (let i = 0; i < triangles.length; i += BATCH * 3) {
     const out: string[] = [];
-    for (let k = i; k < Math.min(triangles.length, i + BATCH * 3); k += 3) out.push(`     <triangle v1="${triangles[k]}" v2="${triangles[k + 1]}" v3="${triangles[k + 2]}"/>\n`);
+    for (let k = i; k < Math.min(triangles.length, i + BATCH * 3); k += 3) {
+      const p = paint?.get(k / 3);
+      out.push(`     <triangle v1="${triangles[k]}" v2="${triangles[k + 1]}" v3="${triangles[k + 2]}"${p ? ` paint_color="${p}"` : ""}/>\n`);
+    }
     yield out.join("");
   }
   yield "    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build/>\n</model>\n";
@@ -144,7 +166,7 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
     items.push(`  <item objectid="${oid}" p:UUID="${randomUUID()}" transform="${itemTransform(input.scale, p.down, p.rot, p.x, p.y, (orientedSize(mesh.size, p.down)[2] * input.scale) / 2)}" printable="1"/>\n`);
     const name = esc(`${p.elem}.stl`);
     settings.push(
-      `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="1"/>\n${input.noBrim?.has(p.elem) ? '    <metadata key="brim_type" value="no_brim"/>\n' : ""}${input.supports?.has(p.elem) ? '    <metadata key="enable_support" value="1"/>\n' : ""}${input.holes?.get(p.elem) && !mesh.cutter ? `    <metadata key="xy_hole_compensation" value="${input.holes.get(p.elem)}"/>\n` : ""}    <metadata face_count="${mesh.faces}"/>\n` +
+      `  <object id="${oid}">\n    <metadata key="name" value="${name}"/>\n    <metadata key="extruder" value="${input.extruders?.get(p.elem) ?? 1}"/>\n${input.noBrim?.has(p.elem) ? '    <metadata key="brim_type" value="no_brim"/>\n' : ""}${input.supports?.has(p.elem) ? '    <metadata key="enable_support" value="1"/>\n' : ""}${input.holes?.get(p.elem) && !mesh.cutter ? `    <metadata key="xy_hole_compensation" value="${input.holes.get(p.elem)}"/>\n` : ""}    <metadata face_count="${mesh.faces}"/>\n` +
         `    <part id="${mesh.id}" subtype="normal_part">\n      <metadata key="name" value="${name}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n` +
         `      <metadata key="source_file" value="${name}"/>\n      <metadata key="source_object_id" value="0"/>\n      <metadata key="source_volume_id" value="0"/>\n` +
         `      <mesh_stat face_count="${mesh.faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n    </part>\n` +
@@ -174,8 +196,9 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
     `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${settings.join("")}  <plate>\n    <metadata key="plater_id" value="1"/>\n` +
       `    <metadata key="plater_name" value="${esc(input.title)}"/>\n    <metadata key="locked" value="false"/>\n${instances.join("")}  </plate>\n</config>\n`,
   );
-  const project = { ...projectTemplate(seedDir, input.model, input.preset, input.material) };
-  project.filament_colour = [input.filament.hex.toUpperCase()];
+  const fils = input.filaments?.length ? input.filaments : [input.filament];
+  const project = { ...projectTemplate(seedDir, input.model, input.preset, input.material, { nozzle: input.nozzle, slots: fils.length }) };
+  project.filament_colour = fils.map((f) => f.hex.toUpperCase());
   project.curr_bed_type = input.bedType;
   files["Metadata/project_settings.config"] = strToU8(JSON.stringify(project, null, 4));
   files["Metadata/slice_info.config"] = strToU8(
@@ -204,7 +227,7 @@ export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
     if (!tris) throw new Error(`no mesh for ${e}`);
     const path = `3D/Objects/${e}.model`;
     const mesh = indexMesh(tris);
-    files[path] = strToU8([...meshXml(i + 1, mesh)].join(""));
+    files[path] = strToU8([...meshXml(i + 1, mesh, input.paint?.get(e))].join(""));
     meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: bounds(tris).size });
   });
   const cutters = cutterFiles(input, meshIds);
@@ -231,7 +254,7 @@ export function write3mfFile(input: Omit<ThreeMfInput, "meshes"> & { meshes: Map
       const path = `3D/Objects/${e}.model`;
       const entry = new ZipDeflate(path, { level: 6 });
       zip.add(entry);
-      for (const piece of meshXml(i + 1, mesh)) entry.push(strToU8(piece));
+      for (const piece of meshXml(i + 1, mesh, input.paint?.get(e))) entry.push(strToU8(piece));
       entry.push(new Uint8Array(0), true);
       meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: mesh.size });
     });

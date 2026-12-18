@@ -50,8 +50,20 @@ export interface PrinterProfile {
   /** Areas Bambu Studio won't print on (e.g. the X1C's front-left purge corner). */
   exclude: Rect[];
   nozzle: number;
+  /** What the nozzle is made of (PARSEC-T-22.3): stainless_steel, hardened_steel, tungsten_carbide; null if not known. */
+  nozzleType?: string | null;
   /** Paused for this project (PARSEC-T-13.2): it keeps its plates, but new ones are planned onto the others. */
   paused?: boolean;
+}
+
+/**
+ * The key a part's slices are kept under for a printer (part_slices.model): its model for a 0.4 nozzle, as every slice
+ * before PARSEC-T-22.3 was, else model@nozzle ('x1c@0.6'). Printers of one model and nozzle share their slices.
+ */
+export const sliceKey = (p: { model: string; nozzle: number }) => (p.nozzle === 0.4 ? p.model : `${p.model}@${p.nozzle}`);
+export function parseSliceKey(key: string): { model: string; nozzle: number } {
+  const [model, n] = key.split("@");
+  return { model, nozzle: n ? Number(n) : 0.4 };
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -93,6 +105,7 @@ interface PrinterRow {
   bed_z: number;
   exclude: Rect[];
   nozzle: number;
+  nozzle_type?: string | null;
   paused?: boolean;
 }
 
@@ -104,6 +117,7 @@ export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
   bed: { x: r.bed_x, y: r.bed_y, z: r.bed_z },
   exclude: r.exclude,
   nozzle: r.nozzle,
+  nozzleType: r.nozzle_type ?? null,
   ...(r.paused === undefined ? {} : { paused: r.paused }),
 });
 

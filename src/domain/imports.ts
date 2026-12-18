@@ -4,7 +4,7 @@ import { falconImporter } from "./importers/falcon.ts";
 import { folderImporter } from "./importers/folder.ts";
 import { threemfImporter } from "./importers/threemf.ts";
 import type { ImportedPart, Importer, ManifestFilament } from "./importers/types.ts";
-import { MATERIALS, type Material } from "./materials.ts";
+import { defaultFilament, ensureColour, materialName } from "./materials.ts";
 import { zipImporter } from "./importers/zip.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { replan } from "./service.ts";
@@ -23,8 +23,6 @@ import type { Preset } from "./settings.ts";
 
 export const IMPORTERS: Importer[] = [threemfImporter, zipImporter, folderImporter, falconImporter];
 
-/** A part with no filament named prints in the material's Black (PLA Basic 10101, PETG HF 33102). */
-export const defaultFilament = (material: Material) => MATERIALS[material].black;
 
 /** Where an import's models came from (PARSEC-T-12.2): a model page, its designer and license, for credit. */
 export interface ImportSource {
@@ -45,7 +43,12 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
   const known = new Set((await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id}`).map((r) => r.path));
   const missing = paths.filter((p) => !known.has(p));
   if (missing.length) throw new NotFound(`not in this project's files: ${missing.slice(0, 3).join(", ")}`);
-  const filaments = await sql<ManifestFilament[]>`select code, name, hex, material from filaments`;
+  // Colours land with whoever imports, or the project's owner for a drop-off link (PARSEC-T-22.2).
+  const [owner] = await sql<{ user_id: string }[]>`select user_id from project_members where project_id = ${project.id} and role = 'owner' order by created_at limit 1`;
+  const colourOwner = userId ?? owner?.user_id ?? null;
+  const filaments = await sql<ManifestFilament[]>`
+    select code, name, hex, material from filaments
+    where owner_id is null or owner_id in (select user_id from project_members where project_id = ${project.id})`;
   const ctx = { sql, project, userId, filaments, material: project.material };
   const parts: ImportedPart[] = [];
   const warnings: string[] = [];
@@ -73,6 +76,9 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
     values (${project.id}, ${userId}, ${[...new Set(IMPORTERS.filter((i) => i.pick(paths).length).map((i) => i.id))].join("+")}, ${sql.json(warnings)}, ${source ? sql.json(source as never) : null},
       ${paths}, ${via?.shareLinkId ?? null}, ${via?.note ?? ""}) returning id`;
   let n = n0;
+  // A part with no colour prints in the material's Black, made if the material has no colours yet.
+  let fallback: string | null = null;
+  const fallbackColour = async () => (fallback ??= (await defaultFilament(sql, project.material)) ?? (await ensureColour(sql, project.material, "#000000", colourOwner, "Black")));
   for (const p of parts) {
     if (existing.has(p.stl)) {
       warnings.push(`${p.stl} is already a part; skipped`);
@@ -94,6 +100,8 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
       warnings.push(`${p.stl}: empty mesh`);
       continue;
     }
+    // The file's colour, as a colour of the project's material: matched by the importer, else added (PARSEC-T-22.2).
+    const filament = p.filament ?? (p.sourceColour ? await ensureColour(sql, project.material, p.sourceColour, colourOwner) : await fallbackColour());
     const b = bounds(tris);
     const down = p.down ?? largestFaceDown(tris, b.size);
     let key = p.key;
@@ -104,7 +112,7 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
         fixed_down, supports, no_brim, cutter_stl, source_colour)
       values (${project.id}, ${imp.id}, ${key}, ${++n}, ${p.name}, '', ${p.qty}, ${page0 + 1 + sections.indexOf(p.section)}, ${p.section}, ${p.stl},
         ${volume(tris)}, ${b.size[0]}, ${b.size[1]}, ${b.size[2]}, ${tris.length / 9}, ${down}, ${p.preset ?? "standard"},
-        ${p.preset ? "set by the manifest" : "generic part: Standard unless you pick Strength"}, ${p.filament ?? defaultFilament(project.material)},
+        ${p.preset ? "set by the manifest" : "generic part: Standard unless you pick Strength"}, ${filament},
         ${p.fixedDown ?? false}, ${p.supports ?? false}, ${p.noBrim ?? false}, ${p.cutterStl ?? null}, ${p.sourceColour ?? null})`;
   }
   await syncColours(sql, project.id);
@@ -144,7 +152,7 @@ export async function editDraftPart(sql: Sql, project: Project, importId: number
   if (e.down && !DOWNS.includes(e.down)) throw new Forbidden("bad orientation");
   if (e.filament) {
     const [f] = await sql`select 1 from filaments where code = ${e.filament} and material = ${project.material}`;
-    if (!f) throw new Forbidden(`unknown filament: not a ${MATERIALS[project.material].name} colour code`);
+    if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
   }
   await sql`
     update parts set

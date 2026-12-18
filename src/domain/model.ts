@@ -3,7 +3,7 @@ import type { Poly } from "../shared/geom.ts";
 import { estimate, fallbackRates, slicesFor, type Estimate, type Slice } from "./estimate.ts";
 import { fitPart, type Fit } from "./fit.ts";
 import type { Material } from "./materials.ts";
-import type { Preset, PrinterProfile, Settings } from "./settings.ts";
+import { sliceKey, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { fitSize, type Down, type FitScale } from "./stl.ts";
 
 /** A part with everything derived from the current settings (PARSEC-REQ-001): recomputed, never stored. */
@@ -103,7 +103,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
     const preset = r.preset_override ?? r.preset_auto;
     const fit = fitPart(size, r.down, s.scale, printers, r.fixed_down ?? false);
     const first = printers.find((p) => p.id === fit.printers[0]);
-    const sl = slicesFor(byElem.get(r.elem) ?? [], first?.model);
+    const sl = slicesFor(byElem.get(r.elem) ?? [], first ? sliceKey(first) : undefined);
     const estBoth = {
       strength: estimate(sl, s.scale, "strength", vol, rates),
       standard: estimate(sl, s.scale, "standard", vol, rates),

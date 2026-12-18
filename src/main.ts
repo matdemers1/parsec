@@ -9,7 +9,8 @@ import { createOidcClient, type OidcClient } from "./auth/oidc.ts";
 import { bootstrap } from "./boot.ts";
 import { sql } from "./db/index.ts";
 import { replan } from "./domain/service.ts";
-import { backendFromEnv, startSliceWorker } from "./domain/slicing.ts";
+import { backendFromEnv, setSliceSeedDir, startSliceWorker } from "./domain/slicing.ts";
+import { loadCatalogue } from "./domain/bambuProfiles.ts";
 import { printerEvents, startWatcher } from "./domain/watcher.ts";
 import { notify, type Alert } from "./domain/alerts.ts";
 import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
@@ -36,6 +37,9 @@ void createOidcClient({ ...config.d3auth, baseUrl: config.baseUrl }).then((c) =>
 });
 // Server-side slicing (PARSEC-REQ-023): off unless SLICER_URL (Nebula) or BAMBU_CLI (a Mac with Bambu Studio) is set.
 const backend = backendFromEnv();
+setSliceSeedDir(SEED_DIR);
+// Bambu Studio's printers, nozzles and filaments, from the slicer (PARSEC-T-22.1); the seed's if there's none.
+void loadCatalogue(backend?.catalog && backend.template ? (backend as Required<Pick<typeof backend, "catalog" | "template">>) : null, config.dataDir, SEED_DIR);
 if (backend)
   startSliceWorker(sql, backend, { seedDir: SEED_DIR, concurrency: Number(process.env.SLICE_CONCURRENCY ?? 2), onDrained: (id) => replan(sql, id, null, "slices ready") });
 else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are estimated from their volume");

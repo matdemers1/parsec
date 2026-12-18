@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { DEFAULT_MATERIAL, MATERIAL_IDS, MATERIALS, sameColour, type Material } from "../materials.ts";
+import { DEFAULT_MATERIAL, MATERIAL_IDS, sameColour, type Material, materialName } from "../materials.ts";
 import { projectDirs } from "../projects.ts";
 import { keyFor, type ImportContext, type ImportedPart, type Importer, type ImportResult, type ManifestFilament } from "./types.ts";
 
@@ -73,7 +73,7 @@ const HEADERS: Record<string, string[]> = {
 function splitMaterial(v: string): { material: Material | null; name: string } {
   const s = v.trim().toLowerCase().replace(/^bambu\s+/, "");
   for (const m of MATERIAL_IDS) {
-    for (const prefix of [MATERIALS[m].name.toLowerCase(), m]) if (s.startsWith(`${prefix} `)) return { material: m, name: s.slice(prefix.length).trim() };
+    for (const prefix of [materialName(m).toLowerCase(), m]) if (s.startsWith(`${prefix} `)) return { material: m, name: s.slice(prefix.length).trim() };
   }
   return { material: null, name: s };
 }
@@ -90,7 +90,7 @@ export function resolveFilament(cell: string, filaments: ManifestFilament[], mat
   const { material: said, name } = splitMaterial(v);
   const byCode = filaments.find((f) => f.code === v);
   const hit = byCode ?? (said ? filaments.find((f) => mat(f) === said && f.name.toLowerCase() === name) : mine.find((f) => f.name.toLowerCase() === name));
-  const label = MATERIALS[material].name;
+  const label = materialName(material);
   if (hit && mat(hit) === material) return { code: hit.code };
   if (hit) {
     const same = sameColour({ code: hit.code, name: hit.name, hex: hit.hex ?? "#808080" }, mine.map((f) => ({ code: f.code, name: f.name, hex: f.hex ?? "#808080" })));
@@ -98,7 +98,7 @@ export function resolveFilament(cell: string, filaments: ManifestFilament[], mat
       const exact = same.name.toLowerCase() === hit.name.toLowerCase();
       return {
         code: same.code,
-        warning: `'${cell}' is ${MATERIALS[mat(hit)].name} ${hit.name}; this project prints ${label}, so ${label} ${same.name} (${same.code})${exact ? "" : ", the nearest colour"}`,
+        warning: `'${cell}' is ${materialName(mat(hit))} ${hit.name}; this project prints ${label}, so ${label} ${same.name} (${same.code})${exact ? "" : ", the nearest colour"}`,
       };
     }
   }

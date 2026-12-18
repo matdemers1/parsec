@@ -1,4 +1,4 @@
-import { DEFAULT_MATERIAL, MATERIALS, type Material } from "./materials.ts";
+import { DEFAULT_MATERIAL, type Material, materialDensity } from "./materials.ts";
 import type { Preset } from "./settings.ts";
 
 export interface Slice {
@@ -72,7 +72,7 @@ export const DEFAULT_RATES: Record<Preset, { gramsPerMm3: number; secondsPerMm3:
 
 /** DEFAULT_RATES for a material: the same volume of PETG HF weighs 1.28/1.26 of PLA Basic's. */
 export function defaultRates(material: Material = DEFAULT_MATERIAL): Record<Preset, { gramsPerMm3: number; secondsPerMm3: number }> {
-  const k = MATERIALS[material].density / MATERIALS["pla-basic"].density;
+  const k = materialDensity(material) / materialDensity("pla-basic");
   if (k === 1) return DEFAULT_RATES;
   return {
     standard: { ...DEFAULT_RATES.standard, gramsPerMm3: DEFAULT_RATES.standard.gramsPerMm3 * k },

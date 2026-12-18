@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import type { AmsTray } from "../shared/telemetry.ts";
 import { createDraft, discardDraft } from "./imports.ts";
-import { MATERIAL_IDS, MATERIALS, materialFilaments, parseMaterial, sameColour, type Material } from "./materials.ts";
+import { MATERIAL_IDS, materialFilaments, parseMaterial, sameColour, type Material, materialName } from "./materials.ts";
 import { movePlate, setPinned } from "./plates.ts";
 import { printersLive } from "./printerLive.ts";
 import { createProject, Forbidden, NotFound, projectById, projectDirs, type Project } from "./projects.ts";
@@ -38,7 +38,7 @@ export async function runoutProject(sql: Sql, userId: string, material: Material
   if (r) return projectById(sql, r.id);
   if (!create) return null;
   // Made in setup so it never shows in a list half-made, then hidden for good.
-  const p = await createProject(sql, userId, { name: `Common prints (${MATERIALS[material].name})`, material, setup: true });
+  const p = await createProject(sql, userId, { name: `Common prints (${materialName(material)})`, material, setup: true });
   await sql`update projects set runout = true, setup = false, rank = 0 where id = ${p.id}`;
   return (await projectById(sql, p.id))!;
 }
@@ -291,7 +291,7 @@ export async function amsSpools(sql: Sql, userId: string): Promise<AmsSpool[]> {
       const needed = slots.slice(0, 3).some((s) => s.filamentCode === f.code);
       let comingOut: string | null = null;
       if (up && !needed) {
-        if (up.materialChange || up.material !== f.material) comingOut = `${p.name} switches to ${MATERIALS[up.material as Material]?.name ?? up.material} next, for ${up.project}`;
+        if (up.materialChange || up.material !== f.material) comingOut = `${p.name} switches to ${materialName(up.material)} next, for ${up.project}`;
         else if (!loaded.has(up.filamentCode)) comingOut = `${p.name} needs ${up.filament} loaded next, for ${up.project}`;
       }
       out.push({
@@ -342,7 +342,7 @@ export async function printFirst(sql: Sql, userId: string, input: { itemId: numb
   if (!pr) throw new Forbidden("that printer isn't yours");
   const project = await runoutProject(sql, userId, f.material);
   const [t] = await sql<{ parts: TemplatePart[] }[]>`select parts from runout_templates where item_id = ${item.id} and project_id = ${project.id}`;
-  if (!t) throw new NotFound(`${item.title} isn't set up for ${MATERIALS[f.material].name}; remove it and add it again`);
+  if (!t) throw new NotFound(`${item.title} isn't set up for ${materialName(f.material)}; remove it and add it again`);
   // A printer added since the project was made joins it; a paused one is resumed, since the owner picked it.
   await sql`
     insert into project_printers (project_id, printer_id, position, paused)

@@ -6,12 +6,13 @@ import { loadParts, totals, type PartView } from "./model.ts";
 import { filamentSwaps, plan, type LayoutItem } from "./planner.ts";
 import { chargePlate, unchargePlate } from "./shelf.ts";
 import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
-import { ensureSlices } from "./slicing.ts";
+import { ensureSlices, sliceSeedDir } from "./slicing.ts";
+import { cannotPrint } from "./bambuProfiles.ts";
 import type { Poly } from "../shared/geom.ts";
 import { attachNeeds, placeImported, stageReport } from "./steps.ts";
 import { stlPath } from "./assets.ts";
 import { footprintCached } from "./footprint.ts";
-import { DEFAULT_MATERIAL, MATERIALS, materialFilaments, sameColour, type Material } from "./materials.ts";
+import { DEFAULT_MATERIAL, MATERIALS, ensureColour, isLegacy, knownMaterial, materialFilaments, materialName, sameColour, type Material } from "./materials.ts";
 import { Forbidden, NotFound, projectById, projectDirs } from "./projects.ts";
 import { fitMesh, readStl } from "./stl.ts";
 
@@ -62,23 +63,33 @@ export async function setProjectMaterial(sql: Sql, projectId: number, material: 
   if (!project) throw new NotFound("no such project");
   if (project.kind === "falcon") throw new Forbidden("the v1 build maps LEGO colours to PLA Basic; it stays PLA");
   if (project.material === material) return null;
-  const palette = await materialFilaments(sql, material);
-  if (!palette.length) throw new Error(`no ${MATERIALS[material].name} filaments seeded`);
+  if (!knownMaterial(material)) throw new Forbidden(`Parsec doesn't know the filament ${material}`);
+  const palette = await materialFilaments(sql, material, { projectId });
   const used = await sql<Filament[]>`
     select f.code, f.name, f.hex from filaments f where f.material <> ${material}
-      and f.code in (select filament_code from parts where project_id = ${projectId})`;
+      and f.code in (select filament_code from parts where project_id = ${projectId} union select unnest(palette) from parts where project_id = ${projectId})`;
+  // Each colour's twin in the new material: the nearest of Bambu's list (PLA Basic, PETG HF), else the same name and hex
+  // added as a colour of the new material (PARSEC-T-22.2), so nothing changes colour by surprise.
+  const twin = new Map<string, Filament>();
+  for (const f of used) {
+    if (isLegacy(material) && palette.length) twin.set(f.code, sameColour(f, palette)!);
+    else {
+      const code = await ensureColour(sql, material, f.hex, userId, f.name);
+      twin.set(f.code, { code, name: f.name, hex: f.hex });
+    }
+  }
   await sql.begin(async (tx) => {
     await tx`update projects set material = ${material} where id = ${projectId}`;
-    for (const f of used) {
-      const to = sameColour(f, palette)!;
-      await tx`update parts set filament_code = ${to.code}, colour = ${to.name} where project_id = ${projectId} and filament_code = ${f.code}`;
+    for (const [from, to] of twin) {
+      await tx`update parts set filament_code = ${to.code}, colour = ${to.name} where project_id = ${projectId} and filament_code = ${from}`;
+      await tx`update parts set palette = array_replace(palette, ${from}, ${to.code}) where project_id = ${projectId} and ${from} = any(palette)`;
     }
     await tx`delete from part_slices where project_id = ${projectId}`;
     // Jobs for the old material go; a running one drops itself when it finishes (runJob).
     await tx`delete from slice_jobs where project_id = ${projectId} and status <> 'running'`;
     await tx`insert into events (user_id, project_id, action, before, after) values (${userId}, ${projectId}, 'material', ${tx.json({ material: project.material })}, ${tx.json({ material })})`;
   });
-  return replan(sql, projectId, userId, `material ${MATERIALS[material].name}`);
+  return replan(sql, projectId, userId, `material ${materialName(material)}`);
 }
 
 export async function colourMap(sql: Sql, projectId: number): Promise<Map<string, string>> {
@@ -224,7 +235,9 @@ async function planKept(t: Sql, projectId: number, s: Settings, printers: Printe
   for (const p of ahead) startHours.set(p.printer_id, (startHours.get(p.printer_id) ?? 0) + p.seconds / 3600);
   // Paused printers keep what they have; new plates go to the rest (PARSEC-T-13.2). With every printer paused nothing
   // is queued, and nothing is called too big either: the parts are waiting, not homeless.
-  const active = printers.filter((p) => !p.paused);
+  // A printer whose nozzle can't take the project's filament (PARSEC-T-22.3) sits out like a paused one.
+  const [{ material }] = await t<{ material: Material }[]>`select material from projects where id = ${projectId}`;
+  const active = printers.filter((p) => !p.paused && !cannotPrint(sliceSeedDir(), p, material));
   const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
   const result = active.length
     ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
@@ -266,6 +279,10 @@ export interface PlateRow {
   project_id: number;
   printer_id: number;
   filament_code: string;
+  /** Every filament slot in order, slot 1 = filament_code; null on a one-colour plate (PARSEC-T-22.5). */
+  filaments?: string[] | null;
+  /** Grams per slot, with `filaments`. */
+  filament_grams?: number[] | null;
   lego_colours: string[];
   preset: Preset;
   status: "queued" | "printing" | "done";
@@ -434,7 +451,22 @@ export async function overview(sql: Sql, projectId: number) {
   const zero: Agg = { n: 0, seconds: 0, grams: 0 };
   const printers = profiles.map((pr) => {
     const get = (st: string): Agg => remaining.find((r) => r.printer_id === pr.id && r.status === st) ?? zero;
-    return { id: pr.id, code: pr.code, name: pr.name, model: pr.model, bed: pr.bed, exclude: pr.exclude, paused: pr.paused ?? false, queued: get("queued"), printing: get("printing"), done: get("done") };
+    return {
+      id: pr.id,
+      code: pr.code,
+      name: pr.name,
+      model: pr.model,
+      bed: pr.bed,
+      exclude: pr.exclude,
+      nozzle: pr.nozzle,
+      nozzleType: pr.nozzleType ?? null,
+      paused: pr.paused ?? false,
+      // Why it can't print this project's filament (PARSEC-T-22.3); null when it can.
+      unable: cannotPrint(sliceSeedDir(), pr, material),
+      queued: get("queued"),
+      printing: get("printing"),
+      done: get("done"),
+    };
   });
   const util = await learnedUtilisation(sql, projectId, s.utilisation);
   const report = await stageReport(sql, projectId);
@@ -447,7 +479,7 @@ export async function overview(sql: Sql, projectId: number) {
 
   return {
     settings: s,
-    material: { id: material, name: MATERIALS[material].name },
+    material: { id: material, name: materialName(material) },
     totals: t,
     progress: {
       pieces: piecesDone,

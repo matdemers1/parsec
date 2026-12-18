@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql } from "../db/index.ts";
 import { can, siteRole } from "../auth/rbac.ts";
-import { MATERIAL_IDS, MATERIALS, parseMaterial, type Material } from "../domain/materials.ts";
+import { MATERIAL_IDS, parseMaterial, type Material, materialName } from "../domain/materials.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
 import { ADDONS, addAddons, addonCells, deleteAddon, updateAddon } from "../domain/addons.ts";
@@ -153,7 +153,7 @@ export function libraryRoutes() {
     if (want !== undefined && !material) return c.json({ error: `material is one of ${MATERIAL_IDS.join(", ")}` }, 400);
     const rows = await sql<{ code: string; name: string; hex: string; material: Material }[]>`
       select code, name, hex, material from filaments where ${material ? sql`material = ${material}` : sql`true`} order by name, material`;
-    return c.json(rows.map((f) => ({ ...f, materialName: MATERIALS[f.material].name })));
+    return c.json(rows.map((f) => ({ ...f, materialName: materialName(f.material) })));
   });
 
   r.get("/libraries", requireUser, async (c) => {

@@ -1,15 +1,17 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Sql } from "../db/index.ts";
 import { partCutters, stlPath } from "./assets.ts";
 import { orientationFor } from "./fit.ts";
-import { DEFAULT_MATERIAL, MATERIALS, type Material } from "./materials.ts";
+import { DEFAULT_MATERIAL, type Material, materialName } from "./materials.ts";
+import { cannotPrint, ensureTemplate, type ProfileSource, type TemplateRequest } from "./bambuProfiles.ts";
 import { printerLibrary } from "./printers.ts";
 import { projectById, projectDirs } from "./projects.ts";
-import { getSettings, projectPrinters, type Preset } from "./settings.ts";
+import { getSettings, parseSliceKey, projectPrinters, sliceKey, type Preset } from "./settings.ts";
 import { libraryFilePath } from "./library.ts";
 import { fitMesh, fitSize, readStl, readStlIndexed, type Down, type FitScale } from "./stl.ts";
 import { write3mf, write3mfFile } from "./threemf.ts";
@@ -25,9 +27,11 @@ import { write3mf, write3mfFile } from "./threemf.ts";
 export interface SliceResult {
   grams: number;
   seconds: number;
+  /** Grams per filament slot, when the plate has more than one filament (PARSEC-T-22.5). */
+  each?: number[];
 }
 
-export interface SliceBackend {
+export interface SliceBackend extends Partial<ProfileSource> {
   name: string;
   slice(threeMf: Uint8Array): Promise<SliceResult>;
   /** Slice and return the printable 3MF (with Metadata/plate_1.gcode), for sending to a printer (PARSEC-T-17.5). */
@@ -42,9 +46,20 @@ export function httpBackend(url: string): SliceBackend {
     name: url,
     async slice(threeMf) {
       const res = await fetch(new URL("/slice", url), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
-      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; grams?: number; seconds?: number; error?: string };
+      const body = (await res.json().catch(() => ({}))) as { ok?: boolean; grams?: number; seconds?: number; each?: number[]; error?: string };
       if (!res.ok || !body.ok) throw new SliceError(body.error ?? `slicer said ${res.status}`);
-      return { grams: body.grams!, seconds: body.seconds! };
+      return { grams: body.grams!, seconds: body.seconds!, ...(body.each && body.each.length > 1 ? { each: body.each } : {}) };
+    },
+    async catalog() {
+      const res = await fetch(new URL("/catalog", url), { signal: AbortSignal.timeout(60_000) });
+      if (!res.ok) throw new Error(`slicer catalogue: ${res.status}`);
+      return (await res.json()) as Awaited<ReturnType<ProfileSource["catalog"]>>;
+    },
+    async template(req) {
+      const res = await fetch(new URL("/template", url), { method: "POST", body: JSON.stringify(req), headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(5 * 60_000) });
+      const body = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
+      if (!res.ok) throw new SliceError(body.error ?? `slicer said ${res.status}`);
+      return body;
     },
     async exportPrintable(threeMf) {
       const res = await fetch(new URL("/export", url), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
@@ -57,12 +72,30 @@ export function httpBackend(url: string): SliceBackend {
 const run = promisify(execFile);
 const UNITS: Record<string, number> = { d: 86400, h: 3600, m: 60, s: 1 };
 
-/** Read grams and seconds from a Bambu G-code header. */
+/** Read grams and seconds from a Bambu G-code header: one weight per filament, comma-separated (PARSEC-T-22.5). */
 export function parseGcodeHead(head: string): SliceResult | null {
-  const g = /total filament weight \[g\] : ([\d.]+)/.exec(head);
+  const g = /total filament weight \[g\] : ([\d.,]+)/.exec(head);
   const t = /model printing time: ([^;\n]+)/.exec(head);
   if (!g || !t) return null;
-  return { grams: Number(g[1]), seconds: [...t[1].matchAll(/(\d+)([dhms])/g)].reduce((a, m) => a + Number(m[1]) * UNITS[m[2]], 0) };
+  const each = g[1].split(",").filter(Boolean).map(Number);
+  const grams = Math.round(each.reduce((a, b) => a + b, 0) * 100) / 100;
+  return { grams, seconds: [...t[1].matchAll(/(\d+)([dhms])/g)].reduce((a, m) => a + Number(m[1]) * UNITS[m[2]], 0), ...(each.length > 1 ? { each } : {}) };
+}
+
+/** The slicer service's own script, run from the command line for the catalogue and templates on a Mac. */
+const SLICER_SCRIPT = fileURLToPath(new URL("../../slicer/server.py", import.meta.url));
+
+function runScript(cli: string, args: string[], input?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const p = spawn("python3", [SLICER_SCRIPT, ...args], { env: { ...process.env, BAMBU_CLI: cli }, timeout: 5 * 60_000 });
+    let out = "";
+    let err = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (err += d));
+    p.on("error", reject);
+    p.on("close", (code) => (code === 0 ? resolve(out) : reject(new SliceError(err.trim().split("\n").at(-1) || `exit ${code}`))));
+    p.stdin.end(input ?? "");
+  });
 }
 
 /** A local Bambu Studio CLI: the same thing the service does, for development on the Mac. */
@@ -83,6 +116,12 @@ export function cliBackend(cli: string): SliceBackend {
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    },
+    async catalog() {
+      return JSON.parse(await runScript(cli, ["catalog"])) as Awaited<ReturnType<ProfileSource["catalog"]>>;
+    },
+    async template(req: TemplateRequest) {
+      return JSON.parse(await runScript(cli, ["template"], JSON.stringify(req))) as Record<string, unknown>;
     },
     async exportPrintable(threeMf) {
       const dir = mkdtempSync(join(tmpdir(), "parsec-export-"));
@@ -111,6 +150,11 @@ export function backendFromEnv(): SliceBackend | null {
  * the part changes (forgetSlices) or someone retries it: it would fail the same way, and every drained queue re-plans,
  * which queued it again (the Printer Console's step skins did that every few seconds for two days).
  */
+/** Where the printer library lives for slicing's checks; the server sets it (main.ts), tests use the default. */
+let SEED = "seed";
+export const setSliceSeedDir = (dir: string) => void (SEED = dir);
+export const sliceSeedDir = () => SEED;
+
 export async function ensureSlices(sql: Sql, projectId: number): Promise<number> {
   const project = await projectById(sql, projectId);
   if (!project || project.kind === "falcon") return 0;
@@ -132,7 +176,8 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
     // from its volume, calibrated by the project's sliced parts. Its 3MF is still made in full.
     if ((p.tris ?? 0) > SLICE_MAX_TRIS) continue;
     const size = fitSize([p.size_x, p.size_y!, p.size_z!], p.fit_scale);
-    const models = new Set(printers.filter((pr) => orientationFor(size, p.down, s.scale, pr.bed, p.fixed_down)).map((pr) => pr.model));
+    // One slice per model and nozzle (sliceKey): printers of the same kind share it (PARSEC-T-22.3).
+    const models = new Set(printers.filter((pr) => orientationFor(size, p.down, s.scale, pr.bed, p.fixed_down) && !cannotPrint(SEED, pr, project.material)).map((pr) => sliceKey(pr)));
     // Library parts can be huge: slice only the preset they print in (the other falls back to a volume estimate).
     const presets: Preset[] = p.library_file_id ? [p.preset] : ["strength", "standard"];
     for (const model of models)
@@ -173,8 +218,15 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null; hole_mm: number; cutter_stl: string | null }[]>`
     select stl, size_x, size_y, size_z, down, fit_scale, no_brim, fixed_down, supports, library_file_id, hole_mm, cutter_stl from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
   if (!part) throw new SliceError("part is gone");
-  const lib = printerLibrary(seedDir).find((p) => p.key === job.model);
-  if (!lib) throw new SliceError(`no printer model ${job.model}`);
+  // The job's key is the model, with the nozzle when it isn't 0.4 (sliceKey).
+  const { model, nozzle } = parseSliceKey(job.model);
+  const lib = printerLibrary(seedDir).find((p) => p.key === model);
+  if (!lib) throw new SliceError(`no printer model ${model}`);
+  try {
+    await ensureTemplate(seedDir, { model, nozzle, preset: job.preset, material, slots: 1 });
+  } catch (e) {
+    throw new SliceError((e as Error).message);
+  }
   const o = orientationFor(fitSize([part.size_x, part.size_y, part.size_z], part.fit_scale), part.down, Number(job.scale), lib.bed, part.fixed_down);
   if (!o) throw new SliceError(`doesn't fit the ${lib.name}`);
   if (part.library_file_id) {
@@ -186,10 +238,11 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       const out = join(dir, "job.3mf");
       write3mfFile(
         {
-          model: job.model,
+          model,
+          nozzle,
           preset: job.preset,
           scale: Number(job.scale),
-          filament: { name: MATERIALS[material].name, hex: "#808080" },
+          filament: { name: materialName(material), hex: "#808080" },
           material,
           bedType: "Textured PEI Plate",
           pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
@@ -212,10 +265,11 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   const cutters = partCutters(projectDirs(project).files, part, mesh, Number(job.scale));
   return write3mf(
     {
-      model: job.model,
+      model,
+      nozzle,
       preset: job.preset,
       scale: Number(job.scale),
-      filament: { name: MATERIALS[material].name, hex: "#808080" },
+      filament: { name: materialName(material), hex: "#808080" },
       material,
       bedType: "Textured PEI Plate",
       pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],

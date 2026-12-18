@@ -1,11 +1,9 @@
 import tls from "node:tls";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { encryptSecret } from "../auth/totp.ts";
 import { Forbidden, NotFound } from "./projects.ts";
 import { isLanHost } from "./watcher.ts";
-import { printerFromRow, type Bed, type PrinterProfile, type Rect } from "./settings.ts";
+import { printerFromRow, type PrinterProfile } from "./settings.ts";
 import { reachablePrinters, type PrinterAccess } from "./sharing.ts";
 
 /**
@@ -14,22 +12,8 @@ import { reachablePrinters, type PrinterAccess } from "./sharing.ts";
  * some of its owner's printers.
  */
 
-export interface LibraryPrinter {
-  key: string;
-  model: string;
-  name: string;
-  bed: Bed;
-  exclude: Rect[];
-  nozzle: number;
-  extruders: number;
-  presets: { machine: string; strength: string; standard: string; filament: string };
-}
-
-let library: LibraryPrinter[] | null = null;
-export function printerLibrary(seedDir: string): LibraryPrinter[] {
-  library ??= (JSON.parse(readFileSync(join(seedDir, "printer-library.json"), "utf8")) as { printers: LibraryPrinter[] }).printers;
-  return library;
-}
+export { printerLibrary, type LibraryPrinter } from "./bambuProfiles.ts";
+import { NOZZLE_TYPES, nozzlesFor, printerLibrary } from "./bambuProfiles.ts";
 
 /**
  * Your printers, then those shared with you (PARSEC-P-19), with `access` and whose they are. `projects` lists only
@@ -68,6 +52,23 @@ export async function addPrinter(sql: Sql, seedDir: string, userId: string, inpu
 export async function renamePrinter(sql: Sql, userId: string, id: number, name: string) {
   const r = await sql`update printers set name = ${name.trim()} where id = ${id} and owner_id = ${userId}`;
   if (r.count === 0) throw new NotFound("no such printer");
+}
+
+/**
+ * Set a printer's nozzle (PARSEC-T-22.3): its size, one Bambu Studio has a profile for on that model, and what it's
+ * made of. Returns the projects it prints for, which re-plan: parts slice afresh for the new size, and a filament the
+ * nozzle can't take leaves the printer out of that project.
+ */
+export async function setNozzle(sql: Sql, seedDir: string, userId: string, id: number, input: { nozzle?: number; nozzleType?: string | null }): Promise<number[]> {
+  const [p] = await sql<{ model: string; nozzle: number; nozzle_type: string | null }[]>`select model, nozzle, nozzle_type from printers where id = ${id} and owner_id = ${userId}`;
+  if (!p) throw new NotFound("no such printer");
+  const nozzle = input.nozzle ?? p.nozzle;
+  if (!nozzlesFor(seedDir, p.model).includes(nozzle)) throw new Forbidden(`Bambu Studio has no ${nozzle} mm nozzle profile for this printer; pick one of ${nozzlesFor(seedDir, p.model).join(", ")} mm`);
+  const type = input.nozzleType === undefined ? p.nozzle_type : input.nozzleType;
+  if (type !== null && !NOZZLE_TYPES.includes(type)) throw new Forbidden(`a nozzle is one of ${NOZZLE_TYPES.join(", ")}`);
+  if (nozzle === p.nozzle && type === p.nozzle_type) return [];
+  await sql`update printers set nozzle = ${nozzle}, nozzle_type = ${type} where id = ${id}`;
+  return (await sql<{ project_id: number }[]>`select project_id from project_printers where printer_id = ${id}`).map((r) => r.project_id);
 }
 
 /** Remove a printer that no project prints on and no plate ever used. */
