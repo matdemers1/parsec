@@ -41,6 +41,22 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   Build the image on Nebula with `slicer/build.sh`.
 - **Materials** (`/materials`): filament per section or per part; the v1 build keeps its LEGO colour mapping.
 
+## Filaments, nozzles and multi-colour (P-22)
+
+- **Any filament**: a project prints in any filament line Bambu Studio has a profile for (PLA Matte, PETG Basic,
+  PLA-CF, Polymaker, eSUN…), picked in New project or project Settings. The slicer service lists them (`/catalog`) and
+  writes the project settings for each printer, nozzle and filament count (`/template`); Parsec caches both in
+  `DATA_DIR`. Without the slicer service it offers PLA Basic and PETG HF from the seed.
+- **Your own colours**: PLA Basic and PETG HF come with Bambu's colour list. For any filament you can add colours
+  (name, hex, optional price per kg) on the project's Materials page; the price goes into the plate 3MFs, so printer
+  history and Stats count it.
+- **Nozzles** (printer page): size and material per printer, or "use what it reports". Slices are per nozzle; a
+  printer whose nozzle can't take the filament (carbon or glass fibre needs hardened steel) is left out of the plan, and
+  Queues says why.
+- **Multi-colour models**: a MakerWorld 3MF's painted colours and multi-part objects come through import. Each piece
+  keeps its palette, a plate holds pieces with the same palette, the plate 3MF carries the paint, and sending a plate
+  asks for an AMS tray per filament. The shelf is charged per filament from the slicer's grams.
+
 ## Steps and stages (P-7)
 
 - **Steps board** (`/steps`): a project is sections of steps; each step uses some of each part's pieces. Drag grips to

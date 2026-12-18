@@ -5,7 +5,7 @@ import { api, type Plate, type PlateLive, type Queue, type ReplanResult } from "
 import { hours, kg, plateName } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
-import { FilamentTag, PartThumb } from "./bits.tsx";
+import { PartThumb, PlateFilaments } from "./bits.tsx";
 
 export function usePlateAction() {
   const { base } = useProject();
@@ -122,7 +122,7 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
         <Link to={to(`/plates/${plate.id}`)} className="font-mono text-sm font-semibold hover:text-ginger">
           {plateName(plate)}
         </Link>
-        <FilamentTag name={plate.filament.name} hex={plate.filament.hex} />
+        <PlateFilaments filament={plate.filament} filaments={plate.filaments} />
         <span className="chip">{plate.preset === "strength" ? "Strength" : "Standard"}</span>
         {plate.failCount > 0 && <span className="chip border-bad/50 text-bad">retry ×{plate.failCount}</span>}
         {plate.pinned && plate.status === "queued" && (

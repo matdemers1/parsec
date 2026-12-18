@@ -171,6 +171,7 @@ export async function editDraftPart(sql: Sql, project: Project, importId: number
       qty = coalesce(${e.qty ?? null}, qty),
       preset_override = coalesce(${e.preset ?? null}, preset_override),
       filament_code = coalesce(${e.filament ?? null}, filament_code),
+      palette = case when palette is null or ${e.filament ?? null}::text is null then palette else array_cat(array[${e.filament ?? null}::text], palette[2:]) end,
       down = coalesce(${e.down ?? null}, down),
       steps = coalesce(${e.section ?? null}, steps)
     where project_id = ${project.id} and elem = ${elem}`;

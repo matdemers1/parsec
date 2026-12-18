@@ -66,12 +66,21 @@ export interface PrinterProfile {
   bed: Bed;
   exclude: Rect[];
   nozzle: number;
+  /** What the nozzle is made of (PARSEC-T-22.3); null if nobody said. */
+  nozzleType?: NozzleType | null;
   /** Paused for this project (PARSEC-T-13.2). */
   paused?: boolean;
 }
 
-/** What a project prints in (PARSEC-T-13.1). */
-export type Material = "pla-basic" | "petg-hf";
+export type NozzleType = "stainless_steel" | "hardened_steel" | "tungsten_carbide";
+export const NOZZLE_TYPES: { id: NozzleType; name: string }[] = [
+  { id: "stainless_steel", name: "Stainless steel" },
+  { id: "hardened_steel", name: "Hardened steel" },
+  { id: "tungsten_carbide", name: "Tungsten carbide" },
+];
+
+/** What a project prints in (PARSEC-T-13.1): 'pla-basic', 'petg-hf' or any line of the catalogue (PARSEC-T-22.2). */
+export type Material = string;
 export const MATERIALS: { id: Material; name: string; note: string }[] = [
   { id: "pla-basic", name: "PLA Basic", note: "Bambu PLA Basic" },
   { id: "petg-hf", name: "PETG HF", note: "Bambu PETG HF: heat-tolerant, Textured PEI plate" },
@@ -131,6 +140,8 @@ export interface Plate {
   status: "queued" | "printing" | "done";
   preset: Preset;
   filament: Filament;
+  /** A multi-colour plate's filaments in slot order, with grams when known (PARSEC-T-22.5); null for one colour. */
+  filaments?: (Filament & { grams: number | null })[] | null;
   legoColours: string[];
   grams: number;
   hours: number;
@@ -175,6 +186,8 @@ export interface Queue {
   exclude: Rect[];
   /** Sitting this project out: keeps its plates, takes no new ones (PARSEC-T-13.2). */
   paused: boolean;
+  /** Why it can't print the project's filament (PARSEC-T-22.3); null when it can. */
+  unable?: string | null;
   busyElsewhere: { project: string; seq: number } | null;
   printing: Plate[];
   queued: Plate[];
@@ -241,6 +254,10 @@ export interface Part {
   name: string;
   colour: string;
   filament: string | null;
+  /** A multi-colour part's filaments, slot 1 first (PARSEC-T-22.4); null for one colour. */
+  palette?: Filament[] | null;
+  /** Each palette filament's share of the part's grams, once sliced. */
+  shares?: number[] | null;
   hex: string;
   qty: number;
   page: number;
@@ -557,6 +574,8 @@ export interface PlateBrief {
   filamentCode: string;
   filament: string;
   hex: string;
+  /** A multi-colour plate's filaments in slot order (PARSEC-T-22.5). */
+  slots?: Filament[] | null;
   pieces: number;
   grams: number;
   hours: number;
@@ -678,6 +697,8 @@ export interface ImportPlan {
   plates: {
     printerId: number;
     filament: Filament;
+    /** A multi-colour plate's filaments (PARSEC-T-22.5). */
+    filaments?: Filament[] | null;
     preset: "strength" | "standard";
     grams: number;
     hours: number;

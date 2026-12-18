@@ -22,6 +22,8 @@ import {
   type MyPrinter,
 } from "../lib/api.ts";
 import { hours, int, kg } from "../lib/format.ts";
+import { materialLabel, useMaterials } from "../lib/materials.ts";
+import { MaterialPicker } from "../components/MaterialPicker.tsx";
 import {
   holdFiles,
   nameFromFile,
@@ -176,13 +178,19 @@ export function NewProjectStart() {
             <span className={label}>Material</span>
             <Segmented
               label="Material"
-              options={MATERIALS.map((m) => ({ id: m.id, label: m.name }))}
-              value={material}
-              onChange={setMaterial}
+              options={[...MATERIALS.map((m) => ({ id: m.id, label: m.name })), { id: "other", label: "Other filament…" }]}
+              value={MATERIALS.some((m) => m.id === material) ? material : "other"}
+              onChange={(v) => setMaterial(v === "other" ? (MATERIALS.some((m) => m.id === material) ? "bambu-pla-matte" : material) : v)}
             />
+            {!MATERIALS.some((m) => m.id === material) && (
+              <div className="mt-2">
+                <MaterialPicker value={material} onChange={(id) => setMaterial(id)} label="Other filament" />
+              </div>
+            )}
             <p className="mt-1.5 text-xs text-fg-muted">
-              The file's colours are matched to your nearest filament in this
-              material.
+              {MATERIALS.some((m) => m.id === material)
+                ? "The file's colours are matched to your nearest filament in this material."
+                : "The file's colours become colours of yours in this filament, named after the nearest PLA colour."}
             </p>
           </div>
           <div>
@@ -747,12 +755,17 @@ function PlatesStep({
                       <span className="font-mono text-xs text-fg-muted">
                         #{i + 1}
                       </span>
-                      <span
-                        className="h-3 w-3 shrink-0 rounded-full border border-edge"
-                        style={{ background: pl.filament.hex }}
-                      />
-                      <span className="min-w-0 flex-1 truncate font-medium">
-                        {pl.filament.name}
+                      {(pl.filaments ?? [pl.filament]).map((f, k) => (
+                        <span
+                          key={k}
+                          className="-mr-1 h-3 w-3 shrink-0 rounded-full border border-edge"
+                          style={{ background: f.hex }}
+                        />
+                      ))}
+                      <span className="ml-1 min-w-0 flex-1 truncate font-medium">
+                        {(pl.filaments ?? [pl.filament])
+                          .map((f) => f.name)
+                          .join(" + ")}
                       </span>
                       <span className="font-mono text-xs text-fg-muted">
                         {pl.pieces} pc · {hours(pl.hours)}
@@ -944,6 +957,7 @@ function MaterialsStep({
         a[1].reduce((s, p) => s + p.qty, 0),
     );
   }, [draft.data]);
+  const materials = useMaterials();
   if (!draft.data || !filaments.data) return <Spinner />;
   const fil = filaments.data;
   const name = (code: string | null) =>
@@ -955,7 +969,7 @@ function MaterialsStep({
           title="Colours in the file"
           right={
             <span className="text-xs text-fg-muted">
-              {MATERIALS.find((m) => m.id === material)?.name}
+              {materialLabel(material, materials.list)}
             </span>
           }
         >

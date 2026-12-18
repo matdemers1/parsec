@@ -27,12 +27,18 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | | |
 |---|---|
 | `GET /api/projects` | Projects you can see: `slug`, `name`, `kind`, `public`, `material`, `role` |
-| `POST /api/projects` | `{ name, public?, printerIds?, material? }` → `{ id, slug, name, material }`. Gets all your printers unless you list ids. `material` is `"pla-basic"` (default) or `"petg-hf"` (names `"PLA Basic"`/`"PETG HF"` work too) |
+| `POST /api/projects` | `{ name, public?, printerIds?, material? }` → `{ id, slug, name, material }`. Gets all your printers unless you list ids. `material` is `"pla-basic"` (default), `"petg-hf"` or any line in `GET /api/materials`, by key or name (`"bambu-pla-matte"`, `"Bambu PLA Matte"`) |
 | `GET /api/projects/setup` | Projects you're still setting up in the guided New project flow (made with `setup: true` on `POST /api/projects`): hidden from lists and visitors until `POST /api/p/<slug>/setup/finish` `{ importId? }` commits the import and creates it; `DELETE /api/p/<slug>/setup` throws one away with its uploads |
 | `GET /api/printers` | Your printers: `id`, `code`, `model`, `bed` |
 | `GET /api/printers/live` | Each printer as it last reported (PARSEC-T-17.2): `connected`, `updatedAt`, `telemetry` (state, stage, job, temperatures, fans, speed, lights, door, AMS, HMS errors). `/api/printers/live/stream` is the same as server-sent events |
 | `POST /api/printers/:id/command` | Control a printer you own (PARSEC-T-17.4), with a **Read and change** token too (owner's choice, 2026-12-05): `{ kind: "pause" \| "resume" \| "home" \| "unload" \| "clearError" }`, `{ kind: "stop", confirm: true }`, `{ kind: "speed", level: 1-4 }`, `{ kind: "light", on }`, `{ kind: "temp", heater: "nozzle" \| "bed" \| "chamber", target }`, `{ kind: "fan", fan: "part" \| "aux" \| "chamber", percent }`, `{ kind: "move", axis, mm }`, `{ kind: "load", unit, slot }`, `{ kind: "detection", module, on, sensitivity? }`, `{ kind: "recording", on }` (camera recording to the SD card). `409` with the reason when the printer's state doesn't allow it. Every command is logged: `GET /api/printers/:id/commands` |
-| `GET /api/filaments?material=` | Bambu filament colours: `code`, `name`, `hex`, `material`, `materialName`. `?material=petg-hf` for one material |
+| `GET /api/materials` | Every filament line Parsec can print (PARSEC-T-22.2), from the slicer's catalogue (`source: "slicer"`, else `"seed"`, the two below): `id`, `name`, `line`, `vendor`, `type`, `density`, `hrc` (nozzle hardness it needs: above 20 wants hardened steel), `cost`, `support`, `seeded` (comes with Bambu's colour list) |
+| `GET /api/filaments?material=` | Filament colours: Bambu's, and the ones you added: `code`, `name`, `hex`, `material`, `materialName`. `?material=petg-hf` for one material |
+| `GET /api/filament-colours?material=` | Colours for one material: Bambu's (`owner: null`) and yours, with `costPerKg` |
+| `POST /api/filament-colours` | `{ material, name, hex: "#RRGGBB", costPerKg? }`: a colour of your own (code `c…`), seen by you and the projects you're in. A name you already have in that material is refused |
+| `PATCH /api/filament-colours/:code` · `DELETE` | Change one of yours (`name`, `hex`, `costPerKg`, `null` clears the price), or remove one no part, plate or spool uses |
+| `GET /api/printer-library` | Models Parsec knows, with `bed` and the `nozzles` Bambu Studio has profiles for |
+| `PATCH /api/printers/:id` | (owner) `{ name?, nozzle?, nozzleType?: "stainless_steel" \| "hardened_steel" \| "tungsten_carbide" \| null }` (PARSEC-T-22.3). A new nozzle re-slices for it and re-plans the projects it's in; one that can't take a project's filament is left out of its plan |
 | `GET /api/me/storage` | Your upload quota and what's used |
 | `GET /api/shelf` | Your filament shelf: per filament `onHand`, `spools`, `needNext`/`needAll` over every project you own, `short`, `unassigned`; every spool (`grams` at its last weigh-in, `left`, `status`, `plates`); the `barcodes` you've named; `starting` counts until it's set up |
 | `POST /api/shelf/start` | `{ counts: [{ code, grams }] }`: set the shelf up, a spool per count (`[]` starts it empty) |
@@ -58,7 +64,7 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 |---|---|
 | `GET project` | Name, `kind`, `public`, `material`, `materialName`, your `role`, printers |
 | `GET overview` | `material { id, name }`, progress, ETA, per-printer queued/printing/done (`n`, `seconds`, `grams`), grams by filament, parts too big to print |
-| `GET queues?limit=N` | `{ printers: [{ code, name, printing[], queued[], recent[], live }] }`; a plate has `seq`, `filament`, `pieces`, `hours`, `grams`, `preset`, `step` |
+| `GET queues?limit=N` | `{ printers: [{ code, name, paused, unable, printing[], queued[], recent[], live }] }`; a plate has `seq`, `filament`, `filaments` (a multi-colour plate's, in slot order, with `grams`), `pieces`, `hours`, `grams`, `preset`, `step`. `unable` says why the printer is left out (its nozzle can't take the filament) |
 | `GET parts` | Every part with size, quantity, preset, filament, fit, estimate, printed |
 | `GET stock` | Per filament this project uses: `onHand` on its owner's shelf, this project's `needNext` and `needAll`, `needAllProjects`, `short` (counts every project's next plates) |
 | `GET sources` | Models imported from elsewhere: `source { url, title, designer, license }`, `parts`, `committedAt` |
@@ -66,14 +72,19 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 | `POST plates/:id/reprint` `{elem, count}` | Print `count` of a started plate's `elem` again (unusable pieces); they stay on the plate and the re-plan queues them with the part's current fit. `count: 0` takes it back |
 | `PUT project/printers` | (owner) `{ printerIds, paused? }`: the project's printers in order, and which sit it out. A paused printer keeps its printed and printing plates; queued ones re-plan onto the others, and parts only it takes come back as `waiting`. A printer that has printed here can be paused, not removed |
 | `PATCH parts/:elem` | `{ preset?, fitScale?, fitNote?, noBrim?, holeMm?, supports? }`. `supports: true` prints that part with Bambu's tree supports (auto: the slicer places them under overhangs; Parsec doesn't judge overhangs itself). Supports and the brim change only the plate files, never the plan, so queued plates stay; a generic part's numbers are sliced again at the next re-plan. `GET plates/:id` gives each item's `supports` |
-| `PATCH project` | (owner) `{ name?, public?, material? }`. A new material takes every part to the same colour in it (by name, else the nearest), re-slices and re-plans; printed plates stay as they were. The Falcon stays PLA Basic |
+| `PATCH project` | (owner) `{ name?, public?, material? }`. A new material takes every part to the same colour in it (by name, else the nearest; for a filament without Bambu's colour list, a colour of yours with the same name and hex), re-slices and re-plans; printed plates stay as they were. The Falcon stays PLA Basic |
+| `PUT parts/:elem/palette` | `{ slot, code }`: one filament of a multi-colour part (PARSEC-T-22.4); slot 1 is its main one. Re-plans |
+| `POST plates/:id/send` | Slice and start a plate on a watched printer: `{ bedClear: true, tray: { unit, slot } \| "external", trays?, bedLeveling?, flowCali?, timelapse? }`. A multi-colour plate needs `trays`, one AMS tray per filament in slot order (no external spool, no tray twice) |
 
 A finished plate takes its grams off its owner's shelf: open spools of its filament first (least left first), then sealed
 ones, oldest first. Undo gives them back. Nothing is charged until the shelf is set up (P-14).
 
 ### Materials
 
-A project prints in one material, **PLA Basic** (`pla-basic`, the default) or **PETG HF** (`petg-hf`). It decides the
+A project prints in one material: **PLA Basic** (`pla-basic`, the default), **PETG HF** (`petg-hf`), or since P-22 any
+filament line Bambu Studio has profiles for (`GET /api/materials`; key = the line name as a slug, e.g.
+`bambu-pla-matte`). Only PLA Basic and PETG HF come with Bambu's colour list; for the rest, people add their own colours.
+A multi-colour part prints its palette from the same material. The material decides the
 colours its parts can take, the slicer profiles (Bambu's stock `Bambu PETG HF @BBL <printer>` for PETG HF, on the
 Textured PEI plate), the grams (PETG HF weighs 1.28 g/cm³ in Bambu's profile, PLA Basic 1.26) and the filament
 settings in its plate 3MFs.

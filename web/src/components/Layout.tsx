@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useMaterials } from "../lib/materials.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, type ProjectInfo, type ProjectListItem } from "../lib/api.ts";
@@ -810,6 +811,7 @@ function PublicShell() {
 export function Layout() {
   const { signedIn, loading } = useSession();
   const loc = useLocation();
+  useMaterials(); // fills the material names materialLabel reads anywhere (PARSEC-T-22.2)
   if (loading) return null;
   if (signedIn) return <AppShell />;
   if (loc.pathname.startsWith("/p/")) return <PublicShell />;

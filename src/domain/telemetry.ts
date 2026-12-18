@@ -136,6 +136,13 @@ const nozzleLabel = (diameter: number | null, type: string | null) => {
   return [diameter !== null ? `${diameter} mm` : null, kind].filter(Boolean).join(" ");
 };
 
+/** What the nozzle is made of, as Parsec stores it (PARSEC-T-22.3); null when the printer doesn't say. */
+export function nozzleMaterial(type: string | null): "stainless_steel" | "hardened_steel" | "tungsten_carbide" | null {
+  if (type === "stainless_steel" || type === "hardened_steel" || type === "tungsten_carbide") return type;
+  const m = type && /^[A-Z][A-Z](\d\d)$/.exec(type);
+  return m ? (({ "00": "stainless_steel", "01": "hardened_steel", "05": "tungsten_carbide" }) as const)[m[1] as "00"] ?? null : null;
+}
+
 /** The job's name. H2 firmware sends some as "name_name"; show it once. */
 export function jobName(v: unknown): string | null {
   const s = str(v);
@@ -256,7 +263,7 @@ export function parseTelemetry(report: Obj, prefix: string): Telemetry {
     lights: { chamber: chamberLight === null ? null : chamberLight !== "off", work: workLight === "on" || workLight === "off" || workLight === "flashing" ? workLight : null },
     doorOpen,
     wifiDbm: wifi ? num(wifi.replace(/dBm$/i, "")) : null,
-    nozzle: { diameter, label: nozzleLabel(diameter, ntype) },
+    nozzle: { diameter, label: nozzleLabel(diameter, ntype), material: nozzleMaterial(ntype) },
     ams: { units, external, active },
     hms,
     printError: printErrorIssue(num(p.print_error) ?? 0, prefix),

@@ -163,6 +163,12 @@ describe("Bambu Studio's catalogue (PARSEC-T-22.1)", () => {
     const project = JSON.parse(strFromU8(files["Metadata/project_settings.config"])) as Record<string, string[]>;
     expect(project.filament_colour).toEqual(["#000000", "#C12E1F"]);
     expect(project.filament_settings_id).toHaveLength(2);
+    // Sized for 2 filaments, or Bambu Studio's CLI refuses the file ("Flush volumes matrix do not match").
+    expect(project.flush_volumes_matrix).toHaveLength(4);
+    expect(project.flush_volumes_matrix[0]).toBe("0");
+    expect(project.flush_volumes_matrix[1]).not.toBe("0");
+    expect(project.flush_volumes_vector).toHaveLength(4);
+    expect(project.filament_map).toEqual(["1", "1"]);
     const xml = Object.entries(files).filter(([k]) => k.endsWith(".model")).map(([, v]) => strFromU8(v)).join("");
     expect(xml.match(/paint_color="8"/g)).toHaveLength(1);
   });

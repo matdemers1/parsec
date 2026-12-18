@@ -21,7 +21,7 @@ export default function Queues() {
         {canEdit && <ReplanButton />}
       </div>
       <p className="text-sm text-muted">
-        Each plate is one filament and one preset. Order follows {falcon ? "the booklet" : "the build order"}, batching nearby same-colour parts. A failed plate goes back to the front. Open a plate to rearrange it or move pieces between plates; edited and pinned
+        Each plate is one filament (or one set of them, for multi-colour parts) and one preset. Order follows {falcon ? "the booklet" : "the build order"}, batching nearby same-colour parts. A failed plate goes back to the front. Open a plate to rearrange it or move pieces between plates; edited and pinned
         plates stay put when the queue is re-planned.
       </p>
       <SharedQueueNote />
@@ -34,6 +34,7 @@ export default function Queues() {
               <PauseButton printerId={pr.id} />
             </div>
             {pr.paused && <p className="border-b border-line bg-warn/10 px-4 py-2 text-xs">Paused for this project. It keeps what it's printing; new plates go to the other printers.</p>}
+            {pr.unable && <p className="border-b border-line bg-warn/10 px-4 py-2 text-xs">Left out of the plan: {pr.unable}.</p>}
             {pr.live && (
               <div className="border-b border-line px-4 py-2">
                 <PrinterLive queue={pr} />

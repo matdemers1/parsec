@@ -8,6 +8,7 @@ import { api, type KnownBarcode, type Shelf as ShelfData, type Spool, type Spool
 import { date, kg } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
+import { materialLabel } from "../lib/materials.ts";
 
 type FilamentOption = { code: string; name: string; hex: string; material: string; materialName: string };
 
@@ -86,7 +87,7 @@ function ShoppingList({ filaments }: { filaments: ShelfData["filaments"] }) {
     .sort((a, b) => Number(b.f.short) - Number(a.f.short) || b.missing - a.missing);
   const untracked = filaments.filter((f) => f.spools === 0 && f.onHand === 0 && f.needAll > 0).length;
   const total = rows.reduce((a, r) => a + r.spools, 0);
-  const text = rows.map((r) => `${r.f.material === "petg-hf" ? "PETG HF" : "PLA Basic"} ${r.f.name} (${r.f.code}) × ${r.spools}`).join("\n");
+  const text = rows.map((r) => `${materialLabel(r.f.material)} ${r.f.name} (${r.f.code}) × ${r.spools}`).join("\n");
   return (
     <section className="card overflow-hidden lg:sticky lg:top-20">
       <div className="flex items-center gap-2 border-b border-edge px-5 py-3.5">
@@ -239,7 +240,7 @@ function SizeSelect({ value, onChange }: { value: number; onChange: (grams: numb
   );
 }
 
-const materialName = (m: string) => (m === "petg-hf" ? "PETG HF" : "PLA Basic");
+const materialName = (m: string) => materialLabel(m);
 
 type ScanResult = { text: string; format: string; known: KnownBarcode | null; spoolId: number | null };
 

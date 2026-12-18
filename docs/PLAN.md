@@ -646,6 +646,45 @@ module, backed by recorded fixtures, so that a change on Bambu's side is fixed i
 - Ship logs to Loki: yes or no?
 - Should R2D2 and Gonk keep the LAN watcher for status if T-21.1 shows LAN reads still work in cloud mode?
 
+### P-22: any filament, your own colours, nozzles per printer, and multi-colour prints (built 2026-12-18)
+
+**Why.** The gap list against other print tools (2026-12-18) put filaments and nozzles first. Parsec printed only PLA
+Basic and PETG HF from the seed profiles, on 0.4 mm nozzles, and dropped the colours of painted MakerWorld models. The
+owner chose: every filament Bambu Studio has a profile for, plus your own colour names, hex and price per kg (no
+custom preset import); and imported multi-colour models, where a plate prints one set of filaments, its palette.
+
+**Built (branch `filaments`).**
+- **T-22.1 Profiles from the slicer.** The slicer service (`slicer/server.py`) gained `GET /catalog`, every machine and
+  nozzle with the filament lines it has profiles for, and `POST /template`, the project settings Bambu Studio saves for
+  a machine, process and filaments. Parsec keeps the catalogue in `DATA_DIR/bambu-catalogue.json` and each template in
+  `DATA_DIR/templates/`, keyed by the catalogue version; the seed's PLA Basic and PETG HF 0.4 mm templates still cover
+  the old projects, so their 3MFs don't change. Without the service the seed's catalogue applies.
+- **T-22.2 Any filament, your own colours.** A project's material is any catalogue line (key: the line name as a slug,
+  e.g. `bambu-pla-matte`; `pla-basic` and `petg-hf` stay). Bambu's colour list exists only for those two; for others,
+  people add colours (name, hex, optional $/kg) on the project's Materials page, seen by them and the projects they're
+  in. Switching a project's material carries its colours across by name and hex. A colour's price goes into the 3MF's
+  `filament_cost`, so the printer history and Stats read it back.
+- **T-22.3 Nozzles per printer.** Size (what Bambu Studio has profiles for, usually 0.2/0.4/0.6/0.8) and material
+  (stainless, hardened, tungsten carbide) per printer, with "use what it reports" from telemetry. Slices are keyed by
+  model and nozzle (`x1c@0.6`); a printer whose nozzle can't take the filament (CF/GF lines want hardened steel), or
+  with no profile for it, is left out of the plan with the reason on Queues.
+- **T-22.4 Multi-colour imports.** A Bambu 3MF's painted triangles (`paint_color`, or PrusaSlicer's
+  `slic3rpe:mmu_segmentation`) and multi-part objects keep their colours: the part gets a palette (slot 1 = its main
+  filament) and a `.paint.json` sidecar; each source colour matches a colour within reach or becomes one of yours.
+  Pieces too detailed for the triangle budget print in their main colour, with a note.
+- **T-22.5 Multi-colour plates.** The planner groups by palette, so a plate holds pieces with the same set of
+  filaments. Slices record grams per filament; plates show and charge the shelf per filament; the plate 3MF writes
+  each filament, the paint per triangle and the purge matrix for N filaments; sending picks one AMS tray per filament
+  (no external spool, no tray twice).
+
+**Checked.** Tests for each part (paint codec, catalogue fallback, templates, nozzle rules, planner, send mapping, an
+import → slice → plan → 3MF run). Locally with Bambu Studio 02.09: a painted 2-colour model in PLA Matte on a 0.6 mm
+X1C sliced per piece (5.97 g + 0.58 g) and as a 5-piece plate (25.3 g + 1.2 g, with the filament change in the
+G-code). That run found the purge-matrix size bug the fake slicer in tests couldn't (`fitSlots`).
+
+**Not checked.** Sending a multi-colour plate to a real printer (the tray mapping is tested against the MQTT payload,
+not a printer); the send dialog with live trays (needs a watched printer); thumbnails still draw one colour.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).

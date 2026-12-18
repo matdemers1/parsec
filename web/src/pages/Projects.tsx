@@ -7,7 +7,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Bar, Spinner } from "../components/bits.tsx";
 import { Icon, useProjects } from "../components/Layout.tsx";
 import { dayMonth, PageHead, Panel, ProjectDot, StatusPill } from "../components/ui.tsx";
-import { api, MATERIALS, type SetupProject, type WorkspaceProject } from "../lib/api.ts";
+import { api, type SetupProject, type WorkspaceProject } from "../lib/api.ts";
 import { holdFiles } from "../lib/newProject.ts";
 import { filesFromDrop } from "../lib/upload.ts";
 import { int } from "../lib/format.ts";
@@ -16,6 +16,7 @@ import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { useWorkspace } from "../lib/workspace.ts";
 import { DueDateInput, usePatchProject } from "../components/projectFields.tsx";
+import { materialLabel } from "../lib/materials.ts";
 
 /**
  * Every project in one ranked list (PARSEC-T-16.4): the order is the priority, so drag a project up to print it sooner
@@ -56,7 +57,7 @@ function Row({ p, n, owner }: { p: WorkspaceProject; n: number; owner: boolean }
           <span className="truncate font-medium">{p.name}</span>
         </div>
         <div className="truncate pl-4 text-xs text-fg-muted">
-          {MATERIALS.find((m) => m.id === p.material)?.name} · {p.public ? "public page" : "private"}
+          {materialLabel(p.material)} · {p.public ? "public page" : "private"}
         </div>
       </Link>
       <div>

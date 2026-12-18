@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
 import { PauseButton, ReplanButton } from "../components/plates.tsx";
-import { api, MATERIALS, type Material, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
+import { api, type Material, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
+import { MaterialPicker } from "../components/MaterialPicker.tsx";
 import { ago, date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useSession } from "../lib/session.tsx";
@@ -92,23 +93,17 @@ function ProjectCard() {
       </label>
       <label className="flex flex-wrap items-center gap-3 text-sm">
         <b>Material</b>
-        <select
-          className="input !w-auto py-1"
-          aria-label="Material"
+        <MaterialPicker
           value={info!.material}
           disabled={info!.kind === "falcon" || save.isPending}
-          onChange={(e) => {
-            const m = MATERIALS.find((x) => x.id === e.target.value)!;
-            if (confirm(`Print this project in ${m.name}? Every part takes the same colour in ${m.name}, is sliced again with its profiles, and the queue re-plans. Printed plates stay as they were.`))
-              save.mutate({ material: m.id });
+          onChange={(id, m) => {
+            const name = m?.name ?? id;
+            const colours = m?.seeded
+              ? `Every part takes the same colour in ${name}`
+              : `${name} has no colour list of Bambu's, so every colour carries across as a colour of yours`;
+            if (confirm(`Print this project in ${name}? ${colours}, is sliced again with its profiles, and the queue re-plans. Printed plates stay as they were.`)) save.mutate({ material: id });
           }}
-        >
-          {MATERIALS.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
+        />
         <span className="text-xs text-muted">
           {info!.kind === "falcon" ? "The v1 build maps LEGO colours to PLA Basic." : "Colours, slicer profiles and the 3MFs' filament settings follow it."}
         </span>

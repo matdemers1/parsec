@@ -1,5 +1,5 @@
 import { Link, Navigate, NavLink, Outlet } from "react-router-dom";
-import { MATERIALS, type WorkspaceProject } from "../lib/api.ts";
+import type { WorkspaceProject } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
@@ -8,6 +8,7 @@ import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { Icon } from "./Layout.tsx";
 import { DueDateInput, usePatchProject } from "./projectFields.tsx";
 import { dayMonth, StatusPill } from "./ui.tsx";
+import { materialLabel } from "../lib/materials.ts";
 
 /**
  * One project's pages: its header, its properties, its tabs, then the page (PARSEC-T-16.2, T-16.6). Members see the
@@ -135,7 +136,7 @@ function Properties({ card, slug, owner, place }: { card: WorkspaceProject; slug
           "Set by the owner"
         ),
       )}
-      {prop("Material", MATERIALS.find((m) => m.id === card.material)?.name ?? card.material)}
+      {prop("Material", materialLabel(card.material))}
       {prop(
         "Printers",
         card.printers.length ? (

@@ -68,7 +68,8 @@ export interface Telemetry {
   lights: { chamber: boolean | null; work: "on" | "off" | "flashing" | null };
   doorOpen: boolean | null;
   wifiDbm: number | null;
-  nozzle: { diameter: number | null; label: string | null };
+  /** Its size and what it's made of (PARSEC-T-22.3), as the printer reports them. */
+  nozzle: { diameter: number | null; label: string | null; material?: "stainless_steel" | "hardened_steel" | "tungsten_carbide" | null };
   ams: { units: AmsUnit[]; external: AmsTray | null; active: { unit: number; slot: number } | "external" | null };
   /** Printer errors right now (HMS). */
   hms: PrinterIssue[];

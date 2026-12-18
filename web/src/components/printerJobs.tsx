@@ -25,6 +25,8 @@ export interface SendablePlate {
   hours: number;
   /** Parts on it printed with supports, when known. */
   supports?: string[];
+  /** A multi-colour plate's filaments in slot order (PARSEC-T-22.5); each needs its own tray. */
+  slots?: { name: string; hex: string }[] | null;
 }
 
 type Tray = { unit: number; slot: number } | "external";
@@ -50,8 +52,17 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
     ...t.ams.units.flatMap((u) => u.trays.filter((x) => !x.empty).map((x) => ({ tray: { unit: u.id, slot: x.slot } as Tray, label: `${u.name} · slot ${x.slot + 1}`, t: x }))),
     ...(t.ams.external && !t.ams.external.empty ? [{ tray: "external" as Tray, label: "External spool", t: t.ams.external }] : []),
   ];
-  const guess = [...loaded].sort((a, b) => (a.t.colour ? dist(a.t.colour, plate.hex) : 999) - (b.t.colour ? dist(b.t.colour, plate.hex) : 999))[0];
-  const [pick, setPick] = useState<number>(guess ? loaded.indexOf(guess) : -1);
+  // A tray for each of the plate's filaments, guessed by colour, no tray twice (PARSEC-T-22.5).
+  const want = plate.slots?.length ? plate.slots : [{ name: plate.filament, hex: plate.hex }];
+  const [picks, setPicks] = useState<number[]>(() => {
+    const taken = new Set<number>();
+    return want.map((w) => {
+      const free = loaded.map((l, i) => ({ l, i })).filter(({ l, i }) => !taken.has(i) && (want.length === 1 || l.tray !== "external"));
+      const best = free.sort((a, b) => (a.l.t.colour ? dist(a.l.t.colour, w.hex) : 999) - (b.l.t.colour ? dist(b.l.t.colour, w.hex) : 999))[0];
+      if (best) taken.add(best.i);
+      return best ? best.i : -1;
+    });
+  });
   const [bedClear, setBedClear] = useState(false);
   const [bedLeveling, setBedLeveling] = useState(true);
   const [flowCali, setFlowCali] = useState(false);
@@ -79,12 +90,13 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
   }, [onClose, busy]);
   const idle = !["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
   const card = cardProblem(t.storage, printer.name);
-  const chosen = loaded[pick];
+  const chosen = picks.map((i) => loaded[i]);
+  const ready = chosen.every(Boolean) && new Set(picks).size === picks.length;
   const go = async () => {
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ sendId: number }>(`/api/p/${plate.slug}/plates/${plate.id}/send`, { method: "POST", json: { bedClear: true, tray: chosen.tray, bedLeveling, flowCali, timelapse } });
+      const r = await api<{ sendId: number }>(`/api/p/${plate.slug}/plates/${plate.id}/send`, { method: "POST", json: { bedClear: true, tray: chosen[0].tray, ...(want.length > 1 ? { trays: chosen.map((c) => c.tray) } : {}), bedLeveling, flowCali, timelapse } });
       setSendId(r.sendId);
     } catch (e) {
       setError((e as Error).message);
@@ -133,25 +145,43 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
               </div>
             </div>
             <div className="space-y-2">
-              <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">Filament</div>
+              <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">{want.length > 1 ? `Filaments (${want.length})` : "Filament"}</div>
               {loaded.length === 0 ? (
                 <p className="text-sm text-status-bad">Nothing is loaded on {printer.name}.</p>
               ) : (
-                <select value={pick} onChange={(e) => setPick(Number(e.target.value))} aria-label="Which spool prints it" className="w-full rounded-lg border border-edge bg-surface-sunken px-3 py-2 text-sm focus:border-accent-teal focus:outline-none">
-                  {loaded.map((l, i) => (
-                    <option key={i} value={i}>
-                      {l.label}: {l.t.brand ?? l.t.type ?? "untagged spool"}
-                      {l.t.remain !== null ? ` · ${l.t.remain}% left (${gramsText(gramsLeft(l.t)!)})` : ""}
-                    </option>
-                  ))}
-                </select>
+                want.map((w, k) => (
+                  <div key={k} className="space-y-1">
+                    {want.length > 1 && (
+                      <div className="flex items-center gap-2 text-xs text-fg-secondary">
+                        <span className="h-3 w-3 rounded-full border border-fg/25" style={{ background: w.hex }} /> {k + 1}. {w.name}
+                      </div>
+                    )}
+                    <select
+                      value={picks[k]}
+                      onChange={(e) => setPicks(picks.map((x, j) => (j === k ? Number(e.target.value) : x)))}
+                      aria-label={want.length > 1 ? `Which spool prints ${w.name}` : "Which spool prints it"}
+                      className="w-full rounded-lg border border-edge bg-surface-sunken px-3 py-2 text-sm focus:border-accent-teal focus:outline-none"
+                    >
+                      {picks[k] === -1 && <option value={-1}>Pick a spool…</option>}
+                      {loaded.map((l, i) =>
+                        want.length > 1 && l.tray === "external" ? null : (
+                          <option key={i} value={i}>
+                            {l.label}: {l.t.brand ?? l.t.type ?? "untagged spool"}
+                            {l.t.remain !== null ? ` · ${l.t.remain}% left (${gramsText(gramsLeft(l.t)!)})` : ""}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                    {chosen[k]?.t.colour && (
+                      <div className="flex items-center gap-2 text-xs text-fg-muted">
+                        <span className="h-3 w-3 rounded-full border border-fg/25" style={{ background: chosen[k].t.colour! }} /> loaded · plate wants
+                        <span className="h-3 w-3 rounded-full border border-fg/25" style={{ background: w.hex }} /> {w.name}
+                      </div>
+                    )}
+                  </div>
+                ))
               )}
-              {chosen?.t.colour && (
-                <div className="flex items-center gap-2 text-xs text-fg-muted">
-                  <span className="h-3 w-3 rounded-full border border-fg/25" style={{ background: chosen.t.colour }} /> loaded · plate wants
-                  <span className="h-3 w-3 rounded-full border border-fg/25" style={{ background: plate.hex }} /> {plate.filament}
-                </div>
-              )}
+              {want.length > 1 && new Set(picks).size !== picks.length && <p className="text-xs text-status-bad">Each filament needs its own spool.</p>}
             </div>
             <div className="space-y-2.5">
               <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">Options</div>
@@ -177,7 +207,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
               <button className="btn-ghost" onClick={onClose}>
                 Cancel
               </button>
-              <button className="btn-primary" disabled={!bedClear || !idle || !!card || !chosen || busy} onClick={() => void go()}>
+              <button className="btn-primary" disabled={!bedClear || !idle || !!card || !ready || busy} onClick={() => void go()}>
                 <Icon name="play" className="h-4 w-4" />
                 Send and start
               </button>

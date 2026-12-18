@@ -18,6 +18,8 @@ interface DraftPart {
   down: string;
   preset: "strength" | "standard";
   filament: string | null;
+  /** A multi-colour piece's filaments, slot 1 = filament (PARSEC-T-22.4). */
+  palette?: { code: string; name: string; hex: string }[] | null;
   printers: string[];
   needsSplit: boolean;
   grams: number;
@@ -179,6 +181,14 @@ export default function ImportReview() {
                           </option>
                         ))}
                       </select>
+                      {p.palette && (
+                        <span className="col-span-2 flex flex-wrap items-center gap-1 text-xs text-muted" title="Its other colours; change them on the Materials page once it's in">
+                          {p.palette.length} colours:
+                          {p.palette.map((f, i) => (
+                            <span key={i} className="h-3 w-3 rounded-full border border-edge" style={{ background: f.hex }} title={`${i + 1}. ${f.name}`} />
+                          ))}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
                       {p.needsSplit ? (

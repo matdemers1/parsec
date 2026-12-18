@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql } from "../db/index.ts";
 import { can, siteRole } from "../auth/rbac.ts";
-import { MATERIAL_IDS, parseMaterial, type Material, materialName } from "../domain/materials.ts";
+import { parseMaterial, type Material, materialName } from "../domain/materials.ts";
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
 import { ADDONS, addAddons, addonCells, deleteAddon, updateAddon } from "../domain/addons.ts";
@@ -150,9 +150,11 @@ export function libraryRoutes() {
   r.get("/filaments", async (c) => {
     const want = c.req.query("material");
     const material = want === undefined ? null : parseMaterial(want);
-    if (want !== undefined && !material) return c.json({ error: `material is one of ${MATERIAL_IDS.join(", ")}` }, 400);
+    if (want !== undefined && !material) return c.json({ error: `${want} isn't a filament Parsec knows (see /api/materials)` }, 400);
+    // Bambu's colours, and the ones you added (PARSEC-T-22.2); nobody else's.
     const rows = await sql<{ code: string; name: string; hex: string; material: Material }[]>`
-      select code, name, hex, material from filaments where ${material ? sql`material = ${material}` : sql`true`} order by name, material`;
+      select code, name, hex, material from filaments where ${material ? sql`material = ${material}` : sql`true`}
+        and (owner_id is null or owner_id = ${c.get("userId") ?? null}) order by name, material`;
     return c.json(rows.map((f) => ({ ...f, materialName: materialName(f.material) })));
   });
 

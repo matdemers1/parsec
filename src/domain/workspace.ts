@@ -43,12 +43,16 @@ interface PlateRow {
   grams: number;
   seconds: number;
   startedAt: Date | null;
+  /** A multi-colour plate's filaments in slot order (PARSEC-T-22.5); null for one colour. */
+  slots: { code: string; name: string; hex: string }[] | null;
 }
 
 async function plates(sql: Sql, where: ReturnType<Sql>, order: ReturnType<Sql>, limit?: number): Promise<PlateRow[]> {
   return sql<PlateRow[]>`
     select p.id, p.seq, p.printer_id as "printerId", pj.id as "projectId", pj.slug, pj.name as project, p.filament_code as "filamentCode",
-      coalesce(f.name, p.filament_code) as filament, coalesce(f.hex, '#888888') as hex, p.pieces, p.grams, p.seconds, p.started_at as "startedAt"
+      coalesce(f.name, p.filament_code) as filament, coalesce(f.hex, '#888888') as hex, p.pieces, p.grams, p.seconds, p.started_at as "startedAt",
+      (select json_agg(json_build_object('code', u.c, 'name', coalesce(ff.name, u.c), 'hex', coalesce(ff.hex, '#888888')) order by u.o)
+        from unnest(p.filaments) with ordinality as u(c, o) left join filaments ff on ff.code = u.c) as slots
     from plates p join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code
     where ${where} order by ${order} ${limit ? sql`limit ${limit}` : sql``}`;
 }
@@ -72,7 +76,7 @@ async function health(sql: Sql, projects: Listed[]) {
 
 type Health = Awaited<ReturnType<typeof health>>;
 
-const brief = (p: PlateRow) => ({ id: p.id, seq: p.seq, projectId: p.projectId, slug: p.slug, project: p.project, filamentCode: p.filamentCode, filament: p.filament, hex: p.hex, pieces: p.pieces, grams: p.grams, hours: p.seconds / 3600 });
+const brief = (p: PlateRow) => ({ id: p.id, seq: p.seq, projectId: p.projectId, slug: p.slug, project: p.project, filamentCode: p.filamentCode, filament: p.filament, hex: p.hex, slots: p.slots, pieces: p.pieces, grams: p.grams, hours: p.seconds / 3600 });
 const slotView = (s: Slot) => ({
   id: s.plate.id,
   seq: s.plate.seq,
@@ -82,6 +86,7 @@ const slotView = (s: Slot) => ({
   filamentCode: s.plate.filamentCode,
   filament: s.plate.filament,
   hex: s.plate.hex,
+  slots: s.plate.slots ?? null,
   pieces: s.plate.pieces,
   grams: s.plate.grams,
   hours: s.plate.seconds / 3600,
@@ -166,7 +171,7 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
         first: x.p.runout,
         material: x.p.material,
         // A run-out plate finishes the spool that's in the AMS, whatever the shelf says.
-        plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: !x.p.runout && short.has(q.filamentCode) })),
+        plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, slots: q.slots, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: !x.p.runout && short.has(q.filamentCode) })),
       });
     }
     const spoolGrams = Math.max(1000, ...[...all.values()].map((x) => x.o.settings.spoolGrams ?? 1000));

@@ -58,7 +58,7 @@ export default function PlatePage() {
         {canEdit && p.status === "queued" && slug && (
           <PlateSendPanel
             printer={{ id: p.printerId, code: p.printer, name: p.printerName }}
-            plate={{ id: p.id, slug, seq: p.seq, project: info?.name ?? slug, filament: p.filament.name, hex: p.filament.hex, pieces: p.pieces, hours: p.hours, supports: p.items.filter((i) => i.supports).map((i) => i.elem) }}
+            plate={{ id: p.id, slug, seq: p.seq, project: info?.name ?? slug, filament: p.filaments ? p.filaments.map((f) => f.name).join(" + ") : p.filament.name, hex: p.filament.hex, slots: p.filaments ?? null, pieces: p.pieces, hours: p.hours, supports: p.items.filter((i) => i.supports).map((i) => i.elem) }}
           />
         )}
         <PlateActions plate={p} big moveTo={moveTo} byHand={!!slug} />

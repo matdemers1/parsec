@@ -83,6 +83,27 @@ export function projectTemplate(seedDir: string, model: string, preset: Preset, 
   return t;
 }
 
+/**
+ * Sizes the settings that go with the filament count to `n` slots (PARSEC-T-22.5). Bambu Studio's window recomputes
+ * these when a filament is added, but its CLI only checks them ("Flush volumes matrix do not match to the correct
+ * size") and a saved template keeps the one-filament values: the purge matrix is n×n per nozzle (0 on the diagonal,
+ * the template's purge volume elsewhere), the purge vector two per filament, and each filament on nozzle 1.
+ */
+export function fitSlots(project: Record<string, unknown>, n: number): Record<string, unknown> {
+  if (n <= 1) return project;
+  const nozzles = Array.isArray(project.nozzle_diameter) ? Math.max(1, project.nozzle_diameter.length) : 1;
+  const m = Array.isArray(project.flush_volumes_matrix) ? (project.flush_volumes_matrix as string[]) : [];
+  if (m.length !== n * n * nozzles) {
+    const purge = m.find((v) => Number(v) > 0) ?? "280";
+    project.flush_volumes_matrix = Array.from({ length: n * n * nozzles }, (_, i) => (Math.floor((i % (n * n)) / n) === i % n ? "0" : purge));
+  }
+  const v = Array.isArray(project.flush_volumes_vector) ? (project.flush_volumes_vector as string[]) : [];
+  if (v.length !== 2 * n) project.flush_volumes_vector = Array.from({ length: 2 * n }, (_, i) => v[i] ?? v[0] ?? "140");
+  const map = Array.isArray(project.filament_map) ? (project.filament_map as string[]) : [];
+  if (map.length !== n) project.filament_map = Array.from({ length: n }, (_, i) => map[i] ?? map[0] ?? "1");
+  return project;
+}
+
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const num = (v: number) => (Math.abs(v) < 1e-12 ? "0" : String(Number(v.toFixed(6))));
 
@@ -197,7 +218,7 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
       `    <metadata key="plater_name" value="${esc(input.title)}"/>\n    <metadata key="locked" value="false"/>\n${instances.join("")}  </plate>\n</config>\n`,
   );
   const fils = input.filaments?.length ? input.filaments : [input.filament];
-  const project = { ...projectTemplate(seedDir, input.model, input.preset, input.material, { nozzle: input.nozzle, slots: fils.length }) };
+  const project = fitSlots({ ...projectTemplate(seedDir, input.model, input.preset, input.material, { nozzle: input.nozzle, slots: fils.length }) }, fils.length);
   project.filament_colour = fils.map((f) => f.hex.toUpperCase());
   // Your own price for a colour (PARSEC-T-22.2) over Bambu's list price; the printer's history reads it back for cost.
   const listed = Array.isArray(project.filament_cost) ? (project.filament_cost as string[]) : [];

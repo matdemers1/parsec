@@ -91,6 +91,10 @@ describe("any filament (PARSEC-T-22.2)", () => {
     const mine = await j(req("/api/filament-colours?material=bambu-pla-matte", { cookie: me.cookie }));
     expect(mine.map((f: { name: string }) => f.name)).toEqual(["Charcoal"]);
     expect(await j(req("/api/filament-colours?material=bambu-pla-matte", { cookie: other.cookie }))).toEqual([]);
+    // The library's filament list shows it to you only.
+    const names = async (cookie: string) => ((await j(req("/api/filaments?material=bambu-pla-matte", { cookie }))) as { name: string }[]).map((f) => f.name);
+    expect(await names(me.cookie)).toEqual(["Charcoal"]);
+    expect(await names(other.cookie)).toEqual([]);
     // Bambu's own colours come with everyone's list, and can't be changed.
     expect((await j(req("/api/filament-colours?material=pla-basic", { cookie: other.cookie }))).length).toBeGreaterThan(20);
     expect((await req("/api/filament-colours/10101", { method: "PATCH", cookie: me.cookie, json: { name: "Mine now" } })).status).toBe(400);
@@ -137,6 +141,8 @@ describe("nozzles per printer (PARSEC-T-22.3)", () => {
     const s = await overview(sql, p.id);
     const pr = s.printers.find((x: { id: number }) => x.id === x1c)!;
     expect(pr.unable).toMatch(/needs hardened steel/);
+    const q = await j(req(`/api/p/${p.slug}/queues`, { cookie: me.cookie }));
+    expect(q.printers.find((x: { id: number }) => x.id === x1c).unable).toMatch(/needs hardened steel/);
     await req(`/api/printers/${x1c}`, { method: "PATCH", cookie: me.cookie, json: { nozzleType: "hardened_steel" } });
     expect((await overview(sql, p.id)).printers.find((x: { id: number }) => x.id === x1c)!.unable).toBeNull();
   });

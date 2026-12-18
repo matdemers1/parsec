@@ -84,7 +84,7 @@ import { libraryFilePath, thumbPath } from "../domain/library.ts";
 import { dropEmptyParts, kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
 import { deletePart, markStep, NeedsConfirm } from "../domain/steps.ts";
 import { addColour, allMaterials, deleteColour, materialName, parseMaterial, updateColour, userColours } from "../domain/materials.ts";
-import { catalogue, nozzlesFor } from "../domain/bambuProfiles.ts";
+import { cannotPrint, catalogue, nozzlesFor } from "../domain/bambuProfiles.ts";
 import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
 import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS, reachablePrinters, reaches, setPrinterShare } from "../domain/sharing.ts";
@@ -243,6 +243,8 @@ function projectRoutes() {
         hex: hex.get(p.colour) ?? (p.filament ? filaments.get(p.filament)?.hex : undefined) ?? "#888888",
         // A multi-colour part's filaments, slot 1 first (PARSEC-T-22.4).
         palette: p.palette?.map((code) => ({ code, ...(filaments.get(code) ?? { name: code, hex: "#888888" }) })) ?? null,
+        // Each filament's share of its grams, from its slice (null until sliced).
+        shares: p.shares,
         qty: p.qty,
         page: p.page,
         steps: generic ? (sectionOf.get(p.elem) ?? "Unassigned") : p.steps,
@@ -293,6 +295,8 @@ function projectRoutes() {
         bed: pr.bed,
         exclude: pr.exclude,
         paused: pr.paused ?? false,
+        // Why it can't print this project's filament, e.g. it needs a hardened nozzle (PARSEC-T-22.3); null when it can.
+        unable: cannotPrint(SEED_DIR, pr, c.get("project").material),
         busyElsewhere: elsewhere ?? null,
         live:
           st?.watched

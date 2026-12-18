@@ -55,6 +55,7 @@ or generate a production secret.**
 | `SEED_DIR` | Seed folder | Default `seed` |
 | `DEFAULT_PROJECT` | Project shown at `/` | Default `freighter` |
 | `SLICER_URL` / `BAMBU_CLI` | Slicer service (production) / local Bambu Studio binary; neither set = estimate from volume | Optional |
+| `BAMBU_PROFILES` | (slicer service) Bambu Studio's `profiles/BBL` folder, when it isn't next to the CLI | Optional |
 | `SLICE_CONCURRENCY`, `SLICE_MAX_TRIS`, `IMPORT_MAX_TRIS`, `IMPORT_THIN_MAX_CELL` | Slicing and import limits | Optional |
 | `SCAD_URL` | OpenSCAD service for generated libraries (Gridfinity) | Default `http://127.0.0.1:8797` |
 | `GO2RTC_URL` | Live camera service; unset = camera off | Optional |
@@ -165,6 +166,16 @@ README section updated when a user-visible feature changes.
   "Unable to open the file …tmp".
 - STLs in the freighter set use LDraw axes (+Y up).
 - The four dual-nozzle printers (H2C, H2D, H2D Pro, X2D) aren't verified headless.
+- **Filament profiles (P-22).** The slicer service's `/catalog` and `/template` (`slicer/server.py catalog|template`
+  locally, run by `cliBackend` with `BAMBU_CLI`) give every filament line and the project settings for a machine,
+  nozzle and N filaments. They're cached in `DATA_DIR/bambu-catalogue.json` and `DATA_DIR/templates/`, keyed by the
+  catalogue version; delete them to fetch again. The seed's 0.4 mm PLA Basic/PETG HF templates cover old projects so
+  their 3MFs stay byte-identical. Bambu Studio's CLI refuses a multi-filament file whose purge matrix isn't N×N per
+  nozzle ("Flush volumes matrix do not match"): `fitSlots` in `threemf.ts` sizes it; the fake slicer in tests won't
+  catch that, so slice a multi-colour plate with the real CLI after touching it.
+- **Postgres arrays:** `update … set arr[1] = x` on a NULL array makes `{x}`, and `case … else null` assigned to
+  `arr[1]` makes `{NULL}`; rebuild the array (`array_cat(array[x]::text[], arr[2:])`) and keep NULL as NULL. A
+  `{NULL}` palette once unpinned plates in a re-plan.
 - `npm run dev` pins the API to `PORT=8795`; `API_PORT` only moves Vite's proxy target. A second checkout needs its
   server started on another port by hand (unverified).
 - A merge to `main` runs CI only; it does not deploy.

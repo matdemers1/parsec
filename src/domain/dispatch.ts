@@ -27,6 +27,8 @@ export interface DPlate {
   filamentCode: string;
   filament: string;
   hex: string;
+  /** A multi-colour plate's filaments (PARSEC-T-22.5). */
+  slots?: { code: string; name: string; hex: string }[] | null;
   seconds: number;
   grams: number;
   pieces: number;

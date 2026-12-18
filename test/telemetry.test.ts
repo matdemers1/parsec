@@ -91,7 +91,7 @@ describe("reading an X1C report", () => {
     expect(t.lights).toEqual({ chamber: true, work: "off" });
     expect(t.doorOpen).toBe(true);
     expect(t.wifiDbm).toBe(-45);
-    expect(t.nozzle).toEqual({ diameter: 0.4, label: "0.4 mm hardened steel" });
+    expect(t.nozzle).toEqual({ diameter: 0.4, label: "0.4 mm hardened steel", material: "hardened_steel" });
     expect(t.camera).toEqual({ liveview: false, timelapse: true, recording: true });
     expect(t.detection).toEqual({ spaghetti: true, firstLayer: true, buildPlate: false, pausesPrint: true, sensitivity: "medium" });
     expect(t.firmware).toBe("01.08.02.00");
@@ -125,7 +125,7 @@ describe("reading an H2S report (packed values in `device`)", () => {
     expect(t.fans.part).toBe(10);
     expect(t.fans.aux).toBe(0);
     expect(t.fans.heatbreak).toBe(100);
-    expect(t.nozzle).toEqual({ diameter: 0.4, label: "0.4 mm hardened steel" });
+    expect(t.nozzle).toEqual({ diameter: 0.4, label: "0.4 mm hardened steel", material: "hardened_steel" });
     expect(typeof t.doorOpen).toBe("boolean");
   });
   it("names the AMS from the firmware list and reads its humidity in percent", () => {

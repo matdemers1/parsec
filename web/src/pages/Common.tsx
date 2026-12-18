@@ -9,6 +9,7 @@ import { usePrintersLive } from "../lib/printers.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { LibraryTabs } from "../components/Layout.tsx";
+import { materialLabel } from "../lib/materials.ts";
 
 /**
  * Common prints (PARSEC-T-14.3, 8 Dec 2026): the simple models you print over and over, uploaded once and printed next
@@ -30,7 +31,8 @@ const readAway = (): string[] => {
 };
 const grams = (g: number) => `~${Math.round(g)} g`;
 const hours = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${h.toFixed(1)} h`);
-const MATERIAL_NAME: Record<Material, string> = { "pla-basic": "PLA", "petg-hf": "PETG HF" };
+const SHORT: Record<string, string> = { "pla-basic": "PLA", "petg-hf": "PETG HF" };
+const materialShort = (m: Material) => SHORT[m] ?? materialLabel(m);
 
 function useCommonActions() {
   const qc = useQueryClient();
@@ -168,7 +170,7 @@ function Prints({ d }: { d: CommonView }) {
 function estLine(i: CommonItem, m: Material) {
   const e = i.est[m];
   if (!e) return null;
-  return `${MATERIAL_NAME[m]} ${e.sliced ? "" : "≈"}${grams(e.grams)} · ${hours(e.hours)}${e.sliced ? "" : " (slicing)"}`;
+  return `${materialShort(m)} ${e.sliced ? "" : "≈"}${grams(e.grams)} · ${hours(e.hours)}${e.sliced ? "" : " (slicing)"}`;
 }
 
 function PrintCard({ item, spools }: { item: CommonItem; spools: AmsSpool[] }) {
@@ -266,7 +268,7 @@ function PrintForm({ item, spools, onDone }: { item: CommonItem; spools: AmsSpoo
             </optgroup>
           )}
           {(["pla-basic", "petg-hf"] as const).map((m) => (
-            <optgroup key={m} label={MATERIAL_NAME[m]}>
+            <optgroup key={m} label={materialShort(m)}>
               {fil.data!
                 .filter((f) => f.material === m)
                 .map((f) => (

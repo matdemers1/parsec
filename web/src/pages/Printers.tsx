@@ -15,6 +15,7 @@ import { PrinterManager } from "./Account.tsx";
 import { CloudCamera, CloudPrintButton, ConnectionBadge } from "../components/printerConnection.tsx";
 import { ACCESS_INFO, YOUR_ACCESS } from "../components/sharing.tsx";
 import { useSession } from "../lib/session.tsx";
+import { NozzleCard } from "../components/NozzleCard.tsx";
 
 /**
  * The printers (PARSEC-T-16.7, T-17.2): each one as it reports over the LAN, with what's printing, temperatures, fans,
@@ -87,7 +88,7 @@ export function Printers() {
   );
 }
 
-const sendable = (s: ScheduleSlot): SendablePlate => ({ id: s.id, slug: s.slug, seq: s.seq, project: s.project, filament: s.filament, hex: s.hex, pieces: s.pieces, hours: s.hours });
+const sendable = (s: ScheduleSlot): SendablePlate => ({ id: s.id, slug: s.slug, seq: s.seq, project: s.project, filament: s.filament, hex: s.hex, slots: s.slots, pieces: s.pieces, hours: s.hours });
 const canSendTo = (live: PrinterLive | undefined) => !cantControl(live) && !active(live?.telemetry);
 
 /** "Send" on a queued plate: opens the send dialog when the printer is free and controllable. */
@@ -467,6 +468,7 @@ export function PrinterPage() {
       <ConnectionBadge live={l} />
       {printer.owner && <Shared printer={printer} />}
       {l && <Stale live={l} />}
+      {printer.access === "owner" && <NozzleCard printerId={printer.id} model={printer.model} reported={t?.nozzle ?? null} />}
       {!l?.watched && (
         <div className="rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3 text-sm">
           Live status is off for {printer.name}, so this shows the plan.{" "}
