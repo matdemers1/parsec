@@ -25,7 +25,8 @@ import { createApp } from "./server.ts";
 // Structured logs (PARSEC-T-21.2): the server's console.* lines come out as JSON with a component and request id.
 bridgeConsole();
 await migrate();
-await bootstrap(SEED_DIR);
+// The v1 build's catalogue is this install's own project; a hosted server starts empty (PARSEC-T-23.3).
+if (edition() === "self") await bootstrap(SEED_DIR);
 let oidc: OidcClient | null = null;
 const app = createApp(() => oidc);
 const server = serve({ fetch: app.fetch, port: config.port }, (i) => console.log(`[http] listening on :${i.port}`));

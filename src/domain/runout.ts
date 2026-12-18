@@ -225,13 +225,13 @@ export async function listItems(sql: Sql, userId: string): Promise<RunoutItem[]>
   });
 }
 
-/** What filament an AMS spool is: its material from the tag, then the nearest colour of that material. */
-export async function trayFilament(sql: Sql, tray: Pick<AmsTray, "type" | "brand" | "colour">) {
+/** What filament an AMS spool is: its material from the tag, then the nearest colour of that material (Bambu's or the person's own). */
+export async function trayFilament(sql: Sql, tray: Pick<AmsTray, "type" | "brand" | "colour">, userId: string) {
   const t = (tray.type ?? "").toUpperCase();
   const material = parseMaterial(tray.brand) ?? parseMaterial(tray.type) ?? (t.startsWith("PETG") ? "petg-hf" : t.startsWith("PLA") ? "pla-basic" : null);
   if (!material || !tray.colour) return null;
   const hex = tray.colour.slice(0, 7);
-  const f = sameColour({ code: "", name: "", hex }, await materialFilaments(sql, material));
+  const f = sameColour({ code: "", name: "", hex }, await materialFilaments(sql, material, { userId }));
   return f ? { material, code: f.code, name: f.name, hex: f.hex } : null;
 }
 
@@ -259,7 +259,7 @@ export async function loadedSpools(sql: Sql, userId: string): Promise<Map<number
     const list: LoadedSpool[] = [];
     for (const { t, where } of trays) {
       if (t.empty) continue;
-      const f = await trayFilament(sql, t);
+      const f = await trayFilament(sql, t, userId);
       if (!f) continue;
       list.push({ filamentCode: f.code, filament: f.name, hex: f.hex, grams: t.remain !== null && t.remain >= 0 ? gramsLeft(t) : null, where });
     }
@@ -310,7 +310,7 @@ export async function amsSpools(sql: Sql, userId: string): Promise<AmsSpool[]> {
     const mapped = [];
     for (const x of trays) {
       if (x.t.empty) continue;
-      const f = await trayFilament(sql, x.t);
+      const f = await trayFilament(sql, x.t, userId);
       if (f) loaded.add(f.code);
       mapped.push({ ...x, f });
     }
@@ -367,7 +367,7 @@ async function columns(sql: Sql, table: string): Promise<string[]> {
  * plate pinned to the front of that printer's queue.
  */
 export async function printFirst(sql: Sql, userId: string, input: { itemId: number; printerId: number; filamentCode: string; count?: number }) {
-  const [f] = await sql<{ code: string; name: string; material: Material }[]>`select code, name, material from filaments where code = ${input.filamentCode}`;
+  const [f] = await sql<{ code: string; name: string; material: Material }[]>`select code, name, material from filaments where code = ${input.filamentCode} and (owner_id is null or owner_id = ${userId})`;
   if (!f) throw new NotFound("unknown filament");
   const [item] = await sql<{ id: number; title: string }[]>`select id, title from runout_items where id = ${input.itemId} and owner_id = ${userId}`;
   if (!item) throw new NotFound("no such run-out print");

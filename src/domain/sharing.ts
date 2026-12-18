@@ -156,7 +156,12 @@ export async function printerShares(sql: Sql, ownerId: string, printerId: number
 export async function setPrinterShare(sql: Sql, ctx: Ctx, printerId: number, who: { email?: string; userId?: string }, access: ShareLevel | null) {
   const printer = await ownPrinter(sql, ctx.actorId, printerId);
   const person = who.userId
-    ? ((await sql<Person[]>`select id, email, display_name as "displayName" from users where id = ${who.userId}`)[0] ?? null)
+    ? // By id only someone you already know: shared this printer, or in a project with you (PARSEC-T-23.3), so an id can't
+      // be turned into an email.
+      ((await sql<Person[]>`
+        select u.id, u.email, u.display_name as "displayName" from users u where u.id = ${who.userId}
+          and (exists (select 1 from printer_shares s where s.printer_id = ${printerId} and s.user_id = u.id)
+            or exists (select 1 from project_members a join project_members b on b.project_id = a.project_id where a.user_id = ${ctx.actorId} and b.user_id = u.id))`)[0] ?? null)
     : await personByEmail(sql, who.email ?? "");
   if (!person) throw new NotFound(who.userId ? "no such person" : "nobody has a Parsec account with that email; they need one first");
   if (person.id === ctx.actorId) throw new Forbidden("it's already yours");

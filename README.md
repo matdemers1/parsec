@@ -113,6 +113,9 @@ Hosted accounts have a plan (P-23, T-23.2): **Basic** plans, slices and tracks; 
 allowance (10 unless set). A printer goes by its owner's plan. An admin sets plans in Admin → People until billing
 exists; Settings → Plan shows yours. Self-hosted Parsec has no plans.
 
+Many customers share one hosted server (T-23.3): project addresses get a short random ending, nobody sees a list of
+anyone else's projects, and the root has no project of its own. Colours you add are yours in either edition.
+
 `/healthz` and the session say which edition a server is and what it can do (`edition`, `capabilities`).
 
 ## Model library (P-10)

@@ -43,7 +43,7 @@ export async function ensureColourMap(sql: Sql, projectId: number, all: PartView
   const parts = all.filter((p) => !p.filament);
   if (parts.length === 0) return;
   const project = await projectById(sql, projectId);
-  const palette = await materialFilaments(sql, project?.material ?? DEFAULT_MATERIAL);
+  const palette = await materialFilaments(sql, project?.material ?? DEFAULT_MATERIAL, { projectId });
   if (palette.length === 0) throw new Error("no filaments seeded");
   const kg = kgByColour(parts);
   const proposals = proposeMapping([...kg].map(([lego, k]) => ({ lego, kg: k })), palette);
@@ -505,7 +505,7 @@ export async function colourReport(sql: Sql, projectId: number) {
   const kg = kgByColour(parts);
   const rows = await sql<{ lego: string; lego_hex: string; auto_code: string; code: string; confirmed: boolean }[]>`select * from colour_map where project_id = ${projectId}`;
   const project = await projectById(sql, projectId);
-  const filaments = await materialFilaments(sql, project?.material ?? DEFAULT_MATERIAL);
+  const filaments = await materialFilaments(sql, project?.material ?? DEFAULT_MATERIAL, { projectId });
   const pieces = new Map<string, number>();
   for (const p of parts) pieces.set(p.colour, (pieces.get(p.colour) ?? 0) + p.qty);
   const perFilament = new Map<string, { code: string; kg: number; colours: string[] }>();

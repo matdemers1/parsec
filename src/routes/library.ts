@@ -510,7 +510,7 @@ export function libraryRoutes() {
     if (l.owner_id !== c.get("userId")) return c.json({ error: "only the library's owner sets its colours" }, 403);
     const b = z.object({ body: z.string().max(20), dark: z.string().max(20), accent: z.string().max(20) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    const known = await sql`select code from filaments where code in ${sql(Object.values(b.data))}`;
+    const known = await sql`select code from filaments where code in ${sql(Object.values(b.data))} and (owner_id is null or owner_id = ${c.get("userId")!})`;
     if (known.length !== new Set(Object.values(b.data)).size) return c.json({ error: "unknown filament" }, 400);
     await sql`update libraries set colours = ${sql.json(b.data)} where id = ${l.id}`;
     return c.json(b.data);

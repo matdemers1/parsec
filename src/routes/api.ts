@@ -84,7 +84,7 @@ import { disposition, libraryRoutes, zipStream } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
 import { dropEmptyParts, kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
 import { deletePart, markStep, NeedsConfirm } from "../domain/steps.ts";
-import { addColour, allMaterials, deleteColour, materialName, parseMaterial, updateColour, userColours } from "../domain/materials.ts";
+import { addColour, allMaterials, deleteColour, materialName, parseMaterial, scopedColour, updateColour, userColours } from "../domain/materials.ts";
 import { cannotPrint, catalogue, nozzlesFor } from "../domain/bambuProfiles.ts";
 import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
@@ -283,9 +283,11 @@ function projectRoutes() {
       const printing = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'printing'`;
       const queued = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'queued' order by position limit ${limit}`;
       const recent = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'done' order by done_at desc limit 3`;
-      // Is the printer busy with another project's plate?
-      const [elsewhere] = await sql<{ project: string; seq: number }[]>`
-        select pj.name as project, p.seq from plates p join projects pj on pj.id = p.project_id
+      // Is the printer busy with another project's plate? Named only if the visitor could open that project (PARSEC-T-23.3).
+      const [elsewhere] = await sql<{ project: string; seq: number | null }[]>`
+        select case when visible then pj.name else 'another project' end as project, case when visible then p.seq end as seq
+        from plates p join projects pj on pj.id = p.project_id,
+          lateral (select (pj.public and not pj.setup) or exists (select 1 from project_members m where m.project_id = pj.id and m.user_id = ${c.get("userId") ?? null}) as visible) v
         where p.printer_id = ${pr.id} and p.status = 'printing' and p.project_id <> ${pid(c)}`;
       // What the printer itself last said, when it's watched (PARSEC-T-9.2). The question is only for this project's plate.
       const [st] = await sql<{ connected: boolean; state: string | null; job: string | null; percent: number | null; remaining_min: number | null; layer: number | null; layers: number | null; updated_at: Date; prompt: string | null; prompt_plate_id: number | null; seq: number | null; watched: boolean; plate_id: number | null }[]>`
@@ -708,7 +710,7 @@ function projectRoutes() {
   r.put("/colours/:lego", edit, falconOnly, async (c) => {
     const b = z.object({ code: z.string().min(1) }).safeParse(await body(c));
     if (!b.success) return c.json({ error: "code is required" }, 400);
-    const [f] = await sql`select 1 from filaments where code = ${b.data.code}`;
+    const f = await scopedColour(sql, b.data.code, { projectId: pid(c) });
     if (!f) return c.json({ error: "unknown filament" }, 400);
     const r1 = await sql`update colour_map set code = ${b.data.code}, confirmed = true where project_id = ${pid(c)} and lego = ${param(c, "lego")}`;
     if (r1.count === 0) return c.json({ error: "no such colour" }, 404);
@@ -936,7 +938,7 @@ function projectRoutes() {
     if (c.get("project").kind === "falcon") return c.json({ error: "the v1 build maps LEGO colours on the Colours page" }, 400);
     const b = z.object({ code: z.string().min(1).max(20), elems: z.array(z.string()).max(5000).optional(), section: z.string().max(80).optional() }).safeParse(await body(c));
     if (!b.success || (!b.data.elems && b.data.section === undefined)) return c.json({ error: "a filament code and either elems or a section" }, 400);
-    const [f] = await sql<{ name: string }[]>`select name from filaments where code = ${b.data.code} and material = ${c.get("project").material}`;
+    const f = await scopedColour(sql, b.data.code, { projectId: pid(c) }, c.get("project").material);
     if (!f) return c.json({ error: `unknown filament: not a ${materialName(c.get("project").material)} colour code` }, 400);
     // A multi-colour part's filament is its slot 1 (PARSEC-T-22.4).
     const r1 = b.data.elems
@@ -957,7 +959,7 @@ function projectRoutes() {
     const [part] = await sql<{ palette: string[] | null }[]>`select palette from parts where project_id = ${pid(c)} and elem = ${elem}`;
     if (!part) return c.json({ error: "no such part" }, 404);
     if (!part.palette || b.data.slot > part.palette.length) return c.json({ error: `that part prints in ${part.palette?.length ?? 1} colour${(part.palette?.length ?? 1) === 1 ? "" : "s"}` }, 400);
-    const [f] = await sql<{ name: string }[]>`select name from filaments where code = ${b.data.code} and material = ${c.get("project").material}`;
+    const f = await scopedColour(sql, b.data.code, { projectId: pid(c) }, c.get("project").material);
     if (!f) return c.json({ error: `unknown filament: not a ${materialName(c.get("project").material)} colour code` }, 400);
     const palette = part.palette.map((x, i) => (i === b.data.slot - 1 ? b.data.code : x));
     if (b.data.slot === 1) await sql`update parts set palette = ${palette}, filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and elem = ${elem}`;
@@ -1161,7 +1163,8 @@ function accountRoutes() {
 
   // Bambu's five-digit codes, or a colour someone added (PARSEC-T-22.2).
   const filamentCode = z.string().regex(/^(\d{5}|c[a-z0-9]{3,12})$/);
-  const knownFilament = async (code: string) => (await sql`select 1 from filaments where code = ${code}`).length > 0;
+  // Bambu's, or one you added; never another account's (PARSEC-T-23.3).
+  const knownFilament = async (code: string, userId: string) => (await scopedColour(sql, code, { userId })) !== null;
 
   // ---------- common prints and run-out prints (PARSEC-T-14.3) ----------
 
@@ -1245,7 +1248,7 @@ function accountRoutes() {
   r.post("/shelf/start", runPrinters, async (c) => {
     const b = z.object({ counts: z.array(z.object({ code: filamentCode, grams: z.number().min(0).max(1_000_000) })).max(200) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    for (const x of b.data.counts) if (!(await knownFilament(x.code))) return c.json({ error: `unknown filament ${x.code}` }, 400);
+    for (const x of b.data.counts) if (!(await knownFilament(x.code, c.get("userId")!))) return c.json({ error: `unknown filament ${x.code}` }, 400);
     await startShelf(sql, c.get("userId")!, b.data.counts);
     return c.json({ ok: true });
   });
@@ -1255,7 +1258,7 @@ function accountRoutes() {
       .object({ code: filamentCode, grams: z.number().positive().max(10_000).default(1000), count: z.number().int().min(1).max(50).default(1), note: z.string().trim().max(200).optional() })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    if (!(await knownFilament(b.data.code))) return c.json({ error: `unknown filament ${b.data.code}` }, 400);
+    if (!(await knownFilament(b.data.code, c.get("userId")!))) return c.json({ error: `unknown filament ${b.data.code}` }, 400);
     return c.json({ ids: await addSpools(sql, c.get("userId")!, b.data) });
   });
 
@@ -1285,7 +1288,7 @@ function accountRoutes() {
       .object({ text: z.string().min(1).max(500), format: z.string().max(40).optional(), code: filamentCode, grams: z.number().positive().max(10_000) })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    if (!(await knownFilament(b.data.code))) return c.json({ error: `unknown filament ${b.data.code}` }, 400);
+    if (!(await knownFilament(b.data.code, c.get("userId")!))) return c.json({ error: `unknown filament ${b.data.code}` }, 400);
     return c.json(await learnBarcode(sql, c.get("userId")!, b.data));
   });
 

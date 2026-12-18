@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, withDefaults, type Settings } from "./settings.ts";
 import { createStages } from "./steps.ts";
 import { can, type SiteRole } from "../auth/rbac.ts";
 import { reachablePrinters } from "./sharing.ts";
+import { edition } from "../edition.ts";
 
 /**
  * Projects, who can see and change them, and where their files live (PARSEC-REQ-019, PARSEC-REQ-020).
@@ -83,8 +84,12 @@ export async function projectById(sql: Sql, id: number): Promise<Project | null>
   return r ? fromRow(r) : null;
 }
 
-/** The project the site's root shows: the v1 build, unless DEFAULT_PROJECT names another. */
+/**
+ * The project the site's root shows: the v1 build, unless DEFAULT_PROJECT names another. Hosted Parsec has none: the
+ * root belongs to no customer (PARSEC-T-23.3).
+ */
 export async function defaultProject(sql: Sql): Promise<Project | null> {
+  if (edition() === "hosted") return null;
   return (await projectBySlug(sql, config.defaultProject)) ?? projectById(sql, 1);
 }
 
@@ -111,7 +116,8 @@ export async function listProjects(sql: Sql, userId: string | undefined, opts: {
       -- Model libraries it uses, for its members only (PARSEC-REQ-030).
       case when m.role is null then '{}'::text[] else array(select l.slug from project_libraries pl join libraries l on l.id = pl.library_id where pl.project_id = p.id) end as libraries
     from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
-    where ${opts.ids ? sql`p.id = any(${opts.ids}::int[])` : sql`(m.role is not null or p.public)`} and not p.setup and (${opts.runout ?? false} or not p.runout)
+    -- Hosted Parsec lists only your own projects: one customer's public projects aren't a directory for the rest (PARSEC-T-23.3).
+    where ${opts.ids ? sql`p.id = any(${opts.ids}::int[])` : edition() === "hosted" ? sql`m.role is not null` : sql`(m.role is not null or p.public)`} and not p.setup and (${opts.runout ?? false} or not p.runout)
     order by (m.role is null), (p.archived_at is not null), p.rank, p.id`;
 }
 
@@ -137,7 +143,10 @@ export async function createProject(
     if (!can(u?.role, "projects.create")) throw new Forbidden("your account can't create projects; ask an admin to make you a Maker");
     const base = slugify(input.name);
     let slug = base;
-    for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
+    // On hosted Parsec many customers share one server: every slug gets a short random ending, so two "Shelf brackets"
+    // never collide and a name taken by someone else is neither revealed by a -2 nor guessable (PARSEC-T-23.3).
+    if (edition() === "hosted") do slug = `${base.slice(0, 33)}-${randomBytes(4).toString("hex").slice(0, 6)}`; while ((await tx`select 1 from projects where slug = ${slug}`).length > 0);
+    else for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
     // A new project goes to the bottom of the list (PARSEC-T-16.3).
     const [p] = await tx<ProjectRow[]>`
       insert into projects (slug, name, public, material, settings, due_date, setup, rank)

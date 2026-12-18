@@ -61,7 +61,7 @@ export default function Queues() {
             )}
             {pr.busyElsewhere && (
               <p className="border-b border-line bg-warn/10 px-4 py-2 text-xs">
-                Busy with {pr.busyElsewhere.project} plate #{pr.busyElsewhere.seq}.
+                Busy with {pr.busyElsewhere.project}{pr.busyElsewhere.seq !== null && ` plate #${pr.busyElsewhere.seq}`}.
               </p>
             )}
             {filtering && (

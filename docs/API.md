@@ -212,6 +212,12 @@ when the plan has no room. Admins set plans with `PATCH /api/admin/users/:id { p
 number, or `null` for the plan's own 10); it answers `{ plan, printers, switchedOff }`, the printers switched to not
 watched to fit. On self-hosted that's a `400`.
 
+**Many customers on one server (PARSEC-T-23.3), hosted only.** New project slugs end in six random hex characters
+(`shelf-brackets-3fa9c1`); `GET /api/projects` lists only projects you're a member of (a public project is still open
+to anyone with its link); there's no default project, so `/api/project`, the root-mounted project routes and
+`/api/public/stats` are `404`. In both editions a custom colour is usable only by its owner and the members of their
+projects: an unknown or someone else's colour code is a `400`.
+
 ## Accounts and the admin panel (PARSEC-P-18)
 
 Browser only. `POST /api/auth/signup` takes `{ email, password, displayName?, note?, human }`, where `human` is a Cloudflare

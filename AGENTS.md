@@ -175,6 +175,10 @@ no entry.
   covers it in `test/edition.test.ts`. Never gate anything on the self-hosted edition: it stays complete.
   A new route that reaches a printer also calls `requireLivePrinter` (hosted plans, `src/domain/plans.ts`), and one
   that makes a printer live calls `requireLiveRoom`; both pass on self-hosted.
+- **Accounts see nothing of each other unless shared (PARSEC-T-23.3).** Query custom colours through `colourScope`,
+  `materialFilaments(…, scope)` or `scopedColour` (no scope means Bambu's only), never `select … from filaments` on its
+  own; joining `filaments` to name codes a row already holds is fine. Never list across accounts without a membership
+  or share check, and never return another person's email or a private project's name to someone who can't open it.
 - Don't change CI's runner: personal repo, GitHub-hosted runners only (Nebula's runners belong to another org).
 
 ## Gotchas

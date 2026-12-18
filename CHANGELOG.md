@@ -7,6 +7,19 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.9.0 — 2026-12-18
+
+### New
+
+- Hosted Parsec keeps many customers apart on one server: new project addresses get a short random ending, nobody
+  sees a list of anyone else's projects, and the site's root has no project of its own.
+
+### Fixed
+
+- Colours you add are yours and your projects': nobody else's project, drop-off page or spool matching picks them
+  up, and their codes don't work on anyone else's shelf.
+- A public project's queues say a printer is busy with "another project" unless you can open that project.
+
 ## 1.8.0 — 2026-12-18
 
 ### New

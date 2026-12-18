@@ -748,6 +748,19 @@ customer's network that speaks LAN + Developer Mode, the way SimplyPrint and Pri
 - **T-23.3 Many customers on one server.** Today Parsec is one install per household: one site admin, global
   settings, project and library slugs unique across the install. Hosted needs each account's data kept apart (slugs
   per owner, settings per account, an operator role instead of a site admin). Its own phase if it grows.
+  **Built 2026-12-18** (1.9.0) after an audit of everything one account could see of another's. Settings were already
+  per account (power rate, hands-on hours, alerts, plan); projects, printers, libraries, stats and the shelf were
+  already scoped. Fixed everywhere, self-hosted included: custom colours are their owner's (and their projects'
+  members') only (`colourScope` in `src/domain/materials.ts`: the public colour list, AMS matching, a material's default
+  colour, drop-off pages and every lookup by code); a public queue names another project busy on the printer only to
+  people who can open it; sharing a printer by account id works only for someone you already know. Hosted only: every
+  new project slug gets a random six-character ending (no collisions, nothing guessable, no "-2" revealing a taken
+  name), `/api/projects` lists only your own projects, there's no default project at the root (`/api/project`,
+  `/api/public/stats`), and the v1 build isn't seeded. Checked: `test/tenants.test.ts`, the full suite, both editions
+  in the browser.
+  Left for later: an operator role separate from Admin (the admin is the operator until billing), open self-serve
+  sign-up (with billing, T-23.6), library slugs unique across the install (only the CLI makes libraries), kit makers'
+  emails shown to the library's members, and that adding someone by email says whether they have an account.
 - **T-23.4 Relay protocol, server side.** A `relay` printer connection. A relay pairs with a one-time code (like API
   tokens) and keeps one outbound WebSocket to the server: printer reports up, commands down, and file jobs (the relay
   fetches the plate 3MF over HTTPS and uploads it to the printer over FTPS). Access codes stay on the relay; the

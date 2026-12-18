@@ -4,7 +4,7 @@ import { falconImporter } from "./importers/falcon.ts";
 import { folderImporter } from "./importers/folder.ts";
 import { threemfImporter } from "./importers/threemf.ts";
 import type { ImportedPart, Importer, ManifestFilament } from "./importers/types.ts";
-import { defaultFilament, ensureColour, isLegacy, materialName } from "./materials.ts";
+import { defaultFilament, ensureColour, isLegacy, materialName, scopedColour } from "./materials.ts";
 import { COLOUR_WARN, nearestFilament } from "./importers/threemf.ts";
 import { zipImporter } from "./importers/zip.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
@@ -79,7 +79,7 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
   let n = n0;
   // A part with no colour prints in the material's Black, made if the material has no colours yet.
   let fallback: string | null = null;
-  const fallbackColour = async () => (fallback ??= (await defaultFilament(sql, project.material)) ?? (await ensureColour(sql, project.material, "#000000", colourOwner, "Black")));
+  const fallbackColour = async () => (fallback ??= (await defaultFilament(sql, project.material, { projectId: project.id })) ?? (await ensureColour(sql, project.material, "#000000", colourOwner, "Black")));
   for (const p of parts) {
     if (existing.has(p.stl)) {
       warnings.push(`${p.stl} is already a part; skipped`);
@@ -162,7 +162,7 @@ export async function editDraftPart(sql: Sql, project: Project, importId: number
   if (!p) throw new NotFound("no such draft part");
   if (e.down && !DOWNS.includes(e.down)) throw new Forbidden("bad orientation");
   if (e.filament) {
-    const [f] = await sql`select 1 from filaments where code = ${e.filament} and material = ${project.material}`;
+    const f = await scopedColour(sql, e.filament, { projectId: project.id }, project.material);
     if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
   }
   await sql`

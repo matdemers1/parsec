@@ -2,7 +2,7 @@ import type { Sql } from "../db/index.ts";
 import type { Filament } from "./colours.ts";
 import { libraryColours } from "./kits.ts";
 import type { Library } from "./library.ts";
-import { sameColour } from "./materials.ts";
+import { colourScope, materialFilaments, sameColour } from "./materials.ts";
 import { createProject, Forbidden, NotFound, type Project } from "./projects.ts";
 import { replan } from "./service.ts";
 
@@ -36,10 +36,12 @@ export async function printKit(sql: Sql, project: Project, userId: string, input
     from kit_items i join library_files f on f.id = i.file_id where i.kit_id = ${kit.id} order by i.file_id`;
   if (!items.length) throw new Forbidden("this kit has no files");
   const hardware = await sql<{ item: string; qty: number }[]>`select item, qty from kit_hardware where kit_id = ${kit.id}`;
-  const all = await sql<(Filament & { material: string })[]>`select code, name, hex, material from filaments`;
+  // The project's colours, and the library owner's (its colour roles may be colours they added) (PARSEC-T-23.3).
+  const all = await sql<(Filament & { material: string })[]>`
+    select code, name, hex, material from filaments where ${colourScope(sql, { projectId: project.id })} or owner_id = ${lib.owner_id}`;
   const names = new Map(all.map((f) => [f.code, f.name]));
   // Colour roles are set in one material (the designer's, PLA Basic); a project in another prints the same colours in its own.
-  const palette = all.filter((f) => f.material === project.material);
+  const palette = await materialFilaments(sql, project.material, { projectId: project.id });
   const colours = Object.fromEntries(
     Object.entries(libraryColours(lib)).map(([role, code]) => {
       const f = all.find((x) => x.code === code);

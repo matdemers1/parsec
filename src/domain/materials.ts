@@ -69,18 +69,30 @@ export function allMaterials() {
   });
 }
 
+/** Whose colours count: a project's members', or one person's. */
+export type ColourScope = { projectId?: number; userId?: string | null };
+
 /**
- * The material's colours, from the filaments table: Bambu's (no owner) and the ones people added (PARSEC-T-22.2). With
- * a project, those its members added; with a user, their own; with neither, everyone's.
+ * The colours in scope, as a condition on `filaments` (PARSEC-T-23.3): Bambu's (no owner), plus with a project those its
+ * members added, with a user their own. With neither, Bambu's only: one account never sees or uses another's colours.
  */
-export async function materialFilaments(sql: Sql, material: Material, scope: { projectId?: number; userId?: string | null } = {}): Promise<Filament[]> {
-  const who =
-    scope.projectId !== undefined
-      ? sql`(owner_id is null or owner_id in (select user_id from project_members where project_id = ${scope.projectId}))`
-      : scope.userId !== undefined
-        ? sql`(owner_id is null or owner_id = ${scope.userId})`
-        : sql`true`;
-  return sql<Filament[]>`select code, name, hex from filaments where material = ${material} and ${who} order by name`;
+export const colourScope = (sql: Sql, scope: ColourScope = {}) =>
+  scope.projectId !== undefined
+    ? sql`(owner_id is null or owner_id in (select user_id from project_members where project_id = ${scope.projectId}))`
+    : scope.userId
+      ? sql`(owner_id is null or owner_id = ${scope.userId})`
+      : sql`owner_id is null`;
+
+/** The material's colours, from the filaments table: Bambu's and, in scope, the ones people added (PARSEC-T-22.2). */
+export async function materialFilaments(sql: Sql, material: Material, scope: ColourScope = {}): Promise<Filament[]> {
+  return sql<Filament[]>`select code, name, hex from filaments where material = ${material} and ${colourScope(sql, scope)} order by name`;
+}
+
+/** A colour by code, if it's in scope (and of that material); null for an unknown code or someone else's colour. */
+export async function scopedColour(sql: Sql, code: string, scope: ColourScope, material?: Material): Promise<(Filament & { material: Material }) | null> {
+  const [f] = await sql<(Filament & { material: Material })[]>`
+    select code, name, hex, material from filaments where code = ${code} and ${colourScope(sql, scope)} and ${material ? sql`material = ${material}` : sql`true`}`;
+  return f ?? null;
 }
 
 export interface Colour extends Filament {
@@ -162,9 +174,9 @@ export async function ensureColour(sql: Sql, material: Material, hex: string, ow
 }
 
 /** The colour a part gets when its source names none: Black if the material has it, else its first colour. */
-export async function defaultFilament(sql: Sql, material: Material): Promise<string | null> {
+export async function defaultFilament(sql: Sql, material: Material, scope: ColourScope = {}): Promise<string | null> {
   if (isLegacy(material)) return MATERIALS[material].black;
-  const [f] = await sql<{ code: string }[]>`select code from filaments where material = ${material} order by (lower(name) = 'black') desc, name limit 1`;
+  const [f] = await sql<{ code: string }[]>`select code from filaments where material = ${material} and ${colourScope(sql, scope)} order by (lower(name) = 'black') desc, name limit 1`;
   return f?.code ?? null;
 }
 

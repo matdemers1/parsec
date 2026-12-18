@@ -3,7 +3,7 @@ import { decryptSecret, encryptSecret } from "../auth/totp.ts";
 import { config } from "../config.ts";
 import type { Sql } from "../db/index.ts";
 import { commitDraft, createDraft, discardDraft } from "./imports.ts";
-import { defaultFilament, materialName } from "./materials.ts";
+import { defaultFilament, materialFilaments, materialName, scopedColour } from "./materials.ts";
 import { Forbidden, hashToken, NotFound, projectById, type Project } from "./projects.ts";
 import { printedByElem } from "./service.ts";
 import { projectPrinters } from "./settings.ts";
@@ -98,7 +98,7 @@ export async function sendFiles(sql: Sql, link: ShareLink, project: Project, sen
   if (strangers.length) throw new NotFound(`not sent through this link: ${strangers.slice(0, 3).join(", ")}`);
   if (paths.some((p) => !SHARE_ACCEPTED.test(p))) throw new Forbidden("send .stl, .3mf or .zip files");
   if (send.filament) {
-    const [f] = await sql`select 1 from filaments where code = ${send.filament} and material = ${project.material}`;
+    const f = await scopedColour(sql, send.filament, { projectId: project.id }, project.material);
     if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
   }
   const clamp = (n: number | undefined) => Math.max(1, Math.min(MAX_COPIES, Math.trunc(n ?? 1)));
@@ -142,7 +142,8 @@ type PieceState = "printed" | "printing" | "queued" | "waiting";
 export async function shareStatus(sql: Sql, link: ShareLink, project: Project) {
   const [owner] = await sql<{ name: string }[]>`select display_name as name from users where id = ${link.createdBy}`;
   const printers = (await projectPrinters(sql, project.id)).filter((p) => !p.paused);
-  const filaments = await sql<{ code: string; name: string; hex: string }[]>`select code, name, hex from filaments where material = ${project.material} order by name`;
+  // Bambu's colours and the ones the project's members added; nobody else's (PARSEC-T-23.3).
+  const filaments = await materialFilaments(sql, project.material, { projectId: project.id });
   const imports = await sql<{ id: number; createdAt: Date; note: string; paths: string[]; warnings: string[] }[]>`
     select id, committed_at as "createdAt", note, paths, warnings from imports
     where share_link_id = ${link.id} and status = 'committed' order by committed_at desc, id desc`;
@@ -195,7 +196,7 @@ export async function shareStatus(sql: Sql, link: ShareLink, project: Project) {
     material: materialName(project.material),
     printers: printers.map((p) => ({ name: p.name, bed: p.bed })),
     filaments,
-    defaultFilament: (await defaultFilament(sql, project.material)) ?? filaments[0]?.code ?? null,
+    defaultFilament: (await defaultFilament(sql, project.material, { projectId: project.id })) ?? filaments[0]?.code ?? null,
     room: v.room,
     maxCopies: MAX_COPIES,
     sends,
