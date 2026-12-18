@@ -995,6 +995,7 @@ function projectRoutes() {
         nesting: z.enum(["box", "outline"]).optional(),
         colourRuns: z.boolean().optional(),
         spoolGrams: z.number().min(100).max(10_000).optional(),
+        likeParts: z.boolean().optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);

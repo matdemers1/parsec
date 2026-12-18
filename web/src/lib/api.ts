@@ -220,6 +220,8 @@ export interface Settings {
   nesting: "box" | "outline";
   /** Plan each printer's plates in runs of one filament, about a spool at a time (PARSEC-T-7.5). */
   colourRuns: boolean;
+  /** Print like parts together: all of a part at once, when the build first needs it. */
+  likeParts: boolean;
   /** Grams on a spool: how long a colour run lasts. */
   spoolGrams: number;
 }

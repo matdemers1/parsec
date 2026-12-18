@@ -21,6 +21,12 @@ export interface Settings {
   colourRuns: boolean;
   /** Planner: grams on a spool, the length of a colour run. */
   spoolGrams: number;
+  /**
+   * Planner: print like parts together. A part's pieces print all at once, wherever the build needs them, starting when
+   * the build first needs that part; a plate's spare room takes the next parts of its filament from anywhere in the
+   * build (the look-ahead doesn't apply). Off, plates mix whatever the next pages need.
+   */
+  likeParts: boolean;
 }
 
 export type Preset = "strength" | "standard";
@@ -96,6 +102,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // The v1 build follows its booklet; new projects turn colour runs on (projects.ts).
   colourRuns: false,
   spoolGrams: 1000,
+  likeParts: false,
 };
 
 export function withDefaults(saved: Record<string, unknown>): Settings {

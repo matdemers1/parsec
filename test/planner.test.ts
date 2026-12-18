@@ -248,3 +248,45 @@ describe("colour runs (PARSEC-T-7.5)", () => {
     expect(r.plates[0].minPage).toBe(1);
   });
 });
+
+describe("like parts together", () => {
+  const s = { ...DEFAULT_SETTINGS, likeParts: true };
+  const together = plan({ parts, colourMap: map, settings: s, printers: FALCON_PRINTERS, locked: new Map() });
+  /** For each part, the plates (by plan order) holding its pieces. */
+  const platesOf = new Map<string, number[]>();
+  together.plates.forEach((pl, i) => {
+    for (const elem of pl.items.keys()) platesOf.set(elem, [...(platesOf.get(elem) ?? []), i]);
+  });
+
+  it("still plans every non-split piece exactly once, within the bed and one filament per plate", () => {
+    const counts = new Map<string, number>();
+    for (const pl of together.plates) for (const l of pl.layout) counts.set(l.elem, (counts.get(l.elem) ?? 0) + 1);
+    for (const p of parts) expect(counts.get(p.elem) ?? 0).toBe(p.fit.needsSplit ? 0 : p.qty);
+    for (const pl of together.plates) {
+      const bed = byId.get(pl.printerId)!.bed;
+      for (const l of pl.layout) expect(l.x + l.w / 2).toBeLessThanOrEqual(bed.x + 1e-6);
+      for (const e of pl.items.keys()) expect(map.get(parts.find((p) => p.elem === e)!.colour)).toBe(pl.filamentCode);
+    }
+  });
+
+  it("prints each part in one go: its plates follow one another, and only its first and last share with other parts", () => {
+    for (const [elem, idx] of platesOf) {
+      for (let k = 1; k < idx.length; k++) expect(idx[k], elem).toBe(idx[k - 1] + 1);
+      for (const i of idx.slice(1, -1)) expect([...together.plates[i].items.keys()], elem).toEqual([elem]);
+    }
+  });
+
+  it("mixes less than build order does, and needs no more plates", () => {
+    const kinds = (r: typeof result) => r.plates.reduce((a, pl) => a + pl.items.size, 0) / r.plates.length;
+    expect(kinds(together)).toBeLessThan(kinds(result) * 0.8);
+    expect(together.plates.length).toBeLessThanOrEqual(result.plates.length);
+    // The many-piece Technic pin is no longer spread over the build: all 269 print on consecutive plates.
+    const pin = platesOf.get("4121715")!;
+    expect(pin.length).toBeGreaterThan(1);
+    expect(pin[pin.length - 1] - pin[0]).toBe(pin.length - 1);
+  });
+
+  it("off by default, so the v1 plan doesn't change", () => {
+    expect(DEFAULT_SETTINGS.likeParts).toBe(false);
+  });
+});

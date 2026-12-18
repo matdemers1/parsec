@@ -19,6 +19,12 @@ import type { Down } from "./stl.ts";
  * piece in the run's filament, from anywhere in the build, and fills with that filament across steps. When the spool's
  * worth is done (or the filament runs out) the next run starts with whatever the build needs soonest. A printer's
  * first run carries on with the filament it has loaded (`loaded`). Kit groups still print in turn.
+ *
+ * Like parts together (`likeParts`): a plate starts with the part the build needs next and takes every piece of it, from
+ * the whole build, carrying on to the next plates until that part is done. Room left on its last plate goes to the next
+ * parts of the same filament and preset the build needs (from anywhere in it, so plates stay full), all of each; one
+ * that runs out of room carries on at the start of the next plate. So every part prints in one stretch of consecutive
+ * plates, and parts start in build order.
  */
 
 export interface LayoutItem {
@@ -131,6 +137,8 @@ export function plan(input: PlanInput): Plan {
   const target = s.targetPlateHours * 3600;
   const half = s.spacingMm / 2;
   let cursor = 0;
+  /** Like parts together: the part whose pieces didn't all fit on the last plate, continued on the next. */
+  let carry: string | null = null;
   const codeOf = (pc: Piece) => pc.group.slice(0, pc.group.indexOf("|"));
   // Colour runs: each printer's filament and the grams of it planned since it was loaded.
   const runs = new Map(printers.map((p) => [p.id, { code: input.loaded?.get(p.id) ?? null, grams: 0 }]));
@@ -159,8 +167,11 @@ export function plan(input: PlanInput): Plan {
   while (true) {
     while (cursor < pieces.length && planned[cursor]) cursor++;
     if (cursor >= pieces.length) break;
-    const pick = s.colourRuns ? nextInRun() : null;
-    const seedAt = pick?.at ?? cursor;
+    let carryAt = -1;
+    if (carry) for (let i = cursor; i < pieces.length && carryAt < 0; i++) if (!planned[i] && pieces[i].part.elem === carry) carryAt = i;
+    carry = null;
+    const pick = carryAt < 0 && s.colourRuns ? nextInRun() : null;
+    const seedAt = carryAt >= 0 ? carryAt : (pick?.at ?? cursor);
     const seed = pieces[seedAt];
     const printer =
       pick?.printer ??
@@ -174,41 +185,74 @@ export function plan(input: PlanInput): Plan {
     // Outline nesting (PARSEC-T-8.4): the whole bed, pieces kept half the spacing from its edges by their own margin.
     const nest = s.nesting === "outline" ? new RasterNest(bed.x, bed.y, exclude, { spacing: s.spacingMm, res: NEST_RES }) : null;
     const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.at, layout: [], items: new Map() };
-    // In colour runs a plate fills with its filament from anywhere in the build (within its kit group).
-    const maxPage = s.colourRuns ? Infinity : seed.at + s.lookaheadPages;
+    // In colour runs, and with like parts together, a plate fills with its filament from anywhere in the build (within its kit group).
+    const maxPage = s.colourRuns || s.likeParts ? Infinity : seed.at + s.lookaheadPages;
 
-    for (let i = seedAt; i < pieces.length; i++) {
+    /** Put piece i on the plate; false when it doesn't fit there. */
+    const place = (i: number): boolean => {
       const pc = pieces[i];
-      if (pc.at > maxPage || pc.batch !== seed.batch) break;
-      if (planned[i] || pc.group !== seed.group) continue;
-      if (plate.layout.length > 0 && plate.seconds + pc.part.est.seconds > target) continue;
       const o = orientationFor(pc.part.size, pc.part.down, s.scale, bed, pc.part.fixedDown);
-      if (!o) continue;
+      if (!o) return false;
       if (nest) {
         const [key, outline] = shapeOf(pc.part, o);
         const at = nest.insert(key, outline);
-        if (!at) continue;
+        if (!at) return false;
         const turned = at.rot % 180 !== 0;
         plate.layout.push({ elem: pc.part.elem, x: at.x, y: at.y, w: turned ? o.d : o.w, d: turned ? o.w : o.d, h: o.h, rot: at.rot, down: o.down });
-        add(plate, pc);
-        planned[i] = 1;
-        continue;
+      } else {
+        const spot = packer.insert(o.w + s.spacingMm, o.d + s.spacingMm);
+        if (!spot) return false;
+        const w = spot.rotated ? o.d : o.w, d = spot.rotated ? o.w : o.d;
+        plate.layout.push({
+          elem: pc.part.elem,
+          x: half + spot.x + spot.w / 2,
+          y: half + spot.y + spot.h / 2,
+          w,
+          d,
+          h: o.h,
+          rot: spot.rotated ? 90 : 0,
+          down: o.down,
+        });
       }
-      const spot = packer.insert(o.w + s.spacingMm, o.d + s.spacingMm);
-      if (!spot) continue;
-      const w = spot.rotated ? o.d : o.w, d = spot.rotated ? o.w : o.d;
-      plate.layout.push({
-        elem: pc.part.elem,
-        x: half + spot.x + spot.w / 2,
-        y: half + spot.y + spot.h / 2,
-        w,
-        d,
-        h: o.h,
-        rot: spot.rotated ? 90 : 0,
-        down: o.down,
-      });
       add(plate, pc);
       planned[i] = 1;
+      return true;
+    };
+
+    if (s.likeParts) {
+      // Every piece of the seed's part, wherever the build needs it (in this kit group), until the plate is full.
+      const elem = seed.part.elem;
+      for (let i = cursor; i < pieces.length; i++) {
+        const pc = pieces[i];
+        if (planned[i] || pc.batch !== seed.batch || pc.part.elem !== elem) continue;
+        if (plate.layout.length > 0 && plate.seconds + pc.part.est.seconds > target) break;
+        if (!place(i)) break;
+      }
+      for (let i = cursor; i < pieces.length && !carry; i++) if (!planned[i] && pieces[i].batch === seed.batch && pieces[i].part.elem === elem) carry = elem;
+      // Spare room: the next parts of this filament and preset the build needs, all of each. The one that doesn't
+      // all fit carries on at the start of the next plate, so its pieces still print in one stretch.
+      const tried = new Set([elem]);
+      for (let i = seedAt; i < pieces.length && !carry; i++) {
+        const pc = pieces[i];
+        if (pc.at > maxPage || pc.batch !== seed.batch) break;
+        if (planned[i] || pc.group !== seed.group || tried.has(pc.part.elem)) continue;
+        tried.add(pc.part.elem);
+        let placed = 0, left = 0;
+        for (let j = cursor; j < pieces.length; j++) {
+          if (planned[j] || pieces[j].batch !== seed.batch || pieces[j].part.elem !== pc.part.elem) continue;
+          if (left === 0 && plate.seconds + pc.part.est.seconds <= target && place(j)) placed++;
+          else left++;
+        }
+        if (placed > 0 && left > 0) carry = pc.part.elem;
+      }
+    } else {
+      for (let i = seedAt; i < pieces.length; i++) {
+        const pc = pieces[i];
+        if (pc.at > maxPage || pc.batch !== seed.batch) break;
+        if (planned[i] || pc.group !== seed.group) continue;
+        if (plate.layout.length > 0 && plate.seconds + pc.part.est.seconds > target) continue;
+        place(i);
+      }
     }
     // The packer decides what fits; the plate is then laid out the way Bambu Studio's auto-arrange would.
     if (nest) centreNested(plate.layout, bed, exclude, half);

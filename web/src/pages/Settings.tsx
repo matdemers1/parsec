@@ -480,6 +480,16 @@ function Build() {
           </span>
         </label>
         {draft.colourRuns && num("spoolGrams", "Spool size (grams)", 50, "How long a colour run lasts before the next colour: 1000 for a Bambu 1 kg spool.")}
+        <label className="block space-y-1">
+          <span className="label">Plate contents</span>
+          <select className="input" value={draft.likeParts ? "parts" : "mixed"} onChange={(e) => setDraft({ ...draft, likeParts: e.target.value === "parts" })}>
+            <option value="mixed">Mixed: whatever the next {falcon ? "pages" : "steps"} need</option>
+            <option value="parts">Like parts together: all of a part at once</option>
+          </select>
+          <span className="block text-xs text-muted">
+            Like parts together prints every piece of a part in one go, starting when the build first needs it; spare room on a plate goes to the next parts of that filament from anywhere in the build. Parts come ready well before their steps, so assemble when you like. The look-ahead doesn't apply.
+          </span>
+        </label>
       </div>
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>
