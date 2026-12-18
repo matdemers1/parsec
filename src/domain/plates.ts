@@ -108,7 +108,8 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
   if (!pick.length || pick.some((i) => !(i >= 0 && i < src.layout.length))) throw new Forbidden("pick pieces on this plate");
   const dst = toId === null ? null : await plateFor(sql, project, toId);
   if (dst && dst.id === src.id) throw new Forbidden("that's the same plate");
-  if (dst && (dst.filament_code !== src.filament_code || dst.preset !== src.preset)) throw new Forbidden(`plate ${dst.seq} prints a different filament or preset`);
+  const fils = (p: PlateRow) => (p.filaments?.length ? p.filaments : [p.filament_code]).join("+");
+  if (dst && (fils(dst) !== fils(src) || dst.preset !== src.preset)) throw new Forbidden(`plate ${dst.seq} prints a different filament or preset`);
   const { s, parts } = await projectModel(sql, project.id);
   const part = new Map(parts.map((p) => [p.elem, p]));
   const printerId = dst?.printer_id ?? src.printer_id;
@@ -140,20 +141,24 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
     const items = new Map<string, number>();
     let grams = 0, seconds = 0;
     const colours: string[] = [];
+    // A multi-colour plate's grams per filament (PARSEC-T-22.5); null when a part isn't sliced yet.
+    let each: number[] | null = src.filaments?.length ? src.filaments.map(() => 0) : null;
     for (const l of layout) {
       const p = part.get(l.elem);
       items.set(l.elem, (items.get(l.elem) ?? 0) + 1);
       grams += p?.est.grams ?? 0;
       seconds += p?.est.seconds ?? 0;
       if (p && !colours.includes(p.colour)) colours.push(p.colour);
+      if (each && p?.shares?.length === each.length) p.shares.forEach((sh, i) => (each![i] += sh * p.est.grams));
+      else each = null;
     }
-    return { items, grams, seconds, colours };
+    return { items, grams, seconds, colours, each };
   };
   return sql.begin(async (tx) => {
     const write = async (id: number, layout: LayoutItem[]) => {
       const t = totals(layout);
       await tx`update plates set layout = ${tx.json(layout as never)}, pieces = ${layout.length}, grams = ${t.grams}, seconds = ${t.seconds}, lego_colours = ${t.colours},
-        pinned = true, edited_at = now() where id = ${id}`;
+        filament_grams = ${t.each}, pinned = true, edited_at = now() where id = ${id}`;
       await tx`delete from plate_items where plate_id = ${id}`;
       for (const [elem, count] of t.items) await tx`insert into plate_items (plate_id, project_id, elem, count) values (${id}, ${project.id}, ${elem}, ${count})`;
     };
@@ -164,9 +169,9 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
       const [{ pos }] = await tx<{ pos: number | null }[]>`
         select min(position)::float as pos from plates where project_id = ${project.id} and printer_id = ${src.printer_id} and status = 'queued' and position > ${src.position}`;
       const [row] = await tx<{ id: number }[]>`
-        insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, step_id)
+        insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, step_id, filaments)
         values (${project.id}, ${src.printer_id}, ${src.filament_code}, ${src.lego_colours}, ${src.preset}, ${pos === null ? src.position + 1 : (src.position + pos) / 2}, ${seq},
-          ${src.scale}, 0, 0, ${src.min_page}, 0, '[]', ${src.step_id}) returning id`;
+          ${src.scale}, 0, 0, ${src.min_page}, 0, '[]', ${src.step_id}, ${src.filaments ?? null}) returning id`;
       target = row.id;
     }
     await write(target, into);
@@ -235,7 +240,8 @@ export async function movePlate(sql: Sql, project: Project, plateId: number, pri
 export async function followFilament(sql: Sql, projectId: number, elems: string[]) {
   if (!elems.length) return { recoloured: 0, unpinned: 0, printed: [] as string[] };
   const kept = await sql<{ id: number; filament_code: string; codes: string[]; colours: string[] }[]>`
-    select p.id, p.filament_code, array_agg(distinct pt.filament_code) as codes, array_agg(distinct pt.colour) as colours
+    select p.id, coalesce(array_to_string(p.filaments, '+'), p.filament_code) as filament_code,
+      array_agg(distinct coalesce(array_to_string(pt.palette, '+'), pt.filament_code)) as codes, array_agg(distinct pt.colour) as colours
     from plates p join plate_items i on i.plate_id = p.id join parts pt on pt.project_id = p.project_id and pt.elem = i.elem
     where p.project_id = ${projectId} and p.status = 'queued'
       and (p.pinned or exists (select 1 from plate_items j join parts q on q.project_id = j.project_id and q.elem = j.elem where j.plate_id = p.id and q.pinned))
@@ -245,7 +251,9 @@ export async function followFilament(sql: Sql, projectId: number, elems: string[
   for (const p of kept) {
     if (p.codes.length === 1 && p.codes[0]) {
       if (p.codes[0] === p.filament_code) continue;
-      await sql`update plates set filament_code = ${p.codes[0]}, lego_colours = ${p.colours} where id = ${p.id}`;
+      // A multi-colour plate's key is its filaments joined with '+' (PARSEC-T-22.5).
+      const fils = p.codes[0].split("+");
+      await sql`update plates set filament_code = ${fils[0]}, filaments = ${fils.length > 1 ? fils : null}, filament_grams = case when ${fils.length > 1} then filament_grams end, lego_colours = ${p.colours} where id = ${p.id}`;
       recoloured++;
     } else {
       await sql`update plates set pinned = false where id = ${p.id}`;

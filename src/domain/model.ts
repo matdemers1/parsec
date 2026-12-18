@@ -15,6 +15,10 @@ export interface PartView {
   colour: string;
   /** Generic parts print in this filament; v1 parts map their LEGO colour instead. */
   filament: string | null;
+  /** A multi-colour part's filaments, slot 1 = `filament` (PARSEC-T-22.4); null for one colour. */
+  palette: string[] | null;
+  /** The share of its grams each slot takes, from its slice; null until it's sliced. */
+  shares: number[] | null;
   qty: number;
   /** Build order: the v1 booklet page, or for generic parts the rank of the first step that uses them. */
   page: number;
@@ -59,6 +63,7 @@ interface PartRow {
   name?: string;
   colour: string;
   filament_code?: string | null;
+  palette?: string[] | null;
   qty: number;
   page: number;
   steps: string;
@@ -83,13 +88,16 @@ interface PartRow {
 
 export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
   const rows = await sql<PartRow[]>`select * from parts where project_id = ${projectId} and import_id is null order by n`;
-  const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model from part_slices where project_id = ${projectId}`;
+  const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model, grams_each from part_slices where project_id = ${projectId}`;
   const [p] = await sql<{ material: Material }[]>`select material from projects where id = ${projectId}`;
   return buildParts(rows, slices, s, printers, p?.material);
 }
 
-export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[], s: Settings, printers: PrinterProfile[], material?: Material): PartView[] {
+export function buildParts(rows: PartRow[], slices: (Slice & { elem: string; grams_each?: number[] | null })[], s: Settings, printers: PrinterProfile[], material?: Material): PartView[] {
   const byElem = new Map<string, Slice[]>();
+  // Each slot's share of a multi-colour part's grams, from any slice of it (PARSEC-T-22.5).
+  const each = new Map<string, number[]>();
+  for (const sl of slices) if (sl.grams_each?.length) each.set(sl.elem, sl.grams_each);
   for (const sl of slices) {
     const a = byElem.get(sl.elem) ?? [];
     a.push({ scale: Number(sl.scale), preset: sl.preset, grams: sl.grams, seconds: sl.seconds, model: sl.model ?? "" });
@@ -114,6 +122,8 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string })[]
       name: r.name ?? "",
       colour: r.colour,
       filament: r.filament_code ?? null,
+      palette: r.palette && r.palette.length > 1 ? r.palette : null,
+      shares: sharesOf(r.palette, each.get(r.elem)),
       qty: r.qty,
       page: r.page,
       steps: r.steps,
@@ -179,4 +189,10 @@ export function totals(parts: PartView[]): Totals {
     }
   }
   return t;
+}
+
+function sharesOf(palette: string[] | null | undefined, grams: number[] | undefined): number[] | null {
+  if (!palette || palette.length < 2 || !grams || grams.length !== palette.length) return null;
+  const total = grams.reduce((a, b) => a + b, 0);
+  return total > 0 ? grams.map((g) => g / total) : null;
 }

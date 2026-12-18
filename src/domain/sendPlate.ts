@@ -18,10 +18,13 @@ import type { Telemetry } from "../shared/telemetry.ts";
  * Slicing can take minutes, longer than a web request may, so a send is a row (printer_sends) the page follows.
  */
 
+const Tray = z.union([z.object({ unit: z.number().int().min(0).max(255), slot: z.number().int().min(0).max(3) }), z.literal("external")]);
 export const SendInput = z.object({
   // The owner says the bed is clear: Parsec can't see that, and the printer would print onto whatever is there.
   bedClear: z.literal(true),
-  tray: z.union([z.object({ unit: z.number().int().min(0).max(255), slot: z.number().int().min(0).max(3) }), z.literal("external")]),
+  tray: Tray,
+  // A multi-colour plate (PARSEC-T-22.5): a tray for each of its filaments, in slot order; `tray` is the first.
+  trays: z.array(Tray).min(1).max(16).optional(),
   bedLeveling: z.boolean().default(true),
   flowCali: z.boolean().default(false),
   timelapse: z.boolean().default(false),
@@ -31,8 +34,11 @@ export type SendInput = z.infer<typeof SendInput>;
 const SDCARD = new Set(["00M", "03W", "01S", "01P"]);
 
 /** The printer's own start command for a file Parsec put on it. */
+export const traysOf = (input: SendInput) => (input.trays?.length ? input.trays : [input.tray]);
+
 export function projectFile(prefix: string, file: string, input: SendInput): Record<string, unknown> {
-  const ams = input.tray === "external" ? null : input.tray;
+  const trays = traysOf(input);
+  const ams = trays.every((t) => t !== "external") ? (trays as { unit: number; slot: number }[]) : null;
   return {
     print: {
       command: "project_file",
@@ -49,9 +55,9 @@ export function projectFile(prefix: string, file: string, input: SendInput): Rec
       vibration_cali: true,
       layer_inspect: true,
       use_ams: !!ams,
-      // One filament per Parsec plate: filament 1 → the slot, as ams*4 + slot (an AMS HT has one slot and its own id).
-      ams_mapping: ams ? [ams.unit >= 128 ? ams.unit : ams.unit * 4 + ams.slot] : [],
-      ...(ams ? { ams_mapping2: [{ ams_id: ams.unit, slot_id: ams.unit >= 128 ? 0 : ams.slot }] } : {}),
+      // Filament n → its tray, as ams*4 + slot (an AMS HT has one slot and its own id); one entry on most plates.
+      ams_mapping: ams ? ams.map((a) => (a.unit >= 128 ? a.unit : a.unit * 4 + a.slot)) : [],
+      ...(ams ? { ams_mapping2: ams.map((a) => ({ ams_id: a.unit, slot_id: a.unit >= 128 ? 0 : a.slot })) } : {}),
       project_id: "0",
       profile_id: "0",
       task_id: "0",
@@ -69,20 +75,27 @@ export function storageWords(storage: Telemetry["storage"]): string | null {
 }
 
 /** Why this plate can't go to this printer now, in words; null when it can. */
-export function sendRefusal(plate: Pick<PlateRow, "status">, t: Telemetry | null, input: SendInput): string | null {
+export function sendRefusal(plate: Pick<PlateRow, "status" | "filaments">, t: Telemetry | null, input: SendInput): string | null {
   if (plate.status !== "queued") return plate.status === "printing" ? "that plate is already printing" : "that plate is already printed";
   if (!t) return "the printer hasn't reported yet";
   if (t.commandsSigned) return "the printer only takes signed commands: turn on Developer Mode";
   if (t.state && ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state)) return "the printer is busy with a print";
   const card = storageWords(t.storage);
   if (card) return card;
-  if (input.tray === "external") {
-    if (t.ams.external?.empty) return "nothing is loaded on the external spool holder";
-  } else {
-    const { unit, slot } = input.tray;
-    const tray = t.ams.units.find((u) => u.id === unit)?.trays.find((x) => x.slot === slot);
-    if (!tray) return "that AMS slot doesn't exist";
-    if (tray.empty) return "that AMS slot is empty";
+  const trays = traysOf(input);
+  const need = plate.filaments?.length || 1;
+  if (trays.length !== need) return `that plate prints in ${need} filament${need === 1 ? "" : "s"}: pick a tray for each`;
+  if (need > 1 && trays.includes("external")) return "a multi-colour plate prints from the AMS: pick an AMS tray for each filament";
+  const seen = new Set(trays.map((x) => JSON.stringify(x)));
+  if (seen.size !== trays.length) return "each filament needs its own tray";
+  for (const tr of trays) {
+    if (tr === "external") {
+      if (t.ams.external?.empty) return "nothing is loaded on the external spool holder";
+    } else {
+      const tray = t.ams.units.find((u) => u.id === tr.unit)?.trays.find((x) => x.slot === tr.slot);
+      if (!tray) return "that AMS slot doesn't exist";
+      if (tray.empty) return "that AMS slot is empty";
+    }
   }
   return null;
 }

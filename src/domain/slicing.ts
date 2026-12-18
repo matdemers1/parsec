@@ -15,6 +15,7 @@ import { getSettings, parseSliceKey, projectPrinters, sliceKey, type Preset } fr
 import { libraryFilePath } from "./library.ts";
 import { fitMesh, fitSize, readStl, readStlIndexed, type Down, type FitScale } from "./stl.ts";
 import { write3mf, write3mfFile } from "./threemf.ts";
+import type { PartPaint } from "./paint.ts";
 
 /**
  * Slicing on the server (PARSEC-REQ-023, PARSEC-T-6.1). Every part of a generic project gets sliced for each printer
@@ -215,15 +216,27 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   const project = await projectById(sql, job.project_id);
   if (!project) throw new SliceError("project is gone");
   const material = job.material ?? DEFAULT_MATERIAL;
-  const [part] = await sql<{ stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null; hole_mm: number; cutter_stl: string | null }[]>`
-    select stl, size_x, size_y, size_z, down, fit_scale, no_brim, fixed_down, supports, library_file_id, hole_mm, cutter_stl from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
+  const [part] = await sql<
+    { stl: string; size_x: number; size_y: number; size_z: number; down: Down; fit_scale: FitScale; no_brim: boolean; fixed_down: boolean; supports: boolean; library_file_id: number | null; hole_mm: number; cutter_stl: string | null; palette: string[] | null; paint: string | null }[]
+  >`
+    select stl, size_x, size_y, size_z, down, fit_scale, no_brim, fixed_down, supports, library_file_id, hole_mm, cutter_stl, palette, paint from parts where project_id = ${job.project_id} and elem = ${job.elem}`;
   if (!part) throw new SliceError("part is gone");
+  // A multi-colour part slices in all its filaments, so its grams come per filament (PARSEC-T-22.5).
+  const paintFile = part.paint && part.palette && part.palette.length > 1 ? stlPath(projectDirs(project).files, part.paint) : null;
+  const paint = paintFile ? (JSON.parse(readFileSync(paintFile, "utf8")) as PartPaint) : null;
+  const slots = paint ? part.palette!.length : 1;
+  const fils = paint
+    ? await (async () => {
+        const known = new Map((await sql<{ code: string; name: string; hex: string }[]>`select code, name, hex from filaments where code = any(${part.palette!}::text[])`).map((f) => [f.code, f]));
+        return part.palette!.map((c) => known.get(c) ?? { name: c, hex: "#808080" });
+      })()
+    : undefined;
   // The job's key is the model, with the nozzle when it isn't 0.4 (sliceKey).
   const { model, nozzle } = parseSliceKey(job.model);
   const lib = printerLibrary(seedDir).find((p) => p.key === model);
   if (!lib) throw new SliceError(`no printer model ${model}`);
   try {
-    await ensureTemplate(seedDir, { model, nozzle, preset: job.preset, material, slots: 1 });
+    await ensureTemplate(seedDir, { model, nozzle, preset: job.preset, material, slots });
   } catch (e) {
     throw new SliceError((e as Error).message);
   }
@@ -274,6 +287,7 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       bedType: "Textured PEI Plate",
       pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
       meshes: new Map([[job.elem, mesh]]),
+      ...(paint ? { filaments: fils, paint: new Map([[job.elem, new Map(paint.tris)]]) } : {}),
       noBrim: part.no_brim ? new Set([job.elem]) : undefined,
       // Supports and negative parts weigh in the slice as they will on the plate.
       supports: part.supports ? new Set([job.elem]) : undefined,
@@ -310,9 +324,9 @@ export async function runJob(sql: Sql, job: Job, backend: SliceBackend, seedDir:
         await tx`delete from slice_jobs where id = ${job.id}`;
         return false;
       }
-      await tx`insert into part_slices (project_id, elem, model, scale, preset, grams, seconds)
-        values (${job.project_id}, ${job.elem}, ${job.model}, ${job.scale}, ${job.preset}, ${r.grams}, ${r.seconds})
-        on conflict (project_id, elem, model, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds`;
+      await tx`insert into part_slices (project_id, elem, model, scale, preset, grams, seconds, grams_each)
+        values (${job.project_id}, ${job.elem}, ${job.model}, ${job.scale}, ${job.preset}, ${r.grams}, ${r.seconds}, ${r.each ?? null})
+        on conflict (project_id, elem, model, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds, grams_each = excluded.grams_each`;
       await tx`update slice_jobs set status = 'done', finished_at = now(), error = null where id = ${job.id}`;
       return true;
     });

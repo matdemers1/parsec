@@ -39,6 +39,9 @@ export interface LayoutItem {
 export interface PlannedPlate {
   printerId: number;
   filamentCode: string;
+  /** A multi-colour plate's filaments in slot order, slot 1 = filamentCode (PARSEC-T-22.5), and the grams of each. */
+  filaments?: string[];
+  filamentGrams?: number[] | null;
   legoColours: string[];
   preset: Preset;
   grams: number;
@@ -95,7 +98,8 @@ export function plan(input: PlanInput): Plan {
       waiting.push(p);
       continue;
     }
-    const code = p.filament ?? colourMap.get(p.colour);
+    // A multi-colour part plates with parts of the very same filaments (PARSEC-T-22.5): its palette is its "filament".
+    const code = p.palette ? p.palette.join("+") : (p.filament ?? colourMap.get(p.colour));
     if (!code) throw new Error(`no filament for ${p.elem} (${p.colour})`);
     // Pieces already printing or printed cover the earliest needs first.
     let skip = locked.get(p.elem) ?? 0;
@@ -233,6 +237,19 @@ export function plan(input: PlanInput): Plan {
     if (run.code === plate.filamentCode && run.grams < s.spoolGrams) run.grams += plate.grams;
     else Object.assign(run, { code: plate.filamentCode, grams: plate.grams });
     plates.push(plate);
+  }
+  const byElem = new Map(parts.map((p) => [p.elem, p]));
+  for (const pl of plates) {
+    if (!pl.filamentCode.includes("+")) continue;
+    const fils = pl.filamentCode.split("+");
+    const grams = fils.map(() => 0);
+    let known = true;
+    for (const [elem, count] of pl.items) {
+      const shares = byElem.get(elem)?.shares;
+      if (!shares) known = false;
+      else shares.forEach((sh, i) => (grams[i] += sh * byElem.get(elem)!.est.grams * count));
+    }
+    Object.assign(pl, { filamentCode: fils[0], filaments: fils, filamentGrams: known ? grams.map((g) => Math.round(g * 100) / 100) : null });
   }
   return { plates, needsSplit, waiting, hours };
 }

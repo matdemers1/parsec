@@ -64,10 +64,20 @@ export async function listSpools(sql: Sql, ownerId: string): Promise<Spool[]> {
     order by f.material, f.name, s.status = 'empty', s.status <> 'open', s.added_at, s.id`;
 }
 
-/** Queued and printing plates of every project the user owns, front of each queue first. */
+/**
+ * A plate's filaments with the grams of each (PARSEC-T-22.5), for `cross join lateral`: its one filament on most plates;
+ * on a multi-colour plate each slot, its grams split evenly until its parts are sliced.
+ */
+const PLATE_USE = (sql: Sql) => sql`(
+  select u.code, u.grams from unnest(
+    coalesce(p.filaments, array[p.filament_code]),
+    coalesce(p.filament_grams, array_fill((p.grams / coalesce(cardinality(p.filaments), 1))::float8, array[coalesce(cardinality(p.filaments), 1)]))
+  ) as u(code, grams)) u`;
+
+/** Queued and printing plates of every project the user owns, front of each queue first: a row per filament. */
 async function upcoming(sql: Sql, ownerId: string) {
   return sql<{ code: string; grams: number; project_id: number; slug: string; name: string }[]>`
-    select p.filament_code as code, p.grams, p.project_id, pr.slug, pr.name from plates p join projects pr on pr.id = p.project_id
+    select u.code, u.grams, p.project_id, pr.slug, pr.name from plates p join projects pr on pr.id = p.project_id cross join lateral ${PLATE_USE(sql)}
     where p.status in ('printing', 'queued')
       and p.project_id in (select project_id from project_members where user_id = ${ownerId} and role = 'owner')
     order by case p.status when 'printing' then 0 else 1 end, p.position`;
@@ -143,10 +153,11 @@ export async function projectStock(sql: Sql, projectId: number): Promise<StockRo
     select distinct f.code, f.name, f.hex from filaments f
     where f.code in (select code from colour_map where project_id = ${projectId})
       or f.code in (select filament_code from plates where project_id = ${projectId})
+      or f.code in (select unnest(filaments) from plates where project_id = ${projectId})
     order by f.name`;
   const up = await sql<{ code: string; grams: number }[]>`
-    select filament_code as code, grams from plates where project_id = ${projectId} and status in ('printing', 'queued')
-    order by case status when 'printing' then 0 else 1 end, position`;
+    select u.code, u.grams from plates p cross join lateral ${PLATE_USE(sql)} where p.project_id = ${projectId} and p.status in ('printing', 'queued')
+    order by case p.status when 'printing' then 0 else 1 end, p.position`;
   // The owner's list order decides who gets the shelf first (ties: the older project).
   const rank = new Map((await sql<{ id: number; rank: number }[]>`select id, rank from projects`).map((r) => [r.id, r.rank]));
   const above = (id: number) => (rank.get(id) ?? 0) < (rank.get(projectId) ?? 0) || ((rank.get(id) ?? 0) === (rank.get(projectId) ?? 0) && id < projectId);
@@ -252,11 +263,17 @@ export async function removeSpool(sql: Sql, ownerId: string, id: number) {
  * until the owner has set up a shelf.
  */
 export async function chargePlate(tx: Sql, plateId: number) {
-  const [p] = await tx<{ project_id: number; code: string; grams: number }[]>`select project_id, filament_code as code, grams from plates where id = ${plateId}`;
-  if (!p) return;
-  const owner = await shelfOwner(tx, p.project_id);
+  const [plate] = await tx<{ project_id: number }[]>`select project_id from plates where id = ${plateId}`;
+  if (!plate) return;
+  const owner = await shelfOwner(tx, plate.project_id);
   if (!owner || !(await shelfStarted(tx, owner))) return;
   await tx`delete from spool_charges where plate_id = ${plateId}`;
+  // Each filament of the plate from its own spools (PARSEC-T-22.5).
+  for (const use of await tx<{ code: string; grams: number }[]>`select u.code, u.grams from plates p cross join lateral ${PLATE_USE(tx)} where p.id = ${plateId}`)
+    await chargeFilament(tx, plateId, owner, use);
+}
+
+async function chargeFilament(tx: Sql, plateId: number, owner: string, p: { code: string; grams: number }) {
   const spools = await tx<{ id: number; status: SpoolStatus; left: number }[]>`
     select s.id, s.status, s.grams - coalesce((select sum(c.grams) from spool_charges c where c.spool_id = s.id and c.at >= s.weighed_at), 0) as left
     from spools s where s.owner_id = ${owner} and s.code = ${p.code} and s.status <> 'empty'

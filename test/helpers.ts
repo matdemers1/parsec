@@ -98,3 +98,42 @@ export function bambuProject(): Uint8Array {
   });
 }
 
+const paintHead = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"><resources>`;
+function paintedMeshXml(id: number, size: number, paint: Record<number, string> = {}, attr = "paint_color"): string {
+  const m = indexMesh(box(size, size, size), [0, 0, 0]);
+  let s = `<object id="${id}" type="model"><mesh><vertices>`;
+  for (let i = 0; i < m.vertices.length; i += 3) s += `<vertex x="${m.vertices[i]}" y="${m.vertices[i + 1]}" z="${m.vertices[i + 2]}"/>`;
+  s += "</vertices><triangles>";
+  for (let i = 0; i < m.triangles.length; i += 3) {
+    const k = i / 3;
+    s += `<triangle v1="${m.triangles[i]}" v2="${m.triangles[i + 1]}" v3="${m.triangles[i + 2]}"${paint[k] ? ` ${attr}="${paint[k]}"` : ""}/>`;
+  }
+  return s + "</triangles></mesh></object>";
+}
+
+/**
+ * A Bambu project with one object in two parts: a 20 mm body in filament 1, two of its triangles painted filament 3,
+ * and a 5 mm badge part in filament 2. Plus a one-colour cube in filament 2.
+ */
+export function paintedProject(attr = "paint_color"): Uint8Array {
+  const main =
+    paintHead +
+    `<object id="3" type="model"><components><component p:path="/3D/Objects/o.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/><component p:path="/3D/Objects/o.model" objectid="2" transform="1 0 0 0 1 0 0 0 1 20 0 0"/></components></object>` +
+    `<object id="5" type="model"><components><component p:path="/3D/Objects/o.model" objectid="4" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></components></object>` +
+    `</resources><build><item objectid="3" transform="1 0 0 0 1 0 0 0 1 100 100 10" printable="1"/><item objectid="5" transform="1 0 0 0 1 0 0 0 1 200 100 5" printable="1"/></build></model>`;
+  const objects = paintHead + paintedMeshXml(1, 20, { 0: "0C", 1: "0C" }, attr) + paintedMeshXml(2, 5) + paintedMeshXml(4, 10) + `</resources><build/></model>`;
+  const settings = `<?xml version="1.0" encoding="UTF-8"?><config>
+  <object id="3"><metadata key="name" value="Badge box"/><metadata key="extruder" value="1"/>
+    <part id="1" subtype="normal_part"><metadata key="name" value="box"/></part>
+    <part id="2" subtype="normal_part"><metadata key="name" value="badge"/><metadata key="extruder" value="2"/></part></object>
+  <object id="5"><metadata key="name" value="Cube"/><metadata key="extruder" value="2"/>
+    <part id="4" subtype="normal_part"><metadata key="name" value="cube"/></part></object>
+</config>`;
+  return zipSync({
+    "3D/3dmodel.model": strToU8(main),
+    "3D/Objects/o.model": strToU8(objects),
+    "Metadata/model_settings.config": strToU8(settings),
+    "Metadata/project_settings.config": strToU8(JSON.stringify({ filament_colour: ["#000000", "#9D432C", "#FF0000"] })),
+  });
+}
+

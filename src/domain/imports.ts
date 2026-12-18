@@ -4,7 +4,8 @@ import { falconImporter } from "./importers/falcon.ts";
 import { folderImporter } from "./importers/folder.ts";
 import { threemfImporter } from "./importers/threemf.ts";
 import type { ImportedPart, Importer, ManifestFilament } from "./importers/types.ts";
-import { defaultFilament, ensureColour, materialName } from "./materials.ts";
+import { defaultFilament, ensureColour, isLegacy, materialName } from "./materials.ts";
+import { COLOUR_WARN, nearestFilament } from "./importers/threemf.ts";
 import { zipImporter } from "./importers/zip.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { replan } from "./service.ts";
@@ -102,6 +103,15 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
     }
     // The file's colour, as a colour of the project's material: matched by the importer, else added (PARSEC-T-22.2).
     const filament = p.filament ?? (p.sourceColour ? await ensureColour(sql, project.material, p.sourceColour, colourOwner) : await fallbackColour());
+    // A multi-colour piece's other slots (PARSEC-T-22.4): the nearest colour of the material, or the file's own, added.
+    let palette: string[] | null = null;
+    if (p.palette && p.palette.length > 1 && p.paint) {
+      palette = [filament];
+      for (const hex of p.palette.slice(1)) {
+        const near = nearestFilament(hex, filaments, project.material);
+        palette.push(near && (isLegacy(project.material) || near.distance <= COLOUR_WARN) ? near.code : await ensureColour(sql, project.material, hex, colourOwner));
+      }
+    }
     const b = bounds(tris);
     const down = p.down ?? largestFaceDown(tris, b.size);
     let key = p.key;
@@ -109,11 +119,12 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
     keys.add(key);
     await sql`
       insert into parts (project_id, import_id, elem, n, name, colour, qty, page, steps, stl, vol_mm3, size_x, size_y, size_z, tris, down, preset_auto, preset_rule, filament_code,
-        fixed_down, supports, no_brim, cutter_stl, source_colour)
+        fixed_down, supports, no_brim, cutter_stl, source_colour, palette, source_palette, paint)
       values (${project.id}, ${imp.id}, ${key}, ${++n}, ${p.name}, '', ${p.qty}, ${page0 + 1 + sections.indexOf(p.section)}, ${p.section}, ${p.stl},
         ${volume(tris)}, ${b.size[0]}, ${b.size[1]}, ${b.size[2]}, ${tris.length / 9}, ${down}, ${p.preset ?? "standard"},
         ${p.preset ? "set by the manifest" : "generic part: Standard unless you pick Strength"}, ${filament},
-        ${p.fixedDown ?? false}, ${p.supports ?? false}, ${p.noBrim ?? false}, ${p.cutterStl ?? null}, ${p.sourceColour ?? null})`;
+        ${p.fixedDown ?? false}, ${p.supports ?? false}, ${p.noBrim ?? false}, ${p.cutterStl ?? null}, ${p.sourceColour ?? null},
+        ${palette}, ${palette ? p.palette! : null}, ${palette ? p.paint! : null})`;
   }
   await syncColours(sql, project.id);
   await sql`update imports set warnings = ${sql.json(warnings)} where id = ${imp.id}`;

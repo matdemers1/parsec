@@ -211,9 +211,9 @@ export async function replan(sql: Sql, projectId: number, userId: string | null 
       n.seq++;
       n.pos++;
       const [row] = await tx<{ id: number }[]>`
-        insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, step_id)
+        insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, step_id, filaments, filament_grams)
         values (${projectId}, ${p.printerId}, ${p.filamentCode}, ${p.legoColours}, ${p.preset}, ${n.pos}, ${n.seq}, ${s.scale}, ${p.grams}, ${p.seconds}, ${p.minPage},
-          ${p.layout.length}, ${tx.json(p.layout as never)}, ${stepAt[p.minPage] ?? null})
+          ${p.layout.length}, ${tx.json(p.layout as never)}, ${stepAt[p.minPage] ?? null}, ${p.filaments ?? null}, ${p.filamentGrams ?? null})
         returning id`;
       for (const [elem, count] of p.items) await tx`insert into plate_items (plate_id, project_id, elem, count) values (${row.id}, ${projectId}, ${elem}, ${count})`;
     }

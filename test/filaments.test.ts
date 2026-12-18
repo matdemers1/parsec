@@ -3,7 +3,13 @@ import { signUp, upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
 import { createApp } from "../src/server.ts";
-import { seedCatalogue, setCatalogue, type BambuCatalogue } from "../src/domain/bambuProfiles.ts";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { strFromU8, unzipSync } from "fflate";
+import { loadCatalogue, seedCatalogue, setCatalogue, type BambuCatalogue } from "../src/domain/bambuProfiles.ts";
+import { runJob, type SliceBackend } from "../src/domain/slicing.ts";
+import { paintedProject } from "./helpers.ts";
 import { overview, seedFilaments } from "../src/domain/service.ts";
 
 /** P-22: any filament, colours of your own, and nozzles per printer. */
@@ -133,5 +139,64 @@ describe("nozzles per printer (PARSEC-T-22.3)", () => {
     expect(pr.unable).toMatch(/needs hardened steel/);
     await req(`/api/printers/${x1c}`, { method: "PATCH", cookie: me.cookie, json: { nozzleType: "hardened_steel" } });
     expect((await overview(sql, p.id)).printers.find((x: { id: number }) => x.id === x1c)!.unable).toBeNull();
+  });
+});
+
+describe("multi-colour, end to end (PARSEC-T-22.4, PARSEC-T-22.5)", () => {
+  it("imports a painted 3MF, slices it in all its filaments, and writes a plate with its paint", async () => {
+    // A slicer that makes templates for any number of filaments and slices into per-filament grams.
+    const base = JSON.parse(readFileSync("seed/profiles/project-x1c-standard.json", "utf8")) as Record<string, unknown>;
+    const cat = catalogueWithMore();
+    await loadCatalogue(
+      { catalog: async () => cat, template: async (r) => ({ ...base, filament_settings_id: r.filaments, filament_colour: r.filaments.map(() => "#FFFFFF") }) },
+      mkdtempSync(join(tmpdir(), "parsec-cat-")),
+      "seed",
+    );
+    const backend: SliceBackend = {
+      name: "fake",
+      slice: async (tmf) => {
+        const n = (JSON.parse(strFromU8(unzipSync(tmf)["Metadata/project_settings.config"])).filament_colour as string[]).length;
+        return n > 1 ? { grams: 12, seconds: 900, each: [6, 4, 2].slice(0, n) } : { grams: 10, seconds: 600 };
+      },
+    };
+    await req(`/api/printers/${x1c}`, { method: "PATCH", cookie: me.cookie, json: { nozzleType: null } });
+    const p = await j(req("/api/projects", { method: "POST", cookie: me.cookie, json: { name: "Badges", printerIds: [x1c] } }));
+    const P = `/api/p/${p.slug}`;
+    const up = await j(req(`${P}/source-files?name=badge.3mf`, { method: "POST", cookie: me.cookie, body: paintedProject() }));
+    const d = await j(req(`${P}/imports`, { method: "POST", cookie: me.cookie, json: { paths: [up.path] } }));
+    const draft = await j(req(`${P}/imports/${d.id}`, { cookie: me.cookie }));
+    const badge = draft.parts.find((x: { name: string }) => x.name === "Badge box");
+    expect(badge.palette.map((f: { hex: string }) => f.hex)).toEqual(["#000000", expect.stringMatching(/^#/), expect.stringMatching(/^#/)]);
+    expect(badge.sourcePalette).toEqual(["#000000", "#9D432C", "#FF0000"]);
+    expect(draft.parts.find((x: { name: string }) => x.name === "Cube").palette).toBeNull();
+    expect((await req(`${P}/imports/${d.id}/commit`, { method: "POST", cookie: me.cookie })).status).toBe(200);
+
+    for (;;) {
+      const [job] = await sql<{ id: number; project_id: number; elem: string; model: string; scale: number; preset: "strength" | "standard"; material: string; attempts: number }[]>`
+        update slice_jobs set status = 'running', attempts = attempts + 1 where id = (select id from slice_jobs where status = 'queued' and project_id = ${p.id} order by id limit 1)
+        returning id, project_id, elem, model, scale, preset, material, attempts`;
+      if (!job) break;
+      expect(await runJob(sql, job, backend, "seed")).toBe(true);
+    }
+    const [sl] = await sql`select grams_each from part_slices where project_id = ${p.id} and grams_each is not null`;
+    expect(sl.grams_each).toEqual([6, 4, 2]);
+    expect((await req(`${P}/plan`, { method: "POST", cookie: me.cookie, json: {} })).status).toBe(200);
+
+    const board = await j(req(`${P}/queues`, { cookie: me.cookie }));
+    const all = board.printers.flatMap((x: { queued: unknown[] }) => x.queued);
+    const multi = all.find((x: { filaments: unknown }) => x.filaments);
+    expect(multi.filaments).toHaveLength(3);
+    expect(multi.filaments.map((f: { grams: number }) => f.grams)).toEqual([6, 4, 2]);
+    expect(all.filter((x: { filaments: unknown }) => !x.filaments)).toHaveLength(1);
+
+    const file = await req(`${P}/plates/${multi.id}/3mf`, { cookie: me.cookie });
+    expect(file.status).toBe(200);
+    const z = unzipSync(new Uint8Array(await file.arrayBuffer()));
+    const settings = JSON.parse(strFromU8(z["Metadata/project_settings.config"]));
+    expect(settings.filament_colour).toHaveLength(3);
+    expect(settings.filament_colour[0]).toBe("#000000");
+    const xml = Object.entries(z).filter(([k]) => k.endsWith(".model")).map(([, v]) => strFromU8(v)).join("");
+    expect(xml.match(/paint_color="0C"/g)).toHaveLength(2);
+    expect(xml.match(/paint_color="8"/g)).toHaveLength(12);
   });
 });

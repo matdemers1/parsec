@@ -34,7 +34,7 @@ export interface ThreeMfInput {
   scale: number;
   filament: { name: string; hex: string };
   /** Every filament slot of the plate, in order (PARSEC-T-22.5); just `filament` if left out. */
-  filaments?: { name: string; hex: string }[];
+  filaments?: { name: string; hex: string; costPerKg?: number | null }[];
   /** Picks the filament profile in the template; PLA Basic if left out. */
   material?: Material;
   /** The printer's nozzle, mm; 0.4 if left out (PARSEC-T-22.3). */
@@ -199,6 +199,9 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
   const fils = input.filaments?.length ? input.filaments : [input.filament];
   const project = { ...projectTemplate(seedDir, input.model, input.preset, input.material, { nozzle: input.nozzle, slots: fils.length }) };
   project.filament_colour = fils.map((f) => f.hex.toUpperCase());
+  // Your own price for a colour (PARSEC-T-22.2) over Bambu's list price; the printer's history reads it back for cost.
+  const listed = Array.isArray(project.filament_cost) ? (project.filament_cost as string[]) : [];
+  if (input.filaments?.some((f) => f.costPerKg != null)) project.filament_cost = fils.map((f, i) => ("costPerKg" in f && f.costPerKg != null ? String(f.costPerKg) : (listed[i] ?? listed[0] ?? "0")));
   project.curr_bed_type = input.bedType;
   files["Metadata/project_settings.config"] = strToU8(JSON.stringify(project, null, 4));
   files["Metadata/slice_info.config"] = strToU8(

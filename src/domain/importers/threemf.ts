@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync } from "fflate";
 import { projectDirs } from "../projects.ts";
 import { writeStl } from "../stl.ts";
 import { addGeneratedFile } from "../uploads.ts";
@@ -230,7 +230,7 @@ export const threemfImporter: Importer = {
         continue;
       }
       const stem = file.replace(/\.3mf$/i, "");
-      const pieces: { piece: Omit<PlacedPiece, "mesh" | "cutter">; stl: string; cutterStl?: string; hash: string }[] = [];
+      const pieces: { piece: Omit<PlacedPiece, "mesh" | "cutter">; stl: string; cutterStl?: string; hash: string; paint?: string }[] = [];
       let title: string | undefined;
       try {
         const it = readPieces(zip);
@@ -241,11 +241,18 @@ export const threemfImporter: Importer = {
             break;
           }
           const { mesh, cutter, ...piece } = r.value;
-          const hash = createHash("sha256").update(new Uint8Array(mesh.v.buffer, mesh.v.byteOffset, mesh.v.byteLength)).update(new Uint8Array(mesh.t.buffer, mesh.t.byteOffset, mesh.t.byteLength)).digest("hex");
+          const paintJson = piece.paint ? JSON.stringify(piece.paint) : null;
+          const hash = createHash("sha256")
+            .update(new Uint8Array(mesh.v.buffer, mesh.v.byteOffset, mesh.v.byteLength))
+            .update(new Uint8Array(mesh.t.buffer, mesh.t.byteOffset, mesh.t.byteLength))
+            .update(paintJson ? `${paintJson}${piece.palette!.join()}` : "")
+            .digest("hex");
           const safe = (piece.name || `object ${piece.id}`).replace(/\.(stl|obj|step|3mf)$/i, "").replace(/[^\w .-]+/g, "_").slice(0, 100);
           const stl = await addGeneratedFile(ctx.sql, ctx.project, ctx.userId, `${stem}/${safe}-${piece.id}.stl`, writeStl(soup(mesh), safe));
           const cutterStl = cutter ? await addGeneratedFile(ctx.sql, ctx.project, ctx.userId, `${stem}/cutters/${safe}-${piece.id}.stl`, writeStl(soup(cutter), `${safe} cutter`)) : undefined;
-          pieces.push({ piece, stl, cutterStl, hash });
+          // Painted triangles go beside the STL, by triangle index (PARSEC-T-22.4).
+          const paint = paintJson ? await addGeneratedFile(ctx.sql, ctx.project, ctx.userId, `${stem}/paint/${safe}-${piece.id}.paint.json`, strToU8(paintJson)) : undefined;
+          pieces.push({ piece, stl, cutterStl, hash, paint });
         }
       } catch (e) {
         warnings.push(`${file}: ${(e as Error).message}`);
@@ -260,7 +267,7 @@ export const threemfImporter: Importer = {
       const nth = new Map<number, number>();
       const far = new Map<string, { f: { name: string; hex: string }; pieces: string[] }>();
       const byMesh = new Map<string, ImportedPart>();
-      for (const { piece, stl, cutterStl, hash } of [...pieces].sort((a, b) => (a.piece.plate?.plate ?? 0) - (b.piece.plate?.plate ?? 0) || Number(a.piece.id) - Number(b.piece.id))) {
+      for (const { piece, stl, cutterStl, hash, paint } of [...pieces].sort((a, b) => (a.piece.plate?.plate ?? 0) - (b.piece.plate?.plate ?? 0) || Number(a.piece.id) - Number(b.piece.id))) {
         const plate = piece.plate;
         const section = plate ? (plate.name ? `Plate ${plate.plate}: ${plate.name}` : `${basename(stem)} plate ${plate.plate}`) : basename(stem);
         let name = piece.name.replace(/\.(stl|obj|step|3mf)$/i, "");
@@ -298,6 +305,7 @@ export const threemfImporter: Importer = {
           ...(piece.supports !== null ? { supports: piece.supports } : {}),
           ...(piece.noBrim ? { noBrim: true } : {}),
           ...(cutterStl ? { cutterStl } : {}),
+          ...(paint && piece.palette ? { paint, palette: piece.palette } : {}),
         };
         byMesh.set(hash + section, part);
         parts.push(part);

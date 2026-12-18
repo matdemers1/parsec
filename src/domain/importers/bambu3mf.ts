@@ -1,11 +1,14 @@
 import { compose, growF, growU, join, thin, tightestTurn, turnAndSettle, type Matrix, type Mesh } from "../meshtools.ts";
 import type { ZipSource } from "../zipread.ts";
+import { decodePaint, paintStates, remapPaint, wholeTriangle, type PartPaint } from "../paint.ts";
 
 /**
  * Reading a 3MF into placed pieces, a model file at a time (PARSEC-T-6.4). Bambu Studio and Orca projects
  * (Metadata/model_settings.config) carry more than meshes, and the import keeps it:
  * - each piece as the designer laid it on the plate (the build item's rotation), so it prints that way up;
  * - its colour (the object's extruder, matched to a filament later), supports and brim;
+ * - painted colours and parts in other filaments (PARSEC-T-22.4): the piece's palette, and its painted triangles
+ *   renumbered to it (slot 1 its main colour), kept beside its STL;
  * - negative parts (a cut connector's hole) as a cutter mesh beside the piece, written back as a Bambu negative part;
  * - the plate it sat on, by name.
  * Plain 3MFs give each object in its own frame, for the import to orient as it does STLs.
@@ -21,6 +24,8 @@ interface Component {
 interface ObjectDef {
   name: string;
   mesh?: Mesh;
+  /** Painted triangles of `mesh` (paint_color, or PrusaSlicer's mmu_segmentation): triangle index -> paint string. */
+  paint?: Map<number, string>;
   components: Component[];
 }
 interface Item {
@@ -51,7 +56,7 @@ export async function parseModel(chunks: AsyncIterable<string>, path: string): P
   const items: Item[] = [];
   const meta: Record<string, string> = {};
   let painted = false;
-  let cur: { id: string; def: ObjectDef; v: ReturnType<typeof growF>; t: ReturnType<typeof growU> } | null = null;
+  let cur: { id: string; def: ObjectDef; v: ReturnType<typeof growF>; t: ReturnType<typeof growU>; paint: Map<number, string> | null } | null = null;
   const tag = /<(\/?)([A-Za-z:]+)([^>]*)>([^<]*)/g;
   const handle = (region: string) => {
     tag.lastIndex = 0;
@@ -65,17 +70,22 @@ export async function parseModel(chunks: AsyncIterable<string>, path: string): P
         cur.t.push(Number(attr(a, "v1")));
         cur.t.push(Number(attr(a, "v2")));
         cur.t.push(Number(attr(a, "v3")));
-        if (!painted && a.includes("paint_color=")) painted = true;
+        const pc = attr(a, "paint_color") ?? attr(a, "slic3rpe:mmu_segmentation");
+        if (pc) {
+          painted = true;
+          (cur.paint ??= new Map()).set(cur.t.n / 3 - 1, pc);
+        }
       } else if (name === "object") {
         if (close) {
           if (cur) {
             if (cur.t.n) cur.def.mesh = { v: cur.v.done(), t: cur.t.done() };
+            if (cur.paint && cur.def.mesh) cur.def.paint = cur.paint;
             objects.set(cur.id, cur.def);
           }
           cur = null;
         } else {
           const id = attr(a, "id")!;
-          cur = { id, def: { name: unescapeXml(attr(a, "name") ?? ""), components: [] }, v: growF(), t: growU() };
+          cur = { id, def: { name: unescapeXml(attr(a, "name") ?? ""), components: [] }, v: growF(), t: growU(), paint: null };
           if (a.trimEnd().endsWith("/")) {
             objects.set(id, cur.def);
             cur = null;
@@ -150,6 +160,12 @@ export interface PlacedPiece {
   laidOut: boolean;
   /** The object's filament colour (#RRGGBB), from its extruder. */
   colour: string | null;
+  /**
+   * Every colour it prints in when it's more than one (PARSEC-T-22.4): #RRGGBB per slot, slot 1 being `colour`, and
+   * its painted triangles in those slots. Null for a one-colour piece.
+   */
+  palette: string[] | null;
+  paint: PartPaint | null;
   supports: boolean | null;
   noBrim: boolean;
   triangles: { before: number; after: number; cell: number | null; error: { rms: number; worst: number } | null };
@@ -198,19 +214,20 @@ export async function* readPieces(zip: ZipSource, budget = PIECE_TRIS): AsyncGen
     return m;
   };
   // Leaves of an object: every mesh under it, with the matrix that places it in the object's frame.
-  const leaves = async (path: string, id: string, m: Matrix | null, depth: number, out: { mesh: Mesh; m: Matrix | null; top: string }[], top: string | null) => {
+  type Leaf = { mesh: Mesh; m: Matrix | null; top: string; paint?: Map<number, string> };
+  const leaves = async (path: string, id: string, m: Matrix | null, depth: number, out: Leaf[], top: string | null) => {
     if (depth > 8) return;
     const model = await load(path);
     const def = model?.objects.get(id);
     if (!def) return;
-    if (def.mesh) out.push({ mesh: def.mesh, m, top: top ?? id });
+    if (def.mesh) out.push({ mesh: def.mesh, m, top: top ?? id, paint: def.paint });
     for (const c of def.components) await leaves(c.path, c.id, compose(c.m, m), depth + 1, out, top ?? (depth === 0 ? c.id : null));
   };
 
   for (const id of order) {
     const items = placements.get(id)!;
     const info = settings?.objects.get(id);
-    const out: { mesh: Mesh; m: Matrix | null; top: string }[] = [];
+    const out: Leaf[] = [];
     await leaves(`/${mainPath}`, id, null, 0, out, null);
     const notes: string[] = [];
     const body = out.filter((l) => (info?.parts.get(l.top)?.subtype ?? "normal_part") === "normal_part");
@@ -221,6 +238,35 @@ export async function* readPieces(zip: ZipSource, budget = PIECE_TRIS): AsyncGen
     const at = (l: (typeof out)[number]) => ({ mesh: l.mesh, m: place ? compose(l.m, [...place.slice(0, 9), 0, 0, 0]) : l.m });
     let mesh = body.length ? join(body.map(at)) : null;
     let cutter = negatives.length ? join(negatives.map(at)) : null;
+    // Colours: the object's extruder for slot 1, then its other parts' and its painted ones (PARSEC-T-22.4). Paint
+    // names extruders outright (1 = the file's first filament), 0 being the part's own.
+    const leafEx = (l: Leaf) => info?.parts.get(l.top)?.extruder ?? info?.extruder ?? null;
+    const partExtruders = [...new Set(body.map(leafEx).filter((e): e is number => e !== null))];
+    // Slot 1 is the object's own filament if a part prints in it, else its first part's (all of them, on a one-colour one).
+    const extruder = (info?.extruder && partExtruders.includes(info.extruder) ? info.extruder : partExtruders[0]) ?? info?.extruder ?? (laidOut ? 1 : null);
+    const used = new Set<number>(extruder ? [extruder] : []);
+    for (const l of body) {
+      used.add(leafEx(l) ?? extruder ?? 1);
+      for (const pc of l.paint?.values() ?? []) for (const st of paintStates(safeTree(pc))) if (st) used.add(st);
+    }
+    const slots = [extruder ?? 1, ...[...used].filter((e) => e !== (extruder ?? 1)).sort((a, b) => a - b)];
+    const slotOf = (e: number) => slots.indexOf(e) + 1;
+    const tris: [number, string][] = [];
+    if (slots.length > 1) {
+      let offset = 0;
+      for (const l of body) {
+        const own = leafEx(l) ?? slots[0];
+        const n = l.mesh.t.length / 3;
+        for (let i = 0; i < n; i++) {
+          const pc = l.paint?.get(i);
+          if (pc) {
+            const moved = safeRemap(pc, (st) => (st === 0 ? (own === slots[0] ? 0 : slotOf(own)) : slotOf(st)));
+            if (moved) tris.push([offset + i, moved]);
+          } else if (own !== slots[0]) tris.push([offset + i, wholeTriangle(slotOf(own))]);
+        }
+        offset += n;
+      }
+    }
     // The joined copies are all that's needed now: let the file's meshes go before thinning.
     out.length = 0;
     body.length = 0;
@@ -236,18 +282,20 @@ export async function* readPieces(zip: ZipSource, budget = PIECE_TRIS): AsyncGen
     }
     if (laidOut) turnAndSettle(mesh, tightestTurn(mesh.v), cutter ? [cutter] : []);
     const before = mesh.t.length / 3;
-    const thinned = thin(mesh, budget);
+    // Thinning loses which triangle is which, so a painted piece keeps its triangles unless it's far too big.
+    const keepPaint = tris.length > 0 && before <= budget * 2;
+    if (tris.length && !keepPaint) notes.push(`too detailed to keep its ${slots.length} colours; printed in its main one`);
+    const thinned = keepPaint ? { mesh, cell: null, error: null } : thin(mesh, budget);
     mesh = thinned.mesh;
     if (thinned.cell)
       notes.push(
         `thinned from ${before.toLocaleString("en-US")} to ${(mesh.t.length / 3).toLocaleString("en-US")} triangles (${thinned.cell} mm cells; surface within ${thinned.error!.rms.toFixed(3)} mm on average, ${thinned.error!.worst.toFixed(2)} mm at worst)`,
       );
     if (cutter && cutter.t.length / 3 > budget) cutter = thin(cutter, budget).mesh;
-    // Colour: the object's extruder, unless its parts disagree.
-    const partExtruders = [...new Set(body.map((l) => info?.parts.get(l.top)?.extruder ?? info?.extruder ?? null).filter((e): e is number => e !== null))];
-    if (partExtruders.length > 1) notes.push(`its parts use ${partExtruders.length} filaments; printed in one`);
-    const extruder = partExtruders[0] ?? info?.extruder ?? (laidOut ? 1 : null);
-    const colour = extruder && colours[extruder - 1] ? colours[extruder - 1].slice(0, 7).toUpperCase() : null;
+    const hexOf = (e: number) => (colours[e - 1] ?? "#808080").slice(0, 7).toUpperCase();
+    const colour = extruder && colours[extruder - 1] ? hexOf(extruder) : null;
+    const palette = keepPaint ? slots.map(hexOf) : null;
+    if (palette) notes.push(`prints in ${palette.length} colours`);
     const sup = info?.meta.enable_support;
     yield {
       id,
@@ -258,12 +306,32 @@ export async function* readPieces(zip: ZipSource, budget = PIECE_TRIS): AsyncGen
       cutter,
       laidOut,
       colour,
+      palette,
+      paint: keepPaint ? { v: 1, base: 1, slots: slots.length, tris } : null,
       supports: laidOut ? (sup !== undefined ? sup === "1" : projectSupports) : null,
       noBrim: (info?.meta.brim_type ?? (projectNoBrim ? "no_brim" : "")) === "no_brim",
       triangles: { before, after: mesh.t.length / 3, cell: thinned.cell, error: thinned.error },
       notes,
     };
   }
-  if (main.painted) warnings.push("some pieces have painted colours; each is printed in its object's colour");
   return { meta: main.meta, warnings };
+}
+
+/** A paint string's tree, or a whole triangle in the part's own colour when it doesn't read. */
+function safeTree(pc: string) {
+  try {
+    return decodePaint(pc);
+  } catch {
+    return { state: 0 };
+  }
+}
+/** Paint renumbered; null when it comes to nothing painted (or doesn't read). */
+function safeRemap(pc: string, map: (s: number) => number): string | null {
+  try {
+    const out = remapPaint(pc, map);
+    const st = paintStates(decodePaint(out));
+    return st.size === 1 && st.has(0) ? null : out;
+  } catch {
+    return null;
+  }
 }

@@ -121,6 +121,10 @@ const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: stri
   position: p.position,
   preset: p.preset,
   filament: { code: p.filament_code, ...(filaments.get(p.filament_code) ?? { name: p.filament_code, hex: "#888888" }) },
+  /** A multi-colour plate's filaments in slot order, with the grams of each when known (PARSEC-T-22.5); null for one. */
+  filaments: p.filaments?.length
+    ? p.filaments.map((code, i) => ({ code, ...(filaments.get(code) ?? { name: code, hex: "#888888" }), grams: p.filament_grams?.[i] ?? null }))
+    : null,
   legoColours: p.lego_colours,
   grams: p.grams,
   hours: p.seconds / 3600,
@@ -237,6 +241,8 @@ function projectRoutes() {
         colour: p.colour,
         filament: p.filament,
         hex: hex.get(p.colour) ?? (p.filament ? filaments.get(p.filament)?.hex : undefined) ?? "#888888",
+        // A multi-colour part's filaments, slot 1 first (PARSEC-T-22.4).
+        palette: p.palette?.map((code) => ({ code, ...(filaments.get(code) ?? { name: code, hex: "#888888" }) })) ?? null,
         qty: p.qty,
         page: p.page,
         steps: generic ? (sectionOf.get(p.elem) ?? "Unassigned") : p.steps,
@@ -785,13 +791,14 @@ function projectRoutes() {
     const d = await draft(sql, c.get("project"), Number(param(c, "id")));
     const { s, printers } = await projectModel(sql, pid(c));
     const rows = await sql`select * from parts where project_id = ${pid(c)} and import_id = ${d.id} order by n`;
-    const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model from part_slices where project_id = ${pid(c)} and elem in ${sql(rows.length ? rows.map((r) => r.elem as string) : [""])}`;
+    const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model, grams_each from part_slices where project_id = ${pid(c)} and elem in ${sql(rows.length ? rows.map((r) => r.elem as string) : [""])}`;
     const jobs = new Map(
       (await sql<{ elem: string; status: string }[]>`
         select elem, case when bool_or(status in ('queued', 'running')) then 'slicing' when bool_or(status = 'failed') then 'failed' else 'done' end as status
         from slice_jobs where project_id = ${pid(c)} and material = ${c.get("project").material} and elem in ${sql(rows.length ? rows.map((r) => r.elem as string) : [""])} group by elem`).map((j) => [j.elem, j.status]),
     );
     const code = new Map(printers.map((p) => [p.id, p.code]));
+    const fil = await filamentMap();
     const views = buildParts(rows as never, slices, s, printers);
     return c.json({
       ...d,
@@ -815,6 +822,9 @@ function projectRoutes() {
         slicing: jobs.get(p.elem) ?? "none",
         // The colour the file gave it, for setting filaments per file colour (PARSEC-T-6.7).
         sourceColour: (rows[i].source_colour as string | null) ?? null,
+        // A multi-colour piece (PARSEC-T-22.4): its filaments, and the colours the file gave them.
+        palette: p.palette?.map((code) => ({ code, ...(fil.get(code) ?? { name: code, hex: "#888888" }) })) ?? null,
+        sourcePalette: (rows[i].source_palette as string[] | null) ?? null,
       })),
     });
   });
@@ -841,6 +851,7 @@ function projectRoutes() {
       plates: result.plates.map((p) => ({
         printerId: p.printerId,
         filament: { code: p.filamentCode, ...(fil.get(p.filamentCode) ?? { name: p.filamentCode, hex: "#888888" }) },
+        filaments: p.filaments?.map((code) => ({ code, ...(fil.get(code) ?? { name: code, hex: "#888888" }) })) ?? null,
         preset: p.preset,
         grams: p.grams,
         hours: p.seconds / 3600,
@@ -891,12 +902,32 @@ function projectRoutes() {
     if (!b.success || (!b.data.elems && b.data.section === undefined)) return c.json({ error: "a filament code and either elems or a section" }, 400);
     const [f] = await sql<{ name: string }[]>`select name from filaments where code = ${b.data.code} and material = ${c.get("project").material}`;
     if (!f) return c.json({ error: `unknown filament: not a ${materialName(c.get("project").material)} colour code` }, 400);
+    // A multi-colour part's filament is its slot 1 (PARSEC-T-22.4).
     const r1 = b.data.elems
-      ? await sql<{ elem: string }[]>`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and elem in ${sql(b.data.elems.length ? b.data.elems : [""])} returning elem`
-      : await sql<{ elem: string }[]>`update parts set filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and steps = ${b.data.section!} returning elem`;
+      ? await sql<{ elem: string }[]>`update parts set filament_code = ${b.data.code}, colour = ${f.name}, palette = case when palette is null then null else array_cat(array[${b.data.code}]::text[], palette[2:]) end
+          where project_id = ${pid(c)} and elem in ${sql(b.data.elems.length ? b.data.elems : [""])} returning elem`
+      : await sql<{ elem: string }[]>`update parts set filament_code = ${b.data.code}, colour = ${f.name}, palette = case when palette is null then null else array_cat(array[${b.data.code}]::text[], palette[2:]) end
+          where project_id = ${pid(c)} and steps = ${b.data.section!} returning elem`;
     // Pinned plates (a plate moved to another printer is pinned) follow the new filament too.
     const follow = await followFilament(sql, pid(c), r1.map((r) => r.elem));
     return c.json({ changed: r1.length, ...follow, ...(await replan(sql, pid(c), uid(c), `filament ${b.data.code}`)) });
+  });
+
+  /** One colour of a multi-colour part (PARSEC-T-22.4): slot 1 is its main filament, as PUT /materials sets it. */
+  r.put("/parts/:elem/palette", edit, async (c) => {
+    const b = z.object({ slot: z.number().int().min(1).max(16), code: z.string().min(1).max(20) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const elem = param(c, "elem");
+    const [part] = await sql<{ palette: string[] | null }[]>`select palette from parts where project_id = ${pid(c)} and elem = ${elem}`;
+    if (!part) return c.json({ error: "no such part" }, 404);
+    if (!part.palette || b.data.slot > part.palette.length) return c.json({ error: `that part prints in ${part.palette?.length ?? 1} colour${(part.palette?.length ?? 1) === 1 ? "" : "s"}` }, 400);
+    const [f] = await sql<{ name: string }[]>`select name from filaments where code = ${b.data.code} and material = ${c.get("project").material}`;
+    if (!f) return c.json({ error: `unknown filament: not a ${materialName(c.get("project").material)} colour code` }, 400);
+    const palette = part.palette.map((x, i) => (i === b.data.slot - 1 ? b.data.code : x));
+    if (b.data.slot === 1) await sql`update parts set palette = ${palette}, filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and elem = ${elem}`;
+    else await sql`update parts set palette = ${palette} where project_id = ${pid(c)} and elem = ${elem}`;
+    const follow = await followFilament(sql, pid(c), [elem]);
+    return c.json({ palette, ...follow, ...(await replan(sql, pid(c), uid(c), `palette ${elem} slot ${b.data.slot} -> ${b.data.code}`)) });
   });
 
   // ---------- the guided New project flow (PARSEC-T-6.7) ----------
@@ -1090,7 +1121,8 @@ function accountRoutes() {
 
   // ---------- the filament shelf (PARSEC-P-14): your spools, shared by every project you own ----------
 
-  const filamentCode = z.string().regex(/^\d{5}$/);
+  // Bambu's five-digit codes, or a colour someone added (PARSEC-T-22.2).
+  const filamentCode = z.string().regex(/^(\d{5}|c[a-z0-9]{3,12})$/);
   const knownFilament = async (code: string) => (await sql`select 1 from filaments where code = ${code}`).length > 0;
 
   // ---------- common prints and run-out prints (PARSEC-T-14.3) ----------

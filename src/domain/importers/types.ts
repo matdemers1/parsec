@@ -31,6 +31,10 @@ export interface ImportedPart {
   noBrim?: boolean;
   /** A negative part (a connector's hole) as an STL in the part's own frame, cut out when it's printed. */
   cutterStl?: string;
+  /** A multi-colour piece (PARSEC-T-22.4): the colour of each of its slots (#RRGGBB, slot 1 = sourceColour)... */
+  palette?: string[];
+  /** ...and its painted triangles (a PartPaint file in the project's source folder). */
+  paint?: string;
   /** Importer-specific fields (the v1 importer's booklet page, steps, colour). */
   extra?: Record<string, unknown>;
 }
