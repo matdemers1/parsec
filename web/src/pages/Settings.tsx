@@ -482,14 +482,37 @@ function Build() {
         {draft.colourRuns && num("spoolGrams", "Spool size (grams)", 50, "How long a colour run lasts before the next colour: 1000 for a Bambu 1 kg spool.")}
         <label className="block space-y-1">
           <span className="label">Plate contents</span>
-          <select className="input" value={draft.likeParts ? "parts" : "mixed"} onChange={(e) => setDraft({ ...draft, likeParts: e.target.value === "parts" })}>
+          <select
+            className="input"
+            value={!draft.likeParts ? "mixed" : (draft.soloMin ?? 0) === 1 ? "single" : (draft.soloMin ?? 0) > 1 ? "big" : "parts"}
+            onChange={(e) => {
+              const v = e.target.value;
+              setDraft({ ...draft, likeParts: v !== "mixed", soloMin: v === "single" ? 1 : v === "big" ? Math.max(2, draft.soloMin > 1 ? draft.soloMin : 10) : 0 });
+            }}
+          >
             <option value="mixed">Mixed: whatever the next {falcon ? "pages" : "steps"} need</option>
             <option value="parts">Like parts together: all of a part at once</option>
+            <option value="big">Own plates for big runs, small parts share</option>
+            <option value="single">One part per plate, always</option>
           </select>
           <span className="block text-xs text-muted">
-            Like parts together prints every piece of a part in one go, starting when the build first needs it; spare room on a plate goes to the next parts of that filament from anywhere in the build. Parts come ready well before their steps, so assemble when you like. The look-ahead doesn't apply.
+            {!draft.likeParts
+              ? "Each plate takes whatever pieces of its filament the next pages need."
+              : draft.soloMin === 1
+                ? "Every plate holds one part only. A part with few pieces gets a small plate of its own."
+                : draft.soloMin > 1
+                  ? `A part with ${draft.soloMin} or more pieces to print gets plates to itself; parts with fewer share plates, each part still printed in one go.`
+                  : "Every piece of a part prints in one go, starting when the build first needs it; spare room on its last plate goes to the next parts of that filament."}{" "}
+            {draft.likeParts && "Parts come ready ahead of their steps, so assemble when you like; the look-ahead doesn't apply."}
           </span>
         </label>
+        {draft.likeParts && draft.soloMin > 1 && (
+          <label className="block space-y-1">
+            <span className="label">Own plates from (pieces)</span>
+            <input className="input" type="number" min={2} step={1} value={draft.soloMin} onChange={(e) => setDraft({ ...draft, soloMin: Math.max(2, Math.round(Number(e.target.value) || 2)) })} />
+            <span className="block text-xs text-muted">A part with at least this many pieces left to print keeps its plates to itself.</span>
+          </label>
+        )}
       </div>
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>

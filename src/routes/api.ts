@@ -996,6 +996,7 @@ function projectRoutes() {
         colourRuns: z.boolean().optional(),
         spoolGrams: z.number().min(100).max(10_000).optional(),
         likeParts: z.boolean().optional(),
+        soloMin: z.number().int().min(0).max(100_000).optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);

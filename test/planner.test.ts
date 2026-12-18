@@ -288,5 +288,35 @@ describe("like parts together", () => {
 
   it("off by default, so the v1 plan doesn't change", () => {
     expect(DEFAULT_SETTINGS.likeParts).toBe(false);
+    expect(DEFAULT_SETTINGS.soloMin).toBe(0);
+  });
+
+  const countPieces = (r: typeof result) => {
+    const counts = new Map<string, number>();
+    for (const pl of r.plates) for (const l of pl.layout) counts.set(l.elem, (counts.get(l.elem) ?? 0) + 1);
+    for (const p of parts) expect(counts.get(p.elem) ?? 0).toBe(p.fit.needsSplit ? 0 : p.qty);
+  };
+
+  it("one part per plate: no plate holds two parts, and every piece is planned once", () => {
+    const single = plan({ parts, colourMap: map, settings: { ...s, soloMin: 1 }, printers: FALCON_PRINTERS, locked: new Map() });
+    for (const pl of single.plates) expect(pl.items.size).toBe(1);
+    countPieces(single);
+  });
+
+  it("own plates for big runs: a part with n or more pieces never shares; smaller parts still do", () => {
+    const n = 20;
+    const big = plan({ parts, colourMap: map, settings: { ...s, soloMin: n }, printers: FALCON_PRINTERS, locked: new Map() });
+    const qty = new Map(parts.map((p) => [p.elem, p.qty]));
+    let shared = 0;
+    for (const pl of big.plates) {
+      if (pl.items.size > 1) shared++;
+      for (const elem of pl.items.keys()) if (qty.get(elem)! >= n) expect([...pl.items.keys()], elem).toEqual([elem]);
+    }
+    expect(shared).toBeGreaterThan(0);
+    countPieces(big);
+    // Each part still prints in one stretch of consecutive plates.
+    const idx = new Map<string, number[]>();
+    big.plates.forEach((pl, i) => pl.items.forEach((_, e) => idx.set(e, [...(idx.get(e) ?? []), i])));
+    for (const [elem, list] of idx) for (let k = 1; k < list.length; k++) expect(list[k], elem).toBe(list[k - 1] + 1);
   });
 });

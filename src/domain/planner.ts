@@ -25,6 +25,10 @@ import type { Down } from "./stl.ts";
  * parts of the same filament and preset the build needs (from anywhere in it, so plates stay full), all of each; one
  * that runs out of room carries on at the start of the next plate. So every part prints in one stretch of consecutive
  * plates, and parts start in build order.
+ *
+ * Own plates (`soloMin`, with like parts together): a part with at least this many pieces to print (in its kit group)
+ * keeps its plates to itself: it takes no other parts and is never used to fill another part's plate. Smaller parts
+ * still share. 1 is one part per plate, always; 0 is off.
  */
 
 export interface LayoutItem {
@@ -139,6 +143,10 @@ export function plan(input: PlanInput): Plan {
   let cursor = 0;
   /** Like parts together: the part whose pieces didn't all fit on the last plate, continued on the next. */
   let carry: string | null = null;
+  // Own plates: how many pieces of each part (per kit group) are being planned.
+  const runOf = new Map<string, number>();
+  for (const pc of pieces) runOf.set(`${pc.part.elem}|${pc.batch}`, (runOf.get(`${pc.part.elem}|${pc.batch}`) ?? 0) + 1);
+  const solo = (pc: Piece) => s.likeParts && s.soloMin > 0 && runOf.get(`${pc.part.elem}|${pc.batch}`)! >= s.soloMin;
   const codeOf = (pc: Piece) => pc.group.slice(0, pc.group.indexOf("|"));
   // Colour runs: each printer's filament and the grams of it planned since it was loaded.
   const runs = new Map(printers.map((p) => [p.id, { code: input.loaded?.get(p.id) ?? null, grams: 0 }]));
@@ -231,11 +239,12 @@ export function plan(input: PlanInput): Plan {
       for (let i = cursor; i < pieces.length && !carry; i++) if (!planned[i] && pieces[i].batch === seed.batch && pieces[i].part.elem === elem) carry = elem;
       // Spare room: the next parts of this filament and preset the build needs, all of each. The one that doesn't
       // all fit carries on at the start of the next plate, so its pieces still print in one stretch.
+      // A part big enough for its own plates shares with nothing, either way.
       const tried = new Set([elem]);
-      for (let i = seedAt; i < pieces.length && !carry; i++) {
+      for (let i = seedAt; i < pieces.length && !carry && !solo(seed); i++) {
         const pc = pieces[i];
         if (pc.at > maxPage || pc.batch !== seed.batch) break;
-        if (planned[i] || pc.group !== seed.group || tried.has(pc.part.elem)) continue;
+        if (planned[i] || pc.group !== seed.group || tried.has(pc.part.elem) || solo(pc)) continue;
         tried.add(pc.part.elem);
         let placed = 0, left = 0;
         for (let j = cursor; j < pieces.length; j++) {

@@ -27,6 +27,11 @@ export interface Settings {
    * build (the look-ahead doesn't apply). Off, plates mix whatever the next pages need.
    */
   likeParts: boolean;
+  /**
+   * Planner, with like parts together: a part with at least this many pieces to print gets plates to itself; smaller
+   * parts share plates. 1: one part per plate, always. 0: off (every part may share its last plate).
+   */
+  soloMin: number;
 }
 
 export type Preset = "strength" | "standard";
@@ -103,6 +108,7 @@ export const DEFAULT_SETTINGS: Settings = {
   colourRuns: false,
   spoolGrams: 1000,
   likeParts: false,
+  soloMin: 0,
 };
 
 export function withDefaults(saved: Record<string, unknown>): Settings {

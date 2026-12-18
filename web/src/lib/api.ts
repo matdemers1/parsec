@@ -222,6 +222,8 @@ export interface Settings {
   colourRuns: boolean;
   /** Print like parts together: all of a part at once, when the build first needs it. */
   likeParts: boolean;
+  /** With likeParts: parts with at least this many pieces get plates to themselves (1: every part; 0: off). */
+  soloMin: number;
   /** Grams on a spool: how long a colour run lasts. */
   spoolGrams: number;
 }
