@@ -7,6 +7,19 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.7.0 — 2026-12-18
+
+### New
+
+- A hosted edition, for running Parsec as a service. It plans, slices and tracks plates like any Parsec, but never
+  connects to printers itself and never signs in to Bambu: printers are added by model, and plates are downloaded and
+  printed from Bambu Studio or Handy. Printers will connect through a small relay on your own network. Self-hosted
+  Parsec, the default, is unchanged and keeps everything.
+
+### Behind the scenes
+
+- `/healthz` and the session say which edition a server is and what it can do with printers.
+
 ## 1.6.0 — 2026-12-18
 
 ### New

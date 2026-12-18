@@ -4,6 +4,7 @@ import { getCookie } from "hono/cookie";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { config } from "../config.ts";
+import { capabilities, edition } from "../edition.ts";
 import { sql } from "../db/index.ts";
 import * as login from "../auth/login.ts";
 import { verifyPassword } from "../auth/passwords.ts";
@@ -208,7 +209,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const userId = c.get("userId");
     if (!userId) {
       const site = await siteSettings(sql);
-      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, turnstileSiteKey: turnstileKeys()?.siteKey ?? null });
+      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, turnstileSiteKey: turnstileKeys()?.siteKey ?? null, edition: edition(), capabilities: capabilities() });
     }
     const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; role: SiteRole }[]>`
       select u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.role,
@@ -227,6 +228,9 @@ export function authRoutes(oidc: () => OidcClient | null) {
       // Requests waiting on an admin, for the badge in the sidebar.
       ...(can(u.role, "admin.users") ? { pendingRequests: await pendingCount(sql) } : {}),
       oidcAvailable: oidc() !== null,
+      // Which edition this is and what it can do with printers (PARSEC-T-23.1).
+      edition: edition(),
+      capabilities: capabilities(),
     });
   });
 

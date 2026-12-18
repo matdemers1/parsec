@@ -97,6 +97,20 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
 - **On the printer**: LAN Only mode plus Developer Mode (current firmware). That disconnects it from Bambu Cloud and the
   Handy app; prints go from Bambu Studio on the local network.
 
+## Editions: self-hosted and hosted (P-23)
+
+One codebase, two editions, picked per install by `PARSEC_EDITION`:
+
+- **Self-hosted** (`self`, the default): everything above. Printers over the LAN, through Bambu's cloud, the camera,
+  every control. Nothing is ever gated here.
+- **Hosted** (`hosted`, for parsecprint.com): Parsec never reaches a printer directly and never signs in to Bambu or
+  keeps Bambu tokens. The server refuses it, not just the web app: the Bambu account routes are off, a printer can't
+  be switched to LAN or cloud, and the watcher, card sync, cloud sync and camera don't connect to anything. Printers
+  are added by model to plan with; plates are downloaded and printed from Bambu Studio or Handy. Printers will connect
+  through a Parsec relay on the customer's own network (planned: docs/PLAN.md P-23).
+
+`/healthz` and the session say which edition a server is and what it can do (`edition`, `capabilities`).
+
 ## Model library (P-10)
 
 - **Libraries** are purchased archives in `LIBRARY_DIR` (on Nebula `/tank/parsec/library`, mounted read-only). Add and

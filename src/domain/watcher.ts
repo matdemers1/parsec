@@ -12,6 +12,7 @@ import { syncCardSoon } from "./printerArchive.ts";
 import { diag, Throttle } from "./diag.ts";
 import { hostsFor, maskEmail, type Region } from "../bambu/cloud.ts";
 import { config } from "../config.ts";
+import { capabilities } from "../edition.ts";
 import { notifyUser } from "./admin.ts";
 import { accessToken, markNeedsSignIn } from "./bambuAccounts.ts";
 
@@ -600,7 +601,9 @@ export function startWatcher(
 
   async function sync() {
     if (stopped) return;
-    const rows = await sql<LanRow[]>`select l.*, p.name as printer_name, p.model from printer_lan l join printers p on p.id = l.printer_id where p.connection = 'lan'`;
+    // Hosted Parsec (PARSEC-T-23.1) opens no LAN or cloud connections, whatever the printers say.
+    const caps = capabilities();
+    const rows = caps.lan ? await sql<LanRow[]>`select l.*, p.name as printer_name, p.model from printer_lan l join printers p on p.id = l.printer_id where p.connection = 'lan'` : [];
     const want = new Map(rows.filter((r) => r.enabled).map((r) => [r.printer_id, r]));
     for (const [id, c] of lans) {
       const r = want.get(id);
@@ -620,9 +623,9 @@ export function startWatcher(
         }
       }
 
-    const accounts = await cloudAccounts(sql);
+    const accounts = caps.bambuCloud ? await cloudAccounts(sql) : new Map<number, CloudAccount>();
     // Cloud printers whose Bambu sign-in stopped working: they say so until it's fixed.
-    const stuck = new Set((await sql<{ id: number }[]>`
+    const stuck = new Set(!caps.bambuCloud ? [] : (await sql<{ id: number }[]>`
       select p.id from printers p join printer_cloud c on c.printer_id = p.id join bambu_accounts a on a.id = c.bambu_account_id
       where p.connection = 'cloud' and a.status <> 'linked'`).map((r) => r.id));
     for (const [id, c] of clouds) {

@@ -314,6 +314,18 @@ export interface Session {
   /** Signed out: whether anyone may ask for an account, and the Turnstile key to draw the check with. */
   signupMode?: "approval" | "closed";
   turnstileSiteKey?: string | null;
+  /** Which edition this server is and what it can do with printers (PARSEC-T-23.1). */
+  edition?: Edition;
+  capabilities?: Capabilities;
+}
+
+/** `self` has everything; `hosted` (parsecprint.com) never reaches printers directly or signs in to Bambu. */
+export type Edition = "self" | "hosted";
+export interface Capabilities {
+  lan: boolean;
+  bambuCloud: boolean;
+  relay: boolean;
+  camera: boolean;
 }
 
 export type SiteRole = "admin" | "maker" | "member" | "viewer";

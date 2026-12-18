@@ -5,6 +5,7 @@ import { api } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { STALE_MS, type PrinterLive } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
+import { useSession } from "../lib/session.tsx";
 import { Icon } from "./Layout.tsx";
 import type { SendablePlate } from "./printerJobs.tsx";
 import { Pill, type Tone } from "./ui.tsx";
@@ -17,6 +18,14 @@ import { Pill, type Tone } from "./ui.tsx";
 export type ConnectionKind = "none" | "lan" | "cloud";
 
 export const CONNECTION_NAME: Record<ConnectionKind, string> = { lan: "LAN", cloud: "Cloud", none: "Not watched" };
+
+/** How printers connect on hosted Parsec (PARSEC-T-23.1): not directly, not through Bambu's cloud, but a relay. */
+export const HOSTED_PRINTERS =
+  "On hosted Parsec, printers connect through a Parsec relay on your own network, not directly or through Bambu's cloud. Relays are coming. Until then, download a plate and print it from Bambu Studio or Handy, then tick it off here.";
+
+export function HostedPrintersNote({ className = "" }: { className?: string }) {
+  return <p className={`text-sm text-fg-secondary ${className}`}>{HOSTED_PRINTERS}</p>;
+}
 
 /** Why a LAN-only feature isn't there, per connection; null when it is. */
 export const LAN_ONLY = {
@@ -260,6 +269,7 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
     queryFn: () => api<History>(`/api/printers/${printerId}/connection/history`),
     refetchInterval: 30_000,
   });
+  const { caps } = useSession();
   const [want, setWant] = useState<ConnectionKind | null>(null);
   const cur = q.data?.connection ?? "none";
   const show = want ?? cur;
@@ -276,6 +286,14 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   if (!q.data) return null;
+  // What this edition offers, plus whatever the printer is set to now so it can be switched off (PARSEC-T-23.1).
+  const offered = (k: ConnectionKind) => k === "none" || k === cur || (k === "lan" ? caps.lan : caps.bambuCloud);
+  if (!offered("lan") && !offered("cloud"))
+    return (
+      <div className="w-full border-t border-edge pt-3">
+        <HostedPrintersNote />
+      </div>
+    );
   const c = q.data.cloud;
   const opt = (k: ConnectionKind, label: string, sub: string) => (
     <button
@@ -296,8 +314,8 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
   return (
     <div className="w-full space-y-4 border-t border-edge pt-3">
       <div role="radiogroup" aria-label={`How Parsec watches ${name}`} className="flex flex-col gap-2 sm:flex-row">
-        {opt("lan", "LAN", "Everything: watch, controls, send, camera")}
-        {opt("cloud", "Bambu cloud", "Watch only, from anywhere")}
+        {offered("lan") && opt("lan", "LAN", "Everything: watch, controls, send, camera")}
+        {offered("cloud") && opt("cloud", "Bambu cloud", "Watch only, from anywhere")}
         {opt("none", "Not watched", "Parsec shows the plan")}
       </div>
 

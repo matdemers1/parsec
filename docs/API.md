@@ -191,6 +191,19 @@ public page for the title, designer and license; you download the 3MF (one click
 `upload_command`, starts the import with the page as its `source`, and shows you the review (parts, time, filament) before
 it commits anything.
 
+## Editions (PARSEC-T-23.1)
+
+`GET /healthz` and `GET /api/auth/session` (signed in or not) include `edition` (`"self"` or `"hosted"`) and the
+session `capabilities`: `{ lan, bambuCloud, relay, camera }`. Self-hosted has `lan`, `bambuCloud` and `camera`;
+`relay` is `false` until relays exist. On hosted:
+
+- every `/api/bambu…` route is a `404`;
+- `PUT /api/printers/:id/lan` and `PUT /api/printers/:id/connection` with `lan` or `cloud` are a `403`
+  (`connection` `none` still works, to switch off a printer left on LAN);
+- the printer's storage (timelapses, sending over FTPS) and the camera aren't reached.
+
+The error says how printers connect on hosted Parsec.
+
 ## Accounts and the admin panel (PARSEC-P-18)
 
 Browser only. `POST /api/auth/signup` takes `{ email, password, displayName?, note?, human }`, where `human` is a Cloudflare

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { secureHeaders } from "hono/secure-headers";
 import { sql } from "./db/index.ts";
@@ -15,6 +15,7 @@ import { diagRoutes } from "./routes/diag.ts";
 import { bambuRoutes } from "./routes/bambu.ts";
 import { requestContext, requestUser, serverError } from "./obs/http.ts";
 import { VERSION } from "./version.ts";
+import { capabilities, edition, HOSTED_PRINTERS } from "./edition.ts";
 
 export function createApp(oidc: () => OidcClient | null) {
   const app = new Hono<Env>();
@@ -48,7 +49,7 @@ export function createApp(oidc: () => OidcClient | null) {
   );
   app.get("/healthz", async (c) => {
     await sql`select 1`;
-    return c.json({ ok: true, version: VERSION });
+    return c.json({ ok: true, version: VERSION, edition: edition() });
   });
   app.use("*", sameOrigin);
   app.use("*", attachAuth);
@@ -59,6 +60,11 @@ export function createApp(oidc: () => OidcClient | null) {
   app.route("/api/share", shareRoutes());
   app.route("/api/admin", adminRoutes());
   app.route("/api/diag", diagRoutes());
+  // Hosted Parsec never signs in to Bambu (PARSEC-T-23.1): the whole of /api/bambu is off.
+  const noBambu: MiddlewareHandler = async (c, next) =>
+    capabilities().bambuCloud ? next() : c.json({ error: `Bambu account sign-in is off here. ${HOSTED_PRINTERS}` }, 404);
+  app.use("/api/bambu", noBambu);
+  app.use("/api/bambu/*", noBambu);
   app.route("/api/bambu", bambuRoutes());
   app.route("/api", apiRoutes());
   app.route("/files", fileRoutes());

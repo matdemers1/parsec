@@ -60,6 +60,7 @@ or generate a production secret.**
 | `SCAD_URL` | OpenSCAD service for generated libraries (Gridfinity) | Default `http://127.0.0.1:8797` |
 | `GO2RTC_URL` | Live camera service; unset = camera off | Optional |
 | `PARSEC_WATCH` | `off` disables printer watching, card sync and cloud sync | Optional |
+| `PARSEC_EDITION` | `self` (default: everything) or `hosted` (parsecprint.com: no direct LAN, no Bambu cloud, no camera; see `src/edition.ts`) | Optional; anything else stops the server |
 | `BED_TYPE` | Bed type written into 3MFs | Default `Textured PEI Plate` |
 | `LOG_LEVEL`, `LOG_FORMAT` | pino level (tests default silent); `text` for readable lines | Optional |
 | `PARSEC_PROJECT` | CLI: which project a command acts on | Optional |
@@ -108,7 +109,7 @@ no entry.
 
 ## Layout
 
-- `src/main.ts` server entry (migrate → bootstrap → serve, then slicer worker, watcher, syncs); `src/server.ts` builds
+- `src/edition.ts` which edition this install is and what it may do with printers (P-23); `src/main.ts` server entry (migrate → bootstrap → serve, then slicer worker, watcher, syncs); `src/server.ts` builds
   the Hono app; `src/config.ts` reads env.
 - `src/routes/` HTTP routes (`api.ts`, `auth.ts`, `admin.ts`, `library.ts`, `mcp.ts`, `stats.ts`, …).
 - `src/domain/` all the logic: planner/packing/nesting, importers (`importers/`), slicing, 3MF writing, watcher,
@@ -169,6 +170,9 @@ no entry.
   non-members.
 - Keep token limits: API tokens must never reach sign-in, tokens, invites, members, the admin panel or LAN codes
   (`docs/API.md`). Sealed secrets (LAN codes, Bambu tokens) are never returned by any route.
+- **Hosted never reaches printers or Bambu itself (P-23).** Anything new that dials a printer (MQTT, FTPS, RTSP) or
+  calls Bambu's cloud checks `capabilities()` from `src/edition.ts` on the server, not only in the web app, and a test
+  covers it in `test/edition.test.ts`. Never gate anything on the self-hosted edition: it stays complete.
 - Don't change CI's runner: personal repo, GitHub-hosted runners only (Nebula's runners belong to another org).
 
 ## Gotchas

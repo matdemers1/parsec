@@ -2,6 +2,7 @@ import { Readable, type Writable } from "node:stream";
 import { Client } from "basic-ftp";
 import { decryptSecret } from "../auth/totp.ts";
 import type { Sql } from "../db/index.ts";
+import { capabilities, HOSTED_PRINTERS } from "../edition.ts";
 
 /**
  * A printer's own storage over FTPS (PARSEC-T-17.5): implicit TLS on port 990, user bblp, the access code, a
@@ -21,6 +22,8 @@ const queues = new Map<number, Promise<unknown>>();
  * writes to its card, and longer still before it confirms the end, so transfers get more room than listings.
  */
 export async function withPrinterFtp<T>(sql: Sql, secretKey: string, printerId: number, fn: (c: Client) => Promise<T>, limitMs = 60_000, idleMs = 30_000): Promise<T> {
+  // Hosted Parsec never dials a printer itself (PARSEC-T-23.1), even one an earlier self-hosted setup left on LAN.
+  if (!capabilities().lan) throw new Error(HOSTED_PRINTERS);
   const [lan] = await sql<{ host: string; access_code: string }[]>`select host, access_code from printer_lan where printer_id = ${printerId} and enabled`;
   if (!lan) throw new Error("live status isn't set up for this printer");
   const code = decryptSecret(lan.access_code, secretKey);

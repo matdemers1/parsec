@@ -1,4 +1,4 @@
-import { CONNECTION_NAME, ConnectionSettings } from "../components/printerConnection.tsx";
+import { CONNECTION_NAME, ConnectionSettings, HostedPrintersNote } from "../components/printerConnection.tsx";
 import { BambuAccount } from "../components/BambuAccount.tsx";
 import { AlertsSettings } from "../components/AlertsSettings.tsx";
 import { HandsOnSettings } from "../components/HandsOnSettings.tsx";
@@ -19,14 +19,14 @@ import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/shari
  * API tokens and invites, with a section list (PARSEC-T-16.7). Printers have their own page now.
  */
 export default function Account() {
-  const { session, signedIn, loading, can } = useSession();
+  const { session, signedIn, loading, can, caps } = useSession();
   if (loading) return <Spinner />;
   if (!signedIn || !session) return <p className="text-sm text-muted">Sign in to see your settings.</p>;
   const sections: [string, string][] = [
     ["security", "Sign-in & security"],
     ["appearance", "Appearance"],
     ["printers", "Printers"],
-    ...(can("printers.manage") ? ([["bambu", "Bambu account"]] as [string, string][]) : []),
+    ...(can("printers.manage") && caps.bambuCloud ? ([["bambu", "Bambu account"]] as [string, string][]) : []),
     ["alerts", "Alerts"],
     ["hands-on", "Hands-on hours"],
     ["electricity", "Electricity"],
@@ -51,13 +51,13 @@ export default function Account() {
           <section id="printers" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold">Printers</h2>
-              <p className="text-sm text-muted">Add, rename and remove printers, and set up live status, on the Printers page.</p>
+              <p className="text-sm text-muted">Add, rename and remove printers{caps.lan || caps.bambuCloud ? ", and set up live status," : ""} on the Printers page.</p>
             </div>
             <Link className="btn-ghost" to="/printers">
               Open Printers
             </Link>
           </section>
-          {can("printers.manage") && <BambuAccount />}
+          {can("printers.manage") && caps.bambuCloud && <BambuAccount />}
           <AlertsSettings />
           <HandsOnSettings />
           <PowerSettings />
@@ -223,6 +223,8 @@ const ADD_WAYS = [
   ["bambu", "From your Bambu account", "Sign in with Bambu. Watched through the cloud, from anywhere: best for printers not on Parsec's network."],
   ["model", "By model", "Then watch it on the LAN (LAN Only + Developer Mode) for controls and sending, or just plan with it."],
 ] as const;
+/** Hosted Parsec (PARSEC-T-23.1): printers are added by model and planned with; relays will bring them live. */
+const HOSTED_ADD = "Pick its model, then set its nozzle and what's in its AMS on its page. Parsec plans and slices for it.";
 
 export function PrinterManager() {
   const qc = useQueryClient();
@@ -231,7 +233,9 @@ export function PrinterManager() {
   const lib = useQuery({ queryKey: ["printer-library"], queryFn: () => api<LibraryPrinter[]>("/api/printer-library"), staleTime: Infinity });
   const [model, setModel] = useState("");
   const [watching, setWatching] = useState<number | null>(null);
-  const [how, setHow] = useState<"bambu" | "model">("bambu");
+  const { caps } = useSession();
+  const [pick, setHow] = useState<"bambu" | "model">("bambu");
+  const how = caps.bambuCloud ? pick : "model";
   const [sharing, setSharing] = useState<number | null>(null);
   const refresh = () => void qc.invalidateQueries();
   const own = (mine.data ?? []).filter((p) => p.access === "owner");
@@ -313,14 +317,21 @@ export function PrinterManager() {
       )}
       <div className="space-y-3 border-t border-line pt-3">
         <div className="text-sm font-semibold">Add a printer</div>
-        <div role="radiogroup" aria-label="How to add it" className="flex flex-col gap-2 sm:flex-row">
-          {ADD_WAYS.map(([k, label, sub]) => (
-            <button key={k} role="radio" aria-checked={how === k} className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm ${how === k ? "border-accent-teal bg-accent-teal/10" : "border-edge hover:border-edge-strong"}`} onClick={() => setHow(k)}>
-              <div className="font-medium">{label}</div>
-              <div className="text-xs text-muted">{sub}</div>
-            </button>
-          ))}
-        </div>
+        {caps.bambuCloud ? (
+          <div role="radiogroup" aria-label="How to add it" className="flex flex-col gap-2 sm:flex-row">
+            {ADD_WAYS.map(([k, label, sub]) => (
+              <button key={k} role="radio" aria-checked={how === k} className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm ${how === k ? "border-accent-teal bg-accent-teal/10" : "border-edge hover:border-edge-strong"}`} onClick={() => setHow(k)}>
+                <div className="font-medium">{label}</div>
+                <div className="text-xs text-muted">{sub}</div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <>
+            <p className="text-sm text-fg-secondary">{HOSTED_ADD}</p>
+            {!caps.lan && <HostedPrintersNote className="text-xs" />}
+          </>
+        )}
         {how === "bambu" && <BambuAccount embedded />}
       </div>
       {how === "model" && (

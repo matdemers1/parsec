@@ -12,7 +12,7 @@ import { gramsLeft, gramsText, MODEL_NAMES, usePrintersLive, type AmsTray, type 
 import { projectColour } from "../lib/projectColour.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { PrinterManager } from "./Account.tsx";
-import { CloudCamera, CloudPrintButton, ConnectionBadge } from "../components/printerConnection.tsx";
+import { CloudCamera, CloudPrintButton, ConnectionBadge, HostedPrintersNote } from "../components/printerConnection.tsx";
 import { ACCESS_INFO, YOUR_ACCESS } from "../components/sharing.tsx";
 import { useSession } from "../lib/session.tsx";
 import { NozzleCard } from "../components/NozzleCard.tsx";
@@ -22,7 +22,7 @@ import { NozzleCard } from "../components/NozzleCard.tsx";
  * the AMS and anything that needs you; printers without live status show the plan. One printer's page has the rest.
  */
 export function Printers() {
-  const { can } = useSession();
+  const { can, caps } = useSession();
   const ws = useWorkspace();
   const live = usePrintersLive();
   const sched = useSchedule(2);
@@ -59,12 +59,19 @@ export function Printers() {
           <div className="min-w-[min(100%,16rem)] flex-1 text-sm">
             <div className="font-medium">Live status is off for {unwatched.map((p) => p.name).join(", ")}</div>
             <div className="text-fg-secondary">
-              Parsec shows the plan for {unwatched.length === 1 ? "it" : "them"}. To see real progress, temperatures and errors, sign in with Bambu (Settings → Bambu account) to watch through the cloud, or put the printer on LAN Only with Developer Mode and set it up below.
+              Parsec shows the plan for {unwatched.length === 1 ? "it" : "them"}.{" "}
+              {caps.lan || caps.bambuCloud ? (
+                "To see real progress, temperatures and errors, sign in with Bambu (Settings → Bambu account) to watch through the cloud, or put the printer on LAN Only with Developer Mode and set it up below."
+              ) : (
+                <HostedPrintersNote className="inline" />
+              )}
             </div>
           </div>
-          <a href="#manage" className="btn-ghost">
-            Set up live status
-          </a>
+          {(caps.lan || caps.bambuCloud) && (
+            <a href="#manage" className="btn-ghost">
+              Set up live status
+            </a>
+          )}
         </div>
       )}
       {printers.length === 0 ? (
@@ -411,6 +418,7 @@ function Shared({ printer }: { printer: WorkspacePrinter }) {
 
 export function PrinterPage() {
   const { code } = useParams();
+  const { caps } = useSession();
   const ws = useWorkspace();
   const live = usePrintersLive();
   const sched = useSchedule(2);
@@ -475,7 +483,9 @@ export function PrinterPage() {
       {!l?.watched && (
         <div className="rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3 text-sm">
           Live status is off for {printer.name}, so this shows the plan.{" "}
-          {printer.access === "owner" ? (
+          {!caps.lan && !caps.bambuCloud ? (
+            <HostedPrintersNote className="inline" />
+          ) : printer.access === "owner" ? (
             <>
               <Link to="/printers#manage" className="font-medium text-accent-teal underline">
                 Set it up

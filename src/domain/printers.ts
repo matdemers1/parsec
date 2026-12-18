@@ -1,4 +1,5 @@
 import tls from "node:tls";
+import { capabilities, HOSTED_PRINTERS } from "../edition.ts";
 import type { Sql } from "../db/index.ts";
 import { encryptSecret } from "../auth/totp.ts";
 import { Forbidden, NotFound } from "./projects.ts";
@@ -129,6 +130,7 @@ export function readPrinterSerial(host: string): Promise<{ serial: string } | { 
 export async function savePrinterLan(sql: Sql, secretKey: string, userId: string, id: number, input: { host: string; serial?: string; accessCode?: string; enabled: boolean }) {
   const [p] = await sql`select 1 from printers where id = ${id} and owner_id = ${userId}`;
   if (!p) throw new NotFound("no such printer");
+  if (!capabilities().lan) throw new Forbidden(HOSTED_PRINTERS);
   if (!isLanHost(input.host)) throw new Forbidden("the printer's address must be on your local network (e.g. 192.168.1.40 or x1c.local)");
   let serial = input.serial?.trim().toUpperCase() ?? "";
   if (!serial) {
@@ -167,6 +169,8 @@ export type ConnectionKind = "none" | "lan" | "cloud";
 export async function setConnection(sql: Sql, userId: string, id: number, kind: ConnectionKind) {
   const [p] = await sql<{ connection: ConnectionKind }[]>`select connection from printers where id = ${id} and owner_id = ${userId}`;
   if (!p) throw new NotFound("no such printer");
+  // Hosted Parsec (PARSEC-T-23.1): no direct LAN, no Bambu cloud. Switching a printer off them stays allowed.
+  if ((kind === "lan" && !capabilities().lan) || (kind === "cloud" && !capabilities().bambuCloud)) throw new Forbidden(HOSTED_PRINTERS);
   if (kind === "lan") {
     const [l] = await sql`select 1 from printer_lan where printer_id = ${id}`;
     if (!l) throw new Forbidden("set up its LAN settings first (address and access code)");

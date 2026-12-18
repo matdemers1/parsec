@@ -4,6 +4,7 @@ import { startDiagPrune } from "./domain/diag.ts";
 import { startAccountChecks } from "./domain/bambuAccounts.ts";
 import { startCloudSync } from "./domain/cloudPrinters.ts";
 import { config } from "./config.ts";
+import { capabilities, edition } from "./edition.ts";
 import { migrate } from "./db/index.ts";
 import { createOidcClient, type OidcClient } from "./auth/oidc.ts";
 import { bootstrap } from "./boot.ts";
@@ -47,20 +48,28 @@ else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are e
 // Printer history (PARSEC-P-20): every message the printers send, kept as it arrived, and their storage cards copied.
 const raw = new RawArchive(join(config.dataDir, "printer-history"));
 setRawArchive(raw);
+// Hosted Parsec (PARSEC-T-23.1) reaches no printer directly and never signs in to Bambu: no card sync, cloud sync,
+// account checks or camera. The watcher still runs (it opens nothing on hosted) for the relays to come.
+const caps = capabilities();
+console.log(`[edition] ${edition()}: LAN ${caps.lan ? "on" : "off"}, Bambu cloud ${caps.bambuCloud ? "on" : "off"}, camera ${caps.camera ? "on" : "off"}`);
+if (!caps.lan || !caps.bambuCloud)
+  void sql<{ n: number }[]>`select count(*)::int as n from printers where (connection = 'lan' and ${!caps.lan}) or (connection = 'cloud' and ${!caps.bambuCloud})`
+    .then(([r]) => r.n && console.warn(`[edition] ${r.n} printer(s) are set to watch over the LAN or Bambu's cloud, which this edition doesn't do: they show the plan only`))
+    .catch(() => {});
 if (process.env.PARSEC_WATCH !== "off") {
   setWatcher(startWatcher(sql, config.secretKey, { raw }));
-  startCardSync(sql, config.secretKey, config.dataDir);
+  if (caps.lan) startCardSync(sql, config.secretKey, config.dataDir);
   // Cloud printers (PARSEC-T-21.4): who is online, and Bambu's print history, every 10 minutes.
-  startCloudSync(sql, config.secretKey);
+  if (caps.bambuCloud) startCloudSync(sql, config.secretKey);
   void sql<{ id: number }[]>`select id from printers`.then((rows) => rows.forEach((r) => void raw.compress(r.id))).catch(() => {});
 }
 // Alerts (PARSEC-T-17.6): what the watcher sees go to each printer's owner by Bark and browser notification.
 printerEvents.on("alerts", (printerId: number, alerts: Alert[]) => void notify(sql, config.secretKey, config.baseUrl, printerId, alerts));
 // Live camera (PARSEC-T-17.3): off unless GO2RTC_URL points at the camera service.
-startCameraSync(sql, config.secretKey);
+if (caps.camera) startCameraSync(sql, config.secretKey);
 process.on("unhandledRejection", (e) => log.error({ component: "unhandled", err: e }, "unhandled rejection"));
 // Diagnostics are kept 30 days (PARSEC-T-21.2).
 startDiagPrune(sql);
 // Linked Bambu accounts are checked every 6 hours (PARSEC-T-21.3).
-startAccountChecks(sql, config.secretKey, config.baseUrl);
+if (caps.bambuCloud) startAccountChecks(sql, config.secretKey, config.baseUrl);
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));

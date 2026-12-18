@@ -708,6 +708,54 @@ not a printer); the send dialog with live trays (needs a watched printer); thumb
 `filament_map = 1,1,1,1,2,2,2`, Manual. The 3D view, dark and light. Not checked: a real H2D, and whether the H2D also
 wants `ams_mapping2` beyond the tray ids (Bambu Studio sends both; Parsec does too).
 
+### P-23: hosted Parsec at parsecprint.com, with tiers and a relay for printers (planned 2026-12-18)
+
+**Why.** The owner wants to sell a hosted Parsec at parsecprint.com and keep the code AGPL with the self-hosted edition
+complete and free. Research (2026-12-18) found that Bambu has no public API, says starting prints through its cloud
+is not for third-party software, and in 2026 blocked cloud traffic that pretended to be its own apps. So the hosted
+edition never signs in to Bambu and never holds Bambu tokens. Its printers connect through a small relay on the
+customer's network that speaks LAN + Developer Mode, the way SimplyPrint and Printago already do.
+
+**Decisions (owner, 2026-12-18).**
+- Two editions from one codebase, picked per install by `PARSEC_EDITION` (`self`, the default, or `hosted`).
+  Self-hosted keeps everything: direct LAN, Bambu Cloud sign-in, every printer control, and the relay too.
+- Hosted refuses direct LAN and Bambu Cloud on the server, not just in the UI: the Bambu account routes are off, a
+  printer can't be switched to LAN or cloud, and the watcher opens no LAN or cloud connections.
+- Hosted tiers: **Basic** is planning (projects, imports, plates, slicing for grams and hours, 3D plates, filament
+  shelf, Gridfinity, sharing) with planning printers set up by hand; plates are downloaded and printed from Bambu
+  Studio or Handy, then ticked off. **Farm** adds printers through the relay: live status, sending plates, commands,
+  history and card sync. Prices to settle; the research suggests about $5–6 a month for Basic and $29 a month for 10
+  printers (+$3 each) for Farm.
+- Tier checks live in the public code and apply only on hosted. Self-hosted is never gated.
+
+**Tasks.**
+- **T-23.1 Edition switch.** `PARSEC_EDITION`, a capability list (`lan`, `bambuCloud`, `relay`, `camera`) on
+  `/healthz` and the session, server-side refusals, the watcher, card sync, cloud sync and camera not started on
+  hosted, and the web app hiding what's off with a line saying how printers connect there. **Built 2026-12-18**
+  (`src/edition.ts`, 1.7.0). Checked: `test/edition.test.ts` (refusals, the session, a watcher that dials nothing on
+  hosted and does on self-hosted, FTPS refused), the full suite, and both editions side by side in the browser.
+  Relay printers are still to come, so a hosted install today plans and slices only.
+- **T-23.2 Plans and entitlements.** A plan per account on hosted (`basic`, `farm`; printer allowance), checked on
+  every printer-control route and MCP tool, with the web app showing what a plan includes. No billing yet.
+- **T-23.3 Many customers on one server.** Today Parsec is one install per household: one site admin, global
+  settings, project and library slugs unique across the install. Hosted needs each account's data kept apart (slugs
+  per owner, settings per account, an operator role instead of a site admin). Its own phase if it grows.
+- **T-23.4 Relay protocol, server side.** A `relay` printer connection. A relay pairs with a one-time code (like API
+  tokens) and keeps one outbound WebSocket to the server: printer reports up, commands down, and file jobs (the relay
+  fetches the plate 3MF over HTTPS and uploads it to the printer over FTPS). Access codes stay on the relay; the
+  server never stores them. The watcher's report handling (`applyReport`, history, alerts) is shared, so the queue,
+  history and send dialog don't change.
+- **T-23.5 The relay app.** A small Node program from this repo, reusing the LAN code (MQTT, FTPS, telemetry): finds
+  printers on the network, holds their access codes, reconnects on its own. Docker image for arm64 and amd64, a
+  Raspberry Pi install script, later a Home Assistant add-on. Setup says plainly that Developer Mode takes the
+  printer off Bambu Cloud and Handy. Test first on the X1C whether read-only status works without Developer Mode.
+- **T-23.6 Billing.** A merchant of record (Paddle or Stripe Managed Payments) for plans, trials and invoices.
+- **T-23.7 Camera through the relay.** Later.
+
+**Before selling (from the research, not code).** A contributor licence agreement before outside code is merged; a
+trademark clearance for the name (Unity holds PARSEC in software classes); insurance and terms for a service that
+controls printers.
+
 ## Out of scope for v1 (roadmap)
 
 Watching the printers over LAN (MQTT), slicing on the server, sign-up for other users, a failure/reprint log beyond a basic "mark failed, put it back in the queue", automatic splitting of parts, and 3D renders of where each part goes (last stretch, after the assembly tracker).
