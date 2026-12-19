@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { Secret, TOTP } from 'otpauth';
 
 /**
@@ -22,25 +22,64 @@ function keyFrom(kek: string): Buffer {
   return key.subarray(0, 32);
 }
 
+/**
+ * Sealed secrets carry the id of the key that sealed them (PARSEC-T-24.1), so PARSEC_SECRET_KEY can be rotated: set
+ * the new key, list the old one in PARSEC_SECRET_KEY_OLD, run `parsec secrets reseal`, then drop the old one. The id
+ * is the first 8 characters of the key's SHA-256 (base64url), which says which key it was and nothing about it.
+ */
+export function keyId(kek: string): string {
+  return createHash('sha256').update(keyFrom(kek)).digest('base64url').slice(0, 8);
+}
+
+let retired: string[] = [];
+
+/** Keys that may still open old secrets but never seal new ones (PARSEC_SECRET_KEY_OLD, set by src/config.ts). */
+export function retireKeys(keys: string[]) {
+  for (const k of keys) keyFrom(k);
+  retired = [...keys];
+}
+
+/** Which key sealed this value: its id, or null for a value sealed before key ids (iv.ciphertext.tag). */
+export function sealedWith(stored: string): string | null {
+  const parts = stored.split('.');
+  return parts.length === 4 ? parts[0] : null;
+}
+
 export function encryptSecret(plaintext: string, kek: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv(ALGORITHM, keyFrom(kek), iv);
   const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  // iv.ciphertext.tag, each base64url — self-describing, with no second column to keep in step.
-  return [iv, enc, cipher.getAuthTag()].map((b) => b.toString('base64url')).join('.');
+  // kid.iv.ciphertext.tag, each base64url — self-describing, with no second column to keep in step.
+  return [keyId(kek), ...[iv, enc, cipher.getAuthTag()].map((b) => b.toString('base64url'))].join('.');
 }
 
-export function decryptSecret(stored: string, kek: string): string {
-  const [ivPart, dataPart, tagPart] = stored.split('.');
-  if (ivPart === undefined || dataPart === undefined || tagPart === undefined) {
-    throw new Error('stored TOTP secret is malformed');
-  }
+function open(parts: string[], kek: string): string {
+  const [ivPart, dataPart, tagPart] = parts;
   const decipher = createDecipheriv(ALGORITHM, keyFrom(kek), Buffer.from(ivPart, 'base64url'));
   decipher.setAuthTag(Buffer.from(tagPart, 'base64url'));
-  return Buffer.concat([
-    decipher.update(Buffer.from(dataPart, 'base64url')),
-    decipher.final(),
-  ]).toString('utf8');
+  return Buffer.concat([decipher.update(Buffer.from(dataPart, 'base64url')), decipher.final()]).toString('utf8');
+}
+
+/** Opens a sealed value with `kek` or, for one an older key sealed, with that retired key. */
+export function decryptSecret(stored: string, kek: string): string {
+  const parts = stored.split('.');
+  if (parts.length === 4) {
+    const [kid, ...rest] = parts;
+    const key = [kek, ...retired].find((k) => keyId(k) === kid);
+    if (!key) throw new Error(`sealed with a key Parsec doesn't have (${kid}); is PARSEC_SECRET_KEY_OLD missing it?`);
+    return open(rest, key);
+  }
+  if (parts.length !== 3 || parts.some((p) => p === '')) throw new Error('stored TOTP secret is malformed');
+  // Sealed before key ids: try the current key, then the retired ones.
+  let last: unknown;
+  for (const key of [kek, ...retired]) {
+    try {
+      return open(parts, key);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
 }
 
 export function generateSecret(): string {

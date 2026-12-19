@@ -3,6 +3,7 @@ import { sql } from "../db/index.ts";
 import { diag } from "../domain/diag.ts";
 import { acceptRequestId, newRequestId, obsContext, withObsContext } from "./context.ts";
 import { logger } from "./log.ts";
+import { redactPath } from "./redact.ts";
 
 /**
  * Request ids and the access log (PARSEC-T-21.2). Every response carries `X-Request-Id`; the web app shows it as the
@@ -23,7 +24,7 @@ export const requestContext: MiddlewareHandler<any> = async (c, next) => {
       await next();
     } finally {
       c.header("X-Request-Id", requestId);
-      const path = c.req.path;
+      const path = redactPath(c.req.path);
       const status = c.res.status;
       const quiet = path === "/healthz" || path.startsWith("/assets/") || !/^\/(api|auth|files|mcp)\b/.test(path);
       if (!quiet || status >= 500) {
@@ -52,7 +53,8 @@ export const requestUser: MiddlewareHandler<any> = async (c, next) => {
 export function serverError(c: Context, e: unknown, component: string, publicMessage?: string) {
   const requestId = (c.get("requestId") as string | undefined) ?? obsContext()?.requestId;
   const message = e instanceof Error ? e.message : String(e);
-  logger(component).error({ err: e, method: c.req.method, path: c.req.path }, `${component}: ${message}`);
-  void diag(sql, "api.5xx", { level: "error", message, detail: { component, method: c.req.method, path: c.req.path, err: e } });
+  const path = redactPath(c.req.path);
+  logger(component).error({ err: e, method: c.req.method, path }, `${component}: ${message}`);
+  void diag(sql, "api.5xx", { level: "error", message, detail: { component, method: c.req.method, path, err: e } });
   return c.json({ error: publicMessage ?? message, requestId }, 500);
 }

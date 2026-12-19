@@ -44,6 +44,7 @@ or generate a production secret.**
 |---|---|---|
 | `DATABASE_URL` | Postgres URL | Defaults to the dev DB on :5435 |
 | `PARSEC_SECRET_KEY` | KEK sealing TOTP secrets, printer LAN codes, Bambu tokens, share links (32 bytes, base64) | **Required in production** (dev fallback outside it) |
+| `PARSEC_SECRET_KEY_OLD` | Earlier keys, comma-separated, while rotating `PARSEC_SECRET_KEY`: they open old secrets until `npm run cli -- secrets reseal` seals them under the new key (PARSEC-T-24.1) | Only while rotating |
 | `AUTH_PEPPER` | HMAC'd into passwords before Argon2id | **Required in production** |
 | `BASE_URL` | Public origin; `https://` turns on secure cookies | Default `http://localhost:5183` |
 | `NODE_ENV` | `production` disables dev fallbacks | Set by the Dockerfile |
@@ -173,6 +174,10 @@ no entry.
 - Keep the copyright line (D10): booklet pages, booklet images and booklet-derived thumbnails stay owner-only; the
   public side uses Parsec's own STL renders. Purchased library files are never copied into projects or shown to
   non-members.
+- **Secrets stay out of logs and stay rotatable (PARSEC-T-24.1).** A new route with a secret in its path (a link
+  token) adds its prefix to `PATH_SECRETS` in `src/obs/redact.ts`, with a case in `test/diag.test.ts`. A new column
+  holding a sealed secret (`encryptSecret`) is added to `SEALED_COLUMNS` in `src/auth/reseal.ts`, or a key change
+  leaves it behind. Sealed values are `kid.iv.ciphertext.tag`; three-part values are from before key ids and still open.
 - Keep token limits: API tokens must never reach sign-in, tokens, invites, members, the admin panel or LAN codes
   (`docs/API.md`). Sealed secrets (LAN codes, Bambu tokens) are never returned by any route.
 - **Hosted never reaches printers or Bambu itself (P-23).** Anything new that dials a printer (MQTT, FTPS, RTSP) or

@@ -23,31 +23,10 @@ export function createApp(oidc: () => OidcClient | null) {
   // Request ids, the access log and the request's log context (PARSEC-T-21.2): first, so everything below has them.
   app.use("*", requestContext);
   app.onError((e, c) => serverError(c, e, "app", "something went wrong on Parsec's side"));
-  app.use(
-    "*",
-    secureHeaders({
-      contentSecurityPolicy: {
-        defaultSrc: ["'self'"],
-        // Camera snapshots are fetched (to read when they were taken) and shown from an object URL.
-        imgSrc: ["'self'", "data:", "blob:", "https://*.geetest.com"],
-        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://*.geetest.com"],
-        fontSrc: ["'self'", "https://fonts.gstatic.com"],
-        // WebAssembly compiles for the barcode reader on iPhone/iPad Safari (PARSEC-T-14.2); JavaScript eval stays off.
-        // Cloudflare Turnstile on the sign-up and drop-off forms (PARSEC-P-18): its script, and the iframe it draws.
-        // GeeTest draws Bambu's robot check for signing in to Bambu (PARSEC-T-21.8). It fetches its challenge over
-        // JSONP (<script> to gcaptcha4.geetest.com / .geevisit.com / .gsensebot.com), so those are in script-src too;
-        // without them GeeTest falls back to an offline dummy pass that Bambu rejects.
-        scriptSrc: ["'self'", "'wasm-unsafe-eval'", "https://challenges.cloudflare.com", "https://*.geetest.com", "https://*.geevisit.com", "https://*.gsensebot.com"],
-        frameSrc: ["https://challenges.cloudflare.com"],
-        connectSrc: ["'self'", "https://static.geetest.com", "https://*.geetest.com", "https://*.geevisit.com", "https://*.gsensebot.com"],
-        // The camera's live view plays from a MediaSource object URL (PARSEC-T-17.3).
-        mediaSrc: ["'self'", "blob:"],
-        frameAncestors: ["'none'"],
-        objectSrc: ["'self'"],
-      },
-      crossOriginResourcePolicy: "same-origin",
-    }),
-  );
+  // Two policies, picked per request so a test can switch the edition: hosted Parsec never signs in to Bambu, so its
+  // policy leaves out GeeTest (PARSEC-T-24.1).
+  const headers = { self: securityHeaders(true), hosted: securityHeaders(false) };
+  app.use("*", (c, next) => headers[edition()](c, next));
   app.get("/healthz", async (c) => {
     await sql`select 1`;
     return c.json({ ok: true, version: VERSION, edition: edition() });
@@ -82,4 +61,31 @@ export function createApp(oidc: () => OidcClient | null) {
     app.get("*", (c) => (c.req.path.startsWith("/api/") || c.req.path.startsWith("/files/") ? c.json({ error: "not found" }, 404) : c.html(index)));
   }
   return app;
+}
+
+/** The Content-Security-Policy and other security headers; `bambu` adds what Bambu's robot check needs. */
+function securityHeaders(bambu: boolean): MiddlewareHandler {
+  // GeeTest draws Bambu's robot check for signing in to Bambu (PARSEC-T-21.8). It fetches its challenge over JSONP
+  // (<script> to gcaptcha4.geetest.com / .geevisit.com / .gsensebot.com), so those are in script-src too; without them
+  // GeeTest falls back to an offline dummy pass that Bambu rejects.
+  const geetest = bambu ? ["https://*.geetest.com", "https://*.geevisit.com", "https://*.gsensebot.com"] : [];
+  return secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      // Camera snapshots are fetched (to read when they were taken) and shown from an object URL.
+      imgSrc: ["'self'", "data:", "blob:", ...(bambu ? ["https://*.geetest.com"] : [])],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", ...(bambu ? ["https://*.geetest.com"] : [])],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      // WebAssembly compiles for the barcode reader on iPhone/iPad Safari (PARSEC-T-14.2); JavaScript eval stays off.
+      // Cloudflare Turnstile on the sign-up and drop-off forms (PARSEC-P-18): its script, and the iframe it draws.
+      scriptSrc: ["'self'", "'wasm-unsafe-eval'", "https://challenges.cloudflare.com", ...geetest],
+      frameSrc: ["https://challenges.cloudflare.com"],
+      connectSrc: ["'self'", ...(bambu ? ["https://static.geetest.com"] : []), ...geetest],
+      // The camera's live view plays from a MediaSource object URL (PARSEC-T-17.3).
+      mediaSrc: ["'self'", "blob:"],
+      frameAncestors: ["'none'"],
+      objectSrc: ["'self'"],
+    },
+    crossOriginResourcePolicy: "same-origin",
+  });
 }

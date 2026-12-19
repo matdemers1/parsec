@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { config } from "../config.ts";
 import { migrate, sql } from "../db/index.ts";
 import { upsertOwner } from "../auth/login.ts";
+import { resealSecrets } from "../auth/reseal.ts";
 import { bootstrap } from "../boot.ts";
 import { addAddons } from "../domain/addons.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
@@ -29,6 +30,8 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   plate3mf <printer> <seq> <out>   write one plate's 3MF (as the download would) to <out>; printer is its code
   reprint <printer> <seq> <elem> <count>   print <count> of a started plate's <elem> again, and re-plan (0 takes it back)
   bootstrap                   what the server does on first boot
+  secrets reseal              seal every stored secret again under PARSEC_SECRET_KEY (after a key change, with the
+                              old key in PARSEC_SECRET_KEY_OLD)
   nest-bench                  plan the project both ways, box packer and outline nesting, and compare (writes nothing)
   library add <slug> <dir> <profile> <name…>   register a folder under LIBRARY_DIR as a model library, owned by the admin
                               (profile: 'vault-ussa', or '' to list by folder only)
@@ -181,6 +184,12 @@ async function main() {
         }
         console.log(`${files.length} files, ${made} thumbnails and previews made in ${Math.round((Date.now() - t) / 1000)} s`);
       } else if (sub !== "index") throw new Error("library add|index|thumbs");
+      break;
+    }
+    case "secrets": {
+      if (args[0] !== "reseal") throw new Error("usage: parsec secrets reseal");
+      const r = await resealSecrets(sql, config.secretKey);
+      console.log(`resealed ${r.resealed} secret(s)`, r.byColumn);
       break;
     }
     case "bootstrap":

@@ -8,7 +8,7 @@ import { connectionHealth, diag, listDiag, Throttle, uptimeWithin } from "../src
 import { withObsContext } from "../src/obs/context.ts";
 import { requestContext, serverError } from "../src/obs/http.ts";
 import { createLog } from "../src/obs/log.ts";
-import { REDACTED, scrub, scrubString } from "../src/obs/redact.ts";
+import { REDACTED, redactPath, scrub, scrubString } from "../src/obs/redact.ts";
 import { createApp } from "../src/server.ts";
 
 /** P-21 / T-21.2: logs without secrets, request ids, diagnostic events, problem reports, connection health. */
@@ -152,6 +152,27 @@ describe("request ids", () => {
     const [ev] = await listDiag(sql, { requestId: b.requestId });
     expect(ev).toMatchObject({ kind: "api.5xx", level: "error", message: "kaboom with password=hunter2 in it" });
     expect(ev.detail).toMatchObject({ component: "test", path: "/boom" });
+  });
+
+  it("paths that carry a link's secret are logged without it (PARSEC-T-24.1)", async () => {
+    expect(redactPath("/api/share/Abc123secretToken/uploads/4")).toBe(`/api/share/${REDACTED}/uploads/4`);
+    expect(redactPath("/api/auth/reset/Zz9resetsecret")).toBe(`/api/auth/reset/${REDACTED}`);
+    expect(redactPath("/api/invites/inv-secret-1/accept")).toBe(`/api/invites/${REDACTED}/accept`);
+    expect(redactPath("/api/relay/files/k3y")).toBe(`/api/relay/files/${REDACTED}`);
+    expect(redactPath("/api/p/freighter/plates/3")).toBe("/api/p/freighter/plates/3");
+    expect(redactPath("/api/x/pst_abcdefgh12345")).toBe(`/api/x/${REDACTED}`);
+    const h = new Hono();
+    h.use("*", requestContext);
+    h.onError((e, c) => serverError(c, e, "test"));
+    h.get("/api/share/:token", () => {
+      throw new Error("share boom");
+    });
+    const r = await h.request("/api/share/Q7secretLinkToken");
+    const b = (await r.json()) as { requestId: string };
+    await new Promise((res) => setTimeout(res, 50));
+    const [ev] = await listDiag(sql, { requestId: b.requestId });
+    expect(ev.detail).toMatchObject({ path: `/api/share/${REDACTED}` });
+    expect(JSON.stringify(ev)).not.toContain("Q7secretLinkToken");
   });
 });
 

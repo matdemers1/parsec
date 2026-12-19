@@ -86,6 +86,16 @@ describe("hosted", () => {
     }
   });
 
+  it("its page policy lists no Bambu or GeeTest hosts; self-hosted keeps them for Bambu's robot check (PARSEC-T-24.1)", async () => {
+    setEdition("hosted");
+    const hosted = (await req("/healthz")).headers.get("content-security-policy") ?? "";
+    expect(hosted).toContain("default-src 'self'");
+    expect(hosted).toContain("challenges.cloudflare.com");
+    expect(hosted).not.toMatch(/geetest|geevisit|gsensebot|bambu/i);
+    setEdition("self");
+    expect((await req("/healthz")).headers.get("content-security-policy")).toContain("https://*.geetest.com");
+  });
+
   it("turns off every Bambu account route", async () => {
     setEdition("hosted");
     for (const [method, path] of [

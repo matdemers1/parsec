@@ -1,3 +1,5 @@
+import { retireKeys } from "./auth/totp.ts";
+
 function req(name: string, fallback?: string): string {
   const v = process.env[name] ?? fallback;
   if (v === undefined || v === "") throw new Error(`missing env ${name}`);
@@ -12,8 +14,10 @@ export const config = {
   baseUrl,
   secure: baseUrl.startsWith("https://"),
   production: process.env.NODE_ENV === "production",
-  /** KEK for TOTP secrets: 32 random bytes, base64. */
+  /** KEK for sealed secrets (TOTP, LAN codes, Bambu tokens, share links): 32 random bytes, base64. */
   secretKey: req("PARSEC_SECRET_KEY", process.env.NODE_ENV === "production" ? undefined : "ZGV2LW9ubHktc2VjcmV0LWtleS1ub3QtZm9yLXByb2Q="),
+  /** Earlier KEKs, comma-separated: they open old secrets until `parsec secrets reseal` (PARSEC-T-24.1). */
+  retiredSecretKeys: (process.env.PARSEC_SECRET_KEY_OLD ?? "").split(",").map((k) => k.trim()).filter(Boolean),
   pepper: req("AUTH_PEPPER", process.env.NODE_ENV === "production" ? undefined : "dev-only-pepper"),
   /** Where the source files live: STLs, Print Order.md, the booklet, print_order_thumbs. Read-only. */
   filesDir: process.env.FILES_DIR ?? "./tmp/files",
@@ -40,3 +44,5 @@ export const config = {
 };
 
 export const oidcConfigured = Boolean(config.d3auth.issuer && config.d3auth.clientId && config.d3auth.clientSecret);
+
+retireKeys(config.retiredSecretKeys);

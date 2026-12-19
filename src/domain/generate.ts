@@ -30,7 +30,10 @@ export async function createGeneratedLibrary(sql: Sql, ownerId: string, input: {
   const [lib] = await sql<Library[]>`
     insert into libraries (owner_id, slug, name, dir, profile, source) values (${ownerId}, ${input.slug}, ${input.name}, ${dir}, 'gridfinity', ${input.source})
     on conflict (slug) do update set name = excluded.name, source = excluded.source
+      where libraries.owner_id = excluded.owner_id
     returning *`;
+  // A slug someone else already has is refused, never taken over (PARSEC-T-24.1).
+  if (!lib) throw new Forbidden(`the library name ${input.slug} is taken; pick another`);
   return lib;
 }
 

@@ -494,6 +494,20 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     }
   });
 
+  it("a library name someone else has is refused, on both ways in, and theirs is left alone (PARSEC-T-24.1)", async () => {
+    const [stranger] = await sql<{ id: string }[]>`select id from users where email = 'stranger@vault.test'`;
+    const [owner] = await sql<{ id: string }[]>`select id from users where email = 'owner@vault.test'`;
+    await expect(createLibrary(sql, stranger.id, { slug: "vault", name: "Mine now", dir: DIR, profile: "" })).rejects.toThrow(/taken/);
+    await expect(createGeneratedLibrary(sql, stranger.id, { slug: "gridfinity", name: "Mine now", source: "elsewhere" })).rejects.toThrow(/taken/);
+    const rows = await sql<{ slug: string; name: string; owner_id: string; profile: string }[]>`select slug, name, owner_id, profile from libraries where slug in ('vault', 'gridfinity') order by slug`;
+    expect(rows).toEqual([
+      { slug: "gridfinity", name: "Gridfinity", owner_id: owner.id, profile: "gridfinity" },
+      { slug: "vault", name: "VAULT", owner_id: owner.id, profile: "vault-ussa" },
+    ]);
+    // The owner can still rename their own.
+    expect(await createLibrary(sql, owner.id, { slug: "vault", name: "VAULT", dir: DIR, profile: "vault-ussa" })).toMatchObject({ owner_id: owner.id });
+  });
+
   it("takes uploaded add-ons, reads their footprint and places them in the planner (PARSEC-T-11.6)", async () => {
     // A 3 × 2 tray standing on one foot per cell (the corner one missing), as the 3MF's object: turned a quarter turn on the plate.
     const tray = trayMesh(3, 2, 21.75, [[2, 1]]);

@@ -7,6 +7,22 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.12.0 — 2026-12-19
+
+### Fixed
+
+- Adding a model library under a name someone else already uses is refused, instead of taking over their library.
+
+### Behind the scenes
+
+- Links that carry a secret (drop-off links, password resets, invites) are no longer written into the server's logs
+  in full.
+- Hosted Parsec's page security policy no longer allows Bambu's robot-check scripts, which it never uses.
+- Stored secrets (printer access codes, two-step sign-in keys, Bambu sign-ins, drop-off links) now note which server
+  key sealed them, so that key can be changed: set the new one, keep the old one in `PARSEC_SECRET_KEY_OLD`, run
+  `parsec secrets reseal`.
+- Weekly dependency update checks.
+
 ## 1.11.0 — 2026-12-18
 
 ### New

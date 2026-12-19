@@ -1,0 +1,28 @@
+# Dependency updates (PARSEC-T-24.1). Every update targets `canary`: `main` only moves by promotion after a canary
+# deploy has run for 48 hours (.github/workflows/promote.yml), so a PR against main would skip that.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    target-branch: canary
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: canary
+    schedule:
+      interval: monthly
+  # Base images, minor and patch only: Node stays on 22 (engines, CI) until it's moved on purpose. The slicer's
+  # Ubuntu is left out: Bambu Studio's build is tied to it (slicer/Dockerfile).
+  - package-ecosystem: docker
+    directories: [/, /scad, /relay]
+    target-branch: canary
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]

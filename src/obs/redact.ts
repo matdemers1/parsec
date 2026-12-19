@@ -15,8 +15,21 @@ export const REDACTED = "[redacted]";
 const URL_CREDS = /([a-z][a-z0-9+.-]*:\/\/)([^\s/:@]+):([^\s/@]+)@/gi;
 const BEARER = /\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-// Parsec API tokens are `pst_…` (TOKEN_PREFIX in src/auth/tokens.ts).
-const PARSEC_TOKEN = /\bpst_[A-Za-z0-9_-]{8,}/g;
+// Parsec API tokens are `pst_…` (TOKEN_PREFIX in src/auth/tokens.ts), relay secrets `prl_…` (src/domain/relay.ts).
+const PARSEC_TOKEN = /\b(?:pst|prl)_[A-Za-z0-9_-]{8,}/g;
+
+/**
+ * Routes whose path carries a secret (PARSEC-T-24.1): drop-off links, password reset links, invites and a relay's
+ * waiting files. The secret segment is replaced before the path reaches the access log or a diagnostic event, so a
+ * log line can't be replayed as the link. A new route with a secret in its path adds its prefix here (and a case in
+ * test/diag.test.ts).
+ */
+const PATH_SECRETS = [/^(\/api\/share\/)[^/]+/, /^(\/api\/auth\/reset\/)[^/]+/, /^(\/api\/invites\/)[^/]+/, /^(\/api\/relay\/files\/)[^/]+/];
+
+export function redactPath(path: string): string {
+  for (const re of PATH_SECRETS) if (re.test(path)) return path.replace(re, `$1${REDACTED}`);
+  return scrubString(path, 500);
+}
 
 export function scrubString(s: string, max = 4000): string {
   let out = s.replace(URL_CREDS, `$1$2:${REDACTED}@`).replace(BEARER, `$1 ${REDACTED}`).replace(JWT, REDACTED).replace(PARSEC_TOKEN, REDACTED);
