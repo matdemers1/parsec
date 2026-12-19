@@ -2,6 +2,7 @@ import * as webpush from "web-push";
 import { decryptSecret, encryptSecret } from "../auth/totp.ts";
 import type { Sql } from "../db/index.ts";
 import type { Telemetry } from "../shared/telemetry.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Alerts (PARSEC-T-17.6): what a printer's reports mean for the person who owns it, and getting that to them without
@@ -121,7 +122,7 @@ export async function sendBark(url: string, a: Pick<Alert, "title" | "body" | "k
   const res = await fetch(`${b.origin}/push`, {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
-    body: JSON.stringify({ device_key: b.key, title: a.title, body: a.body, group: "Parsec", url: link, level: a.kind === "finished" ? "active" : "timeSensitive", isArchive: "1" }),
+    body: JSON.stringify({ device_key: b.key, title: a.title, body: a.body, group: `${BRAND.name}`, url: link, level: a.kind === "finished" ? "active" : "timeSensitive", isArchive: "1" }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Bark said ${res.status}`);

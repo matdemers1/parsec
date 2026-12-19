@@ -1,4 +1,5 @@
 import { Hono, type Context, type Next } from "hono";
+import { publicBrand } from "../brand.ts";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { getCookie } from "hono/cookie";
 import QRCode from "qrcode";
@@ -19,6 +20,7 @@ import { resolveToken, type Scope } from "../auth/tokens.ts";
 import { RELAY_PREFIX } from "../domain/relay.ts";
 import { findInvite, Forbidden, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 import { findResetLink, MIN_PASSWORD, redeemResetLink } from "../domain/passwordReset.ts";
+import { BRAND } from "../brand.ts";
 
 export type Env = { Variables: { requestId?: string; userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null; host?: boolean } };
 
@@ -70,7 +72,7 @@ export async function tokenGuard(c: Context<Env>, next: Next) {
   const t = c.get("token");
   if (t) {
     const path = c.req.path;
-    if (TOKEN_OFF_LIMITS.some((re) => re.test(path))) return c.json({ error: "API tokens can't do this; use Parsec in the browser" }, 403);
+    if (TOKEN_OFF_LIMITS.some((re) => re.test(path))) return c.json({ error: `API tokens can't do this; use ${BRAND.name} in the browser` }, 403);
     if (t.scope === "read" && !["GET", "HEAD"].includes(c.req.method) && path !== "/mcp") return c.json({ error: "this token is read-only" }, 403);
   }
   await next();
@@ -145,7 +147,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const { invite, human, ...input } = parsed.data;
     const ip = clientIp(c);
     if (invite && !(await findInvite(sql, invite))) return c.json({ error: "this invite link has been used or has expired" }, 404);
-    if (!invite && (await siteSettings(sql)).signupMode === "closed") return c.json({ error: "Parsec isn't taking requests for accounts right now; ask someone for an invite link" }, 403);
+    if (!invite && (await siteSettings(sql)).signupMode === "closed") return c.json({ error: `${BRAND.name} isn't taking requests for accounts right now; ask someone for an invite link` }, 403);
     // Throttled like sign-in, by address: each attempt costs a password hash.
     const tkeys = { account: `signup:${ip}`, ip: `signup:${ip}` };
     const gate = await throttle.check(sql, tkeys);
@@ -166,7 +168,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
     if (!invite) {
       await audit(sql, { actorId: userId, ip, action: "signup.requested", targetUserId: userId, detail: { email: input.email.trim().toLowerCase() } });
       const who = input.displayName?.trim() || input.email.trim().toLowerCase();
-      void notifyAdmins(sql, config.secretKey, config.baseUrl, { title: "Someone wants a Parsec account", body: `${who}${input.note ? `: ${input.note.slice(0, 120)}` : ""}`, key: `signup:${userId}` }, "/admin");
+      void notifyAdmins(sql, config.secretKey, config.baseUrl, { title: `Someone wants a ${BRAND.name} account`, body: `${who}${input.note ? `: ${input.note.slice(0, 120)}` : ""}`, key: `signup:${userId}` }, "/admin");
       return c.json({ status: "pending" }, 202);
     }
     try {
@@ -213,7 +215,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const userId = c.get("userId");
     if (!userId) {
       const site = await siteSettings(sql);
-      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, turnstileSiteKey: turnstileKeys()?.siteKey ?? null, edition: edition(), capabilities: capabilities() });
+      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, turnstileSiteKey: turnstileKeys()?.siteKey ?? null, edition: edition(), capabilities: capabilities(), brand: publicBrand() });
     }
     const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; role: SiteRole }[]>`
       select u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.role,
@@ -235,6 +237,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
       // Which edition this is and what it can do with printers (PARSEC-T-23.1).
       edition: edition(),
       capabilities: capabilities(),
+      brand: publicBrand(),
       // Their plan on hosted Parsec (PARSEC-T-23.2); null when self-hosted.
       plan: await accountPlan(sql, userId),
     });

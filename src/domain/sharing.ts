@@ -3,6 +3,7 @@ import { audit } from "../auth/rbac.ts";
 import { alertSettings, sendBark, sendWeb } from "./alerts.ts";
 import { Forbidden, NotFound, type Role } from "./projects.ts";
 import { replan } from "./service.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Sharing with people who have an account (PARSEC-P-19): add them to a project by email, or share a printer.
@@ -103,7 +104,7 @@ type Ctx = { actorId: string; ip?: string; secretKey: string; baseUrl: string };
 /** Add someone with an account to a project (or change their role there), by email. */
 export async function addProjectMember(sql: Sql, ctx: Ctx, project: { id: number; slug: string; name: string }, email: string, role: Exclude<Role, "owner"> | "owner") {
   const person = await personByEmail(sql, email);
-  if (!person) throw new NotFound("nobody has a Parsec account with that email; make an invite link for them instead");
+  if (!person) throw new NotFound(`nobody has a ${BRAND.name} account with that email; make an invite link for them instead`);
   if (person.id === ctx.actorId) throw new Forbidden("that's you");
   const [prev] = await sql<{ role: Role }[]>`select role from project_members where project_id = ${project.id} and user_id = ${person.id}`;
   if (prev?.role === "owner" && role !== "owner") {
@@ -163,7 +164,7 @@ export async function setPrinterShare(sql: Sql, ctx: Ctx, printerId: number, who
           and (exists (select 1 from printer_shares s where s.printer_id = ${printerId} and s.user_id = u.id)
             or exists (select 1 from project_members a join project_members b on b.project_id = a.project_id where a.user_id = ${ctx.actorId} and b.user_id = u.id))`)[0] ?? null)
     : await personByEmail(sql, who.email ?? "");
-  if (!person) throw new NotFound(who.userId ? "no such person" : "nobody has a Parsec account with that email; they need one first");
+  if (!person) throw new NotFound(who.userId ? "no such person" : `nobody has a ${BRAND.name} account with that email; they need one first`);
   if (person.id === ctx.actorId) throw new Forbidden("it's already yours");
   const [prev] = await sql<{ access: ShareLevel }[]>`select access from printer_shares where printer_id = ${printerId} and user_id = ${person.id}`;
   if (!prev && access === null) return { replanned: [] as string[] };

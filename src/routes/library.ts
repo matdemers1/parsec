@@ -17,6 +17,7 @@ import { libraryFor, libraryPath, libraryPreview, libraryThumb, previewPath, thu
 import { Forbidden, NotFound } from "../domain/projects.ts";
 import { bad, body, param } from "./access.ts";
 import { requireUser, type Env } from "./auth.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * The model library (PARSEC-REQ-030, PARSEC-T-10.2): browse, thumbnails, downloads. Signed in, and only libraries you own
@@ -150,7 +151,7 @@ export function libraryRoutes() {
   r.get("/filaments", async (c) => {
     const want = c.req.query("material");
     const material = want === undefined ? null : parseMaterial(want);
-    if (want !== undefined && !material) return c.json({ error: `${want} isn't a filament Parsec knows (see /api/materials)` }, 400);
+    if (want !== undefined && !material) return c.json({ error: `${want} isn't a filament ${BRAND.name} knows (see /api/materials)` }, 400);
     // Bambu's colours, and the ones you added (PARSEC-T-22.2); nobody else's.
     const rows = await sql<{ code: string; name: string; hex: string; material: Material }[]>`
       select code, name, hex, material from filaments where ${material ? sql`material = ${material}` : sql`true`}

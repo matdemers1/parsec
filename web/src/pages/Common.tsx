@@ -10,6 +10,7 @@ import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { LibraryTabs } from "../components/Layout.tsx";
 import { materialLabel } from "../lib/materials.ts";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Common prints (PARSEC-T-14.3, 8 Dec 2026): the simple models you print over and over, uploaded once and printed next
@@ -317,7 +318,7 @@ function Runout({ d, away, onAway }: { d: CommonView; away: string[]; onAway: (s
   const queuedFor = new Set(d.plates.map((p) => `${p.printerId}:${p.filamentCode}`));
   const printers = [...new Map(d.spools.map((s) => [s.printerId, s.printer])).entries()];
   if (!printers.length)
-    return <Empty>No AMS spools to read. Parsec sees them on printers with live status on (Printers → a printer → LAN settings).</Empty>;
+    return <Empty>No AMS spools to read. {BRAND.name} sees them on printers with live status on (Printers → a printer → LAN settings).</Empty>;
   return (
     <div className="space-y-4">
       <p className="text-sm text-fg-muted">

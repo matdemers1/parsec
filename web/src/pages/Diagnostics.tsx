@@ -6,6 +6,7 @@ import { Panel, Pill, Segmented, type Tone } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { useToast } from "../lib/toast.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Admin → Diagnostics (PARSEC-T-21.2): how each printer's connection is holding up, the problems people reported, and
@@ -94,7 +95,7 @@ function Connections() {
   const q = useQuery({ queryKey: ["admin", "diag", "health"], queryFn: () => api<{ printers: Health[] }>("/api/admin/diag/health"), refetchInterval: 30_000 });
   const printers = q.data?.printers ?? [];
   return (
-    <Panel title="Printer connections" right={<span className="text-xs text-fg-muted">From the change log; uptime counts only while Parsec watched it</span>}>
+    <Panel title="Printer connections" right={<span className="text-xs text-fg-muted">From the change log; uptime counts only while {BRAND.name} watched it</span>}>
       {q.isLoading && <Spinner />}
       {!q.isLoading && !printers.length && <p className="px-4 py-6 text-sm text-fg-muted">No printers yet.</p>}
       {printers.length > 0 && (
@@ -241,7 +242,7 @@ function ReportDetail({ id }: { id: number }) {
         </div>
       )}
       <div className="space-y-1">
-        <div className="label">What Parsec saw: their events in the hour before, and those requests</div>
+        <div className="label">What {BRAND.name} saw: their events in the hour before, and those requests</div>
         {r.events.length ? <EventList events={r.events} /> : <p className="text-xs text-fg-muted">Nothing recorded.</p>}
       </div>
       <label className="block space-y-1">

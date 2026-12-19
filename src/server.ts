@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { secureHeaders } from "hono/secure-headers";
 import { sql } from "./db/index.ts";
@@ -16,13 +16,15 @@ import { bambuRoutes } from "./routes/bambu.ts";
 import { relayRoutes } from "./routes/relay.ts";
 import { requestContext, requestUser, serverError } from "./obs/http.ts";
 import { VERSION } from "./version.ts";
+import { brandIndex, brandManifest, logoBytes, logoType } from "./brand.ts";
 import { capabilities, edition, HOSTED_PRINTERS } from "./edition.ts";
+import { BRAND } from "./brand.ts";
 
 export function createApp(oidc: () => OidcClient | null) {
   const app = new Hono<Env>();
   // Request ids, the access log and the request's log context (PARSEC-T-21.2): first, so everything below has them.
   app.use("*", requestContext);
-  app.onError((e, c) => serverError(c, e, "app", "something went wrong on Parsec's side"));
+  app.onError((e, c) => serverError(c, e, "app", `something went wrong on ${BRAND.name}'s side`));
   // Two policies, picked per request so a test can switch the edition: hosted Parsec never signs in to Bambu, so its
   // policy leaves out GeeTest (PARSEC-T-24.1).
   const headers = { self: securityHeaders(true), hosted: securityHeaders(false) };
@@ -54,11 +56,22 @@ export function createApp(oidc: () => OidcClient | null) {
 
   // The SPA, from dist/web in production.
   const webDir = [join(dirname(fileURLToPath(import.meta.url)), "web"), join(process.cwd(), "dist", "web")].find((d) => existsSync(join(d, "index.html")));
+  // The brand's icon (PARSEC-T-24.4), whether or not the web app is built.
+  app.get("/brand/logo", (c) => {
+    const bytes = logoBytes();
+    return bytes ? new Response(new Uint8Array(bytes), { headers: { "Content-Type": logoType(), "Cache-Control": "public, max-age=3600" } }) : c.json({ error: "not found" }, 404);
+  });
   if (webDir) {
-    const index = readFileSync(join(webDir, "index.html"), "utf8");
+    // The page and the manifest carry the brand, so they're served here, not as static files.
+    const raw = readFileSync(join(webDir, "index.html"), "utf8");
+    const rawManifest = existsSync(join(webDir, "manifest.webmanifest")) ? readFileSync(join(webDir, "manifest.webmanifest"), "utf8") : null;
+    const page = (c: Context) => c.html(brandIndex(raw));
+    app.get("/", page);
+    app.get("/index.html", page);
+    if (rawManifest) app.get("/manifest.webmanifest", (c) => c.body(brandManifest(rawManifest), 200, { "Content-Type": "application/manifest+json", "Cache-Control": "no-cache" }));
     app.use("/assets/*", serveStatic({ root: webDir, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }));
     app.use("*", serveStatic({ root: webDir }));
-    app.get("*", (c) => (c.req.path.startsWith("/api/") || c.req.path.startsWith("/files/") ? c.json({ error: "not found" }, 404) : c.html(index)));
+    app.get("*", (c) => (c.req.path.startsWith("/api/") || c.req.path.startsWith("/files/") ? c.json({ error: "not found" }, 404) : page(c)));
   }
   return app;
 }

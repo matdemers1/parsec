@@ -5,6 +5,7 @@ import { api, ApiError } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Num } from "./Gridfinity.tsx";
 import { mb, type LibFile, type LibraryData } from "./Library.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Gridfinity add-ons (PARSEC-T-11.6): trays and inserts someone else designed, uploaded beside the generated bins.
@@ -73,7 +74,7 @@ export function Addons({ lib }: { lib: LibraryData }) {
       <div>
         <h2 className="text-base font-semibold">Add-ons</h2>
         <p className="text-xs text-muted">
-          Trays and inserts other people designed for Gridfinity. Upload the .3mf or .stl (or a .zip of them): Parsec finds the feet under each one to work out how many cells it covers, and the grid planner can then place it like a bin.
+          Trays and inserts other people designed for Gridfinity. Upload the .3mf or .stl (or a .zip of them): {BRAND.name} finds the feet under each one to work out how many cells it covers, and the grid planner can then place it like a bin.
         </p>
       </div>
       {lib.mine && (

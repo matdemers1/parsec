@@ -5,6 +5,7 @@ import { api, type RelayView } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Pill } from "./ui.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Parsec relays (PARSEC-T-23.4): a small program on your own network that holds your printers' access codes and keeps
@@ -64,7 +65,7 @@ export function Relays() {
       <div>
         <h2 className="text-base font-semibold">Relays</h2>
         <p className="text-sm text-muted">
-          A relay is a small program on a computer at home (a Raspberry Pi, a NAS, an always-on Mac) that talks to your printers over your own network and keeps one connection out to Parsec. Your printers' access codes stay on the relay; Parsec never sees them and never reaches into your network.
+          A relay is a small program on a computer at home (a Raspberry Pi, a NAS, an always-on Mac) that talks to your printers over your own network and keeps one connection out to {BRAND.name}. Your printers' access codes stay on the relay; {BRAND.name} never sees them and never reaches into your network.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -114,10 +115,10 @@ export function Relays() {
                       <span className="font-mono text-muted">{p.serial}</span>
                       {p.printerId ? (
                         <Link className="text-accent-teal" to="/printers">
-                          is {p.printerName} in Parsec
+                          is {p.printerName} in {BRAND.name}
                         </Link>
                       ) : (
-                        <span className="text-muted">not in Parsec yet: pick this relay in a printer's connection settings</span>
+                        <span className="text-muted">not in {BRAND.name} yet: pick this relay in a printer's connection settings</span>
                       )}
                       {p.connected === false && <span className="text-status-warn">· {p.error ?? "the relay can't reach it"}</span>}
                     </li>
@@ -173,7 +174,7 @@ export function RelayPicker({ printerId, name, current, onDone }: { printerId: n
         .
       </p>
     );
-  if (options.length === 0) return <p className="text-sm text-fg-muted">Your relays haven't listed a printer that isn't already in Parsec. Once the relay finds {name}, it shows here.</p>;
+  if (options.length === 0) return <p className="text-sm text-fg-muted">Your relays haven't listed a printer that isn't already in {BRAND.name}. Once the relay finds {name}, it shows here.</p>;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <select className="input !w-auto min-w-0 flex-1 py-1" value={pick} onChange={(e) => setPick(e.target.value)} aria-label={`Which printer ${name} is`}>

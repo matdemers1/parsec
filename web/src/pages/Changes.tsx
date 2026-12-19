@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { isNewTo, markSeen, RELEASES, VERSION } from "../lib/whatsNew.ts";
+import { BRAND } from "../lib/brand.ts";
 
 /** `code` and **bold**, the only inline marks CHANGELOG.md uses. */
 function inline(text: string): ReactNode[] {
@@ -35,7 +36,7 @@ export default function Changes() {
       <header className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">What's new</h1>
         <p className="text-sm text-fg-muted">
-          You're on Parsec <span className="font-mono text-fg">{VERSION}</span>. Newest changes first.
+          You're on {BRAND.name} <span className="font-mono text-fg">{VERSION}</span>. Newest changes first.
         </p>
       </header>
       {RELEASES.map((r) => (

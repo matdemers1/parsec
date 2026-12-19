@@ -13,6 +13,7 @@ import { ensureSlices, forgetSlices } from "./slicing.ts";
 import { placeImported } from "./steps.ts";
 import { bounds, DOWNS, largestFaceDown, readStl, volume, type Down } from "./stl.ts";
 import type { Preset } from "./settings.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * The import pipeline (PARSEC-REQ-022, PARSEC-T-6.3). An importer reads the chosen files into a part list; each part
@@ -94,7 +95,7 @@ export async function createDraft(sql: Sql, project: Project, userId: string | n
     try {
       tris = readStl(path);
     } catch {
-      warnings.push(`${p.stl}: not an STL Parsec can read`);
+      warnings.push(`${p.stl}: not an STL ${BRAND.name} can read`);
       continue;
     }
     if (tris.length === 0) {

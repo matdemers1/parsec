@@ -304,7 +304,7 @@ function People() {
           </button>
         </div>
         <p className="text-xs text-muted">
-          {role}: {ROLE_HELP[role]}. The link works once, for 14 days. They sign up with a password and authenticator, or with D3 Auth.
+          {role}: {ROLE_HELP[role]}. The link works once, for 14 days. They sign up with a password and authenticator{session?.oidcAvailable ? ", or with D3 Auth" : ""}.
         </p>
         {link && (
           <div className="space-y-1">

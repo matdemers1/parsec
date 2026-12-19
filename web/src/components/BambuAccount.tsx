@@ -5,6 +5,7 @@ import { solveCaptcha, type CaptchaChallenge, type CaptchaSolution } from "../li
 import { ago, date } from "../lib/format.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Pill, Segmented } from "./ui.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Settings → Bambu account (PARSEC-T-21.3): sign in to Bambu inside Parsec so it can watch printers through Bambu's
@@ -58,7 +59,7 @@ export function BambuAccount({ embedded = false }: { embedded?: boolean }) {
         {s?.account && <StatusPill a={s.account} />}
       </div>
       <p className="text-sm text-fg-muted">
-        Link your Bambu account and Parsec can watch your printers through Bambu's cloud, wherever they are. No LAN Only or Developer Mode needed. Bambu doesn't let other apps control
+        Link your Bambu account and {BRAND.name} can watch your printers through Bambu's cloud, wherever they are. No LAN Only or Developer Mode needed. Bambu doesn't let other apps control
         printers over the cloud, so they're watch-only: you start prints from Bambu Studio or Handy.
       </p>
       {q.isLoading && <p className="text-sm text-fg-muted">Loading…</p>}
@@ -87,7 +88,7 @@ function RobotCheck({ challenge, onSolved, onError }: { challenge: CaptchaChalle
   };
   return (
     <div className="rounded-lg border border-accent-teal/40 bg-accent-teal/10 px-3 py-2.5 text-sm">
-      <p className="mb-2">Bambu wants a quick robot check to confirm it's really you. It opens in a small window — solve it and Parsec finishes signing you in.</p>
+      <p className="mb-2">Bambu wants a quick robot check to confirm it's really you. It opens in a small window — solve it and {BRAND.name} finishes signing you in.</p>
       <button type="button" className="btn-primary min-h-[32px] px-3 text-sm" disabled={busy} onClick={() => void run()}>
         {busy ? "Opening the check…" : "Do the robot check"}
       </button>
@@ -177,9 +178,9 @@ function SignInForm({ email: initial, region: initialRegion, onToken, onCancel, 
           <option value="cn">China (bambulab.cn)</option>
         </select>
       </label>
-      <p className="text-xs text-fg-muted">Your password goes from Parsec's server to Bambu over HTTPS for this one sign-in and is never stored or logged. Bambu may email you a code or ask for your authenticator app next.</p>
+      <p className="text-xs text-fg-muted">Your password goes from {BRAND.name}'s server to Bambu over HTTPS for this one sign-in and is never stored or logged. Bambu may email you a code or ask for your authenticator app next.</p>
       <p className="text-xs text-fg-muted">
-        Parsec's admins can see your printers' status, errors and project names when they help with a problem, but never your Bambu password or sign-in. They can unlink it.
+        {BRAND.name}'s admins can see your printers' status, errors and project names when they help with a problem, but never your Bambu password or sign-in. They can unlink it.
       </p>
       {error !== null && (
         <p role="alert" className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
@@ -276,10 +277,10 @@ function TokenForm({ email: initial, region: initialRegion, onCancel, onDone }: 
           <option value="cn">China (bambulab.cn)</option>
         </select>
       </label>
-      <p className="text-xs text-fg-muted">Parsec checks the token with Bambu, then stores it sealed (about 90 days, like a normal sign-in). It's never shown again or logged. Treat it like a password.</p>
+      <p className="text-xs text-fg-muted">{BRAND.name} checks the token with Bambu, then stores it sealed (about 90 days, like a normal sign-in). It's never shown again or logged. Treat it like a password.</p>
       {error !== null && (
         <p role="alert" className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
-          {error || "Parsec couldn't link that token"}
+          {error || `${BRAND.name} couldn't link that token`}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -327,7 +328,7 @@ function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
     onError: (e) => {
       // Bambu's authenticator step can need a browser cookie Parsec can't get: switch to an emailed code.
       if (e instanceof ApiError && e.status === 409 && pending.step === "tfa") {
-        setError("Bambu's authenticator step didn't work from Parsec, so we've asked Bambu to email you a code instead.");
+        setError(`Bambu's authenticator step didn't work from ${BRAND.name}, so we've asked Bambu to email you a code instead.`);
         resend.mutate();
         return;
       }
@@ -395,7 +396,7 @@ function Linked({ a, onRelink }: { a: Account; onRelink: () => void }) {
   const check = useMutation({
     mutationFn: () => api<{ ok: boolean; error?: string }>("/api/bambu/check", { method: "POST" }),
     onSuccess: (r) => {
-      toast(r.ok ? { text: "Bambu still accepts Parsec's sign-in", tone: "good" } : { text: r.error ?? "Bambu didn't answer", tone: "bad" });
+      toast(r.ok ? { text: `Bambu still accepts ${BRAND.name}'s sign-in`, tone: "good" } : { text: r.error ?? "Bambu didn't answer", tone: "bad" });
       void qc.invalidateQueries({ queryKey: ["bambu"] });
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
@@ -403,7 +404,7 @@ function Linked({ a, onRelink }: { a: Account; onRelink: () => void }) {
   const unlink = useMutation({
     mutationFn: () => api("/api/bambu", { method: "DELETE" }),
     onSuccess: () => {
-      toast({ text: "Bambu account unlinked; Parsec's copy of the sign-in is deleted", tone: "good" });
+      toast({ text: `Bambu account unlinked; ${BRAND.name}'s copy of the sign-in is deleted`, tone: "good" });
       setConfirm(false);
       void qc.invalidateQueries({ queryKey: ["bambu"] });
     },
@@ -427,7 +428,7 @@ function Linked({ a, onRelink }: { a: Account; onRelink: () => void }) {
         <dt className="text-fg-muted">Last checked</dt>
         <dd>{a.lastCheckedAt ? ago(a.lastCheckedAt) : "not yet"}</dd>
       </dl>
-      {a.status === "needs_signin" && <p className="rounded-lg bg-status-warn/10 px-3 py-2 text-sm text-status-warn">Bambu stopped accepting Parsec's sign-in. Sign in again below to keep your cloud printers watched.</p>}
+      {a.status === "needs_signin" && <p className="rounded-lg bg-status-warn/10 px-3 py-2 text-sm text-status-warn">Bambu stopped accepting {BRAND.name}'s sign-in. Sign in again below to keep your cloud printers watched.</p>}
       {a.lastError && a.status === "linked" && <p className="text-xs text-fg-muted">Last problem: {a.lastError}</p>}
       {a.status === "linked" && (
         <div className="space-y-1.5">
@@ -438,7 +439,7 @@ function Linked({ a, onRelink }: { a: Account; onRelink: () => void }) {
           {devices.data?.devices.map((d) => <DeviceRow key={d.serial} d={d} />)}
           {!!devices.data?.devices.length && (
             <p className="text-xs text-fg-muted">
-              Through the cloud Parsec watches: status, progress, the AMS, errors and print history. Controls, sending prints, the camera and the printer's storage need LAN Only with Developer Mode.
+              Through the cloud {BRAND.name} watches: status, progress, the AMS, errors and print history. Controls, sending prints, the camera and the printer's storage need LAN Only with Developer Mode.
             </p>
           )}
         </div>
@@ -546,7 +547,7 @@ function DeviceRow({ d }: { d: Device }) {
               </select>
             )}
             <button className="btn-primary" disabled={busy || !model} onClick={() => add.mutate()}>
-              Add to Parsec
+              Add to {BRAND.name}
             </button>
           </>
         )}

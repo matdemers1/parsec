@@ -5,6 +5,7 @@ import { Turnstile } from "../components/Turnstile.tsx";
 import { api, ApiError } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
 import { ProductPanel } from "./SignIn.tsx";
+import { BRAND, supportLine } from "../lib/brand.ts";
 
 /**
  * Asking for an account without an invite (PARSEC-P-18). The account waits until an admin lets it in, so the page ends
@@ -45,7 +46,7 @@ export default function SignUp() {
         <div className="w-full max-w-sm space-y-4">
           <div className="mb-8 flex items-center gap-2 lg:hidden">
             <Logo className="h-8 w-8" />
-            <span className="text-xl font-semibold tracking-tight">Parsec</span>
+            <span className="text-xl font-semibold tracking-tight">{BRAND.name}</span>
           </div>
           {loading ? (
             <p className="text-sm text-fg-muted">Loading…</p>
@@ -54,7 +55,7 @@ export default function SignUp() {
               <h1 className="text-[28px] font-semibold leading-tight">You're signed in</h1>
               <p className="text-sm text-fg-muted">You already have an account.</p>
               <Link to="/" className="btn-primary w-full">
-                Go to Parsec
+                Go to {BRAND.name}
               </Link>
             </div>
           ) : sent ? (
@@ -66,7 +67,7 @@ export default function SignUp() {
               <p className="text-sm text-fg-secondary">
                 An admin has been told. Once they let you in, sign in with <b>{email}</b> and the password you just chose.
               </p>
-              <p className="text-sm text-fg-muted">Parsec doesn't send email, so check back, or ask whoever runs it.</p>
+              <p className="text-sm text-fg-muted">{BRAND.name} doesn't send email, so check back, or {supportLine()}.</p>
               <Link to="/signin" className="btn-ghost w-full">
                 Back to sign in
               </Link>
@@ -74,7 +75,7 @@ export default function SignUp() {
           ) : closed ? (
             <div className="space-y-3">
               <h1 className="text-[28px] font-semibold leading-tight">Accounts are invite only</h1>
-              <p className="text-sm text-fg-muted">Parsec isn't taking requests right now. Ask someone who uses it for an invite link.</p>
+              <p className="text-sm text-fg-muted">{BRAND.name} isn't taking requests right now. Ask someone who uses it for an invite link.</p>
               <Link to="/signin" className="btn-ghost w-full">
                 Back to sign in
               </Link>
@@ -98,7 +99,7 @@ export default function SignUp() {
                 <input className="input" type="password" autoComplete="new-password" minLength={12} required value={password} onChange={(e) => setPassword(e.target.value)} />
               </label>
               <label className="block space-y-1">
-                <span className="label">What will you use Parsec for? (optional)</span>
+                <span className="label">What will you use {BRAND.name} for? (optional)</span>
                 <textarea
                   className="input min-h-[72px] py-2"
                   maxLength={500}

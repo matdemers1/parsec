@@ -11,6 +11,7 @@ import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { AdminInvite, ROLE_BLURBS, ROLE_NAMES } from "./Account.tsx";
 import { Diagnostics } from "./Diagnostics.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 const PLANS: Plan[] = ["basic", "farm"];
 
@@ -333,7 +334,7 @@ function PersonDetails({ u }: { u: AdminUser }) {
           <button
             className="btn-ghost min-h-[26px] px-2 py-0 text-xs text-status-bad"
             onClick={() => {
-              if (confirm(`Unlink ${nameOf(u)}'s Bambu account? Parsec deletes its sign-in at once and stops watching their cloud printers. They can sign in to Bambu again from Settings.`))
+              if (confirm(`Unlink ${nameOf(u)}'s Bambu account? ${BRAND.name} deletes its sign-in at once and stops watching their cloud printers. They can sign in to Bambu again from Settings.`))
                 void act(() => api(`/api/admin/users/${u.id}/bambu`, { method: "DELETE" }), `${nameOf(u)}'s Bambu account is unlinked`);
             }}
           >
@@ -489,7 +490,7 @@ function Requests({ users, loading }: { users?: AdminUser[]; loading: boolean })
           </section>
         );
       })}
-      <p className="text-xs text-fg-muted">Parsec doesn't send email: tell them they're in, and they sign in with the password they chose.</p>
+      <p className="text-xs text-fg-muted">{BRAND.name} doesn't send email: tell them they're in, and they sign in with the password they chose.</p>
     </div>
   );
 }
@@ -543,7 +544,7 @@ function Roles({ users }: { users?: AdminUser[] }) {
           Inside a project, its owner still decides who can view or edit. A Viewer is read-only in every project even if a project gives them edit; anyone else gets the access the project gives them.
         </Note>
         <Note title="Roles are fixed">
-          Each role is a set of permissions built into Parsec, so what a role means can't drift. Give someone a different role to change what they can do.
+          Each role is a set of permissions built into {BRAND.name}, so what a role means can't drift. Give someone a different role to change what they can do.
         </Note>
       </div>
     </div>

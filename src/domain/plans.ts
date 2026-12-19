@@ -2,6 +2,7 @@ import type { Sql } from "../db/index.ts";
 import { audit } from "../auth/rbac.ts";
 import { edition } from "../edition.ts";
 import { NotFound } from "./projects.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Plans on hosted Parsec (PARSEC-T-23.2). Self-hosted Parsec has no plans: every check here passes there.
@@ -25,7 +26,7 @@ export const PLAN_INFO: Record<Plan, { name: string; live: boolean; printers: nu
     name: "Farm",
     live: true,
     printers: 10,
-    blurb: "Everything in Basic, plus live printers through a Parsec relay: status, sending plates, controls and history.",
+    blurb: `Everything in Basic, plus live printers through a ${BRAND.name} relay: status, sending plates, controls and history.`,
   },
 };
 

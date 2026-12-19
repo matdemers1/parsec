@@ -1,5 +1,6 @@
 import type { Sql } from "../db/index.ts";
 import { stockReport, WARN_PLATES } from "./stock.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * The filament shelf (PARSEC-P-14, PARSEC-T-14.1): one set of spools per user, shared by every project they own.
@@ -351,5 +352,5 @@ export async function learnBarcode(sql: Sql, ownerId: string, input: { text: str
 
 export async function forgetBarcode(sql: Sql, ownerId: string, raw: string) {
   const r = await sql`delete from barcodes where owner_id = ${ownerId} and text = ${normalizeBarcode(raw)}`;
-  if (r.count === 0) throw new ShelfError("Parsec doesn't know that barcode");
+  if (r.count === 0) throw new ShelfError(`${BRAND.name} doesn't know that barcode`);
 }

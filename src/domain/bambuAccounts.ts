@@ -6,6 +6,7 @@ import * as bambu from "../bambu/cloud.ts";
 import { BambuError, type Region, type Tokens } from "../bambu/cloud.ts";
 import { notifyUser } from "./admin.ts";
 import { diag } from "./diag.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Linking a person's Bambu account to Parsec (PARSEC-T-21.3). Sign-in can take two requests (password, then an
@@ -239,7 +240,7 @@ export async function checkAccounts(sql: Sql, secretKey: string, baseUrl: string
   for (const r of rows) {
     const token = accessToken(r, secretKey);
     if (!token) {
-      await markNeedsSignIn(sql, r.id, "Parsec couldn't read the stored token");
+      await markNeedsSignIn(sql, r.id, `${BRAND.name} couldn't read the stored token`);
       continue;
     }
     try {
@@ -247,8 +248,8 @@ export async function checkAccounts(sql: Sql, secretKey: string, baseUrl: string
       await sql`update bambu_accounts set last_checked_at = now(), last_error = null, bambu_uid = coalesce(bambu_uid, ${uid}) where id = ${r.id}`;
     } catch (e) {
       if (e instanceof BambuError && e.kind === "unauthorized") {
-        await markNeedsSignIn(sql, r.id, "Bambu no longer accepts Parsec's sign-in");
-        await notifyUser(sql, secretKey, baseUrl, r.user_id, { title: "Sign in to Bambu again", body: "Parsec's link to your Bambu account stopped working, so your cloud printers aren't being watched.", key: `bambu-signin:${r.id}` }, "/account#bambu");
+        await markNeedsSignIn(sql, r.id, `Bambu no longer accepts ${BRAND.name}'s sign-in`);
+        await notifyUser(sql, secretKey, baseUrl, r.user_id, { title: "Sign in to Bambu again", body: `${BRAND.name}'s link to your Bambu account stopped working, so your cloud printers aren't being watched.`, key: `bambu-signin:${r.id}` }, "/account#bambu");
         continue;
       }
       await sql`update bambu_accounts set last_error = ${(e as Error).message}, last_checked_at = now() where id = ${r.id}`;
@@ -257,7 +258,7 @@ export async function checkAccounts(sql: Sql, secretKey: string, baseUrl: string
     }
     if (r.expires_at && r.expires_at.getTime() - now.getTime() < 7 * 86_400_000 && !r.expiry_warned_at) {
       await sql`update bambu_accounts set expiry_warned_at = now() where id = ${r.id}`;
-      await notifyUser(sql, secretKey, baseUrl, r.user_id, { title: "Bambu sign-in expires soon", body: `Parsec's sign-in to your Bambu account ends ${r.expires_at.toDateString()}. Sign in again in Settings to keep your printers watched.`, key: `bambu-expiry:${r.id}` }, "/account#bambu");
+      await notifyUser(sql, secretKey, baseUrl, r.user_id, { title: "Bambu sign-in expires soon", body: `${BRAND.name}'s sign-in to your Bambu account ends ${r.expires_at.toDateString()}. Sign in again in Settings to keep your printers watched.`, key: `bambu-expiry:${r.id}` }, "/account#bambu");
       void diag(sql, "bambu.token.expiring", { userId: r.user_id, bambuAccountId: r.id, requestId: null, message: `expires ${r.expires_at.toISOString()}` });
     }
   }

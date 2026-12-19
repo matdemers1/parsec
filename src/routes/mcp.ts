@@ -3,6 +3,7 @@ import { sql } from "../db/index.ts";
 import { Hono } from "hono";
 import { config } from "../config.ts";
 import type { Env } from "./auth.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * The MCP endpoint (PARSEC-T-12.3): Streamable HTTP, stateless, plain JSON replies (no event stream). Each tool calls
@@ -15,7 +16,7 @@ type Json = Record<string, unknown>;
 
 const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS = `Parsec plans 3D prints: projects hold parts, Parsec lays them out on plates per printer, slices them for grams and hours, and tracks what's printed.
+const INSTRUCTIONS = `${BRAND.name} plans 3D prints: projects hold parts, ${BRAND.name} lays them out on plates per printer, slices them for grams and hours, and tracks what's printed.
 To add a model (for example from MakerWorld, which the user downloads themselves while signed in):
 1. Upload the file (.3mf, .zip or .stl) with one HTTP request: curl --data-binary @FILE -H "Authorization: Bearer $PARSEC_TOKEN" "${config.baseUrl}/api/p/<project>/source-files?name=<file name>". Use upload_command for the exact line.
 2. start_import with the uploaded path, and a source (the model page URL, title, designer, license) so the credit is kept.
@@ -275,7 +276,7 @@ export function mcpRoutes(fetchApp: Fetch) {
 
   r.post("/", async (c) => {
     if (!c.get("userId")) {
-      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "send an API token: Authorization: Bearer pst_… (make one in Parsec under Account → API)" } }, 401, { "WWW-Authenticate": 'Bearer realm="parsec"' });
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: `send an API token: Authorization: Bearer pst_… (make one in ${BRAND.name} under Account → API)` } }, 401, { "WWW-Authenticate": 'Bearer realm="parsec"' });
     }
     const readOnly = c.get("token")?.scope === "read";
     const tools = TOOLS.filter((t) => !(readOnly && t.write));
@@ -305,7 +306,7 @@ export function mcpRoutes(fetchApp: Fetch) {
       switch (m.method) {
         case "initialize": {
           const asked = String(params.protocolVersion ?? "");
-          return ok({ protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "parsec", title: "Parsec", version: "1.12.0" }, instructions: INSTRUCTIONS });
+          return ok({ protocolVersion: VERSIONS.includes(asked) ? asked : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "parsec", title: `${BRAND.name}`, version: "1.12.0" }, instructions: INSTRUCTIONS });
         }
         case "ping":
           return ok({});
@@ -320,7 +321,7 @@ export function mcpRoutes(fetchApp: Fetch) {
           } catch (e) {
             if (e instanceof ToolFailed) return ok({ content: [{ type: "text", text: e.message }], isError: true });
             void diag(sql, "api.5xx", { level: "error", message: e instanceof Error ? e.message : String(e), detail: { component: "mcp", tool: tool.name, err: e } });
-            return ok({ content: [{ type: "text", text: `${tool.name} went wrong inside Parsec; the server log has the details` }], isError: true });
+            return ok({ content: [{ type: "text", text: `${tool.name} went wrong inside ${BRAND.name}; the server log has the details` }], isError: true });
           }
         }
         default:

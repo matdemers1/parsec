@@ -27,6 +27,13 @@ services:
       BASE_URL: ${BASE_URL:-https://parsec.dormice.ai}
       PARSEC_SECRET_KEY: ${PARSEC_SECRET_KEY:?set in .env}
       AUTH_PEPPER: ${AUTH_PEPPER:?set in .env}
+      # Only while changing PARSEC_SECRET_KEY (PARSEC-T-24.1).
+      PARSEC_SECRET_KEY_OLD: ${PARSEC_SECRET_KEY_OLD:-}
+      # The product's name and icon (PARSEC-T-24.4); unset, Parsec.
+      PARSEC_BRAND_NAME: ${PARSEC_BRAND_NAME:-}
+      PARSEC_BRAND_DOMAIN: ${PARSEC_BRAND_DOMAIN:-}
+      PARSEC_SUPPORT_EMAIL: ${PARSEC_SUPPORT_EMAIL:-}
+      PARSEC_BRAND_LOGO: ${PARSEC_BRAND_LOGO:-}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       D3AUTH_ISSUER: ${D3AUTH_ISSUER:-}

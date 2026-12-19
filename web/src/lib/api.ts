@@ -1,4 +1,5 @@
 import { noteFailedRequest } from "./diag.ts";
+import { BRAND } from "./brand.ts";
 
 /**
  * A call Parsec answered with an error. When the failure was Parsec's (5xx) or the server couldn't be reached, the
@@ -28,14 +29,14 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
     // Offline, or the server is restarting: no request id, but still worth keeping for a report.
     if ((e as Error).name === "AbortError") throw e;
     noteFailedRequest({ method, path, status: 0, error: (e as Error).message });
-    throw new ApiError(0, "couldn't reach Parsec; check your connection and try again");
+    throw new ApiError(0, `couldn't reach ${BRAND.name}; check your connection and try again`);
   }
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const requestId = (body as { requestId?: string }).requestId ?? res.headers.get("x-request-id") ?? undefined;
     // HTTP/2 has no status text, and a page from Cloudflare isn't JSON: never let the message be blank.
-    const error = (body as { error?: string }).error || res.statusText || `Parsec's server answered ${res.status}${requestId ? ` (request ${requestId})` : ""}; try again in a minute`;
+    const error = (body as { error?: string }).error || res.statusText || `${BRAND.name}'s server answered ${res.status}${requestId ? ` (request ${requestId})` : ""}; try again in a minute`;
     noteFailedRequest({ method, path, status: res.status, requestId, error });
     throw new ApiError(res.status, error, requestId);
   }
@@ -333,7 +334,7 @@ export interface AccountPlan {
 export const PLAN_NAMES: Record<Plan, string> = { basic: "Basic", farm: "Farm" };
 export const PLAN_BLURBS: Record<Plan, string> = {
   basic: "Plan, slice and track prints. Printers are set up by hand, and plates are printed from Bambu Studio or Handy.",
-  farm: "Everything in Basic, plus live printers through a Parsec relay: status, sending plates, controls and history.",
+  farm: `Everything in Basic, plus live printers through a ${BRAND.name} relay: status, sending plates, controls and history.`,
 };
 
 /** `self` has everything; `hosted` (parsecprint.com) never reaches printers directly or signs in to Bambu. */

@@ -4,6 +4,7 @@ import { revokeAllForUser } from "../auth/sessions.ts";
 import { alertSettings, sendBark, sendWeb } from "./alerts.ts";
 import { Forbidden, NotFound } from "./projects.ts";
 import { maskEmail } from "../bambu/cloud.ts";
+import { BRAND } from "../brand.ts";
 
 /** The admin panel's people and settings (PARSEC-P-18). Every change is written to the audit log by the caller's id. */
 
@@ -76,7 +77,7 @@ async function target(sql: Sql, userId: string) {
 /** There must always be one active admin, or nobody could ever change anything here again. */
 async function keepAnAdmin(sql: Sql, userId: string) {
   const [r] = await sql<{ n: number }[]>`select count(*)::int as n from users where role = 'admin' and status = 'active' and id <> ${userId}`;
-  if (r.n === 0) throw new Forbidden("Parsec needs at least one active admin; make someone else an admin first");
+  if (r.n === 0) throw new Forbidden(`${BRAND.name} needs at least one active admin; make someone else an admin first`);
 }
 
 type Who = { actorId: string; ip?: string };

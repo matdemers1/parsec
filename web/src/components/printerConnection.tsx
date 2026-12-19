@@ -10,6 +10,7 @@ import { Icon } from "./Layout.tsx";
 import type { SendablePlate } from "./printerJobs.tsx";
 import { Pill, type Tone } from "./ui.tsx";
 import { RelayLine, RelayPicker, type RelayState } from "./Relays.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * A printer's connection in the screens (PARSEC-T-21.5): which way Parsec watches it, how that's going, and what each
@@ -23,7 +24,7 @@ export const CONNECTION_NAME: Record<ConnectionKind, string> = { lan: "LAN", clo
 
 /** How printers connect on hosted Parsec (PARSEC-T-23.1): not directly, not through Bambu's cloud, but a relay. */
 export const HOSTED_PRINTERS =
-  "On hosted Parsec, printers connect through a Parsec relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Relays, or download a plate and print it from Bambu Studio or Handy, then tick it off here.";
+  `On hosted ${BRAND.name}, printers connect through a ${BRAND.name} relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Relays, or download a plate and print it from Bambu Studio or Handy, then tick it off here.`;
 
 export function HostedPrintersNote({ className = "" }: { className?: string }) {
   return <p className={`text-sm text-fg-secondary ${className}`}>{HOSTED_PRINTERS}</p>;
@@ -54,7 +55,7 @@ const since = (iso: string, now: number) => {
 
 /** How it's going: connected and recent, gone quiet, or down. */
 export function health(live: PrinterLive | undefined, now = Date.now()): { tone: Tone; words: string } {
-  if (!live || live.connection === "none") return { tone: "muted", words: "Parsec shows the plan" };
+  if (!live || live.connection === "none") return { tone: "muted", words: `${BRAND.name} shows the plan` };
   if (!live.connected) return { tone: "bad", words: "not connected" };
   if (!live.updatedAt) return { tone: "warn", words: "connected, waiting for a report" };
   const quiet = now - new Date(live.updatedAt).getTime() > STALE_MS;
@@ -69,7 +70,7 @@ export function ConnectionBadge({ live }: { live: PrinterLive | undefined }) {
   return (
     <span
       className="inline-flex min-w-0 items-center gap-2 text-xs text-fg-muted"
-      title={kind === "cloud" ? "Watched through Bambu's cloud" : kind === "lan" ? "Watched over your network" : kind === "relay" ? "Watched through a Parsec relay on your network" : "Not watched: Parsec shows the plan"}
+      title={kind === "cloud" ? "Watched through Bambu's cloud" : kind === "lan" ? "Watched over your network" : kind === "relay" ? `Watched through a ${BRAND.name} relay on your network` : `Not watched: ${BRAND.name} shows the plan`}
     >
       <Pill tone={kind === "none" ? "muted" : "teal"}>
         <Icon name={kind === "cloud" ? "cloud" : kind === "lan" ? "wifi" : kind === "relay" ? "swap" : "eye"} className="h-3 w-3" />
@@ -166,7 +167,7 @@ export function CloudPrintDialog({ printer, plate, onClose }: { printer: { id: n
         </div>
         <p className="rounded-lg bg-surface-sunken px-3 py-2 text-xs text-fg-secondary">
           {printer.name} is watched through Bambu's cloud, where Bambu only lets its own apps start prints. Print it from Bambu Studio or Handy;
-          Parsec spots the job by its file name and starts the plate itself.
+          {BRAND.name} spots the job by its file name and starts the plate itself.
         </p>
         <ol className="space-y-3">
           {step(
@@ -181,7 +182,7 @@ export function CloudPrintDialog({ printer, plate, onClose }: { printer: { id: n
                 <Icon name="download" className="h-3.5 w-3.5" />
                 Download the plate
               </a>
-              <div className="text-xs text-fg-muted">Keep the file name as it is: it's how Parsec knows the job is this plate.</div>
+              <div className="text-xs text-fg-muted">Keep the file name as it is: it's how {BRAND.name} knows the job is this plate.</div>
             </>,
           )}
           {step(
@@ -317,11 +318,11 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
   const direction = want === "cloud" ? STEPS.toCloud : want === "lan" ? STEPS.toLan : null;
   return (
     <div className="w-full space-y-4 border-t border-edge pt-3">
-      <div role="radiogroup" aria-label={`How Parsec watches ${name}`} className="flex flex-col gap-2 sm:flex-row">
+      <div role="radiogroup" aria-label={`How ${BRAND.name} watches ${name}`} className="flex flex-col gap-2 sm:flex-row">
         {offered("lan") && opt("lan", "LAN", "Everything: watch, controls, send, camera")}
         {offered("cloud") && opt("cloud", "Bambu cloud", "Watch only, from anywhere")}
         {offered("relay") && opt("relay", "Relay", "Watch, controls, send; no camera yet")}
-        {opt("none", "Not watched", "Parsec shows the plan")}
+        {opt("none", "Not watched", `${BRAND.name} shows the plan`)}
       </div>
 
       {want && want !== cur && (
@@ -348,7 +349,7 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
           {want === "lan" && !q.data.lan && <p className="text-status-warn">First enter its LAN settings below (address and access code).</p>}
           {want === "relay" && (
             <div className="space-y-2">
-              <div className="font-medium">Through a Parsec relay</div>
+              <div className="font-medium">Through a {BRAND.name} relay</div>
               <p className="text-fg-secondary">The relay talks to {name} over your network, so the printer needs LAN Only and Developer Mode on, with its access code typed into the relay. Bambu Handy stops seeing it while LAN Only is on.</p>
               <RelayPicker printerId={printerId} name={name} current={q.data.relay} onDone={() => setWant(null)} />
             </div>

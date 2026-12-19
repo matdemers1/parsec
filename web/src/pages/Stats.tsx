@@ -9,6 +9,7 @@ import { api } from "../lib/api.ts";
 import { usePrintersLive } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { PrintersTabs } from "../components/Layout.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Stats (PARSEC-P-20): everything the printers have done, from what the watcher saw live and what was rebuilt from
@@ -33,7 +34,7 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 const SOURCE: Record<StatsJob["source"], { label: string; tone: Tone; note: string }> = {
-  watcher: { label: "Watched", tone: "teal", note: "Seen live by Parsec" },
+  watcher: { label: "Watched", tone: "teal", note: `Seen live by ${BRAND.name}` },
   timelapse: { label: "Timelapse", tone: "ginger", note: "Rebuilt from a timelapse on the printer's card: start from its name, end when it was written" },
   card: { label: "Card file", tone: "muted", note: "Rebuilt from a print file on the printer's card: printed at least once, around when it was put there" },
   manual: { label: "By hand", tone: "muted", note: "Entered by hand" },
@@ -137,7 +138,7 @@ export function Stats() {
     <RateCtx.Provider value={data.powerRate}>
     <div className="space-y-6">
       <PrintersTabs />
-      <PageHead title="Stats" sub="Every print your printers have done: watched live, and rebuilt from their storage cards, checked against Parsec's own records.">
+      <PageHead title="Stats" sub={`Every print your printers have done: watched live, and rebuilt from their storage cards, checked against ${BRAND.name}'s own records.`}>
         <Segmented label="Printer" value={printer} onChange={setPrinter} options={[{ id: "all", label: "All printers" }, ...known.map((p) => ({ id: String(p.id), label: p.name }))]} />
         <Segmented label="Range" value={range} onChange={setRange} options={RANGES} />
       </PageHead>
@@ -282,7 +283,7 @@ function PrinterCards({ printers, colourOf, jobs }: { printers: StatsPrinter[]; 
                   Readings: <span className="text-fg">{a.samples.toLocaleString()}</span>, changes logged: <span className="text-fg">{a.logEntries.toLocaleString()}</span>
                 </li>
                 {p.storage === "no card" ? (
-                  <li className="sm:col-span-2">No storage card in the printer, so it keeps no history of its own: Parsec's watching is all there is.</li>
+                  <li className="sm:col-span-2">No storage card in the printer, so it keeps no history of its own: {BRAND.name}'s watching is all there is.</li>
                 ) : (
                   <>
                     <li>
@@ -443,7 +444,7 @@ function Accuracy({ jobs, printers, colourOf, onPick }: { jobs: StatsJob[]; prin
   return (
     <Panel title="Estimates against what happened">
       <div className="grid gap-3 border-b border-edge p-5 sm:grid-cols-4">
-        <Fact label="Against Parsec's plan" value={say(rPlan)} note={`Median time taken, ${plan.length} plates`} />
+        <Fact label={`Against ${BRAND.name}'s plan`} value={say(rPlan)} note={`Median time taken, ${plan.length} plates`} />
         <Fact label="Against the slicer" value={say(rSlicer)} note={`${slicer.length} prints with their file`} />
         <Fact label="Against the printer" value={say(rPrinter)} note="Its own estimate once printing began" />
         <Fact label="Warm-up" value={prep === null ? "—" : h1(prep)} note="Median from start to first layer" />
@@ -451,7 +452,7 @@ function Accuracy({ jobs, printers, colourOf, onPick }: { jobs: StatsJob[]; prin
       <div className="grid gap-6 p-5 lg:grid-cols-2">
         {plan.length > 0 && (
           <div>
-            <h3 className="mb-2 text-sm font-medium">Parsec's plan</h3>
+            <h3 className="mb-2 text-sm font-medium">{BRAND.name}'s plan</h3>
             <Scatter dots={plan.map((j) => dot(j, j.plate!.planSeconds))} series={series} xLabel="Planned hours" yLabel="Hours it took" format={(v) => v.toFixed(0)} onPick={(d) => onPick((d as Dot & { id: number }).id)} />
           </div>
         )}
@@ -546,7 +547,7 @@ function Filament({ jobs, shelf }: { jobs: StatsJob[]; shelf: StatsResponse["she
   const shelfTop = Math.max(0, ...shelf.map((s) => s.charged));
   return (
     <div className="grid gap-3 xl:grid-cols-2">
-      <Panel title="Filament used, by colour" right={<span className="text-xs text-fg-muted">from print files, else Parsec's plan</span>}>
+      <Panel title="Filament used, by colour" right={<span className="text-xs text-fg-muted">from print files, else {BRAND.name}'s plan</span>}>
         <div className="space-y-2 p-5">
           {rows.length ? (
             rows.slice(0, 14).map((r) => (
@@ -570,7 +571,7 @@ function Filament({ jobs, shelf }: { jobs: StatsJob[]; shelf: StatsResponse["she
           {rows.length > 14 && <p className="text-xs text-fg-muted">and {rows.length - 14} more colours</p>}
         </div>
       </Panel>
-      <Panel title="Spools charged by Parsec" right={<span className="text-xs text-fg-muted">all time</span>}>
+      <Panel title={`Spools charged by ${BRAND.name}`} right={<span className="text-xs text-fg-muted">all time</span>}>
         <div className="space-y-2 p-5">
           {shelf.length ? (
             shelf.slice(0, 14).map((s) => (
@@ -711,7 +712,7 @@ function Readings({ printers, counters, range, colourOf }: { printers: StatsPrin
           <Spinner />
         </div>
       ) : !any ? (
-        <p className="p-5 text-sm text-fg-muted">Parsec started keeping readings with this update; they fill in from now on (every 10 seconds while printing, every minute otherwise).</p>
+        <p className="p-5 text-sm text-fg-muted">{BRAND.name} started keeping readings with this update; they fill in from now on (every 10 seconds while printing, every minute otherwise).</p>
       ) : (
         <div className="grid gap-6 p-5 lg:grid-cols-2">
           <ChartBlock title="AMS humidity" note="Relative humidity inside each AMS. Dry boxes sit low; a rising line means the desiccant is spent.">
@@ -798,7 +799,7 @@ function Checks({ checks, onPick }: { checks: StatsCheck[]; onPick: (id: number)
   const shown = all ? checks : checks.slice(0, 10);
   return (
     <Panel
-      title="Checked against Parsec's records"
+      title={`Checked against ${BRAND.name}'s records`}
       right={
         <span className="text-xs text-fg-muted">
           {warn.length} to look at · {checks.length - warn.length} notes
@@ -957,8 +958,8 @@ const LOG_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   door: (d) => `Door ${d.open ? "opened" : "closed"}`,
   print_hours: (d) => `Hour counter: ${d.to} h`,
   firmware: (d) => `Firmware ${d.module}: ${d.from ?? "—"} → ${d.to}`,
-  connected: () => "Parsec connected",
-  disconnected: () => "Parsec lost the connection",
+  connected: () => `${BRAND.name} connected`,
+  disconnected: () => `${BRAND.name} lost the connection`,
 };
 
 function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrinter[]; onClose: () => void }) {
@@ -1004,7 +1005,7 @@ function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrint
                 <Fact label="Started" value={when(j.startedAt)} />
                 <Fact label="Took" value={hasLength(j) ? `${h1(durS(j))}${j.endedInferred ? " (inferred)" : ""}` : "Not known"} />
                 <Fact label="Slicer's estimate" value={j.estSeconds ? h1(j.estSeconds) : "—"} />
-                <Fact label="Parsec's plan" value={j.plate ? h1(j.plate.planSeconds) : "—"} />
+                <Fact label={`${BRAND.name}'s plan`} value={j.plate ? h1(j.plate.planSeconds) : "—"} />
                 <Fact label="Filament" value={gramsOf(j) !== null ? kgOrG(gramsOf(j)!) : "—"} note={j.plate ? `Plan ${Math.round(j.plate.planGrams)} g${j.plate.charged !== null ? `, charged ${Math.round(j.plate.charged)} g` : ""}` : undefined} />
                 <Fact label="Cost" value={totalCost(j, rate) !== null ? money(totalCost(j, rate)!) : "—"} note={costNote(j, rate)} />
                 <Fact
@@ -1044,7 +1045,7 @@ function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrint
                 </ChartBlock>
               </>
             ) : (
-              <p className="text-sm text-fg-muted">No readings for this print: it's from before Parsec kept them{j.source !== "watcher" ? ", rebuilt from the printer's card" : ""}.</p>
+              <p className="text-sm text-fg-muted">No readings for this print: it's from before {BRAND.name} kept them{j.source !== "watcher" ? ", rebuilt from the printer's card" : ""}.</p>
             )}
             {j.filaments && j.filaments.length > 0 && (
               <ChartBlock title="Filament in the print file">

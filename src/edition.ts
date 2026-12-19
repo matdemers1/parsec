@@ -1,3 +1,5 @@
+import { BRAND } from "./brand.ts";
+
 /**
  * Which edition this install is (PARSEC-T-23.1), from `PARSEC_EDITION`.
  * - `self` (the default): everything. Printers over the LAN, through Bambu's cloud, the camera, every control.
@@ -42,4 +44,4 @@ export function capabilities(e: Edition = current): Capabilities {
 
 /** What a refused printer connection says on hosted Parsec. */
 export const HOSTED_PRINTERS =
-  "On hosted Parsec, printers connect through a Parsec relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Relays, or download a plate and print it from Bambu Studio or Handy, then tick it off here.";
+  `On hosted ${BRAND.name}, printers connect through a ${BRAND.name} relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Relays, or download a plate and print it from Bambu Studio or Handy, then tick it off here.`;

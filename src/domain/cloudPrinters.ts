@@ -10,6 +10,7 @@ import { Forbidden, NotFound } from "./projects.ts";
 import { jobName } from "./telemetry.ts";
 import { MODEL_CODES } from "../lan/bambu.ts";
 import { plateForJob } from "./watcher.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Printers on a person's Bambu account, in Parsec (PARSEC-T-21.4). A device is attached to a Parsec printer (an
@@ -115,9 +116,9 @@ export async function addDevice(sql: Sql, secretKey: string, seedDir: string, us
   const d = (await fetchDevices(sql, a, token)).find((x) => x.serial === serial);
   if (!d) throw new NotFound("that printer isn't on your Bambu account");
   const [taken] = await sql<{ name: string }[]>`select p.name from printer_cloud c join printers p on p.id = c.printer_id where c.bambu_account_id = ${a.id} and c.serial = ${serial}`;
-  if (taken) throw new Forbidden(`that Bambu printer is already in Parsec as ${taken.name}`);
+  if (taken) throw new Forbidden(`that Bambu printer is already in ${BRAND.name} as ${taken.name}`);
   const model = input.model ?? libraryKeyFor(d, printerLibrary(seedDir));
-  if (!model) throw new Forbidden(`Parsec doesn't know which model "${d.productName ?? d.modelCode ?? "this"}" is: pick it`);
+  if (!model) throw new Forbidden(`${BRAND.name} doesn't know which model "${d.productName ?? d.modelCode ?? "this"}" is: pick it`);
   const printer = await addPrinter(sql, seedDir, userId, { model, name: input.name ?? d.name });
   await audit(sql, { actorId: userId, action: "printer.added", detail: { model, name: printer.name, from: "bambu" } });
   await attachDevice(sql, secretKey, userId, serial, printer.id, true);

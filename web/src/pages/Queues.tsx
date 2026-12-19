@@ -7,6 +7,7 @@ import { PauseButton, PlateActions, PlatePrinting, PlateSummary, PrinterLive, Re
 import { api, type Queue } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 import { SharedQueueNote } from "./ProjectOverview.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 export default function Queues() {
   const { base, falcon, canEdit } = useProject();
@@ -69,7 +70,7 @@ export default function Queues() {
                 {pr.loaded?.length
                   ? <>Loaded: {pr.loaded.map((s) => `${s.filament} ${s.grams === null ? "(amount unknown)" : `${s.grams} g`}`).join(" · ")}</>
                   : pr.loaded
-                    ? "Nothing Parsec can name is loaded."
+                    ? `Nothing ${BRAND.name} can name is loaded.`
                     : "This printer doesn't report its spools, so \"fits what's loaded\" can't match its plates."}
               </p>
             )}

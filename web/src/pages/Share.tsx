@@ -7,6 +7,7 @@ import { Logo } from "../components/Layout.tsx";
 import { api } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { filesFromDrop, filesFromInput, uploadFile, type PickedFile } from "../lib/upload.ts";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * A drop-off link (PARSEC-REQ-032): someone without an account (whose own printer is too small) sends STL/3MF files
@@ -99,7 +100,7 @@ export default function Share() {
       <div className="mx-auto max-w-2xl space-y-6">
         <header className="flex items-center gap-3">
           <Logo className="h-9 w-9" />
-          <span className="text-2xl font-semibold">Parsec</span>
+          <span className="text-2xl font-semibold">{BRAND.name}</span>
         </header>
         {q.isLoading ? (
           <p className="text-sm text-muted">Opening the link…</p>
@@ -156,7 +157,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
 
   const add = (picked: PickedFile[]) => {
     const models = picked.filter((p) => MODEL.test(p.path)).map((p) => ({ ...p, path: p.path.split("/").pop()! }));
-    if (!models.length) return setMessage({ text: "Parsec takes .stl, .3mf and .zip files.", bad: true });
+    if (!models.length) return setMessage({ text: `${BRAND.name} takes .stl, .3mf and .zip files.`, bad: true });
     setMessage(null);
     setRows((r) => [...r, ...models.filter((p) => !r.some((x) => x.path === p.path && x.file.size === p.file.size)).map((p) => ({ ...p, sent: 0, state: "waiting" as const, copies: 1 }))]);
   };

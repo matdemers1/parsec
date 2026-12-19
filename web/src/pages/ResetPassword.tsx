@@ -5,6 +5,7 @@ import { Logo } from "../components/Layout.tsx";
 import { api, ApiError, type ResetInfo } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
 import { ProductPanel } from "./SignIn.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /** Setting a new password from a link an admin made (PARSEC-T-18.6). GL-007 layout, like sign-in. */
 export default function ResetPassword() {
@@ -39,7 +40,7 @@ export default function ResetPassword() {
         <div className="w-full max-w-sm space-y-4">
           <div className="mb-8 flex items-center gap-2 lg:hidden">
             <Logo className="h-8 w-8" />
-            <span className="text-xl font-semibold tracking-tight">Parsec</span>
+            <span className="text-xl font-semibold tracking-tight">{BRAND.name}</span>
           </div>
           {q.isLoading ? (
             <p className="text-sm text-fg-muted">Checking the link…</p>

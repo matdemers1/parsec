@@ -8,6 +8,7 @@ import { Forbidden, hashToken, NotFound, projectById, type Project } from "./pro
 import { printedByElem } from "./service.ts";
 import { projectPrinters } from "./settings.ts";
 import type { Via } from "./uploads.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Drop-off links (PARSEC-REQ-032). The owner makes a standing link for someone without an account (the first one: the
@@ -111,7 +112,7 @@ export async function sendFiles(sql: Sql, link: ShareLink, project: Project, sen
     for (const path of paths) {
       const d = await createDraft(sql, project, null, [path], null, { shareLinkId: link.id, note });
       drafts.push({ path, d });
-      if (d.elems.length === 0) throw new Forbidden([`Parsec already has everything in ${path.split("/").pop()}`, ...d.warnings].join("; "));
+      if (d.elems.length === 0) throw new Forbidden([`${BRAND.name} already has everything in ${path.split("/").pop()}`, ...d.warnings].join("; "));
     }
   } catch (e) {
     for (const { d } of drafts) await discardDraft(sql, project, d.id).catch(() => {});

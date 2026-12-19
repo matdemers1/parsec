@@ -10,6 +10,7 @@ import type { Sql } from "../db/index.ts";
 import { capabilities } from "../edition.ts";
 import { diag } from "./diag.ts";
 import { Forbidden, NotFound } from "./projects.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Parsec relays, the server side (PARSEC-T-23.4). A relay is a small program on the customer's own network (T-23.5)
@@ -189,7 +190,7 @@ export async function attachRelayPrinter(sql: Sql, userId: string, printerId: nu
   if (!Serial.safeParse(serial).success) throw new Forbidden("a printer's serial is letters and digits, as on its Device screen");
   const [taken] = await sql<{ name: string }[]>`
     select p.name from printer_relay pr join printers p on p.id = pr.printer_id where pr.relay_id = ${input.relayId} and pr.serial = ${serial} and pr.printer_id <> ${printerId}`;
-  if (taken) throw new Forbidden(`that printer is already ${taken.name} in Parsec`);
+  if (taken) throw new Forbidden(`that printer is already ${taken.name} in ${BRAND.name}`);
   await sql`
     insert into printer_relay (printer_id, relay_id, serial) values (${printerId}, ${input.relayId}, ${serial})
     on conflict (printer_id) do update set relay_id = excluded.relay_id, serial = excluded.serial, attached_at = now()`;

@@ -9,6 +9,7 @@ import { Icon } from "./Layout.tsx";
 import { Switch } from "./printerControls.tsx";
 import { CloudPrintDialog } from "./printerConnection.tsx";
 import { clock, dayMonth, Panel, Pill, type Tone } from "./ui.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Sending a plate to its printer, the printer's job history and its timelapses (PARSEC-T-17.5).
@@ -203,7 +204,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
             </div>
             {error && <p className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">{error}</p>}
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <span className="mr-auto text-xs text-fg-muted">Parsec slices it, puts it on the printer over the LAN, then starts it.</span>
+              <span className="mr-auto text-xs text-fg-muted">{BRAND.name} slices it, puts it on the printer over the LAN, then starts it.</span>
               <button className="btn-ghost" onClick={onClose}>
                 Cancel
               </button>
@@ -272,7 +273,7 @@ export function RecentJobs({ printers, limit = 8 }: { printers: { id: number; na
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
     .slice(0, limit);
   return (
-    <Panel title="Recent jobs" right={<span className="hidden text-xs text-fg-muted sm:block">Kept by Parsec, plus Bambu's own history for cloud printers</span>}>
+    <Panel title="Recent jobs" right={<span className="hidden text-xs text-fg-muted sm:block">Kept by {BRAND.name}, plus Bambu's own history for cloud printers</span>}>
       {rows.length === 0 ? (
         <p className="px-5 py-4 text-sm text-fg-muted">{qs.some((q) => q.isLoading) ? "Loading…" : "No jobs seen yet. They show here from the next print on."}</p>
       ) : (
@@ -330,7 +331,7 @@ export function Timelapses({ printerId }: { printerId: number }) {
       }
     >
       {!open ? (
-        <p className="px-5 py-4 text-sm text-fg-muted">On the printer's storage. Parsec reads them when you ask.</p>
+        <p className="px-5 py-4 text-sm text-fg-muted">On the printer's storage. {BRAND.name} reads them when you ask.</p>
       ) : q.isLoading ? (
         <p className="px-5 py-4 text-sm text-fg-muted">Reading the printer's storage…</p>
       ) : q.error ? (
@@ -405,7 +406,7 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
           <div className="text-sm font-semibold">Print it on {printer.name} from Bambu</div>
           <div className="text-xs text-fg-muted">
             {busy ? `${printer.name} is busy with a print right now. ` : ""}
-            {printer.name} is watched through Bambu's cloud: download the plate and print it from Bambu Studio or Handy. Parsec spots the job and starts the plate itself.
+            {printer.name} is watched through Bambu's cloud: download the plate and print it from Bambu Studio or Handy. {BRAND.name} spots the job and starts the plate itself.
           </div>
         </div>
         {button}
@@ -448,7 +449,7 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
       <div className="min-w-0 flex-1 basis-56">
         <div className="text-sm font-semibold">Print it on {printer.name}</div>
         <div className="text-xs text-fg-muted">
-          {why ?? "Parsec slices this plate, uploads it over your network and starts it. You pick the spool and check the bed first."}
+          {why ?? `${BRAND.name} slices this plate, uploads it over your network and starts it. You pick the spool and check the bed first.`}
           {why && !mine?.watched && mine && (
             <>
               {" "}

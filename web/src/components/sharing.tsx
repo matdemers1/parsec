@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { api, type Person, type PrinterAccess, type PrinterShare } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /** Sharing with people who have an account (PARSEC-P-19). */
 
@@ -50,7 +51,7 @@ export function EmailPicker({ value, onChange, exclude = [], label = "Their emai
         inputMode="email"
         autoComplete="off"
         aria-label={label}
-        placeholder={everyone ? "Their email, or search by name" : "Their email (they need a Parsec account)"}
+        placeholder={everyone ? "Their email, or search by name" : `Their email (they need a ${BRAND.name} account)`}
         list={listId}
         value={value}
         onChange={(e) => onChange(e.target.value)}

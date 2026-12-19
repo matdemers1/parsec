@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Bed, Preset, Rect } from "./settings.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Bambu Studio's profiles, from the slicer service (PARSEC-T-22.1): every printer and nozzle size it has, the process
@@ -216,7 +217,7 @@ export const NOZZLE_TYPES = Object.keys(NOZZLE_HRC);
 export function cannotPrint(seedDir: string, printer: { model: string; nozzle: number; nozzleType?: string | null; name?: string }, material: string): string | null {
   const cat = catalogue(seedDir);
   const line = materialLine(material, cat);
-  if (!line) return `Parsec doesn't know the filament ${material}`;
+  if (!line) return `${BRAND.name} doesn't know the filament ${material}`;
   const m = machineFor(seedDir, printer.model, printer.nozzle);
   if (!m) return `Bambu Studio has no ${printer.nozzle} mm nozzle profile for this printer`;
   if (!m.filaments[line]) return `Bambu Studio has no ${line} profile for a ${printer.nozzle} mm nozzle on this printer`;
@@ -254,7 +255,7 @@ export async function ensureTemplate(seedDir: string, t: TemplateSpec): Promise<
     return;
   }
   const req = templateRequest(seedDir, t);
-  if (!source) throw new Error(`printing ${materialLine(t.material, cat) ?? t.material} on a ${t.nozzle} mm nozzle${t.slots > 1 ? ` in ${t.slots} filaments` : ""} needs Parsec's slicer service`);
+  if (!source) throw new Error(`printing ${materialLine(t.material, cat) ?? t.material} on a ${t.nozzle} mm nozzle${t.slots > 1 ? ` in ${t.slots} filaments` : ""} needs ${BRAND.name}'s slicer service`);
   const settings = await source.template(req);
   templates.set(templateKey(t), settings);
   if (file) {

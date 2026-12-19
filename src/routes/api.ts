@@ -92,12 +92,13 @@ import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
 import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS, reachablePrinters, reaches, setPrinterShare } from "../domain/sharing.ts";
 import { audit, can, siteRole } from "../auth/rbac.ts";
 import { edition } from "../edition.ts";
+import { BRAND } from "../brand.ts";
 
 /** Site permissions on top of signing in (PARSEC-P-18). */
 const runPrinters = requirePermission(sql, "printers.manage");
 // Bambu's authorization firmware refuses anything but its own apps over the cloud (PARSEC-T-21.4).
 const CLOUD_CONTROL = "Controls need the printer on LAN Only with Developer Mode. Through the cloud, Bambu only lets its own apps control the printer.";
-const CLOUD_SEND = "Parsec can't start prints through Bambu's cloud: download the plate and print it from Bambu Studio or Handy. Parsec spots the job by its file name.";
+const CLOUD_SEND = `${BRAND.name} can't start prints through Bambu's cloud: download the plate and print it from Bambu Studio or Handy. ${BRAND.name} spots the job by its file name.`;
 const makeTokens = requirePermission(sql, "tokens.create");
 
 /** Where imported models came from (PARSEC-T-12.2). */
@@ -182,7 +183,7 @@ const dueDateField = z
   }, "not a real date");
 
 /** A project's material: 'pla-basic', 'petg-hf', or any filament line in the catalogue by key or name (GET /api/materials). */
-const materialField = z.string().transform((v, ctx) => parseMaterial(v) ?? (ctx.addIssue({ code: "custom", message: `${v} isn't a filament Parsec knows: see /api/materials` }), z.NEVER));
+const materialField = z.string().transform((v, ctx) => parseMaterial(v) ?? (ctx.addIssue({ code: "custom", message: `${v} isn't a filament ${BRAND.name} knows: see /api/materials` }), z.NEVER));
 
 /** Everything about one project. Mounted at /api/p/:slug and, for the default project, at /api. */
 function projectRoutes() {
@@ -742,7 +743,7 @@ function projectRoutes() {
       try {
         photos.push(await storePhoto(projectDirs(c.get("project")).data, Buffer.from(await f.arrayBuffer())));
       } catch {
-        return c.json({ error: `${f.name} isn't an image Parsec can read` }, 400);
+        return c.json({ error: `${f.name} isn't an image ${BRAND.name} can read` }, 400);
       }
     }
     const [row] = await sql<{ id: number }[]>`insert into posts (project_id, title, body, photos) values (${pid(c)}, ${title}, ${text}, ${sql.json(photos as never)}) returning id`;
@@ -1316,7 +1317,7 @@ function accountRoutes() {
   r.get("/filament-colours", requireUser, async (c) => {
     const want = c.req.query("material");
     const material = want === undefined ? undefined : parseMaterial(want);
-    if (want !== undefined && !material) return c.json({ error: `${want} isn't a filament Parsec knows` }, 400);
+    if (want !== undefined && !material) return c.json({ error: `${want} isn't a filament ${BRAND.name} knows` }, 400);
     return c.json(await userColours(sql, c.get("userId")!, material ?? undefined));
   });
 
@@ -1758,7 +1759,7 @@ function accountRoutes() {
     const b = z.object({ channel: z.enum(["bark", "web"]) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const userId = c.get("userId")!;
-    const test = { kind: "errors" as const, title: "Parsec: test alert", body: "Printer errors, failed prints and finished plates will look like this.", key: `test:${Date.now()}` };
+    const test = { kind: "errors" as const, title: `${BRAND.name}: test alert`, body: "Printer errors, failed prints and finished plates will look like this.", key: `test:${Date.now()}` };
     try {
       if (b.data.channel === "bark") {
         const s2 = await alertSettings(sql, config.secretKey, userId);

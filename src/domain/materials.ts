@@ -1,6 +1,7 @@
 import type { Sql } from "../db/index.ts";
 import { catalogue, LEGACY_LINES, materialKey, materialLine, slug } from "./bambuProfiles.ts";
 import { deltaE00, hexToLab, type Filament } from "./colours.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * What a project prints in (PARSEC-T-13.1). Every material is one Bambu filament line: its colours (seed/<seed>), and per
@@ -116,7 +117,7 @@ const newCode = () => `c${Math.random().toString(36).slice(2, 9)}`;
 
 /** Add a colour of a material (PARSEC-T-22.2). Its code is made up ('c…'); Bambu's are its product codes. */
 export async function addColour(sql: Sql, userId: string, input: { material: Material; name: string; hex: string; costPerKg?: number | null }): Promise<Colour> {
-  if (!knownMaterial(input.material)) throw new Error(`Parsec doesn't know the filament ${input.material}`);
+  if (!knownMaterial(input.material)) throw new Error(`${BRAND.name} doesn't know the filament ${input.material}`);
   if (!HEX.test(input.hex)) throw new Error("a colour is #RRGGBB");
   const name = input.name.trim().slice(0, 60);
   if (!name) throw new Error("give the colour a name");

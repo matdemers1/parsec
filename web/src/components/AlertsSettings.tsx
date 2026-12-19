@@ -4,6 +4,7 @@ import { api } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
 import { Switch } from "./printerControls.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Where printer alerts go (PARSEC-T-17.6): Bark, with the owner's own Bark push URL, and browser notifications on each
@@ -68,7 +69,7 @@ export function AlertsSettings() {
     setSubscribing(true);
     try {
       const perm = await Notification.requestPermission();
-      if (perm !== "granted") throw new Error("notifications are blocked for Parsec in this browser's settings");
+      if (perm !== "granted") throw new Error(`notifications are blocked for ${BRAND.name} in this browser's settings`);
       const reg = await navigator.serviceWorker.register("/sw.js");
       await navigator.serviceWorker.ready;
       const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(q.data.vapidPublicKey) }));
@@ -103,7 +104,7 @@ export function AlertsSettings() {
     <section id="alerts" className="card scroll-mt-20 space-y-5 p-4">
       <div>
         <h2 className="text-base font-semibold">Alerts</h2>
-        <p className="text-sm text-fg-muted">Without the Bambu app, Parsec tells you when a printer needs you. Only about printers you own.</p>
+        <p className="text-sm text-fg-muted">Without the Bambu app, {BRAND.name} tells you when a printer needs you. Only about printers you own.</p>
       </div>
 
       <div className="space-y-3">
@@ -142,7 +143,7 @@ export function AlertsSettings() {
               required
               autoComplete="off"
               spellCheck={false}
-              placeholder="https://bark.lab.d3cloud.io/your-device-key"
+              placeholder="https://bark.example.com/your-device-key"
               aria-label="Bark push URL"
               value={barkUrl}
               onChange={(e) => setBarkUrl(e.target.value)}
@@ -155,7 +156,7 @@ export function AlertsSettings() {
                 Cancel
               </button>
             )}
-            <p className="w-full text-xs text-fg-muted">In the Bark app, copy your server's push URL (it ends in your device key). Parsec stores it sealed and never shows it again.</p>
+            <p className="w-full text-xs text-fg-muted">In the Bark app, copy your server's push URL (it ends in your device key). {BRAND.name} stores it sealed and never shows it again.</p>
           </form>
         )}
         <div className="space-y-3 pl-6">{toggles("bark", a.bark)}</div>
@@ -188,7 +189,7 @@ export function AlertsSettings() {
           {!pushable ? (
             <p className="text-xs text-fg-muted">This browser can't receive notifications from websites.</p>
           ) : iosNotInstalled ? (
-            <p className="text-xs text-fg-muted">On iPhone and iPad, add Parsec to your Home Screen (Share → Add to Home Screen), open it from there, then turn notifications on here.</p>
+            <p className="text-xs text-fg-muted">On iPhone and iPad, add {BRAND.name} to your Home Screen (Share → Add to Home Screen), open it from there, then turn notifications on here.</p>
           ) : (
             <button className="btn-ghost min-h-[32px] px-3 text-xs" disabled={subscribing} onClick={() => void subscribe()}>
               <Icon name="bell" className="h-3.5 w-3.5" />

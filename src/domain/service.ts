@@ -15,6 +15,7 @@ import { footprintCached } from "./footprint.ts";
 import { DEFAULT_MATERIAL, MATERIALS, ensureColour, isLegacy, knownMaterial, materialFilaments, materialName, sameColour, type Material } from "./materials.ts";
 import { Forbidden, NotFound, projectById, projectDirs } from "./projects.ts";
 import { fitKey, fitMesh, readStl } from "./stl.ts";
+import { BRAND } from "../brand.ts";
 
 /** Everything the routes do to plates, colours and progress, in one place so routes stay thin. Always per project. */
 
@@ -63,7 +64,7 @@ export async function setProjectMaterial(sql: Sql, projectId: number, material: 
   if (!project) throw new NotFound("no such project");
   if (project.kind === "falcon") throw new Forbidden("the v1 build maps LEGO colours to PLA Basic; it stays PLA");
   if (project.material === material) return null;
-  if (!knownMaterial(material)) throw new Forbidden(`Parsec doesn't know the filament ${material}`);
+  if (!knownMaterial(material)) throw new Forbidden(`${BRAND.name} doesn't know the filament ${material}`);
   const palette = await materialFilaments(sql, material, { projectId });
   const used = await sql<Filament[]>`
     select f.code, f.name, f.hex from filaments f where f.material <> ${material}

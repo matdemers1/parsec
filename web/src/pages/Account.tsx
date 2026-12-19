@@ -14,6 +14,7 @@ import { useTheme, type Theme } from "../lib/theme.ts";
 import { PageHead, Pill } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
+import { BRAND, supportLine } from "../lib/brand.ts";
 
 /**
  * Settings: you, across projects (PARSEC-REQ-020, PARSEC-REQ-021): how you sign in, how Parsec looks, your storage,
@@ -39,7 +40,7 @@ export default function Account() {
   ];
   return (
     <div className="space-y-6">
-      <PageHead title="Settings" sub={`Signed in as ${session.user?.email}. How you sign in, how Parsec looks, and how it connects to printers and Claude.`} />
+      <PageHead title="Settings" sub={`Signed in as ${session.user?.email}. How you sign in, how ${BRAND.name} looks, and how it connects to printers and Claude.`} />
       <div className="grid items-start gap-6 lg:grid-cols-[200px_minmax(0,1fr)]">
         <nav className="sticky top-20 hidden space-y-0.5 lg:block" aria-label="Settings sections">
           {sections.map(([id, label]) => (
@@ -132,7 +133,7 @@ export const ROLE_BLURBS = {
 } as const;
 
 function Security() {
-  const { session } = useSession();
+  const { session, hosted } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
   const [enrol, setEnrol] = useState<{ secret: string; qr: string } | null>(null);
@@ -179,6 +180,8 @@ function Security() {
           <PasswordForm />
         </>
       )}
+      {/* D3 Auth is this install's own sign-in: hosted shows it only once it's set up (PARSEC-T-24.2). */}
+      {(!hosted || s.oidcAvailable || s.d3AuthLinked) && (
       <div className="text-sm">
         Sign in with D3 Auth:{" "}
         {s.d3AuthLinked ? (
@@ -191,6 +194,7 @@ function Security() {
           <span className="text-muted">not set up yet (the client has to be registered in the D3 Auth console)</span>
         )}
       </div>
+      )}
     </section>
   );
 }
@@ -238,18 +242,18 @@ function PlanCard({ plan }: { plan: AccountPlan }) {
         )}
       </div>
       <p className="text-sm text-fg-secondary">{PLAN_BLURBS[plan.plan]}</p>
-      {plan.plan === "basic" && <p className="text-sm text-fg-muted">Farm adds live printers through a Parsec relay: status, sending plates, controls and history.</p>}
-      <p className="text-xs text-fg-muted">To change your plan, ask whoever runs this Parsec.</p>
+      {plan.plan === "basic" && <p className="text-sm text-fg-muted">Farm adds live printers through a {BRAND.name} relay: status, sending plates, controls and history.</p>}
+      <p className="text-xs text-fg-muted">To change your plan, {supportLine()}.</p>
     </section>
   );
 }
 
 const ADD_WAYS = [
-  ["bambu", "From your Bambu account", "Sign in with Bambu. Watched through the cloud, from anywhere: best for printers not on Parsec's network."],
+  ["bambu", "From your Bambu account", `Sign in with Bambu. Watched through the cloud, from anywhere: best for printers not on ${BRAND.name}'s network.`],
   ["model", "By model", "Then watch it on the LAN (LAN Only + Developer Mode) for controls and sending, or just plan with it."],
 ] as const;
 /** Hosted Parsec (PARSEC-T-23.1): printers are added by model and planned with; relays will bring them live. */
-const HOSTED_ADD = "Pick its model, then set its nozzle and what's in its AMS on its page. Parsec plans and slices for it.";
+const HOSTED_ADD = `Pick its model, then set its nozzle and what's in its AMS on its page. ${BRAND.name} plans and slices for it.`;
 
 export function PrinterManager() {
   const qc = useQueryClient();
@@ -377,7 +381,7 @@ export function PrinterManager() {
       {how === "model" && chosen && (
         <p className="text-xs text-muted">
           Presets: {chosen.presets.strength} / {chosen.presets.standard}, {chosen.presets.filament}
-          {chosen.extruders > 1 && ". Two nozzles: Parsec plans one filament per plate, and Bambu Studio may ask how many nozzles are fitted when you open a plate's 3MF."}
+          {chosen.extruders > 1 && `. Two nozzles: ${BRAND.name} plans one filament per plate, and Bambu Studio may ask how many nozzles are fitted when you open a plate's 3MF.`}
         </p>
       )}
     </section>
@@ -399,7 +403,7 @@ function Storage() {
         </span>
       </div>
       <Bar value={q.data.used} of={q.data.quota} />
-      <p className="text-xs text-muted">STL uploads count against this; renders and 3MFs Parsec makes don't.</p>
+      <p className="text-xs text-muted">STL uploads count against this; renders and 3MFs {BRAND.name} makes don't.</p>
     </section>
   );
 }
@@ -471,7 +475,7 @@ function ApiAccess() {
       <div>
         <h2 className="text-base font-semibold">API and Claude</h2>
         <p className="text-sm text-muted">
-          A token lets a script, or Claude through Parsec's MCP endpoint, work in your projects as you: upload and import models, review and commit them, and read queues, time and filament. It can't change your password, make tokens, invite people or see printer access codes.
+          A token lets a script, or Claude through {BRAND.name}'s MCP endpoint, work in your projects as you: upload and import models, review and commit them, and read queues, time and filament. It can't change your password, make tokens, invite people or see printer access codes.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -494,7 +498,7 @@ function ApiAccess() {
       {fresh && (
         <div className="space-y-2 rounded-xl border border-warn/50 bg-warn/5 p-3 text-sm">
           <p>
-            <b>{fresh.name}</b>: copy it now. Parsec keeps only a fingerprint, so it can't show it again.
+            <b>{fresh.name}</b>: copy it now. {BRAND.name} keeps only a fingerprint, so it can't show it again.
           </p>
           <CopyField value={fresh.token} label="New token" />
         </div>
@@ -589,7 +593,7 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
     onSuccess: (r) => {
       // A blank serial was read from the printer: show it.
       setForm((f) => f && { ...f, accessCode: "", serial: r.lan?.serial ?? f.serial });
-      toast({ text: `Saved. Parsec is connecting to ${name}…`, tone: "good" });
+      toast({ text: `Saved. ${BRAND.name} is connecting to ${name}…`, tone: "good" });
       void qc.invalidateQueries({ queryKey: ["printer-lan", printerId] });
     },
     onError,
@@ -608,8 +612,8 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
     <div className="w-full space-y-3 border-t border-line pt-3">
       <p className="text-xs text-muted">
         On the printer, turn on <b>LAN Only mode</b> and then <b>Developer Mode</b> (Settings → WLAN/Network on the X1C; under the access code on newer
-        models). That's what lets Parsec read its status; it also disconnects the printer from Bambu Cloud and the Handy app, so you send prints from
-        Bambu Studio or Parsec on your network. Parsec sends commands only when you, or someone you shared it with at Control, press a button.
+        models). That's what lets {BRAND.name} read its status; it also disconnects the printer from Bambu Cloud and the Handy app, so you send prints from
+        Bambu Studio or {BRAND.name} on your network. {BRAND.name} sends commands only when you, or someone you shared it with at Control, press a button.
       </p>
       {q.data.lan && (
         <p className="text-xs">
@@ -628,7 +632,7 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
         </label>
         <label className="space-y-1">
           <span className="label">Serial number</span>
-          <input className="input py-1 font-mono" placeholder="blank: read from printer" title="Leave it blank and Parsec reads it from the printer when you save" value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} autoComplete="off" spellCheck={false} />
+          <input className="input py-1 font-mono" placeholder="blank: read from printer" title={`Leave it blank and ${BRAND.name} reads it from the printer when you save`} value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} autoComplete="off" spellCheck={false} />
         </label>
         <label className="space-y-1">
           <span className="label">Access code</span>

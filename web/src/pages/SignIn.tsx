@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon, Logo, type IconName } from "../components/Layout.tsx";
 import { api, ApiError, type ProjectInfo } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /** GL-007: form in one column, a product panel in the other. */
 export default function SignIn() {
@@ -11,7 +12,7 @@ export default function SignIn() {
   const next = params.get("next") || "/";
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { session } = useSession();
+  const { session, hosted } = useSession();
   const def = useDefaultProject();
   const [email, setEmail] = useState(params.get("email") ?? "");
   const [password, setPassword] = useState("");
@@ -45,7 +46,7 @@ export default function SignIn() {
         <form onSubmit={submit} className="w-full max-w-sm space-y-4">
           <div className="mb-8 flex items-center gap-2 lg:hidden">
             <Logo className="h-8 w-8" />
-            <span className="text-xl font-semibold tracking-tight">Parsec</span>
+            <span className="text-xl font-semibold tracking-tight">{BRAND.name}</span>
           </div>
           <div>
             <h1 className="text-[28px] font-semibold leading-tight">Sign in</h1>
@@ -82,14 +83,17 @@ export default function SignIn() {
           <button className="btn-primary w-full" disabled={busy}>
             {busy ? "Checking…" : needCode ? "Verify" : "Sign in"}
           </button>
-          <div className="flex items-center gap-3 text-xs text-fg-muted">
-            <span className="h-px flex-1 bg-edge" /> or <span className="h-px flex-1 bg-edge" />
-          </div>
+          {/* D3 Auth is this install's own sign-in; hosted shows it only once it's set up (PARSEC-T-24.2). */}
+          {(!hosted || session?.oidcAvailable) && (
+            <div className="flex items-center gap-3 text-xs text-fg-muted">
+              <span className="h-px flex-1 bg-edge" /> or <span className="h-px flex-1 bg-edge" />
+            </div>
+          )}
           {session?.oidcAvailable ? (
             <a className="btn-ghost w-full" href="/auth/oidc/start">
               Sign in with D3 Auth
             </a>
-          ) : (
+          ) : hosted ? null : (
             <button type="button" className="btn-ghost w-full" disabled title="Not set up yet: the D3 Auth client still has to be registered">
               Sign in with D3 Auth
             </button>
@@ -137,16 +141,17 @@ const useDefaultProject = () => useQuery({ queryKey: ["/api", "project"], queryF
 /** GL-007: the product side of the sign-in and invite pages. */
 export function ProductPanel() {
   const def = useDefaultProject();
+  const { hosted } = useSession();
   return (
     <div className="hidden border-l border-edge bg-surface-sunken lg:order-last lg:flex lg:flex-col lg:justify-between lg:gap-10 lg:p-12">
       <Link to="/signin" className="flex items-center gap-3">
         <Logo className="h-9 w-9" />
-        <span className="text-xl font-semibold tracking-tight">Parsec</span>
+        <span className="text-xl font-semibold tracking-tight">{BRAND.name}</span>
       </Link>
       <div className="max-w-lg space-y-8">
         <div className="space-y-3">
           <h2 className="text-[32px] font-semibold leading-tight">Plan every print across every project.</h2>
-          <p className="text-fg-secondary">Parsec lays your parts out on plates for your Bambu printers, slices them, and keeps one schedule across everything you're building.</p>
+          <p className="text-fg-secondary">{BRAND.name} lays your parts out on plates for your Bambu printers, slices them, and keeps one schedule across everything you're building.</p>
         </div>
         <div className="rounded-xl border border-edge bg-surface-raised p-4 shadow-sm" aria-hidden>
           <div className="mb-3 flex items-center justify-between text-xs text-fg-muted">
@@ -184,7 +189,7 @@ export function ProductPanel() {
         </ul>
       </div>
       <div className="flex items-center justify-between gap-4 text-xs text-fg-muted">
-        <span>A dormice.ai resident.</span>
+        <span>{hosted ? BRAND.domain : "A dormice.ai resident."}</span>
         {def.data?.public && (
           <Link to={`/p/${def.data.slug}`} className="hover:text-fg">
             Following {def.data.name}? See how far it has come →

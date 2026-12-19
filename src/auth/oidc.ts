@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createAuthClient, type AuthClient } from "@d3cloudio/auth-client";
 import type { Sql } from "../db/index.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Sign in with D3 Auth — the second of the two login paths (GL-001), ported from Kurō. An identity nobody has linked
@@ -150,9 +151,9 @@ export async function resolveIdentity(sql: Sql, completed: CompletedSignIn): Pro
     const email = (completed.email ?? `${completed.sub}@${new URL(completed.iss).hostname}`).toLowerCase();
     const [user] = await sql<{ id: string }[]>`
       insert into users (email, display_name) values (${email}, ${completed.name ?? ""}) on conflict (email) do nothing returning id`;
-    if (!user) throw new OidcError("There's already a Parsec account with this email. Sign in with your password, link D3 Auth from Settings, then open the invite again.");
+    if (!user) throw new OidcError(`There's already a ${BRAND.name} account with this email. Sign in with your password, link D3 Auth from Settings, then open the invite again.`);
     await sql`insert into identities (user_id, iss, sub, last_login_at, claims) values (${user.id}, ${completed.iss}, ${completed.sub}, now(), ${claims})`;
     return user.id;
   }
-  throw new OidcError("This D3 Auth account is not linked to Parsec. Sign in with your password, then link it from Settings.");
+  throw new OidcError(`This D3 Auth account is not linked to ${BRAND.name}. Sign in with your password, then link it from Settings.`);
 }

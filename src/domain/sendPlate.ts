@@ -8,6 +8,7 @@ import type { PlateRow } from "./service.ts";
 import type { SliceBackend } from "./slicing.ts";
 import { uploadToPrinter } from "./printerFiles.ts";
 import type { Telemetry } from "../shared/telemetry.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Send a plate to its printer and start it (PARSEC-T-17.5): slice the plate's 3MF into a printable one (Bambu Studio's
@@ -123,7 +124,7 @@ export interface SendDeps {
 /** Start a send; returns its id at once and does the work in the background. */
 export async function startSend(deps: SendDeps, plate: PlateRow, prefix: string, userId: string, input: SendInput, nozzleMap?: (1 | 2)[]): Promise<number> {
   const { sql } = deps;
-  if (!deps.backend?.exportPrintable) throw new Error("no slicer on this server: Parsec can't slice a plate to send it");
+  if (!deps.backend?.exportPrintable) throw new Error(`no slicer on this server: ${BRAND.name} can't slice a plate to send it`);
   if (!deps.command) throw new Error("printer watching is off on this server");
   const [row] = await sql<{ id: number }[]>`insert into printer_sends (printer_id, plate_id, user_id, status) values (${plate.printer_id}, ${plate.id}, ${userId}, 'slicing') returning id`;
   void runSend(deps, row.id, plate, prefix, userId, input, nozzleMap);

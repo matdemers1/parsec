@@ -1,4 +1,5 @@
-/**
+
+import { BRAND } from "../brand.ts";/**
  * Bambu Lab's cloud API (PARSEC-T-21.3): every call Parsec makes to Bambu lives here, so when Bambu changes something
  * there's one place to fix. The API is unofficial; the shapes follow the maintained Home Assistant integration
  * (greghesp/ha-bambulab, pybambu/bambu_cloud.py) and the OpenBambuAPI notes, as of December 2026.
@@ -129,7 +130,7 @@ function captchaError(text: string, status?: number): BambuError | null {
   return new BambuError("captcha", data ? ROBOT_CHECK : `${ROBOT_CHECK} (${text.slice(0, 200)})`, status, data);
 }
 const WRONG_PASSWORD =
-  "Bambu says that email and password don't match. If you sign in to Bambu with Google or Apple there's no Bambu password: leave it blank and Parsec emails you a code.";
+  `Bambu says that email and password don't match. If you sign in to Bambu with Google or Apple there's no Bambu password: leave it blank and ${BRAND.name} emails you a code.`;
 
 /** Turn Bambu's (and Cloudflare's) refusals into kinds. Returns the body text for callers that look further. */
 async function refuse(res: Response, where: string): Promise<never> {
@@ -192,7 +193,7 @@ export async function passwordSignIn(region: Region, email: string, password: st
   if (b.accessToken) return { kind: "token", tokens: tokensFrom({ accessToken: b.accessToken, refreshToken: b.refreshToken, expiresIn: b.expiresIn }) };
   if (b.loginType === "verifyCode") return { kind: "code" };
   if (b.loginType === "tfa" && b.tfaKey) return { kind: "tfa", tfaKey: b.tfaKey };
-  throw new BambuError("unexpected", `Bambu asked for a kind of sign-in Parsec doesn't know (${b.loginType ?? "none"})`);
+  throw new BambuError("unexpected", `Bambu asked for a kind of sign-in ${BRAND.name} doesn't know (${b.loginType ?? "none"})`);
 }
 
 /** Ask Bambu to email a sign-in code. */

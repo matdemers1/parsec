@@ -4,9 +4,9 @@ self.addEventListener("push", (event) => {
   try {
     d = event.data ? event.data.json() : {};
   } catch {
-    d = { title: "Parsec", body: event.data ? event.data.text() : "" };
+    d = { title: "", body: event.data ? event.data.text() : "" };
   }
-  event.waitUntil(self.registration.showNotification(d.title || "Parsec", { body: d.body || "", tag: d.tag, data: { url: d.url || "/printers" }, icon: "/favicon.svg" }));
+  event.waitUntil(self.registration.showNotification(d.title || "Printer alert", { body: d.body || "", tag: d.tag, data: { url: d.url || "/printers" }, icon: "/favicon.svg" }));
 });
 
 self.addEventListener("notificationclick", (event) => {

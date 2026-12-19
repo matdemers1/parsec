@@ -7,6 +7,7 @@ import { capabilities } from "../edition.ts";
 import { diag } from "../domain/diag.ts";
 import { bearerOf, pairRelay, relayHub, resolveRelay, RELAY_PROTOCOL } from "../domain/relay.ts";
 import { clientIp, type Env } from "./auth.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * What a relay itself calls (PARSEC-T-23.4), with no session: trading a pairing code for its secret, and fetching a
@@ -21,7 +22,7 @@ export function relayRoutes() {
     const b = z
       .object({ code: z.string().min(4).max(20), name: z.string().max(60).optional(), version: z.string().max(40).optional() })
       .safeParse(await c.req.json().catch(() => null));
-    if (!b.success) return c.json({ error: "send the pairing code from Parsec's Settings → Relays" }, 400);
+    if (!b.success) return c.json({ error: `send the pairing code from ${BRAND.name}'s Settings → Relays` }, 400);
     const ip = clientIp(c);
     const keys = { account: `relay-pair:${ip}`, ip };
     const t = await check(sql, keys);

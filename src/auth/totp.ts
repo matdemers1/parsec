@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { Secret, TOTP } from 'otpauth';
+import { BRAND } from "../brand.ts";
 
 /**
  * TOTP, with the shared secret encrypted at rest under the KEK.
@@ -66,7 +67,7 @@ export function decryptSecret(stored: string, kek: string): string {
   if (parts.length === 4) {
     const [kid, ...rest] = parts;
     const key = [kek, ...retired].find((k) => keyId(k) === kid);
-    if (!key) throw new Error(`sealed with a key Parsec doesn't have (${kid}); is PARSEC_SECRET_KEY_OLD missing it?`);
+    if (!key) throw new Error(`sealed with a key ${BRAND.name} doesn't have (${kid}); is PARSEC_SECRET_KEY_OLD missing it?`);
     return open(rest, key);
   }
   if (parts.length !== 3 || parts.some((p) => p === '')) throw new Error('stored TOTP secret is malformed');
@@ -88,7 +89,7 @@ export function generateSecret(): string {
 
 function totpFor(secret: string, label: string): TOTP {
   return new TOTP({
-    issuer: 'Parsec',
+    issuer: `${BRAND.name}`,
     label,
     algorithm: 'SHA1',
     digits: TOTP_DIGITS,

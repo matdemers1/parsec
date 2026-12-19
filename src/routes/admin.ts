@@ -15,6 +15,7 @@ import { unlink as unlinkBambu } from "../domain/bambuAccounts.ts";
 import { closeProblemReport, connectionHealth, listDiag, listProblemReports, openProblemCount, problemReport } from "../domain/diag.ts";
 import { bad, body, param } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
+import { BRAND } from "../brand.ts";
 
 /** /api/admin: people, roles, sign-up settings and the audit log (PARSEC-P-18). Browser only: API tokens are refused. */
 export function adminRoutes() {
@@ -22,7 +23,7 @@ export function adminRoutes() {
   r.onError((e, c) => {
     if (e instanceof NotFound) return c.json({ error: e.message }, 404);
     if (e instanceof Forbidden) return c.json({ error: e.message }, 403);
-    return serverError(c, e, "admin", "something went wrong on Parsec's side");
+    return serverError(c, e, "admin", `something went wrong on ${BRAND.name}'s side`);
   });
   const users = requirePermission(sql, "admin.users");
   const settings = requirePermission(sql, "admin.settings");
@@ -69,7 +70,7 @@ export function adminRoutes() {
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    if ((b.data.plan !== undefined || b.data.printers !== undefined) && edition() !== "hosted") return c.json({ error: "plans are for hosted Parsec; self-hosted has everything" }, 400);
+    if ((b.data.plan !== undefined || b.data.printers !== undefined) && edition() !== "hosted") return c.json({ error: `plans are for hosted ${BRAND.name}; self-hosted has everything` }, 400);
     if (b.data.role) await setRole(sql, who(c), param(c, "id"), b.data.role);
     if (b.data.plan !== undefined || b.data.printers !== undefined) {
       const r2 = await setPlan(sql, who(c), param(c, "id"), { plan: b.data.plan, printers: b.data.printers });

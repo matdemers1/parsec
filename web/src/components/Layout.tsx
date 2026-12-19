@@ -9,9 +9,12 @@ import { useSession, useSignOut } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
 import { useUnseen, VERSION } from "../lib/whatsNew.ts";
 import { ErrorBoundary, ReportProblemDialog } from "./ReportProblem.tsx";
+import { BRAND } from "../lib/brand.ts";
 
-/** The Parsec mark: a spool on a teal tile. Fixed colours, the same in both themes (PARSEC-T-16.1). */
+/** The Parsec mark: a spool on a teal tile. Fixed colours, the same in both themes (PARSEC-T-16.1). A configured brand
+ * icon (PARSEC-T-24.4) takes its place. */
 export function Logo({ className = "" }: { className?: string }) {
+  if (BRAND.logo) return <img src={BRAND.logo} alt="" className={`${className} rounded-[25%] object-contain`} aria-hidden />;
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden>
       <rect width="64" height="64" rx="16" fill="#0F766E" />
@@ -390,9 +393,9 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
   return (
     <div className="flex h-full flex-col gap-3 p-3">
       <div className={`flex items-center ${rail ? "flex-col gap-2" : "gap-2"}`}>
-        <Link to="/" className="flex min-w-0 flex-1 items-center gap-2.5 px-1 py-1" aria-label="Parsec home">
+        <Link to="/" className="flex min-w-0 flex-1 items-center gap-2.5 px-1 py-1" aria-label={`${BRAND.name} home`}>
           <Logo className="h-7 w-7 shrink-0" />
-          {!rail && <span className="text-lg font-semibold tracking-tight">Parsec</span>}
+          {!rail && <span className="text-lg font-semibold tracking-tight">{BRAND.name}</span>}
         </Link>
         {drawer ? (
           <button className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-edge text-fg-secondary hover:bg-surface-sunken" onClick={onClose} aria-label="Close the menu">
@@ -463,7 +466,7 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
 /** The version, at the foot of the sidebar: opens What's new, with a dot until this browser has seen this version's changes. */
 function VersionLink({ rail }: { rail: boolean }) {
   const unseen = useUnseen();
-  const label = unseen ? `Parsec ${VERSION}: see what's new` : `Parsec ${VERSION}: what's new`;
+  const label = unseen ? `${BRAND.name} ${VERSION}: see what's new` : `${BRAND.name} ${VERSION}: what's new`;
   return (
     <Link
       to="/changes"
@@ -813,7 +816,7 @@ function PublicShell() {
       <header className="sticky top-0 z-40 flex items-center gap-3 border-b border-edge bg-surface-raised/90 px-4 py-2.5 backdrop-blur lg:px-8">
         <span className="flex items-center gap-2.5">
           <Logo className="h-7 w-7" />
-          <span className="text-lg font-semibold tracking-tight">Parsec</span>
+          <span className="text-lg font-semibold tracking-tight">{BRAND.name}</span>
         </span>
         <div className="flex-1" />
         <Link className="btn-ghost min-h-[34px] px-3" to={`/signin?next=${encodeURIComponent(loc.pathname)}`}>

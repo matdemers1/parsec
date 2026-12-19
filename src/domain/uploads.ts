@@ -3,6 +3,7 @@ import { createReadStream, existsSync, mkdirSync, openSync, closeSync, writeSync
 import { dirname, join, normalize } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { Forbidden, NotFound, projectDirs, storageUsage, type Project } from "./projects.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Browser uploads into a project's source folder (PARSEC-REQ-022, PARSEC-T-6.2): resumable chunks, so a reload or a
@@ -48,7 +49,7 @@ export interface Via {
 export async function startUpload(sql: Sql, project: Project, userId: string, input: { name: string; size: number; sha256?: string }, via?: Via): Promise<UploadStart> {
   if (project.kind === "falcon") throw new Forbidden("the v1 build's files come from its own folder");
   const name = safePath(input.name);
-  if (!ACCEPTED.test(name)) throw new Forbidden(`${name}: Parsec takes .stl, .3mf, .zip and .csv files`);
+  if (!ACCEPTED.test(name)) throw new Forbidden(`${name}: ${BRAND.name} takes .stl, .3mf, .zip and .csv files`);
   if (input.sha256) {
     const [dup] = await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id} and sha256 = ${input.sha256.toLowerCase()}`;
     if (dup) {
@@ -124,7 +125,7 @@ export const PUT_MAX = 2 * 2 ** 30;
 export async function putFile(sql: Sql, project: Project, userId: string, name: string, body: ReadableStream<Uint8Array>, declared: number | null): Promise<{ path: string; duplicate: boolean; size: number }> {
   if (project.kind === "falcon") throw new Forbidden("the v1 build's files come from its own folder");
   const clean = safePath(name);
-  if (!ACCEPTED.test(clean)) throw new Forbidden(`${clean}: Parsec takes .stl, .3mf, .zip and .csv files`);
+  if (!ACCEPTED.test(clean)) throw new Forbidden(`${clean}: ${BRAND.name} takes .stl, .3mf, .zip and .csv files`);
   const usage = await storageUsage(sql, userId);
   const room = Math.min(PUT_MAX, usage.quota - usage.used);
   if (declared !== null && declared > room) throw new Forbidden(declared > PUT_MAX ? "over 2 GB: use the resumable upload" : `that's over your storage quota (${Math.round(usage.quota / 2 ** 30)} GB)`);

@@ -13,6 +13,7 @@ import { getWatcher, SEED_DIR } from "./api.ts";
 import { serverError } from "../obs/http.ts";
 import { bad, body } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * /api/bambu (PARSEC-T-21.3): link your Bambu account by signing in to Bambu here. Browser only (API tokens are
@@ -53,7 +54,7 @@ const Token = z.object({ token: z.string().trim().min(20).max(4000), email: z.st
 
 export function bambuRoutes() {
   const r = new Hono<Env>();
-  r.onError((e, c) => serverError(c, e, "bambu", "something went wrong on Parsec's side"));
+  r.onError((e, c) => serverError(c, e, "bambu", `something went wrong on ${BRAND.name}'s side`));
   r.use("*", requirePermission(sql, "printers.manage"));
 
   const keys = (c: Context<Env>) => ({ account: `bambu:${c.get("userId")}`, ip: `bambu:${clientIp(c)}` });

@@ -38,6 +38,7 @@ import {
   uploadFile,
   type PickedFile,
 } from "../lib/upload.ts";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * The guided New project flow (PARSEC-T-6.7), made for a Bambu Studio 3MF with many pieces in it:
@@ -201,7 +202,7 @@ export function NewProjectStart() {
                 <Link className="text-accent-teal" to="/printers">
                   add one
                 </Link>{" "}
-                first, so Parsec can lay out the plates.
+                first, so {BRAND.name} can lay out the plates.
               </p>
             ) : (
               <div className="flex flex-wrap gap-2">
@@ -700,7 +701,7 @@ function PlatesStep({
       <Panel title="From the file">
         <p className="px-5 pt-3 text-sm text-fg-muted">
           The file had {sections.length} plate{sections.length === 1 ? "" : "s"}{" "}
-          for its own printer. Parsec keeps them as groups in build order and
+          for its own printer. {BRAND.name} keeps them as groups in build order and
           packs the pieces onto your printers: one colour per plate, colour runs
           to save swaps.
         </p>

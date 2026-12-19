@@ -7,6 +7,7 @@ import type { PrinterLive, Telemetry, Temp } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
 import { Panel } from "./ui.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Printer controls (PARSEC-T-17.4). Everything goes through POST /api/printers/:id/command, which checks the printer's
@@ -463,7 +464,7 @@ interface LogRow {
 export function CommandLog({ printerId }: { printerId: number }) {
   const q = useQuery({ queryKey: ["printers", printerId, "commands"], queryFn: () => api<LogRow[]>(`/api/printers/${printerId}/commands`), refetchInterval: 30_000 });
   return (
-    <Panel title="Command log" right={<span className="text-xs text-fg-muted">sent from Parsec</span>}>
+    <Panel title="Command log" right={<span className="text-xs text-fg-muted">sent from {BRAND.name}</span>}>
       {!q.data?.length ? (
         <p className="px-5 py-4 text-sm text-fg-muted">Nothing sent yet.</p>
       ) : (

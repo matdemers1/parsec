@@ -9,6 +9,7 @@ import { date, kg } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { materialLabel } from "../lib/materials.ts";
+import { BRAND } from "../lib/brand.ts";
 
 type FilamentOption = { code: string; name: string; hex: string; material: string; materialName: string };
 
@@ -136,7 +137,7 @@ function ShoppingList({ filaments }: { filaments: ShelfData["filaments"] }) {
           </div>
         )}
         <p className="text-xs text-fg-muted">
-          Rounded up to whole 1 kg spools.{untracked > 0 && ` ${untracked} colour${untracked === 1 ? " isn't" : "s aren't"} tracked yet: weigh them in so Parsec can tell you before they run out.`}
+          Rounded up to whole 1 kg spools.{untracked > 0 && ` ${untracked} colour${untracked === 1 ? " isn't" : "s aren't"} tracked yet: weigh them in so ${BRAND.name} can tell you before they run out.`}
         </p>
       </div>
     </section>
@@ -309,7 +310,7 @@ function ScanPanel({ barcodes }: { barcodes: KnownBarcode[] }) {
       {!result ? (
         <>
           <p className="text-sm text-muted">
-            Point the camera at the barcode on the box or spool label. The first time Parsec sees one, you say what it is
+            Point the camera at the barcode on the box or spool label. The first time {BRAND.name} sees one, you say what it is
             {barcodes.length ? ` (it knows ${barcodes.length === 1 ? "1 barcode" : `${barcodes.length} barcodes`} so far)` : ""}.
           </p>
           {scan.isPending ? <Spinner /> : <Scanner key={round} onRead={(r) => scan.mutate(r)} />}
@@ -343,7 +344,7 @@ function ScanPanel({ barcodes }: { barcodes: KnownBarcode[] }) {
               }}
             >
               <p className="text-sm">
-                <b>New barcode.</b> What is it? Parsec remembers, so the next box of it is one scan.
+                <b>New barcode.</b> What is it? {BRAND.name} remembers, so the next box of it is one scan.
               </p>
               <div className="grid gap-2 sm:grid-cols-[1fr_8rem]">
                 <FilamentSelect value={code} onChange={setCode} label="Filament" />
@@ -371,7 +372,7 @@ function Barcodes({ barcodes }: { barcodes: KnownBarcode[] }) {
   const forget = useMutation(action((text: string) => api("/api/shelf/barcodes", { method: "DELETE", json: { text } }), "Barcode forgotten"));
   return (
     <details className="card p-4">
-      <summary className="cursor-pointer text-base font-semibold">Barcodes Parsec knows ({barcodes.length})</summary>
+      <summary className="cursor-pointer text-base font-semibold">Barcodes {BRAND.name} knows ({barcodes.length})</summary>
       <p className="mt-2 text-xs text-muted">Scanning one adds a spool of it. Forget one that was named wrong, and the next scan asks again.</p>
       <ul className="mt-3 space-y-2">
         {barcodes.map((b) => (

@@ -1,6 +1,7 @@
 import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 import { api } from "../lib/api.ts";
 import { BUILD, recentErrors, recentRequests, reportRenderError } from "../lib/diag.ts";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * Report a problem (PARSEC-T-21.2): what went wrong in the person's words, plus what the browser saw (the last failed
@@ -49,7 +50,7 @@ export function ReportProblemDialog({ onClose, prefill = "" }: { onClose: () => 
         <h2 className="text-lg font-semibold">Report a problem</h2>
         {sent !== null ? (
           <>
-            <p className="text-sm text-fg-secondary">Thanks, it's sent (report #{sent}). The admin gets a notification, along with what Parsec saw on its side.</p>
+            <p className="text-sm text-fg-secondary">Thanks, it's sent (report #{sent}). The admin gets a notification, along with what {BRAND.name} saw on its side.</p>
             <div className="flex justify-end">
               <button className="btn-primary" onClick={onClose}>
                 Done
@@ -116,7 +117,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
     return (
       <div className="card max-w-xl space-y-3 p-5">
         <h1 className="text-lg font-semibold">This page hit a problem</h1>
-        <p className="text-sm text-fg-secondary">Parsec has noted the error. Reloading usually gets past it; if it keeps happening, tell the admin what you were doing.</p>
+        <p className="text-sm text-fg-secondary">{BRAND.name} has noted the error. Reloading usually gets past it; if it keeps happening, {BRAND.supportEmail ? `write to ${BRAND.supportEmail}` : "tell the admin"} with what you were doing.</p>
         <p className="truncate font-mono text-xs text-fg-muted">{this.state.error.message}</p>
         <div className="flex flex-wrap gap-2">
           <button className="btn-primary" onClick={() => location.reload()}>

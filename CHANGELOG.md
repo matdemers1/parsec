@@ -23,6 +23,8 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
   key sealed them, so that key can be changed: set the new one, keep the old one in `PARSEC_SECRET_KEY_OLD`, run
   `parsec secrets reseal`.
 - Weekly dependency update checks.
+- The product's name, domain, support address and icon can be set in the server's settings, and every page, the
+  installed app, notifications and messages use them. Unset, it's Parsec as before.
 - A contributing guide, a contributor agreement for pull requests, and the self-hosting promise: Parsec stays free
   software and complete to run on your own server.
 - Hosted Parsec carries none of this install's own build: a new hosted server starts with no projects or printers,

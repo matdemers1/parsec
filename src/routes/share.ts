@@ -9,6 +9,7 @@ import { appendChunk, CHUNK_MAX, completeUpload, startUpload, UploadConflict, up
 import { bad, body, param } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
 import { checkHumanPass, humanMessage, issueHumanPass, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * A drop-off link's own API (PARSEC-REQ-032), no account needed: /api/share/<token>. The token is the whole
@@ -33,7 +34,7 @@ export function shareRoutes() {
   r.onError((e, c) => {
     if (e instanceof NotFound) return c.json({ error: e.message }, 404);
     if (e instanceof Forbidden) return c.json({ error: e.message }, 403);
-    return serverError(c, e, "share", "something went wrong on Parsec's side");
+    return serverError(c, e, "share", `something went wrong on ${BRAND.name}'s side`);
   });
   r.use("/:token/*", linked);
   r.use("/:token", linked);

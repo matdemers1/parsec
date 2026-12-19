@@ -16,6 +16,7 @@ import { CloudCamera, CloudPrintButton, ConnectionBadge, HostedPrintersNote } fr
 import { ACCESS_INFO, YOUR_ACCESS } from "../components/sharing.tsx";
 import { useSession } from "../lib/session.tsx";
 import { NozzleCard } from "../components/NozzleCard.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /**
  * The printers (PARSEC-T-16.7, T-17.2): each one as it reports over the LAN, with what's printing, temperatures, fans,
@@ -59,7 +60,7 @@ export function Printers() {
           <div className="min-w-[min(100%,16rem)] flex-1 text-sm">
             <div className="font-medium">Live status is off for {unwatched.map((p) => p.name).join(", ")}</div>
             <div className="text-fg-secondary">
-              Parsec shows the plan for {unwatched.length === 1 ? "it" : "them"}.{" "}
+              {BRAND.name} shows the plan for {unwatched.length === 1 ? "it" : "them"}.{" "}
               {caps.lan || caps.bambuCloud ? (
                 "To see real progress, temperatures and errors, sign in with Bambu (Settings → Bambu account) to watch through the cloud, or put the printer on LAN Only with Developer Mode and set it up below."
               ) : (
@@ -316,7 +317,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
                   </span>
                 </PlateLink>
               ) : (
-                <span className="truncate font-medium">{t?.job.name ?? "A job Parsec didn't send"}</span>
+                <span className="truncate font-medium">{t?.job.name ?? `A job ${BRAND.name} didn't send`}</span>
               )}
               <span className="flex-1" />
               {plate && (
@@ -533,7 +534,7 @@ export function PrinterPage() {
                   <div className="flex items-center gap-2">
                     {plate && <ProjectDot id={plate.projectId} className="h-2.5 w-2.5" />}
                     <div className="min-w-0">
-                      <div className="truncate font-semibold">{plate ? `${plate.project} · plate #${String(plate.seq).padStart(4, "0")}` : (t?.job.name ?? "A job Parsec didn't send")}</div>
+                      <div className="truncate font-semibold">{plate ? `${plate.project} · plate #${String(plate.seq).padStart(4, "0")}` : (t?.job.name ?? `A job ${BRAND.name} didn't send`)}</div>
                       <div className="truncate text-xs text-fg-muted">{[plate ? `${plate.filament} · ${plate.pieces} pieces` : null, t?.job.name].filter(Boolean).join(" · ")}</div>
                     </div>
                   </div>

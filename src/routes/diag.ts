@@ -7,6 +7,7 @@ import { createProblemReport, diag, Throttle } from "../domain/diag.ts";
 import { serverError } from "../obs/http.ts";
 import { bad, body } from "./access.ts";
 import { clientIp, requireUser, type Env } from "./auth.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * /api/diag (PARSEC-T-21.2): errors from people's browsers, and Report a problem. Admins read both at Admin →
@@ -52,7 +53,7 @@ const Report = z.object({
 
 export function diagRoutes() {
   const r = new Hono<Env>();
-  r.onError((e, c) => serverError(c, e, "diag", "something went wrong on Parsec's side"));
+  r.onError((e, c) => serverError(c, e, "diag", `something went wrong on ${BRAND.name}'s side`));
 
   r.post("/client", async (c) => {
     const b = ClientError.safeParse(await body(c));
@@ -84,7 +85,7 @@ export function diagRoutes() {
       client: { requests: d.requests, errors: d.errors, screen: d.screen, theme: d.theme },
     });
     const [u] = await sql<{ email: string; display_name: string | null }[]>`select email, display_name from users where id = ${userId}`;
-    void notifyAdmins(sql, config.secretKey, config.baseUrl, { title: "Problem reported in Parsec", body: `${u?.display_name || u?.email}: ${d.note.slice(0, 140)}`, key: `problem:${id}` }, `/admin/diagnostics?report=${id}`);
+    void notifyAdmins(sql, config.secretKey, config.baseUrl, { title: `Problem reported in ${BRAND.name}`, body: `${u?.display_name || u?.email}: ${d.note.slice(0, 140)}`, key: `problem:${id}` }, `/admin/diagnostics?report=${id}`);
     return c.json({ id, requestId: c.get("requestId") });
   });
 

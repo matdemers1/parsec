@@ -7,13 +7,14 @@ import { api, ApiError, type InviteInfo } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
 import { ProductPanel } from "./SignIn.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /** Accepting an invite (PARSEC-REQ-020): sign up with a password or D3 Auth (GL-001), or accept into your account. */
 export default function Invite() {
   const { token = "" } = useParams();
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { session, signedIn, loading } = useSession();
+  const { session, signedIn, loading, hosted } = useSession();
   const q = useQuery({ queryKey: ["invite", token], queryFn: () => api<InviteInfo>(`/api/invites/${token}`), retry: false });
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -57,7 +58,7 @@ export default function Invite() {
         <div className="w-full max-w-sm space-y-4">
           <Link to="/" className="mb-6 flex items-center gap-2 lg:hidden">
             <Logo className="h-9 w-9" />
-            <span className="text-2xl font-semibold">Parsec</span>
+            <span className="text-2xl font-semibold">{BRAND.name}</span>
           </Link>
           {q.isLoading || loading ? (
             <p className="text-sm text-muted">Checking the invite…</p>
@@ -104,14 +105,16 @@ export default function Invite() {
                     {busy ? "Creating…" : "Create account"}
                   </button>
                   <p className="text-xs text-muted">Next you'll set up an authenticator app for two-factor sign-in.</p>
-                  <div className="flex items-center gap-3 text-xs text-muted">
-                    <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
-                  </div>
+                  {(!hosted || session?.oidcAvailable) && (
+                    <div className="flex items-center gap-3 text-xs text-muted">
+                      <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
+                    </div>
+                  )}
                   {session?.oidcAvailable ? (
                     <a className="btn-ghost w-full" href={`/auth/oidc/start?invite=${encodeURIComponent(token)}`}>
                       Sign up with D3 Auth
                     </a>
-                  ) : (
+                  ) : hosted ? null : (
                     <button type="button" className="btn-ghost w-full" disabled title="Not set up yet: the D3 Auth client still has to be registered">
                       Sign up with D3 Auth
                     </button>

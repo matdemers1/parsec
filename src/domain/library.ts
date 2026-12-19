@@ -10,6 +10,7 @@ import { parseGridfinity } from "./gridfinity.ts";
 import { decimate, encodePreview } from "./preview.ts";
 import { renderPng, THUMB_VIEW } from "./render.ts";
 import { bounds, indexMesh, readStl, volume } from "./stl.ts";
+import { BRAND } from "../brand.ts";
 
 /**
  * Purchased model libraries (PARSEC-REQ-030, PARSEC-T-10.1). A library is a folder under LIBRARY_DIR (read-only on
@@ -320,7 +321,7 @@ export async function libraryFor(sql: Sql, userId: string | undefined, slug: str
 export async function createLibrary(sql: Sql, ownerId: string, input: { slug: string; name: string; dir: string; profile?: string; source?: string }): Promise<Library> {
   if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(input.slug)) throw new Forbidden("slug: lowercase letters, digits and dashes");
   // VAULT is a model set someone bought; its reader stays on self-hosted installs (PARSEC-T-24.2).
-  if (input.profile === "vault-ussa" && edition() !== "self") throw new Forbidden("the VAULT profile is for self-hosted Parsec only");
+  if (input.profile === "vault-ussa" && edition() !== "self") throw new Forbidden(`the VAULT profile is for self-hosted ${BRAND.name} only`);
   libraryPath({ dir: "." }, input.dir);
   if (!existsSync(libraryRoot(input))) throw new NotFound(`${input.dir} isn't in the library folder`);
   const [lib] = await sql<Library[]>`

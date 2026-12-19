@@ -12,6 +12,7 @@ import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { hours, int } from "../lib/format.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { useSession } from "../lib/session.tsx";
+import { BRAND } from "../lib/brand.ts";
 
 /*
  * The workshop-wide pages (PARSEC-T-16.2, T-16.4): Home in full; Schedule, Printers and Drop-offs are first versions
@@ -295,7 +296,7 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
         </div>
       ) : (
         <div className="space-y-1 p-5 text-sm text-fg-muted">
-          <div>{t?.state === "FINISH" ? "Done: clear the bed for the next plate." : printing && t?.job.name ? `Printing ${t.job.name}, a job Parsec didn't send.` : "Nothing on the bed."}</div>
+          <div>{t?.state === "FINISH" ? "Done: clear the bed for the next plate." : printing && t?.job.name ? `Printing ${t.job.name}, a job ${BRAND.name} didn't send.` : "Nothing on the bed."}</div>
           {printer.next[0] && (
             <div>
               Next:{" "}

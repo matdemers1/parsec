@@ -62,6 +62,7 @@ or generate a production secret.**
 | `GO2RTC_URL` | Live camera service; unset = camera off | Optional |
 | `PARSEC_WATCH` | `off` disables printer watching, card sync and cloud sync | Optional |
 | `PARSEC_EDITION` | `self` (default: everything) or `hosted` (parsecprint.com: no direct LAN, no Bambu cloud, no camera; see `src/edition.ts`) | Optional; anything else stops the server |
+| `PARSEC_BRAND_NAME`, `PARSEC_BRAND_DOMAIN`, `PARSEC_SUPPORT_EMAIL`, `PARSEC_BRAND_LOGO` | The product's name (default Parsec), domain (default BASE_URL's host), support address and icon file (.svg/.png); see `src/brand.ts` (PARSEC-T-24.4) | Optional |
 | `BED_TYPE` | Bed type written into 3MFs | Default `Textured PEI Plate` |
 | `LOG_LEVEL`, `LOG_FORMAT` | pino level (tests default silent); `text` for readable lines | Optional |
 | `PARSEC_PROJECT` | CLI: which project a command acts on | Optional |
@@ -174,6 +175,12 @@ no entry.
 - Keep the copyright line (D10): booklet pages, booklet images and booklet-derived thumbnails stay owner-only; the
   public side uses Parsec's own STL renders. Purchased library files are never copied into projects or shown to
   non-members.
+- **The product name is config (PARSEC-T-24.4).** User-facing text, in the server and the web app, says
+  `BRAND.name` (`src/brand.ts`, `web/src/lib/brand.ts`), never "Parsec" itself; `test/brand.test.ts` fails on a
+  hard-coded one. Comments, code names (`parsec` CLI, `PARSEC_*`, `X-Parsec-*`, `parsec-…` files), SQL, the relay app,
+  the CLI and migrations are exempt. The server puts the brand on index.html (title, icon, a `parsec-brand` meta tag
+  the web app reads) and the manifest, so those two are served by `src/server.ts`, not as static files. Under Vite's
+  dev server the page has no tag and the name is Parsec. Email templates (when they come, PARSEC-T-26.1) use it too.
 - **Secrets stay out of logs and stay rotatable (PARSEC-T-24.1).** A new route with a secret in its path (a link
   token) adds its prefix to `PATH_SECRETS` in `src/obs/redact.ts`, with a case in `test/diag.test.ts`. A new column
   holding a sealed secret (`encryptSecret`) is added to `SEALED_COLUMNS` in `src/auth/reseal.ts`, or a key change
