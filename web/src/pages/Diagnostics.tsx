@@ -75,6 +75,7 @@ export function Diagnostics() {
         <Figure label="Printer drops, 24 h" value={summary.data?.drops24h} tone={summary.data?.drops24h ? "warn" : undefined} />
       </div>
       <Connections />
+      <Storage />
       <Reports />
       <Events />
     </div>
@@ -88,6 +89,88 @@ function Figure({ label, value, tone }: { label: string; value?: number; tone?: 
       <div className="label">{label}</div>
       <div className={`text-2xl font-semibold tabular ${colour}`}>{value ?? "…"}</div>
     </div>
+  );
+}
+
+interface StorageReport {
+  database: { bytes: number };
+  printerDays: number;
+  tables: { name: string; bytes: number; rows: number; perPrinterDay: number | null }[];
+  walBytes: number | null;
+  raw: { printerId: number; days: number; gzBytes: number; perDay: number | null; todayBytes: number }[];
+}
+const size = (b: number | null | undefined) =>
+  b == null ? "—" : b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
+
+/** What printer data costs to keep, per printer per day (PARSEC-T-24.5): sizes hosted servers' disks. */
+function Storage() {
+  const q = useQuery({ queryKey: ["admin", "diag", "storage"], queryFn: () => api<StorageReport>("/api/admin/diag/storage"), staleTime: 60_000 });
+  const d = q.data;
+  return (
+    <Panel title="Storage" right={<span className="text-xs text-fg-muted">{d ? `Database ${size(d.database.bytes)} · ${d.printerDays} printer-days of readings` : ""}</span>}>
+      {q.isLoading && <Spinner />}
+      {d && (
+        <div className="grid gap-4 p-4 lg:grid-cols-2">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="label text-left">
+                <th className="py-1 font-medium">Table</th>
+                <th className="py-1 text-right font-medium">Rows</th>
+                <th className="py-1 text-right font-medium">Size</th>
+                <th className="py-1 text-right font-medium">Per printer-day</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-edge">
+              {d.tables.map((t) => (
+                <tr key={t.name}>
+                  <td className="py-1.5 font-mono text-xs">{t.name}</td>
+                  <td className="py-1.5 text-right tabular">{t.rows.toLocaleString()}</td>
+                  <td className="py-1.5 text-right tabular">{size(t.bytes)}</td>
+                  <td className="py-1.5 text-right tabular">{size(t.perPrinterDay)}</td>
+                </tr>
+              ))}
+              <tr>
+                <td className="py-1.5 font-mono text-xs">WAL (pg_wal)</td>
+                <td />
+                <td className="py-1.5 text-right tabular">{d.walBytes === null ? "can't see" : size(d.walBytes)}</td>
+                <td />
+              </tr>
+            </tbody>
+          </table>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="label text-left">
+                <th className="py-1 font-medium">Raw archive</th>
+                <th className="py-1 text-right font-medium">Days</th>
+                <th className="py-1 text-right font-medium">Gzipped</th>
+                <th className="py-1 text-right font-medium">Per day</th>
+                <th className="py-1 text-right font-medium" title="Today's file, written as messages arrive and gzipped after midnight UTC">
+                  Today so far
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-edge">
+              {d.raw.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="py-2 text-fg-muted">
+                    Nothing archived yet.
+                  </td>
+                </tr>
+              )}
+              {d.raw.map((r) => (
+                <tr key={r.printerId}>
+                  <td className="py-1.5">Printer {r.printerId}</td>
+                  <td className="py-1.5 text-right tabular">{r.days}</td>
+                  <td className="py-1.5 text-right tabular">{size(r.gzBytes)}</td>
+                  <td className="py-1.5 text-right tabular">{size(r.perDay)}</td>
+                  <td className="py-1.5 text-right tabular">{size(r.todayBytes)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
   );
 }
 

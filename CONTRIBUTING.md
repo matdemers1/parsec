@@ -35,7 +35,7 @@ Parsec may be offered as a paid hosted service. Whatever happens with that, the 
    else running your server, backups and email) and what only makes sense on a shared server, such as billing.
 3. **Your data is yours.** A hosted account can be exported and imported into a self-hosted Parsec at any time.
 4. **No phoning home.** A self-hosted install sends nothing to the maintainer unless you turn on the optional install
-   count (off by default; see the README).
+   count (off by default; the README shows exactly what it sends).
 
 If the promise ever has to change, the change is announced in this file and the changelog first, and code released
 before it keeps the promise it was released under.

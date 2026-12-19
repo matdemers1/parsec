@@ -9,6 +9,11 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 
 ## 1.12.0 — 2026-12-19
 
+### New
+
+- Admin → Diagnostics → Storage: how much space printer readings, logs and the raw message archive take, per printer
+  per day.
+
 ### Fixed
 
 - Adding a model library under a name someone else already uses is refused, instead of taking over their library.
@@ -25,6 +30,8 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 - Weekly dependency update checks.
 - The product's name, domain, support address and icon can be set in the server's settings, and every page, the
   installed app, notifications and messages use them. Unset, it's Parsec as before.
+- An install count you can turn on (`PARSEC_INSTALL_PING=on`): once a day, a random id, the version, how many
+  printers and the platform. Off unless you turn it on; the README shows exactly what's sent.
 - A contributing guide, a contributor agreement for pull requests, and the self-hosting promise: Parsec stays free
   software and complete to run on your own server.
 - Hosted Parsec carries none of this install's own build: a new hosted server starts with no projects or printers,

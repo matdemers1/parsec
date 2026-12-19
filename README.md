@@ -267,6 +267,19 @@ and 3MFs live in `/tank/parsec/app`; other projects in `/tank/parsec/projects`. 
 Sign in with D3 Auth is built but dormant until `deploy/d3auth-client.json` is imported in the D3 Auth console and the
 three `D3AUTH_*` values go in `.env`.
 
+## Install count (opt-in)
+
+Off unless you set `PARSEC_INSTALL_PING=on`. Then a self-hosted install sends this once a day to
+`PARSEC_INSTALL_PING_URL` (default `https://parsecprint.com/api/ping`), and nothing else:
+
+```json
+{ "install": "<a random id made by this install>", "version": "1.12.0", "edition": "self", "printers": 2, "platform": "linux-x64" }
+```
+
+No names, emails, projects, printer details or addresses. The receiving server sees the request's IP address, as any
+web request does, and is to keep only the count (parsecprint.com doesn't receive these yet). `src/domain/installPing.ts`
+is the whole of it. Hosted Parsec never sends it.
+
 ## Contributing
 
 Pull requests are welcome, against `canary`. Start with [CONTRIBUTING.md](CONTRIBUTING.md): it covers the branch

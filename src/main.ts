@@ -18,6 +18,7 @@ import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
 import { RawArchive } from "./domain/history.ts";
 import { relayHub } from "./domain/relay.ts";
 import { startCardSync } from "./domain/printerArchive.ts";
+import { startInstallPing } from "./domain/installPing.ts";
 import { join } from "node:path";
 import { SEED_DIR, setWatcher } from "./routes/api.ts";
 import { setRawArchive } from "./routes/stats.ts";
@@ -75,6 +76,8 @@ if (caps.camera) startCameraSync(sql, config.secretKey);
 process.on("unhandledRejection", (e) => log.error({ component: "unhandled", err: e }, "unhandled rejection"));
 // Diagnostics are kept 30 days (PARSEC-T-21.2).
 startDiagPrune(sql);
+// The install count (PARSEC-T-24.5): off unless PARSEC_INSTALL_PING=on, self-hosted only.
+startInstallPing(sql);
 // Linked Bambu accounts are checked every 6 hours (PARSEC-T-21.3).
 if (caps.bambuCloud) startAccountChecks(sql, config.secretKey, config.baseUrl);
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));

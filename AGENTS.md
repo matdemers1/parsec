@@ -63,6 +63,7 @@ or generate a production secret.**
 | `PARSEC_WATCH` | `off` disables printer watching, card sync and cloud sync | Optional |
 | `PARSEC_EDITION` | `self` (default: everything) or `hosted` (parsecprint.com: no direct LAN, no Bambu cloud, no camera; see `src/edition.ts`) | Optional; anything else stops the server |
 | `PARSEC_BRAND_NAME`, `PARSEC_BRAND_DOMAIN`, `PARSEC_SUPPORT_EMAIL`, `PARSEC_BRAND_LOGO` | The product's name (default Parsec), domain (default BASE_URL's host), support address and icon file (.svg/.png); see `src/brand.ts` (PARSEC-T-24.4) | Optional |
+| `PARSEC_INSTALL_PING`, `PARSEC_INSTALL_PING_URL` | Opt-in daily install count (`on`; self-hosted only; what it sends is in the README and `src/domain/installPing.ts`, PARSEC-T-24.5) | Optional, off |
 | `BED_TYPE` | Bed type written into 3MFs | Default `Textured PEI Plate` |
 | `LOG_LEVEL`, `LOG_FORMAT` | pino level (tests default silent); `text` for readable lines | Optional |
 | `PARSEC_PROJECT` | CLI: which project a command acts on | Optional |
@@ -123,6 +124,9 @@ no entry.
   (`main.ts`, bundled whole into `dist/relay.js` by `npm run build:relay`), image in `relay/Dockerfile`, Pi install
   script `relay/install.sh`. It must never import from `src/domain/`, `src/db/` or `src/config.ts` (it runs on a
   customer's machine with none of that); `test/relayApp.test.ts` runs it end to end against a stand-in printer.
+- `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Diagnostics → Storage,
+  `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
+  README section lists, and never turn it on by default.
 - `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–051 so far).
 - `web/src/{pages,components,lib}` the SPA; `web/public/` static files (`sw.js`, `theme-init.js`).
 - `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.

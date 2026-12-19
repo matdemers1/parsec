@@ -16,6 +16,8 @@ import { closeProblemReport, connectionHealth, listDiag, listProblemReports, ope
 import { bad, body, param } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
 import { BRAND } from "../brand.ts";
+import { join } from "node:path";
+import { storageReport } from "../domain/storage.ts";
 
 /** /api/admin: people, roles, sign-up settings and the audit log (PARSEC-P-18). Browser only: API tokens are refused. */
 export function adminRoutes() {
@@ -128,6 +130,8 @@ export function adminRoutes() {
     return c.json({ events: await listDiag(sql, { before: d.before, limit: d.limit, userId: d.user, printerId: d.printer, kind: d.kind, level: d.level, requestId: d.request }) });
   });
   r.get("/diag/health", auditing, async (c) => c.json({ printers: await connectionHealth(sql) }));
+  // What printer data costs to keep, per printer per day (PARSEC-T-24.5).
+  r.get("/diag/storage", auditing, async (c) => c.json(await storageReport(sql, join(config.dataDir, "printer-history"))));
   r.get("/diag/summary", auditing, async (c) => {
     const [row] = await sql<{ errors: number; drops: number }[]>`
       select count(*) filter (where level = 'error')::int as errors, count(*) filter (where kind = 'conn.down')::int as drops
