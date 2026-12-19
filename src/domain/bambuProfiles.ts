@@ -59,6 +59,8 @@ const LEGACY_FACTS: Record<string, FilamentLine> = {
 export const slug = (s: string) =>
   s
     .toLowerCase()
+    // "Bambu PLA Silk+" and "Bambu PLA Silk" are different lines: '+' is spelt out, not dropped.
+    .replace(/\+/g, "-plus-")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
@@ -70,8 +72,17 @@ export function materialKey(line: string): string {
 /** The filament line a material key names, if the catalogue has it. */
 export function materialLine(key: string, cat = catalogue()): string | null {
   if (LEGACY_LINES[key]) return LEGACY_LINES[key];
-  return Object.keys(cat.lines).find((l) => slug(l) === key) ?? null;
+  const lines = Object.keys(cat.lines);
+  // Keys made before '+' was spelt out ("esun-pla" for eSUN PLA+) still find their line.
+  return lines.find((l) => slug(l) === key) ?? lines.find((l) => slugBeforePlus(l) === key) ?? null;
 }
+
+/** The slug as it was before '+' was spelt out, for keys already saved in projects and colours. */
+const slugBeforePlus = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 
 /** A printer in seed/printer-library.json (read here, not through printers.ts, which pulls in the watcher). */
 export interface LibraryPrinter {
