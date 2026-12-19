@@ -11,7 +11,7 @@ import { syncCardSoon } from "./printerArchive.ts";
 import { diag, Throttle } from "./diag.ts";
 import { hostsFor, maskEmail, type Region } from "../bambu/cloud.ts";
 import { config } from "../config.ts";
-import { capabilities } from "../edition.ts";
+import { capabilities, edition } from "../edition.ts";
 import { notifyUser } from "./admin.ts";
 import { accessToken, markNeedsSignIn } from "./bambuAccounts.ts";
 import { relayHub } from "./relay.ts";
@@ -108,6 +108,8 @@ export async function plateForJob(sql: Sql, printerId: number, job: string | nul
   if (!pr) return null;
   const ref = jobRef(job, pr.code);
   if (!ref) return null;
+  // A name without a project slug is the v1 build's (parsec-X1C-0042-…), which only a self-hosted install has (PARSEC-T-24.2).
+  if (!ref.slug && edition() !== "self") return null;
   const [plate] = ref.slug
     ? await sql<PlateRow[]>`select p.* from plates p join projects pj on pj.id = p.project_id where pj.slug = ${ref.slug} and p.printer_id = ${printerId} and p.seq = ${ref.seq}`
     : await sql<PlateRow[]>`select p.* from plates p join projects pj on pj.id = p.project_id where pj.kind = 'falcon' and p.printer_id = ${printerId} and p.seq = ${ref.seq} order by pj.id limit 1`;

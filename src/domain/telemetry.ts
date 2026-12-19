@@ -1,4 +1,5 @@
 import HMS_TEXT from "./hms-text.json" with { type: "json" };
+import { edition } from "../edition.ts";
 import type { AmsTray, AmsUnit, PrinterIssue, Telemetry, Temp } from "../shared/telemetry.ts";
 
 /**
@@ -52,7 +53,9 @@ const PREFIX_BY_MODEL: Record<string, string> = { x1: "00M", x1c: "00M", x1e: "0
 export const familyPrefix = (model: string, serial?: string | null) => (serial && /^[0-9A-Z]{3}/.test(serial) ? serial.slice(0, 3) : (PREFIX_BY_MODEL[model] ?? "00M"));
 
 const TEXT = HMS_TEXT as { common: { hms: Record<string, string>; error: Record<string, string> }; models: Record<string, { hms: Record<string, string>; error: Record<string, string> }> };
-const lookup = (kind: "hms" | "error", prefix: string, key: string) => TEXT.models[prefix]?.[kind][key] ?? TEXT.common[kind][key] ?? null;
+// Bambu's own error texts are shown by a self-hosted install only; hosted Parsec shows the code and a link to Bambu's
+// wiki (PARSEC-T-24.2).
+const lookup = (kind: "hms" | "error", prefix: string, key: string) => (edition() === "self" ? (TEXT.models[prefix]?.[kind][key] ?? TEXT.common[kind][key] ?? null) : null);
 const wikiFamily = (prefix: string) => ({ "00M": "x1", "03W": "x1", "01S": "p1", "01P": "p1", "039": "a1", "030": "a1-mini" })[prefix];
 const hex4 = (n: number) => (n >>> 0).toString(16).toUpperCase().padStart(4, "0").slice(-4);
 const SEVERITY = { 1: "fatal", 2: "serious", 3: "common", 4: "info" } as const;
@@ -73,7 +76,7 @@ export function hmsIssue(attr: number, code: number, prefix: string): PrinterIss
 export function printErrorIssue(n: number, prefix: string): PrinterIssue | null {
   if (!n) return null;
   const h = (n >>> 0).toString(16).toUpperCase().padStart(8, "0");
-  return { code: `${h.slice(0, 4)}_${h.slice(4)}`, severity: "serious", text: lookup("error", prefix, h), url: null };
+  return { code: `${h.slice(0, 4)}_${h.slice(4)}`, severity: "serious", text: lookup("error", prefix, h), url: edition() === "self" ? null : "https://wiki.bambulab.com/en/hms/home" };
 }
 
 /** What `stg_cur` means. `attention` marks the stages that wait on a person. */

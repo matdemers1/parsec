@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ModelDialog } from "../components/ModelView.tsx";
 import { api } from "../lib/api.ts";
+import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { Checks, ItemList, type Recipe } from "./Kits.tsx";
 import type { LibFile, LibraryData, LibrarySummary } from "./Library.tsx";
@@ -191,6 +192,7 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
   const nav = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
+  const { hosted } = useSession();
   const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<LibrarySummary[]>("/api/libraries") });
   const vaults = (libs.data ?? []).filter((l) => l.profile === "vault-ussa");
   const filaments = useQuery({ queryKey: ["filaments-pla"], queryFn: () => api<{ code: string; name: string; hex: string }[]>("/api/filaments?material=pla-basic"), staleTime: Infinity });
@@ -219,6 +221,8 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
+  // VAULT is a self-hosted library (PARSEC-T-24.2): hosted Parsec doesn't mention it.
+  if (libs.data && !vault && hosted) return null;
   if (libs.data && !vault) return <p className="card p-4 text-sm text-muted">Filling drawers needs the VAULT library: it measures each drawer from VAULT's own files.</p>;
   const chips = <T extends string | number>(label: string, values: readonly T[], value: T, on: (v: T) => void, show = (v: T) => String(v)) => (
     <div className="flex flex-wrap items-center gap-1.5">

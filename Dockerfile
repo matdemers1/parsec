@@ -15,6 +15,14 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY src/db/migrations ./dist/migrations
 COPY seed ./seed
+# The hosted image (docker build --build-arg PARSEC_EDITION=hosted) carries none of the v1 build's data: its parts
+# list, booklet step map and slice tables are the owner's LEGO build (PARSEC-T-24.2). Bambu's printers, profiles and
+# filament colours stay.
+ARG PARSEC_EDITION=self
+ENV PARSEC_EDITION=$PARSEC_EDITION
+RUN if [ "$PARSEC_EDITION" = hosted ]; then \
+      cd seed && rm -f print-order.md booklet-steps.json oriented_250.json standard_250_300.json strength_250_300.json strength_200.json; \
+    fi
 USER node
 EXPOSE 8795
 CMD ["node", "dist/server.js"]

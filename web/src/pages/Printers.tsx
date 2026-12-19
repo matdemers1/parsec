@@ -418,7 +418,7 @@ function Shared({ printer }: { printer: WorkspacePrinter }) {
 
 export function PrinterPage() {
   const { code } = useParams();
-  const { caps } = useSession();
+  const { caps, hosted } = useSession();
   const ws = useWorkspace();
   const live = usePrintersLive();
   const sched = useSchedule(2);
@@ -585,7 +585,7 @@ export function PrinterPage() {
                 {[...t.hms, ...(t.printError ? [t.printError] : [])].map((h) => (
                   <li key={h.code} className="flex flex-wrap items-center gap-3 px-5 py-3">
                     <div className="min-w-[min(100%,16rem)] flex-1">
-                      <div className="text-sm">{h.text ?? "Bambu doesn't describe this code."}</div>
+                      <div className="text-sm">{h.text ?? (hosted ? "Look this code up on Bambu's wiki." : "Bambu doesn't describe this code.")}</div>
                       <div className="font-mono text-[11px] text-fg-muted">
                         {h.code.length > 9 ? "HMS" : "Print error"} {h.code}
                       </div>

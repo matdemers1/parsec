@@ -12,6 +12,7 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 ### Fixed
 
 - Adding a model library under a name someone else already uses is refused, instead of taking over their library.
+- Hosted Parsec now has Bambu's filament colours from its first start.
 
 ### Behind the scenes
 
@@ -22,6 +23,9 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
   key sealed them, so that key can be changed: set the new one, keep the old one in `PARSEC_SECRET_KEY_OLD`, run
   `parsec secrets reseal`.
 - Weekly dependency update checks.
+- Hosted Parsec carries none of this install's own build: a new hosted server starts with no projects or printers,
+  its image leaves out the freighter's parts list, booklet map and slice tables, printer errors show their code and a
+  link to Bambu's wiki, and the VAULT library reader is self-hosted only. Self-hosted Parsec is unchanged.
 
 ## 1.11.0 — 2026-12-18
 

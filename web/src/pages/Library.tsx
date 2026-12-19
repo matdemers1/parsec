@@ -8,6 +8,7 @@ import { int } from "../lib/format.ts";
 import { Addons } from "./Addons.tsx";
 import { MakeGridfinity } from "./Gridfinity.tsx";
 import { KitsTab } from "./Kits.tsx";
+import { useSession } from "../lib/session.tsx";
 import { LibraryTabs } from "../components/Layout.tsx";
 
 /**
@@ -118,6 +119,7 @@ export function LibraryIndex() {
 }
 
 export default function Library() {
+  const { hosted } = useSession();
   const { slug } = useParams();
   const q = useQuery({ queryKey: ["library", slug], queryFn: () => api<LibraryData>(`/api/libraries/${slug}`), staleTime: 60_000 });
   const [kind, setKind] = useState("drawer");
@@ -188,7 +190,7 @@ export default function Library() {
       <div className="flex gap-1 border-b border-line" role="tablist">
         {(d.generated ? (["files", "plan", "kits"] as const) : (["files", "kits"] as const)).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === t ? "border-ginger text-ink" : "border-transparent text-muted"}`} onClick={() => setParams(t === "files" ? {} : { tab: t })}>
-            {t === "files" ? "Files" : t === "plan" ? "Grid planner" : d.generated ? "VAULT kits" : "Kits"}
+            {t === "files" ? "Files" : t === "plan" ? "Grid planner" : d.generated && !hosted ? "VAULT kits" : "Kits"}
           </button>
         ))}
       </div>

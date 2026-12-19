@@ -180,6 +180,11 @@ no entry.
   leaves it behind. Sealed values are `kid.iv.ciphertext.tag`; three-part values are from before key ids and still open.
 - Keep token limits: API tokens must never reach sign-in, tokens, invites, members, the admin panel or LAN codes
   (`docs/API.md`). Sealed secrets (LAN codes, Bambu tokens) are never returned by any route.
+- **Hosted ships none of the owner's own build (PARSEC-T-24.2).** The v1 build (`kind = 'falcon'`: booklet, Print
+  Order importer, LEGO colours, job names without a project slug), Bambu's error texts (`hms-text.json`) and the VAULT
+  reader (`vault-ussa`) are self-hosted only; on hosted, boot removes what migration 003 seeds (`removeSeededBuild` in
+  `src/boot.ts`) and `docker build --build-arg PARSEC_EDITION=hosted` leaves the v1 seed files out of the image. New
+  owner-specific data or text gets the same treatment, with a case in `test/hostedContent.test.ts`.
 - **Hosted never reaches printers or Bambu itself (P-23).** Anything new that dials a printer (MQTT, FTPS, RTSP) or
   calls Bambu's cloud checks `capabilities()` from `src/edition.ts` on the server, not only in the web app, and a test
   covers it in `test/edition.test.ts`. Never gate anything on the self-hosted edition: it stays complete.

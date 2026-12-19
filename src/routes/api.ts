@@ -91,6 +91,7 @@ import { createShareLink, listShareLinks, revokeShareLink } from "../domain/shar
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
 import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS, reachablePrinters, reaches, setPrinterShare } from "../domain/sharing.ts";
 import { audit, can, siteRole } from "../auth/rbac.ts";
+import { edition } from "../edition.ts";
 
 /** Site permissions on top of signing in (PARSEC-P-18). */
 const runPrinters = requirePermission(sql, "printers.manage");
@@ -164,8 +165,9 @@ function sendFile(c: Context, path: string, type: string, filename?: string, cac
   return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers });
 }
 
+// The booklet and LEGO colours are the v1 build's, which only a self-hosted install has (PARSEC-T-24.2).
 const falconOnly = async (c: Context<Env>, next: Next) => {
-  if (c.get("project").kind !== "falcon") return c.json({ error: "this project has no booklet or LEGO colours" }, 404);
+  if (c.get("project").kind !== "falcon" || edition() !== "self") return c.json({ error: "this project has no booklet or LEGO colours" }, 404);
   await next();
 };
 
