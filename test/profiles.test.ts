@@ -9,6 +9,7 @@ import {
   ensureTemplate,
   loadCatalogue,
   materialKey,
+  materialLine,
   nozzlesFor,
   seedCatalogue,
   setCatalogue,
@@ -85,6 +86,12 @@ describe("Bambu Studio's catalogue (PARSEC-T-22.1)", () => {
   it("names materials by line, and parses them by key or name", () => {
     setCatalogue(fakeCatalogue());
     expect(materialKey("Bambu PLA Matte")).toBe("bambu-pla-matte");
+    expect(materialKey("Bambu PLA Silk+")).toBe("bambu-pla-silk-plus");
+    expect(materialKey("Bambu PLA Silk")).toBe("bambu-pla-silk");
+    // A key saved before '+' was spelt out still finds its line.
+    const plus = { ...seedCatalogue(SEED), lines: { "eSUN PLA+": { id: "GFL03", type: "PLA", vendor: "eSUN", density: 1.25, cost: 20, hrc: 0, support: false, soluble: false, temp: 220 } } };
+    expect(materialLine("esun-pla", plus)).toBe("eSUN PLA+");
+    expect(materialLine("esun-pla-plus", plus)).toBe("eSUN PLA+");
     expect(materialKey("Bambu PLA Basic")).toBe("pla-basic");
     expect(parseMaterial("bambu-pla-matte")).toBe("bambu-pla-matte");
     expect(parseMaterial("Bambu PLA Matte")).toBe("bambu-pla-matte");

@@ -12,7 +12,7 @@ import type { Poly } from "../shared/geom.ts";
 import { attachNeeds, placeImported, stageReport } from "./steps.ts";
 import { stlPath } from "./assets.ts";
 import { footprintCached } from "./footprint.ts";
-import { DEFAULT_MATERIAL, MATERIALS, ensureColour, isLegacy, knownMaterial, materialFilaments, materialName, sameColour, type Material } from "./materials.ts";
+import { DEFAULT_MATERIAL, MATERIALS, bambuColourLists, ensureColour, hasBambuColours, isLegacy, knownMaterial, materialFilaments, materialName, sameColour, type Material } from "./materials.ts";
 import { Forbidden, NotFound, projectById, projectDirs } from "./projects.ts";
 import { fitKey, fitMesh, readStl } from "./stl.ts";
 import { BRAND } from "../brand.ts";
@@ -26,6 +26,14 @@ export async function seedFilaments(sql: Sql, seedDir: string) {
     if (!existsSync(path)) continue;
     const { filaments } = JSON.parse(readFileSync(path, "utf8")) as { filaments: Filament[] };
     for (const f of filaments) {
+      await sql`insert into filaments (code, name, hex, material) values (${f.code}, ${f.name}, ${f.hex}, ${material})
+        on conflict (code) do update set name = excluded.name, hex = excluded.hex, material = excluded.material`;
+    }
+  }
+  // Every other Bambu line's colours (PLA Matte, PETG Basic, PLA Silk+…): Bambu's product codes, so they never clash.
+  for (const [material, colours] of bambuColourLists(seedDir)) {
+    if (isLegacy(material)) continue;
+    for (const f of colours) {
       await sql`insert into filaments (code, name, hex, material) values (${f.code}, ${f.name}, ${f.hex}, ${material})
         on conflict (code) do update set name = excluded.name, hex = excluded.hex, material = excluded.material`;
     }
@@ -70,11 +78,11 @@ export async function setProjectMaterial(sql: Sql, projectId: number, material: 
   const used = await sql<Filament[]>`
     select f.code, f.name, f.hex from filaments f where f.material <> ${material}
       and f.code in (select filament_code from parts where project_id = ${projectId} union select unnest(palette) from parts where project_id = ${projectId})`;
-  // Each colour's twin in the new material: the nearest of Bambu's list (PLA Basic, PETG HF), else the same name and hex
+  // Each colour's twin in the new material: the nearest of Bambu's list (any Bambu line), else the same name and hex
   // added as a colour of the new material (PARSEC-T-22.2), so nothing changes colour by surprise.
   const twin = new Map<string, Filament>();
   for (const f of used) {
-    if (isLegacy(material) && palette.length) twin.set(f.code, sameColour(f, palette)!);
+    if (hasBambuColours(material) && palette.length) twin.set(f.code, sameColour(f, palette)!);
     else {
       const code = await ensureColour(sql, material, f.hex, userId, f.name);
       twin.set(f.code, { code, name: f.name, hex: f.hex });

@@ -143,7 +143,7 @@ function ProjectCard() {
           disabled={info!.kind === "falcon" || save.isPending}
           onChange={async (id, m) => {
             const name = m?.name ?? id;
-            const colours = m?.seeded
+            const colours = m?.seeded || m?.bambuColours
               ? `Every part takes the same colour in ${name}`
               : `${name} has no colour list of Bambu's, so every colour carries across as a colour of yours`;
             if (await confirm({ title: `Print this project in ${name}?`, body: `${colours}, is sliced again with its profiles, and the queue re-plans. Printed plates stay as they were.`, action: "Change material" })) save.mutate({ material: id });
