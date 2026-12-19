@@ -267,6 +267,12 @@ and 3MFs live in `/tank/parsec/app`; other projects in `/tank/parsec/projects`. 
 Sign in with D3 Auth is built but dormant until `deploy/d3auth-client.json` is imported in the D3 Auth console and the
 three `D3AUTH_*` values go in `.env`.
 
+## Contributing
+
+Pull requests are welcome, against `canary`. Start with [CONTRIBUTING.md](CONTRIBUTING.md): it covers the branch
+flow, the checks, the [Contributor License Agreement](CLA.md) and the **self-hosting promise** (Parsec stays AGPL and
+complete to self-host, whatever happens with a hosted version).
+
 ## License
 
 Parsec is free software under the [GNU Affero General Public License v3.0](LICENSE) or (at your option) any later

@@ -239,6 +239,13 @@ no entry.
 - A push to `canary` or `main` runs CI only; neither deploys. Promotion pushes to `main` with the Actions token,
   which by GitHub's design starts no new CI run there: the commit already passed CI on `canary`.
 
+## Contributions
+
+Outside pull requests go against `canary` and need the contributor agreement (`CLA.md`), signed by a comment that
+CLA Assistant Lite (`.github/workflows/cla.yml`) records in the `cla-signatures` branch. `CONTRIBUTING.md` carries the
+self-hosting promise: nothing may be built hosted-only except the hosting itself and what only a shared server needs
+(billing, sign-up). Check a change against it.
+
 ## Related
 
 - Foreman project **PARSEC** (requirements, phases, tasks; guidelines GL-001, GL-002, GL-007 are cited in PLAN.md).
