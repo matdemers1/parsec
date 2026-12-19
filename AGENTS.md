@@ -135,6 +135,10 @@ no entry.
   `tools/profiles/make-templates.sh` (need Bambu Studio on a Mac); `seed/oriented_250.json` from
   `tools/profiles/reslice.ts`; `src/domain/hms-text.json` from `node scripts/hms-text.mjs`. Regenerate, don't hand-edit.
 - `slicer/`, `scad/` service images; `deploy/` server env template, D3 Auth client, go2rtc config; `scripts/` deploy.
+- `integrations/home-assistant/` the Home Assistant integration (`custom_components/parsec`, Python, follows
+  `/api/printers/live/stream` with an API token; PARSEC-P-32), a WLED status-light blueprint, and `dev/fake_parsec.py`,
+  a stand-in server for testing it. Not part of the npm build or CI; test it in a throwaway Home Assistant container
+  against the stand-in. If you change `PrinterLive` or the live stream, update the integration too.
 - `docs/` PLAN, API, spikes. Ignored/build output: `dist/`, `tmp/`, `node_modules/`.
 
 ## Conventions

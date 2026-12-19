@@ -8,3 +8,4 @@ pgdata
 /tmp
 coverage
 docs/DEPLOY-LOG.md
+__pycache__/

@@ -7,6 +7,14 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.14.0 — 2026-12-19
+
+### New
+
+- Home Assistant: an integration that brings your printers into Home Assistant through Parsec (status, progress, time
+  left, temperatures, filament, errors, the chamber light), and a blueprint that shows a printer's status on a WLED
+  light strip. See `integrations/home-assistant/`.
+
 ## 1.13.0 — 2026-12-19
 
 ### New

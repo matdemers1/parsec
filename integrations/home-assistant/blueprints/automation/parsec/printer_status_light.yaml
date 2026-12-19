@@ -1,0 +1,215 @@
+blueprint:
+  name: Parsec printer status light
+  description: >-
+    Shows a Parsec printer's status on a light, made for a WLED strip or one of its segments (PARSEC-T-32.2).
+    Printing fills the strip as a progress bar; paused breathes amber; finished stays green for a while, then goes
+    back to idle; an error or a failed print blinks red; offline for two minutes turns the light off.
+    For the progress bar, WLED needs the segment's background colour (colour 2 in WLED) set to black once.
+  domain: automation
+  source_url: https://github.com/matdemers1/parsec/blob/main/integrations/home-assistant/blueprints/automation/parsec/printer_status_light.yaml
+  input:
+    status_entity:
+      name: Printer status
+      description: The printer's Status sensor from the Parsec integration.
+      selector:
+        entity:
+          filter:
+            - integration: parsec
+              domain: sensor
+              device_class: enum
+    progress_entity:
+      name: Printer progress
+      description: The same printer's Progress sensor.
+      selector:
+        entity:
+          filter:
+            - integration: parsec
+              domain: sensor
+    light_entity:
+      name: Light
+      description: The WLED light, or the segment under this printer.
+      selector:
+        entity:
+          filter:
+            - domain: light
+    intensity_entity:
+      name: Effect intensity (for the progress bar)
+      description: >-
+        WLED's Intensity number for the same light or segment. Leave empty to show printing as a plain colour
+        instead of a progress bar.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: number
+    brightness:
+      name: Brightness
+      default: 140
+      selector:
+        number: { min: 1, max: 255, mode: slider }
+    idle:
+      name: When idle
+      default: dim
+      selector:
+        select:
+          options:
+            - { label: "Dim white", value: dim }
+            - { label: "Off", value: "off" }
+    finished_minutes:
+      name: Show finished for (minutes)
+      description: Then the light goes back to idle. 0 keeps it green until the next print.
+      default: 20
+      selector:
+        number: { min: 0, max: 240, unit_of_measurement: min }
+    printing_colour:
+      name: Printing colour
+      default: [40, 110, 255]
+      selector:
+        color_rgb: {}
+    finished_colour:
+      name: Finished colour
+      default: [0, 220, 70]
+      selector:
+        color_rgb: {}
+    paused_colour:
+      name: Paused colour
+      default: [255, 150, 0]
+      selector:
+        color_rgb: {}
+    error_colour:
+      name: Error colour
+      default: [255, 0, 0]
+      selector:
+        color_rgb: {}
+
+mode: restart
+
+triggers:
+  - trigger: state
+    entity_id: !input status_entity
+    id: status
+  # Offline only after a while, so a Parsec restart or a short Wi-Fi drop doesn't blink the light off.
+  - trigger: state
+    entity_id: !input status_entity
+    to: [offline, unavailable, unknown]
+    for: { minutes: 2 }
+    id: gone
+  - trigger: state
+    entity_id: !input progress_entity
+    id: progress
+  - trigger: homeassistant
+    event: start
+    id: status
+
+variables:
+  status_entity: !input status_entity
+  progress_entity: !input progress_entity
+  intensity_entity: !input intensity_entity
+  finished_minutes: !input finished_minutes
+  idle_mode: !input idle
+  status: "{{ states(status_entity) }}"
+  progress: "{{ states(progress_entity) | int(0) }}"
+
+conditions:
+  # A progress change only matters while printing, and never re-runs the finished timer.
+  - condition: template
+    value_template: "{{ trigger.id in ['status', 'gone'] or status == 'printing' }}"
+
+actions:
+  - choose:
+      - alias: Printing
+        conditions: "{{ status == 'printing' }}"
+        sequence:
+          - if: "{{ intensity_entity != '' }}"
+            then:
+              - action: light.turn_on
+                target: { entity_id: !input light_entity }
+                data:
+                  effect: Percent
+                  rgb_color: !input printing_colour
+                  brightness: !input brightness
+              - action: number.set_value
+                target: { entity_id: !input intensity_entity }
+                data:
+                  # WLED's Percent effect lights intensity % of the strip (0-100; above 100 it fills backwards).
+                  value: "{{ [[progress, 1] | max, 100] | min }}"
+            else:
+              - action: light.turn_on
+                target: { entity_id: !input light_entity }
+                data:
+                  effect: Solid
+                  rgb_color: !input printing_colour
+                  brightness: !input brightness
+      - alias: Preparing
+        conditions: "{{ status == 'preparing' }}"
+        sequence:
+          - action: light.turn_on
+            target: { entity_id: !input light_entity }
+            data:
+              effect: Breathe
+              rgb_color: !input printing_colour
+              brightness: !input brightness
+      - alias: Paused
+        conditions: "{{ status == 'paused' }}"
+        sequence:
+          - action: light.turn_on
+            target: { entity_id: !input light_entity }
+            data:
+              effect: Breathe
+              rgb_color: !input paused_colour
+              brightness: !input brightness
+      - alias: Error or failed
+        conditions: "{{ status in ['error', 'failed'] }}"
+        sequence:
+          - action: light.turn_on
+            target: { entity_id: !input light_entity }
+            data:
+              effect: Blink
+              rgb_color: !input error_colour
+              brightness: 255
+      - alias: Finished
+        conditions: "{{ status == 'finished' }}"
+        sequence:
+          - action: light.turn_on
+            target: { entity_id: !input light_entity }
+            data:
+              effect: Solid
+              rgb_color: !input finished_colour
+              brightness: !input brightness
+          - if: "{{ finished_minutes | int > 0 }}"
+            then:
+              # mode: restart cancels this wait when the status changes first.
+              - delay:
+                  minutes: "{{ finished_minutes | int }}"
+              - if: "{{ idle_mode == 'off' }}"
+                then:
+                  - action: light.turn_off
+                    target: { entity_id: !input light_entity }
+                else:
+                  - action: light.turn_on
+                    target: { entity_id: !input light_entity }
+                    data:
+                      effect: Solid
+                      rgb_color: [255, 190, 120]
+                      brightness: 40
+      - alias: Offline for a while
+        conditions: "{{ trigger.id == 'gone' }}"
+        sequence:
+          - action: light.turn_off
+            target: { entity_id: !input light_entity }
+      - alias: Just went offline (wait for the 'gone' trigger)
+        conditions: "{{ status in ['offline', 'unavailable', 'unknown'] }}"
+        sequence: []
+    default:
+      - alias: Idle
+        if: "{{ idle_mode == 'off' }}"
+        then:
+          - action: light.turn_off
+            target: { entity_id: !input light_entity }
+        else:
+          - action: light.turn_on
+            target: { entity_id: !input light_entity }
+            data:
+              effect: Solid
+              rgb_color: [255, 190, 120]
+              brightness: 40

@@ -1,0 +1,71 @@
+# Parsec for Home Assistant
+
+Brings your printers into [Home Assistant](https://www.home-assistant.io/) through Parsec (PARSEC-P-32). Parsec already
+holds the one connection to each printer, so Home Assistant follows Parsec instead of connecting to the printers
+itself: it never adds a second client to a printer's LAN connection, and it sees what Parsec sees (shared printers,
+cloud and relay printers too).
+
+It follows Parsec's live stream (`/api/printers/live/stream`, see [docs/API.md](../../docs/API.md)), so changes show up
+within a second or two, and reads the full list every five minutes in case anything was missed.
+
+## What you get
+
+A device per printer, with:
+
+| Entity | What it is |
+|---|---|
+| **Status** | One word: `offline`, `idle`, `preparing`, `printing`, `paused`, `finished`, `failed` or `error` (a serious or fatal printer error). The one to build lights and automations on |
+| Stage | What it's doing within the job, in words ("Heating the bed", "Paused: filament ran out") |
+| Progress, Time left, Finishes at, Layer, Job | The print in progress |
+| Nozzle, Bed, Chamber | Temperatures, with the target as an attribute |
+| Filament | The spool feeding now, with its colour (`rgb_color`) and how much is left |
+| Speed, Error | Speed level; the first printer error in words, with every one in the `issues` attribute |
+| Needs attention | On for an error, a failed print, or a stage that wants a hand (filament ran out, say) |
+| Door, Connected | Door open; whether Parsec is connected to the printer |
+| Chamber light | Switch it from Home Assistant: needs a **Read and change** token and control of a printer on the LAN |
+| Wi-Fi signal | Off by default |
+
+## Install
+
+1. Copy `custom_components/parsec` into your Home Assistant `config/custom_components/` folder, and restart Home
+   Assistant.
+2. In Parsec, make a token under **Account → API and Claude**. **Read only** is enough for everything but the chamber
+   light.
+3. In Home Assistant, **Settings → Devices and services → Add integration → Parsec**, then enter Parsec's address and
+   the token.
+
+If the token is revoked later, Home Assistant asks for a new one.
+
+## Status lights (WLED)
+
+`blueprints/automation/parsec/printer_status_light.yaml` shows one printer's status on a light, made for a
+[WLED](https://kno.wled.ge/) strip or one segment of it. Copy it to `config/blueprints/automation/parsec/`, then
+**Settings → Automations → Create automation → Use a blueprint**. Make one automation per printer.
+
+| Status | Light |
+|---|---|
+| Printing | A progress bar in the printing colour (WLED's Percent effect); a plain colour if you leave the intensity entity empty |
+| Preparing | Breathes in the printing colour |
+| Paused | Breathes amber |
+| Error, failed | Blinks red |
+| Finished | Green for 20 minutes (you choose), then idle |
+| Idle | Dim warm white, or off |
+| Offline for two minutes | Off. Shorter drops (a Parsec restart) leave the light as it was |
+
+For the progress bar, pick the WLED light's (or segment's) **Intensity** number, and set the segment's background
+colour (colour 2 in WLED) to black once.
+
+To give two printers one strip each half, make two segments in WLED; Home Assistant's WLED integration then has a
+light and an intensity number per segment.
+
+## Trying it without printers
+
+`dev/fake_parsec.py` is a stand-in Parsec with two made-up printers and the token `dev-token` (standard library only):
+
+```bash
+python3 dev/fake_parsec.py 8899
+curl -X POST localhost:8899/fake/printers/1 -d '{"telemetry": {"state": "RUNNING", "job": {"percent": 40}}}'
+```
+
+Point a test Home Assistant at it (from Docker on a Mac: `http://host.docker.internal:8899`). Never develop against
+real printers.

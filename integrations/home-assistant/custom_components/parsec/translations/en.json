@@ -1,0 +1,72 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Parsec",
+        "description": "Home Assistant follows your printers through Parsec, which already watches them. Make a token in Parsec under Account → API and Claude. Read only is enough for status; choose Read and change to switch chamber lights from here.",
+        "data": {
+          "url": "Parsec address",
+          "token": "API token"
+        },
+        "data_description": {
+          "url": "Where you open Parsec, for example https://parsec.example.com",
+          "token": "Shown once when you make it in Parsec."
+        }
+      },
+      "reauth_confirm": {
+        "title": "New Parsec token",
+        "description": "Parsec refused the token for {url}. It may have been revoked or expired. Make a new one under Account → API and Claude.",
+        "data": {
+          "token": "API token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Can't reach Parsec at that address.",
+      "invalid_auth": "Parsec refused that token.",
+      "invalid_url": "That isn't a web address."
+    },
+    "abort": {
+      "already_configured": "This Parsec is already set up.",
+      "reauth_successful": "Token updated."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "offline": "Offline",
+          "idle": "Idle",
+          "preparing": "Preparing",
+          "printing": "Printing",
+          "paused": "Paused",
+          "finished": "Finished",
+          "failed": "Failed",
+          "error": "Error"
+        }
+      },
+      "stage": { "name": "Stage" },
+      "progress": { "name": "Progress" },
+      "remaining": { "name": "Time left" },
+      "finish": { "name": "Finishes at" },
+      "job": { "name": "Job" },
+      "layer": { "name": "Layer" },
+      "nozzle_temp": { "name": "Nozzle" },
+      "bed_temp": { "name": "Bed" },
+      "chamber_temp": { "name": "Chamber" },
+      "filament": { "name": "Filament" },
+      "speed": { "name": "Speed" },
+      "error": { "name": "Error" },
+      "wifi": { "name": "Wi-Fi signal" }
+    },
+    "binary_sensor": {
+      "connected": { "name": "Connected" },
+      "attention": { "name": "Needs attention" },
+      "door": { "name": "Door" }
+    },
+    "light": {
+      "chamber_light": { "name": "Chamber light" }
+    }
+  }
+}

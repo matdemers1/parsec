@@ -101,6 +101,13 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
 - **On the printer**: LAN Only mode plus Developer Mode (current firmware). That disconnects it from Bambu Cloud and the
   Handy app; prints go from Bambu Studio on the local network.
 
+## Home Assistant (P-32)
+
+`integrations/home-assistant/` has a Home Assistant integration that follows your printers through Parsec (status,
+progress, time left, temperatures, filament, errors, the chamber light) with a personal API token, and a blueprint that
+shows a printer's status on a WLED light strip. Install steps are in
+[its README](integrations/home-assistant/README.md). Home Assistant never connects to the printers itself.
+
 ## Editions: self-hosted and hosted (P-23)
 
 One codebase, two editions, picked per install by `PARSEC_EDITION`:
