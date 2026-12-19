@@ -49,6 +49,9 @@ function catalogueWithMore(): BambuCatalogue {
   cat.machines["Bambu Lab X1 Carbon 0.6 nozzle"] = { ...x1c, nozzle: 0.6, filaments: { "Bambu PLA Matte": "Bambu PLA Matte @BBL X1C 0.6 nozzle" } };
   cat.lines["Bambu PLA Matte"] = { id: "GFA01", type: "PLA", vendor: "Bambu Lab", density: 1.32, cost: 19.99, hrc: 0, support: false, soluble: false, temp: 220 };
   cat.lines["Bambu PLA-CF"] = { id: "GFA50", type: "PLA-CF", vendor: "Bambu Lab", density: 1.22, cost: 34.99, hrc: 40, support: false, soluble: false, temp: 230 };
+  // Another brand's line: no colour list of Bambu's, so colours are people's own.
+  cat.machines[name].filaments["Generic PLA"] = "Generic PLA @BBL X1C";
+  cat.lines["Generic PLA"] = { id: "GFL99", type: "PLA", vendor: "Generic", density: 1.24, cost: 20, hrc: 0, support: false, soluble: false, temp: 220 };
   return { ...cat, version: "test", source: "slicer" };
 }
 
@@ -74,25 +77,38 @@ describe("any filament (PARSEC-T-22.2)", () => {
     const r = await j(req("/api/materials", { cookie: me.cookie }));
     expect(r.source).toBe("slicer");
     const matte = r.materials.find((m: { id: string }) => m.id === "bambu-pla-matte");
-    expect(matte).toMatchObject({ name: "Bambu PLA Matte", type: "PLA", density: 1.32, seeded: false });
-    expect(r.materials.find((m: { id: string }) => m.id === "pla-basic")).toMatchObject({ seeded: true });
+    expect(matte).toMatchObject({ name: "Bambu PLA Matte", type: "PLA", density: 1.32, seeded: false, bambuColours: true });
+    expect(r.materials.find((m: { id: string }) => m.id === "pla-basic")).toMatchObject({ seeded: true, bambuColours: true });
+    expect(r.materials.find((m: { id: string }) => m.id === "generic-pla")).toMatchObject({ seeded: false, bambuColours: false });
+  });
+
+  it("has Bambu's colours for every Bambu line, not only PLA Basic and PETG HF", async () => {
+    const names = async (material: string) => ((await j(req(`/api/filament-colours?material=${material}`, { cookie: me.cookie }))) as { name: string; custom: boolean }[]).filter((f) => !f.custom).map((f) => f.name);
+    expect(await names("bambu-pla-matte")).toEqual(expect.arrayContaining(["Charcoal", "Ivory White", "Marine Blue"]));
+    expect((await names("bambu-pla-cf")).length).toBeGreaterThan(3);
+    // PLA Silk+ is its own line with its own colours, not PLA Silk's.
+    const silk = await sql<{ material: string }[]>`select distinct material from filaments where owner_id is null and material like 'bambu-pla-silk%' order by material`;
+    expect(silk.map((r) => r.material)).toEqual(["bambu-pla-silk", "bambu-pla-silk-plus"]);
+    // Gradient spools aren't offered as one flat colour.
+    expect(await names("pla-basic")).not.toContain("Arctic Whisper");
+    expect(await names("generic-pla")).toEqual([]);
   });
 
   it("adds, changes and removes your own colours, which nobody else sees", async () => {
-    const add = await req("/api/filament-colours", { method: "POST", cookie: me.cookie, json: { material: "Bambu PLA Matte", name: "Charcoal", hex: "#333333", costPerKg: 21.5 } });
+    const add = await req("/api/filament-colours", { method: "POST", cookie: me.cookie, json: { material: "Generic PLA", name: "Charcoal", hex: "#333333", costPerKg: 21.5 } });
     expect(add.status).toBe(200);
     const c = await j(add);
-    expect(c).toMatchObject({ material: "bambu-pla-matte", name: "Charcoal", hex: "#333333", custom: true, mine: true, costPerKg: 21.5 });
+    expect(c).toMatchObject({ material: "generic-pla", name: "Charcoal", hex: "#333333", custom: true, mine: true, costPerKg: 21.5 });
     // The same name twice in one material is refused, and a bad hex.
-    expect((await req("/api/filament-colours", { method: "POST", cookie: me.cookie, json: { material: "bambu-pla-matte", name: "charcoal", hex: "#111111" } })).status).toBe(400);
-    expect((await req("/api/filament-colours", { method: "POST", cookie: me.cookie, json: { material: "bambu-pla-matte", name: "Teal", hex: "teal" } })).status).toBe(400);
+    expect((await req("/api/filament-colours", { method: "POST", cookie: me.cookie, json: { material: "generic-pla", name: "charcoal", hex: "#111111" } })).status).toBe(400);
+    expect((await req("/api/filament-colours", { method: "POST", cookie: me.cookie, json: { material: "generic-pla", name: "Teal", hex: "teal" } })).status).toBe(400);
     expect((await req("/api/filament-colours", { method: "POST", cookie: me.cookie, json: { material: "unobtainium", name: "Teal", hex: "#008080" } })).status).toBe(400);
 
-    const mine = await j(req("/api/filament-colours?material=bambu-pla-matte", { cookie: me.cookie }));
+    const mine = await j(req("/api/filament-colours?material=generic-pla", { cookie: me.cookie }));
     expect(mine.map((f: { name: string }) => f.name)).toEqual(["Charcoal"]);
-    expect(await j(req("/api/filament-colours?material=bambu-pla-matte", { cookie: other.cookie }))).toEqual([]);
+    expect(await j(req("/api/filament-colours?material=generic-pla", { cookie: other.cookie }))).toEqual([]);
     // The library's filament list shows it to you only.
-    const names = async (cookie: string) => ((await j(req("/api/filaments?material=bambu-pla-matte", { cookie }))) as { name: string }[]).map((f) => f.name);
+    const names = async (cookie: string) => ((await j(req("/api/filaments?material=generic-pla", { cookie }))) as { name: string }[]).map((f) => f.name);
     expect(await names(me.cookie)).toEqual(["Charcoal"]);
     expect(await names(other.cookie)).toEqual([]);
     // Bambu's own colours come with everyone's list, and can't be changed.
@@ -104,22 +120,26 @@ describe("any filament (PARSEC-T-22.2)", () => {
     const [row] = await sql`select hex, cost_per_kg from filaments where code = ${c.code}`;
     expect(row).toEqual({ hex: "#2B2B2B", cost_per_kg: null });
     expect((await req(`/api/filament-colours/${c.code}`, { method: "DELETE", cookie: me.cookie })).status).toBe(200);
-    expect(await j(req("/api/filament-colours?material=bambu-pla-matte", { cookie: me.cookie }))).toEqual([]);
+    expect(await j(req("/api/filament-colours?material=generic-pla", { cookie: me.cookie }))).toEqual([]);
   });
 
   it("switches a project to a filament with no colour list, carrying its colours across", async () => {
-    const p = await j(req("/api/projects", { method: "POST", cookie: me.cookie, json: { name: "Matte things", printerIds: [x1c] } }));
+    const p = await j(req("/api/projects", { method: "POST", cookie: me.cookie, json: { name: "Generic things", printerIds: [x1c] } }));
     await sql`insert into parts (project_id, elem, n, colour, filament_code, qty, page, stl)
       values (${p.id}, 'a', 1, 'Red', '10200', 2, 1, 'a.stl')`;
-    const r = await req(`/api/p/${p.slug}/project`, { method: "PATCH", cookie: me.cookie, json: { material: "PLA Matte" } });
+    const r = await req(`/api/p/${p.slug}/project`, { method: "PATCH", cookie: me.cookie, json: { material: "Generic PLA" } });
     expect(r.status).toBe(200);
     const [part] = await sql<{ filament_code: string; colour: string }[]>`select filament_code, colour from parts where project_id = ${p.id}`;
     const [f] = await sql`select name, hex, material, owner_id from filaments where code = ${part.filament_code}`;
-    expect(f).toMatchObject({ name: "Red", material: "bambu-pla-matte", owner_id: me.id });
+    expect(f).toMatchObject({ name: "Red", material: "generic-pla", owner_id: me.id });
     expect(part.colour).toBe("Red");
     // Back to PLA Basic: Bambu's own Red again.
     await req(`/api/p/${p.slug}/project`, { method: "PATCH", cookie: me.cookie, json: { material: "pla-basic" } });
     expect((await sql`select filament_code from parts where project_id = ${p.id}`)[0].filament_code).toBe("10200");
+    // To a Bambu line: Bambu's own colour of that line, nobody's custom one.
+    await req(`/api/p/${p.slug}/project`, { method: "PATCH", cookie: me.cookie, json: { material: "PLA Matte" } });
+    const [m] = await sql`select f.material, f.owner_id from parts p join filaments f on f.code = p.filament_code where p.project_id = ${p.id}`;
+    expect(m).toEqual({ material: "bambu-pla-matte", owner_id: null });
     // A material the catalogue doesn't have is refused.
     expect((await req(`/api/p/${p.slug}/project`, { method: "PATCH", cookie: me.cookie, json: { material: "unobtainium" } })).status).toBe(400);
   });

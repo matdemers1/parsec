@@ -47,7 +47,8 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   PLA-CF, Polymaker, eSUN…), picked in New project or project Settings. The slicer service lists them (`/catalog`) and
   writes the project settings for each printer, nozzle and filament count (`/template`); Parsec caches both in
   `DATA_DIR`. Without the slicer service it offers PLA Basic and PETG HF from the seed.
-- **Your own colours**: PLA Basic and PETG HF come with Bambu's colour list. For any filament you can add colours
+- **Your own colours**: every Bambu filament comes with Bambu's colour list (`seed/bambu-colours.json`, made from
+  Bambu Studio's own list by `tools/profiles/colours.py`). For any filament you can add colours
   (name, hex, optional price per kg) on the project's Materials page; the price goes into the plate 3MFs, so printer
   history and Stats count it.
 - **Nozzles** (printer page): size and material per printer, or "use what it reports". Slices are per nozzle; a
