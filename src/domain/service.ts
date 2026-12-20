@@ -301,6 +301,9 @@ export interface PlateRow {
   fail_count: number;
   started_at: Date | null;
   done_at: Date | null;
+  /** When someone said how the finished plate went; null on a done plate is waiting for an answer. */
+  checked_at?: Date | null;
+  outcome?: CheckInOutcome | null;
 }
 
 export type PlateAction = "start" | "done" | "failed";
@@ -324,7 +327,8 @@ export async function plateAction(sql: Sql, projectId: number, id: number, actio
       await tx`update plates set status = 'printing', started_at = now() where id = ${id}`;
     } else if (action === "done") {
       if (p.status === "done") throw new ConflictError("plate is already done");
-      await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now() where id = ${id}`;
+      // A fresh plate off the bed: the check-in asks how it went (PARSEC: print check-in).
+      await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now(), checked_at = null, outcome = null where id = ${id}`;
       await chargePlate(tx as unknown as Sql, id);
     } else {
       if (p.status !== "printing") throw new ConflictError("only a printing plate can fail");
@@ -373,20 +377,54 @@ export async function undo(sql: Sql, projectId: number, eventId: number, userId:
  * The plate keeps them, as it's still what was printed; the re-plan queues them with the part's fit as it is now.
  */
 export async function reprintPieces(sql: Sql, projectId: number, plateId: number, elem: string, count: number, userId: string | null) {
-  const label = await sql.begin(async (tx) => {
+  const label = await sql.begin(async (tx) => markReprints(tx as unknown as Sql, projectId, plateId, [{ elem, count }], userId));
+  return replan(sql, projectId, userId, label);
+}
+
+/** Set how many of each part on a started plate print again, in one transaction: the reprint label for the re-plan. */
+async function markReprints(tx: Sql, projectId: number, plateId: number, items: { elem: string; count: number }[], userId: string | null) {
+  const done: string[] = [];
+  let name = "";
+  for (const { elem, count } of items) {
     const [p] = await tx<{ seq: number; status: string; code: string; n: number; scrapped: number }[]>`
       select p.seq, p.status, pr.code, i.count as n, i.scrapped from plates p join printers pr on pr.id = p.printer_id
       join plate_items i on i.plate_id = p.id and i.elem = ${elem} where p.id = ${plateId} and p.project_id = ${projectId} for update of i`;
     if (!p) throw new ConflictError(`plate has no ${elem}`);
     if (p.status === "queued") throw new ConflictError("this plate hasn't printed yet");
     if (count > p.n) throw new ConflictError(`the plate only has ${p.n} of ${elem}`);
-    const name = `${p.code.toUpperCase()} #${String(p.seq).padStart(4, "0")}`;
+    name = `${p.code.toUpperCase()} #${String(p.seq).padStart(4, "0")}`;
+    // Several at once (a check-in) lists every part on the plate: only the ones that change are news.
+    if (items.length > 1 && p.scrapped === count) continue;
     await tx`update plate_items set scrapped = ${count} where plate_id = ${plateId} and elem = ${elem}`;
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'reprint',
       ${tx.json({ plateId, plate: name, elem, from: p.scrapped, to: count })})`;
-    return `reprint ${count} × ${elem} from ${name}`;
+    done.push(`${count} × ${elem}`);
+  }
+  return `reprint ${done.join(", ") || "nothing new"} from ${name}`;
+}
+
+export type CheckInOutcome = "good" | "some";
+
+/**
+ * How a finished plate went (PARSEC: print check-in). "good": every piece is fine. "some": the pieces in `failed`
+ * (part and how many) came out unusable, so they're sent to print again, all in one re-plan. Answering again replaces
+ * the last answer: a part left out of a second "some" keeps the reprint the first one set.
+ */
+export async function checkInPlate(sql: Sql, projectId: number, plateId: number, outcome: CheckInOutcome, failed: { elem: string; count: number }[], userId: string | null) {
+  // Every part given is set as given, 0 included: changing an answer can take a part's reprint back.
+  const items = outcome === "some" ? failed : [];
+  if (outcome === "some" && !items.some((f) => f.count > 0)) throw new ConflictError("say which pieces failed, or answer that it all went well");
+  const label = await sql.begin(async (tx) => {
+    const [p] = await tx<{ status: string; seq: number }[]>`select status, seq from plates where id = ${plateId} and project_id = ${projectId} for update`;
+    if (!p) throw new ConflictError("no such plate");
+    if (p.status !== "done") throw new ConflictError(`plate is ${p.status}: check in once it's done`);
+    await tx`update plates set checked_at = now(), outcome = ${outcome} where id = ${plateId}`;
+    // No plate_id, like a reprint: a check-in isn't a change to undo, and mustn't block undoing the plate's "done".
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'check_in',
+      ${tx.json({ plateId, plate: p.seq, outcome, failed: items.filter((f) => f.count > 0) })})`;
+    return outcome === "some" ? markReprints(tx as unknown as Sql, projectId, plateId, items, userId) : null;
   });
-  return replan(sql, projectId, userId, label);
+  return { outcome, replan: label ? await replan(sql, projectId, userId, label) : null };
 }
 
 /** Done counts per element, less the pieces being reprinted. */

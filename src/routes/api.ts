@@ -21,13 +21,14 @@ import {
   projectModel,
   replan,
   reprintPieces,
+  checkInPlate,
   setProjectMaterial,
   undo,
   UNDO_WINDOW_MS,
   type PlateAction,
   type PlateRow,
 } from "../domain/service.ts";
-import { DEFAULT_SETTINGS, projectPrinters, saveSettings, towerSpot, type Rect } from "../domain/settings.ts";
+import { DEFAULT_SETTINGS, projectPrinters, saveSettings, towerSpot, UNPLANNED_SETTINGS, type Rect } from "../domain/settings.ts";
 import { buildableTo, pagePath } from "../domain/booklet.ts";
 import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
 import { PlanRequired, requireLivePrinter } from "../domain/plans.ts";
@@ -115,7 +116,13 @@ const BED_TYPE = process.env.BED_TYPE ?? "Textured PEI Plate";
 type PrinterNames = Map<number, { code: string; name: string }>;
 type StepNames = Map<number, { name: string; section: string }>;
 
-const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: string }>, printers: PrinterNames, steps?: StepNames) => ({
+/**
+ * How a done plate went (PARSEC: print check-in): "pending" while nobody has said, when `ask` (the project's checkIn
+ * setting); else what was said. Null for a plate that isn't done, or a pending one when the project doesn't ask.
+ */
+const checkInState = (p: PlateRow, ask: boolean) => (p.status !== "done" ? null : p.checked_at ? (p.outcome ?? "good") : ask ? "pending" : null);
+
+const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: string }>, printers: PrinterNames, steps?: StepNames, ask = false) => ({
   id: p.id,
   printerId: p.printer_id,
   printer: printers.get(p.printer_id)?.code ?? String(p.printer_id),
@@ -142,6 +149,7 @@ const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: stri
   editedAt: p.edited_at,
   startedAt: p.started_at,
   doneAt: p.done_at,
+  checkIn: checkInState(p, ask),
   items: Object.entries(p.layout.reduce<Record<string, number>>((a, l) => ((a[l.elem] = (a[l.elem] ?? 0) + 1), a), {})).map(([elem, count]) => ({ elem, count })),
 });
 
@@ -326,7 +334,7 @@ function projectRoutes() {
         loaded: loaded.get(pr.id) ?? null,
         printing: printing.map((p) => plateView(p, filaments, names, steps)),
         queued: queued.map((p) => plateView(p, filaments, names, steps)),
-        recent: recent.map((p) => plateView(p, filaments, names, steps)),
+        recent: recent.map((p) => plateView(p, filaments, names, steps, c.get("project").settings.checkIn)),
       });
     }
     return c.json({ printers: out });
@@ -339,7 +347,7 @@ function projectRoutes() {
     const s = c.get("project").settings;
     // Outlines for the editor: each piece's footprint at 1:1, keyed elem|down; draw it at `scale`, turned by `rot`.
     const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
-    const view = plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c)));
+    const view = plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c)), s.checkIn);
     const scrapped = new Map((await sql<{ elem: string; scrapped: number }[]>`select elem, scrapped from plate_items where plate_id = ${p.id}`).map((r) => [r.elem, r.scrapped]));
     const withSupports = new Set((await sql<{ elem: string }[]>`select elem from parts where project_id = ${pid(c)} and supports and elem in ${sql([...new Set(p.layout.map((l) => l.elem)), ""])}`).map((r) => r.elem));
     // While it prints on a watched printer: how far along it is, from the printer's last report.
@@ -476,6 +484,21 @@ function projectRoutes() {
     const b = z.object({ elem: z.string().min(1).max(40), count: z.number().int().min(0) }).safeParse(await c.req.json().catch(() => null));
     if (!b.success) return c.json({ error: "send elem and count (0 or more)" }, 400);
     return c.json(await reprintPieces(sql, pid(c), Number(param(c, "id")), b.data.elem, b.data.count, uid(c)));
+  });
+
+  /**
+   * How a finished plate went (PARSEC: print check-in): "good", or "some" with the pieces that failed ({elem, count}
+   * each), which are printed again in one re-plan.
+   */
+  r.post("/plates/:id/check-in", edit, async (c) => {
+    const b = z
+      .object({
+        outcome: z.enum(["good", "some"]),
+        failed: z.array(z.object({ elem: z.string().min(1).max(40), count: z.number().int().min(0) })).max(500).default([]),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!b.success) return c.json({ error: "send outcome (good or some) and, for some, failed: [{elem, count}]" }, 400);
+    return c.json(await checkInPlate(sql, pid(c), Number(param(c, "id")), b.data.outcome, b.data.failed, uid(c)));
   });
 
   /** "It printed fine": dismiss the watcher's question about this plate. */
@@ -1008,10 +1031,13 @@ function projectRoutes() {
         spoolGrams: z.number().min(100).max(10_000).optional(),
         likeParts: z.boolean().optional(),
         soloMin: z.number().int().min(0).max(100_000).optional(),
+        checkIn: z.boolean().optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     await saveSettings(sql, pid(c), b.data);
+    // Only settings the planner never reads (the check-in): nothing to re-plan.
+    if (Object.keys(b.data).length && Object.keys(b.data).every((k) => UNPLANNED_SETTINGS.includes(k as keyof typeof b.data))) return c.json({ saved: Object.keys(b.data) });
     return c.json(await replan(sql, pid(c), uid(c), `settings ${Object.keys(b.data).join(", ")}`));
   });
 

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { coverage, plateMatches, SPARE, type PlateFilter } from "../../../src/shared/plateFilter.ts";
 import { Empty, Spinner } from "../components/bits.tsx";
+import { CheckInPrompt } from "../components/CheckIn.tsx";
 import { PauseButton, PlateActions, PlatePrinting, PlateSummary, PrinterLive, ReplanButton } from "../components/plates.tsx";
 import { api, type Queue } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
@@ -94,8 +95,11 @@ export default function Queues() {
               <div className="border-t border-line px-4 py-3">
                 <div className="label mb-2">Recently done</div>
                 {pr.recent.map((p) => (
-                  <div key={p.id} className="py-1 opacity-70">
-                    <PlateSummary plate={p} compact />
+                  <div key={p.id} className="space-y-2 py-1">
+                    <div className="opacity-70">
+                      <PlateSummary plate={p} compact />
+                    </div>
+                    <CheckInPrompt plate={p} />
                   </div>
                 ))}
               </div>

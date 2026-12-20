@@ -20,6 +20,8 @@ export interface Alert {
   body: string;
   /** Repeats with the same key within a few minutes are dropped. */
   key: string;
+  /** The printer's job name, on a finished print: the link can open that plate's check-in (PARSEC: print check-in). */
+  job?: string | null;
 }
 
 /** What the last report said, for telling what's new. */
@@ -63,7 +65,7 @@ export function alertsFor(prev: AlertState | null, t: Telemetry, printer: string
   } else if (t.state === "IDLE" && was) {
     out.push({ kind: "failed", title: `${printer}: print stopped`, body: `${job} ended before it finished`, key: `stopped:${job}` });
   } else if (t.state === "FINISH" && was) {
-    out.push({ kind: "finished", title: `${printer} finished ${job}`, body: "Clear the bed for the next plate.", key: `finish:${job}` });
+    out.push({ kind: "finished", title: `${printer} finished ${job}`, body: "Clear the bed for the next plate.", key: `finish:${job}`, job: t.job.name ?? prev.job });
   }
   return { alerts: out, next };
 }
@@ -173,19 +175,33 @@ export async function sendWeb(sql: Sql, secretKey: string, baseUrl: string, user
 const recent = new Map<string, number>();
 const QUIET_MS = 10 * 60_000;
 
-/** Send a printer's new alerts to its owner on the channels they chose. Failures are logged, never thrown. */
-export async function notify(sql: Sql, secretKey: string, baseUrl: string, printerId: number, alerts: Alert[], log: (s: string) => void = console.log) {
+/**
+ * Send a printer's new alerts to its owner on the channels they chose. Failures are logged, never thrown. A finished
+ * print of one of the owner's plates links to that plate, which asks how it went, when `checkInFor` finds one.
+ */
+export async function notify(
+  sql: Sql,
+  secretKey: string,
+  baseUrl: string,
+  printerId: number,
+  alerts: Alert[],
+  log: (s: string) => void = console.log,
+  checkInFor?: (job: string) => Promise<string | null>,
+) {
   if (!alerts.length) return;
   const [p] = await sql<{ owner_id: string; code: string }[]>`select owner_id, code from printers where id = ${printerId}`;
   if (!p) return;
   const s = await alertSettings(sql, secretKey, p.owner_id);
   const link = `${baseUrl}/printers/${p.code}`;
-  for (const a of alerts) {
+  for (let a of alerts) {
     const k = `${printerId}:${a.key}`;
     if (Date.now() - (recent.get(k) ?? 0) < QUIET_MS) continue;
     recent.set(k, Date.now());
-    if (s.barkUrl && s.bark[a.kind]) await sendBark(s.barkUrl, a, link).catch((e) => log(`[alerts] Bark: ${(e as Error).message}`));
-    if (s.web[a.kind]) await sendWeb(sql, secretKey, baseUrl, p.owner_id, a, link).catch((e) => log(`[alerts] browser: ${(e as Error).message}`));
+    const plate = a.kind === "finished" && a.job && checkInFor ? await checkInFor(a.job).catch(() => null) : null;
+    if (plate) a = { ...a, body: "Clear the bed, then say how it went: failed pieces can print again." };
+    const to = plate ? `${baseUrl}${plate}` : link;
+    if (s.barkUrl && s.bark[a.kind]) await sendBark(s.barkUrl, a, to).catch((e) => log(`[alerts] Bark: ${(e as Error).message}`));
+    if (s.web[a.kind]) await sendWeb(sql, secretKey, baseUrl, p.owner_id, a, to).catch((e) => log(`[alerts] browser: ${(e as Error).message}`));
     log(`[alerts] printer ${printerId}: ${a.kind}: ${a.title}`);
   }
 }

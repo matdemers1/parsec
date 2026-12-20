@@ -250,6 +250,7 @@ interface EventRow {
   seq: number | null;
   by: string | null;
   undone_at: string | null;
+  after?: Record<string, unknown> | null;
 }
 
 const plateNo = (e: EventRow) => (e.seq !== null ? ` #${e.seq}` : "");
@@ -259,6 +260,11 @@ const ACTION: Record<string, (e: EventRow) => string> = {
   start: (e) => `Started plate${plateNo(e)}${onPrinter(e)}`,
   failed: (e) => `Plate${plateNo(e)} failed and went back in the queue`,
   reprint: (e) => `Queued a reprint${e.seq !== null ? ` from plate #${e.seq}` : ""}`,
+  check_in: (e) => {
+    const a = e.after ?? {};
+    const n = Array.isArray(a.failed) ? (a.failed as { count: number }[]).reduce((t, f) => t + f.count, 0) : 0;
+    return `Checked in plate${typeof a.plate === "number" ? ` #${a.plate}` : ""}: ${a.outcome === "some" ? `${n} ${n === 1 ? "piece" : "pieces"} to print again` : "all good"}`;
+  },
   import: () => "Imported files",
   project_created: () => "Made the project",
   project_updated: () => "Changed the project's details",

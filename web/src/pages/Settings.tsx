@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Spinner } from "../components/bits.tsx";
 import { PauseButton, ReplanButton } from "../components/plates.tsx";
+import { Switch } from "../components/printerControls.tsx";
 import { api, type Material, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
 import { MaterialPicker } from "../components/MaterialPicker.tsx";
 import { ago, date } from "../lib/format.ts";
@@ -36,6 +37,7 @@ export default function Settings() {
         </section>
       )}
       <Build />
+      <AfterPrint />
       {info.kind === "falcon" && <Files />}
       <Sources />
       <Activity />
@@ -436,7 +438,8 @@ function Build() {
     if (q.data && !draft) setDraft(q.data.settings);
   }, [q.data, draft]);
   const save = useMutation({
-    mutationFn: (s: S) => api<{ plates: number; needsSplit: string[] }>(`${base}/settings`, { method: "PATCH", json: s }),
+    // The check-in switch saves on its own (AfterPrint): this draft's copy of it may be stale.
+    mutationFn: ({ checkIn: _checkIn, ...s }: S) => api<{ plates: number; needsSplit: string[] }>(`${base}/settings`, { method: "PATCH", json: s }),
     onSuccess: (r) => {
       toast({ text: `Saved and re-planned: ${r.plates} plates, ${r.needsSplit.length} parts need splitting`, tone: "good" });
       refresh();
@@ -521,6 +524,37 @@ function Build() {
         <ReplanButton />
       </div>
       <p className="text-xs text-muted">Re-planning only touches plates that haven't started. Printing and done plates stay as they are.</p>
+    </section>
+  );
+}
+
+/** The print check-in: ask how each plate went when it comes off the bed. Saved at once; nothing re-plans. */
+function AfterPrint() {
+  const { base } = useProject();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: [base, "settings"], queryFn: () => api<{ settings: S; defaults: S }>(`${base}/settings`) });
+  const save = useMutation({
+    mutationFn: (checkIn: boolean) => api(`${base}/settings`, { method: "PATCH", json: { checkIn } }),
+    onSuccess: (_r, on) => toast({ text: on ? "Finished plates will ask how they went." : "Finished plates won't ask any more.", tone: "good" }),
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+    onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
+  });
+  if (!q.data) return null;
+  const on = save.isPending ? save.variables : (q.data.settings.checkIn ?? true);
+  return (
+    <section className="card space-y-2 p-4">
+      <h2 className="text-base font-semibold">After each print</h2>
+      <label className="flex items-start gap-3 text-sm">
+        <Switch on={on} disabled={save.isPending} label="Ask how each print went" onChange={(v) => save.mutate(v)} />
+        <span>
+          <span className="font-medium">Ask how each print went</span>
+          <span className="block text-xs text-muted">
+            When a plate comes off the bed, its page, Queues and Home ask how it came out. Say which pieces failed and they print again. A finished-print
+            notification opens the question.
+          </span>
+        </span>
+      </label>
     </section>
   );
 }

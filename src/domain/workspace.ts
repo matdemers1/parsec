@@ -18,7 +18,7 @@ export type Severity = "bad" | "warn" | "info";
 
 export interface Attention {
   id: string;
-  kind: "ask" | "idle" | "finishing" | "short" | "paused" | "late" | "too_big" | "empty";
+  kind: "ask" | "checkin" | "idle" | "finishing" | "short" | "paused" | "late" | "too_big" | "empty";
   severity: Severity;
   title: string;
   detail: string;
@@ -384,6 +384,26 @@ export async function workspace(sql: Sql, userId: string) {
       });
     }
   }
+  // Plates off the bed that nobody has said how they went (PARSEC: print check-in), in projects that ask, newest first.
+  const askIn = [...h.values()].filter((x) => x.p.role && x.p.role !== "view" && x.o.settings.checkIn).map((x) => x.p.id);
+  const unchecked = askIn.length
+    ? await sql<{ id: number; seq: number; slug: string; project: string; project_id: number; printer_id: number; printer: string; pieces: number }[]>`
+        select p.id, p.seq, pj.slug, pj.name as project, pj.id as project_id, p.printer_id, pr.name as printer, p.pieces
+        from plates p join projects pj on pj.id = p.project_id join printers pr on pr.id = p.printer_id
+        where p.project_id = any(${askIn}::int[]) and p.status = 'done' and p.checked_at is null and p.done_at > now() - interval '14 days'
+        order by p.done_at desc limit 6`
+    : [];
+  for (const u of unchecked)
+    attention.push({
+      id: `checkin-${u.id}`,
+      kind: "checkin",
+      severity: "info",
+      title: `${u.printer} finished ${u.project} #${u.seq}`,
+      detail: `How did ${u.pieces === 1 ? "it" : `the ${u.pieces} pieces`} come out?`,
+      projectId: u.project_id,
+      printerId: u.printer_id,
+      action: { label: "Check in", to: `/p/${u.slug}/plates/${u.id}` },
+    });
   for (const s of shortByCode.values()) {
     const missing = Math.max(0, s.need - s.onHand);
     attention.push({
@@ -411,7 +431,7 @@ export async function workspace(sql: Sql, userId: string) {
       attention.push({ id: `empty-${c.id}`, kind: "empty", severity: "info", title: `${c.name} has no parts yet`, detail: "Import files or share a drop-off link", projectId: c.id, printerId: null, action: { label: "Import files", to: `/p/${c.slug}/import` } });
   }
   const rank: Record<Severity, number> = { bad: 0, warn: 1, info: 2 };
-  const kindRank: Attention["kind"][] = ["ask", "short", "idle", "paused", "late", "finishing", "too_big", "empty"];
+  const kindRank: Attention["kind"][] = ["ask", "checkin", "short", "idle", "paused", "late", "finishing", "too_big", "empty"];
   attention.sort((a, b) => rank[a.severity] - rank[b.severity] || kindRank.indexOf(a.kind) - kindRank.indexOf(b.kind));
 
   return { projects: cards, archived: all.filter((p) => p.archivedAt && !p.runout).map((p) => ({ id: p.id, slug: p.slug, name: p.name, archivedAt: p.archivedAt })), printers: printerCards, attention };

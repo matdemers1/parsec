@@ -12,7 +12,7 @@ import { sql } from "./db/index.ts";
 import { replan } from "./domain/service.ts";
 import { backendFromEnv, setSliceSeedDir, startSliceWorker } from "./domain/slicing.ts";
 import { loadCatalogue } from "./domain/bambuProfiles.ts";
-import { printerEvents, startWatcher } from "./domain/watcher.ts";
+import { checkInPath, printerEvents, startWatcher } from "./domain/watcher.ts";
 import { notify, type Alert } from "./domain/alerts.ts";
 import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
 import { RawArchive } from "./domain/history.ts";
@@ -70,7 +70,7 @@ if (process.env.PARSEC_WATCH !== "off") {
   void sql<{ id: number }[]>`select id from printers`.then((rows) => rows.forEach((r) => void raw.compress(r.id))).catch(() => {});
 }
 // Alerts (PARSEC-T-17.6): what the watcher sees go to each printer's owner by Bark and browser notification.
-printerEvents.on("alerts", (printerId: number, alerts: Alert[]) => void notify(sql, config.secretKey, config.baseUrl, printerId, alerts));
+printerEvents.on("alerts", (printerId: number, alerts: Alert[]) => void notify(sql, config.secretKey, config.baseUrl, printerId, alerts, console.log, (job) => checkInPath(sql, printerId, job)));
 // Live camera (PARSEC-T-17.3): off unless GO2RTC_URL points at the camera service.
 if (caps.camera) startCameraSync(sql, config.secretKey);
 process.on("unhandledRejection", (e) => log.error({ component: "unhandled", err: e }, "unhandled rejection"));

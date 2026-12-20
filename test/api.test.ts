@@ -227,6 +227,68 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(await printed()).toBe(p0);
   });
 
+  it("a finished plate asks how it went; failed pieces print again in one re-plan (print check-in)", async () => {
+    const p = await front("x1c");
+    expect((await req(`/api/plates/${p.id}/start`, { method: "POST", cookie })).status).toBe(200);
+    // Not done yet: nothing to say.
+    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBeNull();
+    expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good" } })).status).toBe(409);
+    const done = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
+    const v = await j(req(`/api/plates/${p.id}`));
+    expect(v.checkIn).toBe("pending");
+    const x1c = (await j(req("/api/queues?limit=1"))).printers.find((x: { code: string }) => x.code === "x1c");
+    expect(x1c.recent.find((r: { id: number }) => r.id === p.id).checkIn).toBe("pending");
+    expect((await j(req("/api/workspace", { cookie }))).attention.some((a: { id: string }) => a.id === `checkin-${p.id}`)).toBe(true);
+    // Viewers and strangers can't answer; "some" needs a failed piece.
+    expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", json: { outcome: "good" } })).status).toBe(401);
+    expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "some", failed: [] } })).status).toBe(409);
+    expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "meh" } })).status).toBe(400);
+
+    const [item] = [...v.items].sort((a: { count: number }, b: { count: number }) => b.count - a.count) as { elem: string; count: number }[];
+    const queued = async () =>
+      (await sql<{ n: number }[]>`select coalesce(sum(i.count), 0)::int as n from plate_items i join plates p on p.id = i.plate_id where p.status = 'queued' and i.elem = ${item.elem}`)[0].n;
+    const q0 = await queued();
+    const p0 = await printed();
+    // Every part on the plate is sent; only the failed ones change.
+    const failed = v.items.map((i: { elem: string }) => ({ elem: i.elem, count: i.elem === item.elem ? 1 : 0 }));
+    const r = await j(req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "some", failed } }));
+    expect(r.outcome).toBe("some");
+    expect(r.replan.plates).toBeGreaterThan(0);
+    expect(await queued()).toBe(q0 + 1);
+    expect(await printed()).toBe(p0 - 1);
+    const after = await j(req(`/api/plates/${p.id}`));
+    expect(after.checkIn).toBe("some");
+    expect(after.items.find((i: { elem: string }) => i.elem === item.elem).reprint).toBe(1);
+    expect((await j(req("/api/workspace", { cookie }))).attention.some((a: { id: string }) => a.id === `checkin-${p.id}`)).toBe(false);
+    const [ev] = await sql<{ after: { plateId: number; outcome: string; failed: unknown[] } }[]>`select after from events where action = 'check_in' order by id desc limit 1`;
+    expect(ev.after).toMatchObject({ plateId: p.id, outcome: "some", failed: [{ elem: item.elem, count: 1 }] });
+
+    // An answer with nothing failed is refused, and the last answer stands.
+    expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "some", failed: failed.map((f: { elem: string }) => ({ ...f, count: 0 })) } })).status).toBe(409);
+    expect(await queued()).toBe(q0 + 1);
+    expect((await req(`/api/plates/${p.id}/reprint`, { method: "POST", cookie, json: { elem: item.elem, count: 0 } })).status).toBe(200);
+    expect(await queued()).toBe(q0);
+    // "All good" re-plans nothing.
+    const good = await j(req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good" } }));
+    expect(good).toEqual({ outcome: "good", replan: null });
+    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBe("good");
+    // The check-in doesn't stand in the way of undoing the plate's "done".
+    expect((await req(`/api/events/${done.eventId}/undo`, { method: "POST", cookie })).status).toBe(200);
+    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBeNull();
+    // Done again: a fresh question.
+    const redone = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
+    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBe("pending");
+    // Turned off for the project: no question, and saving it re-plans nothing.
+    const off = await j(req("/api/settings", { method: "PATCH", cookie, json: { checkIn: false } }));
+    expect(off).toEqual({ saved: ["checkIn"] });
+    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBeNull();
+    expect((await j(req("/api/workspace", { cookie }))).attention.some((a: { id: string }) => a.id === `checkin-${p.id}`)).toBe(false);
+    await req("/api/settings", { method: "PATCH", cookie, json: { checkIn: true } });
+    // Leave the queues as they were for the tests after this one: the plate back at the front of its queue.
+    expect((await req(`/api/events/${redone.eventId}/undo`, { method: "POST", cookie })).status).toBe(200);
+    expect((await req(`/api/plates/${p.id}/failed`, { method: "POST", cookie })).status).toBe(200);
+  });
+
   it("a scale change re-plans: 300% holds 14 part types out", async () => {
     const r = await j(req("/api/settings", { method: "PATCH", cookie, json: { scale: 3 } }));
     expect(r.needsSplit).toHaveLength(14);

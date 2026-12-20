@@ -7,6 +7,16 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.13.0 — 2026-12-19
+
+### New
+
+- After each print, Parsec asks how it came out. When a plate comes off the bed (the printer says it finished, or you
+  mark it done), its page, Queues and Home say well done and ask: all good, or some pieces failed? Pick how many of
+  each part failed and they go back in the queue to print again, in one go; the plate keeps them as printed. The
+  finished-print notification opens the question. Turn it off per project in Settings → After each print.
+- Claude can answer it too (`check_in_plate`).
+
 ## 1.12.0 — 2026-12-19
 
 ### New

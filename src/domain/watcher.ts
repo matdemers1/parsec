@@ -118,6 +118,17 @@ export async function plateForJob(sql: Sql, printerId: number, job: string | nul
 }
 
 /**
+ * Where a finished job's check-in is (PARSEC: print check-in): the plate's page, when the job is one of our plates and
+ * its project asks how prints went. Path only; null otherwise.
+ */
+export async function checkInPath(sql: Sql, printerId: number, job: string): Promise<string | null> {
+  const plate = await plateForJob(sql, printerId, job);
+  if (!plate) return null;
+  const [pj] = await sql<{ slug: string; ask: boolean }[]>`select slug, coalesce((settings->>'checkIn')::boolean, true) as ask from projects where id = ${plate.project_id}`;
+  return pj?.ask ? `/p/${pj.slug}/plates/${plate.id}` : null;
+}
+
+/**
  * The printer's job history (PARSEC-T-17.5): a job opens when the printer starts one and closes when it finishes, fails
  * or goes back to idle mid-print (stopped). Watching again after a restart finds the open row instead of adding one.
  * Returns the open job's id (null once none is), and the id of a job this report closed, for its summary (PARSEC-P-20).

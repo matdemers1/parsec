@@ -32,7 +32,12 @@ export interface Settings {
    * parts share plates. 1: one part per plate, always. 0: off (every part may share its last plate).
    */
   soloMin: number;
+  /** After a plate comes off the bed, ask how it went and offer to print failed pieces again (PARSEC: print check-in). */
+  checkIn: boolean;
 }
+
+/** Settings that change nothing the planner reads: saving only these doesn't re-plan. */
+export const UNPLANNED_SETTINGS: (keyof Settings)[] = ["checkIn"];
 
 export type Preset = "strength" | "standard";
 
@@ -109,6 +114,7 @@ export const DEFAULT_SETTINGS: Settings = {
   spoolGrams: 1000,
   likeParts: false,
   soloMin: 0,
+  checkIn: true,
 };
 
 export function withDefaults(saved: Record<string, unknown>): Settings {

@@ -94,6 +94,10 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   connection per watched printer (port 8883, user `bblp`), subscribes to its reports and asks once for a full one.
   It never sends a print command. A job maps to its plate by the 3MF's name (`parsec-[project-]X1C-0042-…`): the plate
   starts when the job starts and is done when it finishes; a failed or stopped print asks "did it fail?" on the queue.
+- **After each print** (project Settings → After each print, on by default): a plate that comes off the bed, by the
+  watcher or marked done by hand, asks "How did it come out?" on its page, on Queues and on Home, and a finished-print
+  notification opens it. All good, or some pieces failed: pick how many of each part, and they're queued to print
+  again in one re-plan while the plate keeps them as printed. `POST plates/:id/check-in`, MCP `check_in_plate`.
 - **On the printer**: LAN Only mode plus Developer Mode (current firmware). That disconnects it from Bambu Cloud and the
   Handy app; prints go from Bambu Studio on the local network.
 

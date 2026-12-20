@@ -153,6 +153,11 @@ export interface Plate {
   failCount: number;
   startedAt: string | null;
   doneAt: string | null;
+  /**
+   * How a done plate went (print check-in): "pending" while nobody has said (and the project asks), else the answer.
+   * Null on a plate that isn't done. Plate page and Queues' recently done only.
+   */
+  checkIn?: "pending" | "good" | "some" | null;
   /** `reprint`: pieces being printed again; `supports`: printed with Bambu's tree supports (plate page only). */
   items: { elem: string; count: number; reprint?: number; supports?: boolean }[];
   layout?: { elem: string; x: number; y: number; w: number; d: number; h: number; rot: number; down: string }[];
@@ -229,6 +234,8 @@ export interface Settings {
   soloMin: number;
   /** Grams on a spool: how long a colour run lasts. */
   spoolGrams: number;
+  /** Ask how each plate went when it comes off the bed (print check-in). */
+  checkIn: boolean;
 }
 
 export interface Overview {
@@ -645,7 +652,7 @@ export interface WorkspacePrinter {
 
 export interface Attention {
   id: string;
-  kind: "ask" | "idle" | "finishing" | "short" | "paused" | "late" | "too_big" | "empty";
+  kind: "ask" | "checkin" | "idle" | "finishing" | "short" | "paused" | "late" | "too_big" | "empty";
   severity: "bad" | "warn" | "info";
   title: string;
   detail: string;

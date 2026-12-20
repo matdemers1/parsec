@@ -242,6 +242,9 @@ no entry.
   their 3MFs stay byte-identical. Bambu Studio's CLI refuses a multi-filament file whose purge matrix isn't N×N per
   nozzle ("Flush volumes matrix do not match"): `fitSlots` in `threemf.ts` sizes it; the fake slicer in tests won't
   catch that, so slice a multi-colour plate with the real CLI after touching it.
+- **Print check-in:** a `done` plate with `plates.checked_at` null is waiting for "how did it go?"; `plateAction`
+  "done" clears it, so a plate done again is asked again. Its events carry no `plate_id` (like reprints), or they'd
+  block undoing the plate's "done". Settings in `UNPLANNED_SETTINGS` (`checkIn`) save without a re-plan.
 - **Postgres arrays:** `update … set arr[1] = x` on a NULL array makes `{x}`, and `case … else null` assigned to
   `arr[1]` makes `{NULL}`; rebuild the array (`array_cat(array[x]::text[], arr[2:])`) and keep NULL as NULL. A
   `{NULL}` palette once unpinned plates in a re-plan.

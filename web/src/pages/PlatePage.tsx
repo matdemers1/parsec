@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { PartThumb, Spinner } from "../components/bits.tsx";
+import { CheckInCard } from "../components/CheckIn.tsx";
 import { ModelView } from "../components/ModelView.tsx";
 import { PlateEditor } from "../components/PlateEditor.tsx";
 import { Switch } from "../components/printerControls.tsx";
@@ -14,6 +15,8 @@ import { useToast } from "../lib/toast.tsx";
 
 export default function PlatePage() {
   const { id } = useParams();
+  // ?failed=1 (from "Some failed" on Queues): open the check-in on the failed pieces.
+  const [params] = useSearchParams();
   const { base, to, canEdit, info, slug } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
@@ -51,6 +54,7 @@ export default function PlatePage() {
       </Link>
       <div className="card space-y-3 p-4">
         <PlateSummary plate={p} compact />
+        {canEdit && p.checkIn && <CheckInCard key={`${p.id}-${p.checkIn}`} plate={p} openFailed={params.get("failed") === "1"} />}
         {p.status === "printing" && <PlatePrinting printerName={p.printerName} live={p.live ?? null} />}
         <div className="text-xs text-muted">
           {p.printerName} · {p.status}

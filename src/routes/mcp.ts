@@ -129,6 +129,32 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "check_in_plate",
+    description:
+      "Say how a finished plate went (editors): outcome 'good' if every piece is fine, or 'some' with the pieces that failed (part and how many of it), which are printed again in one re-plan. Answering again replaces the last answer.",
+    write: true,
+    schema: {
+      type: "object",
+      properties: {
+        project: P,
+        plate: { type: "number", description: "Plate id (a done plate)" },
+        outcome: { type: "string", enum: ["good", "some"], description: "good: all fine; some: some pieces failed" },
+        failed: {
+          type: "array",
+          description: "With 'some': each part that failed and how many of it to print again",
+          items: { type: "object", properties: { elem: { type: "string" }, count: { type: "number" } }, required: ["elem", "count"] },
+        },
+      },
+      required: ["project", "plate", "outcome"],
+    },
+    run: async (a, call) => {
+      const failed = Array.isArray(a.failed) ? (a.failed as Json[]).map((f) => ({ elem: String(f.elem), count: Number(f.count) })) : [];
+      const r = (await call("POST", `/api/p/${enc(String(a.project))}/plates/${Number(a.plate)}/check-in`, { outcome: String(a.outcome), failed })) as Json;
+      const rp = r.replan as Json | null;
+      return { outcome: r.outcome, reprinting: failed.reduce((n, f) => n + f.count, 0), plates: rp?.plates ?? null, needsSplit: rp?.needsSplit ?? [], waitingForPausedPrinter: rp?.waiting ?? [] };
+    },
+  },
+  {
     name: "delete_part",
     description:
       "Delete a part from a project (editors; not the Falcon). Its pieces come out of its steps and the queue and the project re-plans. Pieces already printing or printed stay, so a part with some printed keeps just those. Ask the user first.",

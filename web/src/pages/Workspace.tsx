@@ -30,6 +30,7 @@ function greeting() {
 
 const KIND_ICON: Record<Attention["kind"], IconName> = {
   ask: "alert",
+  checkin: "check",
   idle: "printer",
   finishing: "clock",
   short: "cart",
