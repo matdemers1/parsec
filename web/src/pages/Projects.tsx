@@ -207,6 +207,42 @@ function ArchivedList() {
   );
 }
 
+/** Bring in a project exported from here or another install (PARSEC-T-36.5): it comes in as a new project of yours. */
+function ImportProject() {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  return (
+    <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-60" : ""}`} title="A project exported from Settings, here or on another server">
+      <Icon name="import" className="h-4 w-4" />
+      {busy ? "Importing…" : "Import"}
+      <input
+        type="file"
+        accept=".zip,application/zip"
+        className="sr-only"
+        disabled={busy}
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setBusy(true);
+          try {
+            const r = await api<{ slug: string; rows: Record<string, number> }>("/api/projects/import", { method: "POST", body: file, headers: { "Content-Type": "application/zip" } });
+            toast({ text: `Imported, with ${r.rows.parts ?? 0} parts. It plans on your printers now.`, tone: "good" });
+            await qc.invalidateQueries();
+            navigate(`/p/${r.slug}`);
+          } catch (err) {
+            toast({ text: (err as Error).message, tone: "bad" });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </label>
+  );
+}
+
 /** Projects still in the guided New project flow (PARSEC-T-6.7): carry on, or throw away. */
 function BeingSetUp() {
   const { confirm } = useAsk();
@@ -296,6 +332,7 @@ export default function Projects() {
         </div>
       )}
       <PageHead title="Projects" sub={`${owned.length} active${doneOwned.length ? ` · ${doneOwned.length} done` : ""}${archived.length ? ` · ${archived.length} archived` : ""}. Drag to rank them: the top project prints first, and the Schedule mixes plates onto your printers in this order.`}>
+        {canCreate && <ImportProject />}
         {canCreate && (
           <Link className="btn-primary" to="/projects/new">
             <Icon name="plus" className="h-4 w-4" />

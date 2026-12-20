@@ -17,7 +17,7 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
 /** Jobs on the printers this person can see; project names only where they can see the project (PARSEC-P-19). */
 async function jobsFor(sql: Sql, userId: string, opts: { printerIds?: number[]; jobId?: number } = {}): Promise<StatsJob[]> {
-  const see = sql`(pr.owner_id = ${userId} or pj.public or exists (select 1 from project_members m where m.project_id = pj.id and m.user_id = ${userId}))`;
+  const see = sql`(pr.owner_id = ${userId} or pj.public or exists (select 1 from project_access m where m.project_id = pj.id and m.user_id = ${userId}))`;
   const rows = await sql<Record<string, unknown>[]>`
     select j.*, pr.model, coalesce(l.serial, pc.serial) as serial,
       pf.meta->>'thumbnail' = 'true' as thumb,
@@ -288,7 +288,7 @@ export async function stats(sql: Sql, userId: string, raw?: RawArchive): Promise
         (select j.id from printer_jobs j where j.plate_id = pl.id order by j.started_at desc limit 1) as job_id
       from plates pl join projects pj on pj.id = pl.project_id left join filaments f on f.code = pl.filament_code
       where pl.status = 'done' and pl.done_at is not null and pl.printer_id = any(${ids}::int[])
-        and exists (select 1 from project_members m where m.project_id = pj.id and m.user_id = ${userId})
+        and exists (select 1 from project_access m where m.project_id = pj.id and m.user_id = ${userId})
       order by pl.done_at`
     : [];
   const plates = plateRows.map((r) => ({

@@ -27,11 +27,11 @@ interface Row {
 export async function printersLive(sql: Sql, userId: string, onlyId?: number): Promise<PrinterLive[]> {
   const rows = await sql<Row[]>`
     select p.id, p.code, p.name, p.model, p.connection, coalesce(l.serial, pc.serial, pr.serial) as serial, s.connected, s.error, s.report, s.report_at,
-      case when p.owner_id = ${userId} then 'owner' when me.role = 'viewer' then 'watch' else sh.access end as access,
+      case when p.owner_id = ${userId} then 'owner' else sh.access end as access,
       coalesce(nullif(o.display_name, ''), o.email) as owner
     from printers p left join printer_lan l on l.printer_id = p.id left join printer_cloud pc on pc.printer_id = p.id left join printer_relay pr on pr.printer_id = p.id left join printer_status s on s.printer_id = p.id
     join users o on o.id = p.owner_id join users me on me.id = ${userId}
-    left join printer_shares sh on sh.printer_id = p.id and sh.user_id = ${userId}
+    left join printer_access sh on sh.printer_id = p.id and sh.user_id = ${userId}
     where p.id in ${reachablePrinters(sql, userId)} ${onlyId === undefined ? sql`` : sql`and p.id = ${onlyId}`}
     order by (p.owner_id = ${userId}) desc, p.id`;
   return rows.map((r) => {

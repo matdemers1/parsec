@@ -86,6 +86,12 @@ services:
     profiles: [tools]
     restart: "no"
     mem_limit: 3g
+    # For restores (docs/RESTORE.md): the backups, and their password.
+    environment:
+      BACKUP_DIR: /backups
+      BACKUP_PASSWORD: ${BACKUP_PASSWORD:-}
+    volumes:
+      - ${BACKUP_DIR:-/tank/backups/parsec}:/backups
 
   # Bambu Studio's CLI behind a tiny HTTP wrapper (slicer/). Built by slicer/build.sh, not by compose: the image needs
   # the AppImage, which stays on Nebula. No internet: it's only on the internal 'slicing' network.
@@ -130,27 +136,32 @@ services:
       - ./deploy/go2rtc.yaml:/config/go2rtc.yaml:ro
     mem_limit: 512m
 
-  # Nightly compressed dump to tank (the live database sits on the NVMe); keeps 30 days.
+  # The backup service (PARSEC-T-36.2): the app's own image, on the schedule set in Admin › Backups (every 24 hours and
+  # 30 days kept unless changed), and Back up now. Without BACKUP_PASSWORD it writes a compressed dump to tank, as the
+  # old nightly job did; with it, an encrypted restic snapshot of the database and the app's files.
+  # Restoring: docs/RESTORE.md.
   backup:
-    image: postgres:16-alpine
+    image: parsec:local
     restart: unless-stopped
+    # Root, to write to the backup folder the old job made as root.
+    user: "0:0"
+    command: ["node", "dist/cli.js", "backup", "loop"]
     environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        while true; do
-          f=/backups/parsec-$$(date -u +%Y%m%d-%H%M).sql.gz
-          if pg_dump -h postgres -U parsec -d parsec | gzip > "$$f.tmp"; then mv "$$f.tmp" "$$f" && echo "backup ok $$f"; else rm -f "$$f.tmp"; echo "backup FAILED"; fi
-          find /backups -name 'parsec-*.sql.gz' -mtime +30 -delete
-          sleep 86400
-        done
+      DATABASE_URL: postgresql://parsec:${POSTGRES_PASSWORD}@postgres:5432/parsec
+      PARSEC_SECRET_KEY: ${PARSEC_SECRET_KEY:?set in .env}
+      AUTH_PEPPER: ${AUTH_PEPPER:?set in .env}
+      BACKUP_DIR: /backups
+      BACKUP_PASSWORD: ${BACKUP_PASSWORD:-}
+      DATA_DIR: /data
+      PROJECTS_DIR: /projects
     volumes:
       - ${BACKUP_DIR:-/tank/backups/parsec}:/backups
+      - ${APP_DATA_DIR:-/tank/parsec/app}:/data:ro
+      - ${PROJECTS_DATA_DIR:-/tank/parsec/projects}:/projects:ro
     depends_on:
       postgres:
         condition: service_healthy
-    mem_limit: 128m
+    mem_limit: 512m
 
   tunnel:
     image: cloudflare/cloudflared:2026.9.0

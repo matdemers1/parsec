@@ -13,17 +13,38 @@ import { verifyPassword } from "../auth/passwords.ts";
 import { OidcError, resolveIdentity, TX_COOKIE, type OidcClient } from "../auth/oidc.ts";
 import * as sessions from "../auth/sessions.ts";
 import * as throttle from "../auth/throttle.ts";
-import { audit, can, permissionsOf, type SiteRole } from "../auth/rbac.ts";
+import { audit, type Permission, type SiteRole } from "../auth/rbac.ts";
+import { isPermission } from "../shared/access.ts";
+import { noAuditHere } from "../auth/guard.ts";
+import { obsContext } from "../obs/context.ts";
+import { passwordProblem, securitySettings } from "../domain/security.ts";
+import { maintenanceState } from "../domain/maintenance.ts";
+import { unseenAlertCount } from "../domain/adminAlerts.ts";
 import { humanMessage, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
-import { notifyAdmins, pendingCount, siteSettings } from "../domain/admin.ts";
+import { pendingCount, siteSettings } from "../domain/admin.ts";
 import { resolveToken, type Scope } from "../auth/tokens.ts";
 import { RELAY_PREFIX } from "../domain/relay.ts";
 import { findInvite, Forbidden, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
-import { findResetLink, MIN_PASSWORD, redeemResetLink } from "../domain/passwordReset.ts";
+import { findResetLink, redeemResetLink } from "../domain/passwordReset.ts";
 import { BRAND } from "../brand.ts";
 import { trustsForwarding } from "../net/trustedProxy.ts";
 
-export type Env = { Variables: { requestId?: string; userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null; host?: boolean } };
+export type Env = {
+  Variables: {
+    requestId?: string;
+    userId?: string;
+    sessionId?: string;
+    token?: { id: number; scope: Scope };
+    /** What the signed-in account may do (PARSEC-P-35), and when two-factor the rules ask of it falls due (PARSEC-T-34.4). */
+    permissions?: Set<Permission>;
+    twoFactorDue?: Date | null;
+    project: Project;
+    role: Role | null;
+    host?: boolean;
+  };
+};
+
+const permissionSet = (p: string[]) => new Set(p.filter(isPermission));
 
 const deps: login.AuthDeps = { sql, secretKey: config.secretKey, pepper: config.pepper };
 
@@ -48,8 +69,12 @@ export async function attachAuth(c: Context<Env>, next: Next) {
   if (bearer) {
     const t = await resolveToken(sql, bearer);
     if (!t) return c.json({ error: "that API token isn't valid (revoked, expired or mistyped)" }, 401);
+    // A token can't step around two-factor the rules require: once it's due, the account sets it up in the browser first.
+    if (t.twoFactorDue && t.twoFactorDue.getTime() <= Date.now()) return c.json({ error: "this account has to set up two-factor sign-in in the browser before its API tokens work" }, 401);
     c.set("userId", t.userId);
     c.set("token", { id: t.id, scope: t.scope });
+    c.set("permissions", permissionSet(t.permissions));
+    noteCaller(c, t.id);
     return next();
   }
   const token = sessions.readSessionCookie(c, config.secure);
@@ -58,9 +83,25 @@ export async function attachAuth(c: Context<Env>, next: Next) {
     if (s) {
       c.set("userId", s.userId);
       c.set("sessionId", s.sessionId);
+      c.set("permissions", permissionSet(s.permissions));
+      c.set("twoFactorDue", s.twoFactorDue);
     }
   }
+  noteCaller(c);
   await next();
+}
+
+/**
+ * Where the request came from, for the audit log. A call MCP makes into the app keeps the outside caller's address
+ * (it runs inside that request), not the app's own.
+ */
+function noteCaller(c: Context<Env>, tokenId?: number) {
+  const ctx = obsContext();
+  if (!ctx) return;
+  const ip = clientIp(c);
+  if (!ctx.ip || ip !== "unknown") ctx.ip = ip;
+  ctx.userAgent ??= c.req.header("user-agent")?.slice(0, 300);
+  if (tokenId !== undefined) ctx.tokenId = tokenId;
 }
 
 /**
@@ -68,7 +109,7 @@ export async function attachAuth(c: Context<Env>, next: Next) {
  * members and printer shares (who gets in), the admin panel, printers' LAN access codes, and alert settings (the Bark URL carries a device key). Those stay
  * in the browser.
  */
-const TOKEN_OFF_LIMITS = [/^\/api\/admin(\/|$)/, /^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links)(\/|$)/, /^\/api\/printers\/[^/]+\/(lan|shares|connection|relay)(\/|$)/, /^\/api\/relays(\/|$)/, /^\/api\/people(\/|$)/, /^\/api\/me\/alerts(\/|$)/, /^\/api\/bambu(\/|$)/];
+const TOKEN_OFF_LIMITS = [/^\/api\/admin(\/|$)/, /^\/api\/auth(\/|$)/, /^\/auth\//, /^\/api\/me\/tokens(\/|$)/, /^\/api(\/p\/[^/]+)?\/(members|invites|share-links|groups)(\/|$)/, /^\/api\/me\/(sessions|export)(\/|$)/, /^\/api\/me$/, /^\/api\/printers\/[^/]+\/(lan|shares|connection|relay|groups)(\/|$)/, /^\/api\/relays(\/|$)/, /^\/api\/people(\/|$)/, /^\/api\/me\/alerts(\/|$)/, /^\/api\/bambu(\/|$)/];
 
 /** Keep API tokens to their scope: read tokens only read (the MCP endpoint checks each tool itself). */
 export async function tokenGuard(c: Context<Env>, next: Next) {
@@ -77,6 +118,9 @@ export async function tokenGuard(c: Context<Env>, next: Next) {
     const path = c.req.path;
     if (TOKEN_OFF_LIMITS.some((re) => re.test(path))) return c.json({ error: `API tokens can't do this; use ${BRAND.name} in the browser` }, 403);
     if (t.scope === "read" && !["GET", "HEAD"].includes(c.req.method) && path !== "/mcp") return c.json({ error: "this token is read-only" }, 403);
+    // Deleting a whole project, or carrying one off, stays in the browser too (PARSEC-T-36.5).
+    if (/^\/api(\/p\/[^/]+)?\/project(\/export)?$/.test(path) && ["DELETE", "GET"].includes(c.req.method) && (c.req.method === "DELETE" || path.endsWith("/export")))
+      return c.json({ error: `API tokens can't do this; use ${BRAND.name} in the browser` }, 403);
   }
   await next();
 }
@@ -117,23 +161,39 @@ export function authRoutes(oidc: () => OidcClient | null) {
   r.post("/login", async (c) => {
     const parsed = LoginBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "email and password are required" }, 400);
-    const outcome = await login.login(deps, { ...parsed.data, ip: clientIp(c), userAgent: c.req.header("user-agent") });
+    const email = parsed.data.email.trim().toLowerCase().slice(0, 320);
+    const outcome = await login.login(deps, { ...parsed.data, ip: clientIp(c), userAgent: c.req.header("user-agent") }, (userId, mail, until) =>
+      void audit(sql, { actorId: null, action: "auth.locked", targetUserId: userId, detail: { email: mail, until } }),
+    );
+    // Every sign-in and every failure is in the audit log (PARSEC-T-34.1); waiting for a code isn't either yet.
+    const failed = (reason: string) => audit(sql, { actorId: null, action: "auth.failed", detail: { email, reason } });
     switch (outcome.kind) {
       case "throttled": {
+        noAuditHere();
         const seconds = Math.ceil(outcome.retryAfterMs / 1000);
         c.header("Retry-After", String(seconds));
         return c.json({ error: `too many attempts; try again in ${seconds}s`, retryAfterSeconds: seconds }, 429);
       }
       case "rejected":
+        await failed(parsed.data.totpCode ? "wrong password or code" : "wrong password");
         // One message for every failure — wrong account, wrong password, wrong code.
         return c.json({ error: "invalid credentials" }, 401);
       case "totp_required":
+        noAuditHere();
         return c.json({ status: "totp_required" });
+      case "locked": {
+        await failed("locked");
+        const minutes = Math.max(1, Math.ceil((outcome.until.getTime() - Date.now()) / 60_000));
+        return c.json({ error: `this account is locked after too many wrong passwords; try again in ${minutes} minute${minutes === 1 ? "" : "s"}, or ask an admin to unlock it`, status: "locked" }, 403);
+      }
       case "pending":
+        await failed("waiting for approval");
         return c.json({ error: "your account is waiting for an admin to let you in; try again once they have", status: "pending" }, 403);
       case "disabled":
+        await failed("account turned off");
         return c.json({ error: "this account has been turned off; ask an admin", status: "disabled" }, 403);
       case "session":
+        await audit(sql, { actorId: outcome.userId, action: "auth.signed_in", targetUserId: outcome.userId, detail: { method: "password" } });
         sessions.writeSessionCookie(c, outcome.token, config.secure);
         return c.json({ status: "signed_in" });
     }
@@ -148,6 +208,8 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const parsed = SignUpBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "an email and a password of at least 12 characters are required" }, 400);
     const { invite, human, ...input } = parsed.data;
+    const weak = await passwordProblem(sql, input.password, input.email);
+    if (weak) return c.json({ error: weak }, 400);
     const ip = clientIp(c);
     if (invite && !(await findInvite(sql, invite))) return c.json({ error: "this invite link has been used or has expired" }, 404);
     if (!invite && (await siteSettings(sql)).signupMode === "closed") return c.json({ error: `${BRAND.name} isn't taking requests for accounts right now; ask someone for an invite link` }, 403);
@@ -169,9 +231,8 @@ export function authRoutes(oidc: () => OidcClient | null) {
       throw e;
     }
     if (!invite) {
-      await audit(sql, { actorId: userId, ip, action: "signup.requested", targetUserId: userId, detail: { email: input.email.trim().toLowerCase() } });
-      const who = input.displayName?.trim() || input.email.trim().toLowerCase();
-      void notifyAdmins(sql, config.secretKey, config.baseUrl, { title: `Someone wants a ${BRAND.name} account`, body: `${who}${input.note ? `: ${input.note.slice(0, 120)}` : ""}`, key: `signup:${userId}` }, "/admin");
+      // Admins hear of it from the audit entry (src/domain/adminAlerts.ts).
+      await audit(sql, { actorId: userId, ip, action: "signup.requested", targetUserId: userId, detail: { email: input.email.trim().toLowerCase(), name: input.displayName?.trim() ?? "", note: input.note?.slice(0, 120) ?? "" } });
       return c.json({ status: "pending" }, 202);
     }
     try {
@@ -195,8 +256,8 @@ export function authRoutes(oidc: () => OidcClient | null) {
   });
 
   r.post("/reset/:token", async (c) => {
-    const parsed = z.object({ password: z.string().min(MIN_PASSWORD).max(1024) }).safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: `the password needs at least ${MIN_PASSWORD} characters` }, 400);
+    const parsed = z.object({ password: z.string().min(1).max(1024) }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "send the new password" }, 400);
     try {
       return c.json(await redeemResetLink(sql, config.pepper, c.req.param("token"), parsed.data.password, clientIp(c)));
     } catch (e) {
@@ -208,6 +269,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
 
   r.post("/logout", async (c) => {
     const id = c.get("sessionId");
+    if (!id) noAuditHere();
     if (id) await sessions.revoke(sql, id).catch(() => {});
     sessions.clearSessionCookie(c, config.secure);
     return c.json({ ok: true });
@@ -218,8 +280,13 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const userId = c.get("userId");
     if (!userId) {
       const site = await siteSettings(sql);
-      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, turnstileSiteKey: turnstileKeys()?.siteKey ?? null, edition: edition(), capabilities: capabilities(), brand: publicBrand() });
+      const rules = await securitySettings(sql);
+      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, passwordMin: rules.passwordMin, turnstileSiteKey: turnstileKeys()?.siteKey ?? null, edition: edition(), capabilities: capabilities(), brand: publicBrand() });
     }
+    const perms = c.get("permissions") ?? new Set<Permission>();
+    const due = c.get("twoFactorDue") ?? null;
+    const m = await maintenanceState(sql);
+    const [roleRow] = await sql<{ name: string }[]>`select r.name from users u join roles r on r.id = u.role where u.id = ${userId}`;
     const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; role: SiteRole }[]>`
       select u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.role,
         (select count(*)::int from identities i where i.user_id = u.id) as linked
@@ -231,11 +298,18 @@ export function authRoutes(oidc: () => OidcClient | null) {
       totpEnrolled: u.totp !== null,
       d3AuthLinked: u.linked > 0,
       role: u.role,
-      permissions: permissionsOf(u.role),
-      isAdmin: u.role === "admin",
-      canCreateProjects: can(u.role, "projects.create"),
-      // Requests waiting on an admin, for the badge in the sidebar.
-      ...(can(u.role, "admin.users") ? { pendingRequests: await pendingCount(sql) } : {}),
+      roleName: roleRow?.name ?? u.role,
+      permissions: [...perms].sort(),
+      // Can open Admin: holds any admin permission.
+      isAdmin: [...perms].some((p) => p.startsWith("admin.")),
+      canCreateProjects: perms.has("projects.create"),
+      // Requests waiting on an admin, and alerts they haven't seen, for the badge in the sidebar (PARSEC-T-34.5).
+      ...(perms.has("admin.users") ? { pendingRequests: await pendingCount(sql) } : {}),
+      ...(perms.has("admin.audit") ? { adminAlerts: await unseenAlertCount(sql, userId) } : {}),
+      // Two-factor the rules ask of them (PARSEC-T-34.4): due when; past that date, only setting it up works.
+      twoFactorDue: due,
+      passwordMin: (await securitySettings(sql)).passwordMin,
+      maintenance: m.on ? { message: m.message, since: m.since } : null,
       oidcAvailable: oidc() !== null,
       // Which edition this is and what it can do with printers (PARSEC-T-23.1).
       edition: edition(),
@@ -247,11 +321,13 @@ export function authRoutes(oidc: () => OidcClient | null) {
   });
 
   r.post("/password", requireUser, async (c) => {
-    const body = z.object({ current: z.string().min(1).max(1024), next: z.string().min(12).max(1024) }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: "the new password needs at least 12 characters" }, 400);
+    const body = z.object({ current: z.string().min(1).max(1024), next: z.string().min(1).max(1024) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "send the current password and the new one" }, 400);
     const userId = c.get("userId")!;
     const [row] = await sql<{ email: string; hash: string }[]>`select u.email, c.password_hash as hash from users u join credentials c on c.user_id = u.id where u.id = ${userId}`;
     if (!row) return c.json({ error: "this account signs in with D3 Auth and has no password" }, 400);
+    const weak = await passwordProblem(sql, body.data.next, row.email);
+    if (weak) return c.json({ error: `the new password: ${weak.replace(/^the password /, "")}` }, 400);
     if (!(await verifyPassword(row.hash, body.data.current, config.pepper))) return c.json({ error: "the current password is wrong" }, 400);
     // upsertOwner ends every session, this one included; issue a fresh one so the owner stays signed in here.
     await login.upsertOwner(deps, row.email, body.data.next);
@@ -320,6 +396,7 @@ export function oidcRoutes(oidc: () => OidcClient | null) {
         }
       }
       const s = await sessions.issue(sql, userId, "oidc", { ip: clientIp(c), userAgent: c.req.header("user-agent"), idTokenSub: completed.sub });
+      await audit(sql, { actorId: userId, action: "auth.signed_in", targetUserId: userId, detail: { method: "D3 Auth" } });
       sessions.writeSessionCookie(c, s.token, config.secure);
       return c.redirect(to);
     } catch (e) {

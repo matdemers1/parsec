@@ -73,6 +73,8 @@ or generate a production secret.**
 | `PARSEC_OWNER_PASSWORD` | CLI `owner`: password to set (else written to a mode-600 file) | Optional |
 | `WEB_PORT`, `API_PORT` | Vite dev port / proxy target, for a second checkout beside the usual one | Optional |
 | `PARSEC_BUILD` | Build label baked into the web bundle for error reports | Optional |
+| `BACKUP_DIR`, `BACKUP_PASSWORD` | Where `parsec backup` writes, and the restic password that makes backups encrypted snapshots (unset: plain dumps, and Admin → Backups warns); PARSEC-T-36.2, `docs/RESTORE.md` | Optional |
+| `PG_BIN` | Folder with `pg_dump`/`pg_restore`/`psql` when they aren't on the PATH (the backup tests) | Optional |
 | `TEST_DATABASE_URL` | Database the tests use (see Gotchas) | Default `…@127.0.0.1:5435/parsec_test` |
 
 Compose-only (production): `POSTGRES_PASSWORD`, `TUNNEL_TOKEN`, plus path overrides in `docker-compose.yml`. The
@@ -88,7 +90,8 @@ npm test             # vitest run (needs Postgres; see Gotchas)
 npm test -- test/planner.test.ts          # one file
 npm test -- test/planner.test.ts -t "name" # one test by name
 npm run build        # typecheck + vite build + esbuild dist/server.js and dist/cli.js
-npm run cli -- <cmd> # CLI; run with no command for usage (import, plan, owner, plate3mf, library …, history …)
+npm run cli -- <cmd> # CLI; run with no command for usage (import, plan, owner, plate3mf, library …, history …,
+                     # backup run|loop|list|restore, 2fa reset <email>, unlock <email>)
 ```
 
 There is no formatter configured; match the surrounding style.
@@ -131,7 +134,7 @@ no entry.
 - `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Diagnostics → Storage,
   `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
   README section lists, and never turn it on by default.
-- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–053 so far).
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–056 so far).
 - `src/work/jobs.ts` the job queue between the web and the worker; `src/worker.ts` the worker's entry
   (`dist/worker.js`). `src/net/trustedProxy.ts` who may set the visitor's address. `src/domain/reconcile.ts`
   `parsec files reconcile`, for after a restore.
@@ -217,6 +220,16 @@ no entry.
   token) adds its prefix to `PATH_SECRETS` in `src/obs/redact.ts`, with a case in `test/diag.test.ts`. A new column
   holding a sealed secret (`encryptSecret`) is added to `SEALED_COLUMNS` in `src/auth/reseal.ts`, or a key change
   leaves it behind. Sealed values are `kid.iv.ciphertext.tag`; three-part values are from before key ids and still open.
+- **Every route is in the route table (PARSEC-P-35).** `src/auth/routes.ts` lists each `/api` route with the
+  permission it needs (`needs`) and the audit action it writes (`log`), or `quiet` for a write that isn't worth one;
+  `src/auth/guard.ts` checks the permission and writes the entry, so handlers don't. `test/routes.test.ts` fails on a
+  route missing from the table, a stale entry, a write with neither `log` nor `quiet`, and any action not in
+  `src/shared/auditActions.ts`. Permissions live in `src/shared/access.ts` (roles are rows in `roles`; the built-ins
+  must match `BUILTIN_ROLES`). Nobody gives a permission they don't hold (`assertHolds`), and Parsec always keeps one
+  active admin. Project and printer access go through `project_access`/`printer_access` (people and groups), never
+  `project_members` alone.
+- **The audit log is append-only (PARSEC-T-34.1).** A trigger refuses updates and deletes except the retention prune
+  (`pruneAudit`) and scrubbing a deleted person's email. Never log secrets, passwords or tokens in `detail`.
 - Keep token limits: API tokens must never reach sign-in, tokens, invites, members, the admin panel or LAN codes
   (`docs/API.md`). Sealed secrets (LAN codes, Bambu tokens) are never returned by any route.
 - **Hosted ships none of the owner's own build (PARSEC-T-24.2).** The v1 build (`kind = 'falcon'`: booklet, Print

@@ -8,8 +8,9 @@ RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-# pdftoppm renders the booklet's step pages (node dist/cli.js booklet).
-RUN apk add --no-cache poppler-utils
+# pdftoppm renders the booklet's step pages (node dist/cli.js booklet). pg_dump, psql and restic are for the backup
+# service and restores (node dist/cli.js backup …, PARSEC-T-36.2).
+RUN apk add --no-cache poppler-utils postgresql16-client restic
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist

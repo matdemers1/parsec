@@ -24,13 +24,13 @@ import { NOZZLE_TYPES, nozzlesFor, printerLibrary } from "./bambuProfiles.ts";
 export async function userPrinters(sql: Sql, userId: string): Promise<(PrinterProfile & { projects: string[]; access: PrinterAccess; ownerId: string; owner: string; shares: number; connection: ConnectionKind })[]> {
   const rows = await sql<(Parameters<typeof printerFromRow>[0] & { projects: string[]; access: PrinterAccess; owner_id: string; owner: string; shares: number; connection: ConnectionKind })[]>`
     select p.*,
-      case when p.owner_id = ${userId} then 'owner' when me.role = 'viewer' then 'watch' else sh.access end as access,
+      case when p.owner_id = ${userId} then 'owner' else sh.access end as access,
       coalesce(nullif(o.display_name, ''), o.email) as owner,
       (select count(*)::int from printer_shares x where x.printer_id = p.id) as shares,
       coalesce(array_agg(pr.name || case when pp.paused then ' (paused)' else '' end order by pr.id)
-        filter (where pr.id is not null and not pr.runout and (p.owner_id = ${userId} or exists (select 1 from project_members m where m.project_id = pr.id and m.user_id = ${userId}))), '{}') as projects
+        filter (where pr.id is not null and not pr.runout and (p.owner_id = ${userId} or exists (select 1 from project_access m where m.project_id = pr.id and m.user_id = ${userId}))), '{}') as projects
     from printers p join users o on o.id = p.owner_id join users me on me.id = ${userId}
-    left join printer_shares sh on sh.printer_id = p.id and sh.user_id = ${userId}
+    left join printer_access sh on sh.printer_id = p.id and sh.user_id = ${userId}
     left join project_printers pp on pp.printer_id = p.id left join projects pr on pr.id = pp.project_id
     where p.id in ${reachablePrinters(sql, userId)}
     group by p.id, o.id, me.id, sh.access order by (p.owner_id = ${userId}) desc, p.id`;

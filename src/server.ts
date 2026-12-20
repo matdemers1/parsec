@@ -9,6 +9,9 @@ import type { OidcClient } from "./auth/oidc.ts";
 import { apiRoutes, fileRoutes } from "./routes/api.ts";
 import { attachAuth, authRoutes, oidcRoutes, sameOrigin, tokenGuard, type Env } from "./routes/auth.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { guard } from "./auth/guard.ts";
+import { startAdminAlerts } from "./domain/adminAlerts.ts";
+import { config } from "./config.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { shareRoutes } from "./routes/share.ts";
 import { diagRoutes } from "./routes/diag.ts";
@@ -20,8 +23,14 @@ import { brandIndex, brandManifest, logoBytes, logoType } from "./brand.ts";
 import { capabilities, edition, HOSTED_PRINTERS } from "./edition.ts";
 import { BRAND } from "./brand.ts";
 
+let alerting = false;
+
 export function createApp(oidc: () => OidcClient | null) {
   const app = new Hono<Env>();
+  if (!alerting) {
+    alerting = true;
+    startAdminAlerts({ sql, secretKey: config.secretKey, baseUrl: config.baseUrl });
+  }
   // Request ids, the access log and the request's log context (PARSEC-T-21.2): first, so everything below has them.
   app.use("*", requestContext);
   app.onError((e, c) => serverError(c, e, "app", `something went wrong on ${BRAND.name}'s side`));
@@ -37,6 +46,8 @@ export function createApp(oidc: () => OidcClient | null) {
   app.use("*", attachAuth);
   app.use("*", requestUser);
   app.use("*", tokenGuard);
+  // What each route needs, maintenance mode, and the audit log (src/auth/routes.ts): after sign-in, before the routes.
+  app.use("*", guard);
   app.route("/api/auth", authRoutes(oidc));
   app.route("/auth/oidc", oidcRoutes(oidc));
   app.route("/api/share", shareRoutes());

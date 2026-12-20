@@ -5,7 +5,8 @@ import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react
 import { api, type ProjectInfo, type ProjectListItem } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
-import { useSession, useSignOut } from "../lib/session.tsx";
+import { seesAdmin, useSession, useSignOut } from "../lib/session.tsx";
+import { TwoStep } from "../pages/Account.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
 import { useUnseen, VERSION } from "../lib/whatsNew.ts";
 import { ErrorBoundary, ReportProblemDialog } from "./ReportProblem.tsx";
@@ -419,6 +420,7 @@ function Sidebar({ rail, onRail, drawer, onClose }: { rail: boolean; onRail?: ()
             </NavLink>
           ))}
         </div>
+        {seesAdmin(can) && <AdminLink rail={rail} row={row} />}
         {projects.length > 0 && (
           <div className="space-y-0.5">
             {rail ? <div className="mx-3 border-t border-edge" /> : <div className="label px-3 pb-1">Your projects</div>}
@@ -496,7 +498,7 @@ function JumpTo() {
       ...(seesPrinters ? [{ to: "/stats", label: "Stats", icon: "stats" as const }] : []),
       ...(can("printers.manage") ? [{ to: "/common", label: "Common prints", icon: "repeat" as const }] : []),
       { to: "/account", label: "Settings", icon: "settings" as const },
-      ...(can("admin.users") ? [{ to: "/admin", label: "Admin", icon: "lock" as const }] : []),
+      ...(seesAdmin(can) ? [{ to: "/admin", label: "Admin", icon: "lock" as const }] : []),
     ].map((n) => ({ label: n.label, hint: "Page", to: n.to }));
     const tabs: [string, string][] = [
       ["Plates", "/queues"],
@@ -596,7 +598,7 @@ function AccountMenu({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
   const [reporting, setReporting] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const waiting = can("admin.users") ? (session?.pendingRequests ?? 0) : 0;
+  const waiting = (can("admin.users") ? (session?.pendingRequests ?? 0) : 0) + (can("admin.audit") ? (session?.adminAlerts ?? 0) : 0);
   const unseen = useUnseen();
   useEffect(() => setOpen(false), [loc.pathname]);
   useEffect(() => {
@@ -618,7 +620,7 @@ function AccountMenu({ name }: { name: string }) {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={waiting > 0 ? `Account menu, ${waiting} sign-up ${waiting === 1 ? "request" : "requests"} waiting` : "Account menu"}
+        aria-label={waiting > 0 ? `Account menu, ${waiting} waiting in Admin` : "Account menu"}
         title={session?.user?.email}
       >
         {initials(name)}
@@ -635,12 +637,12 @@ function AccountMenu({ name }: { name: string }) {
             <Icon name="settings" className="h-[18px] w-[18px]" />
             Settings
           </Link>
-          {can("admin.users") && (
+          {seesAdmin(can) && (
             <Link role="menuitem" to="/admin" className={item}>
               <Icon name="lock" className="h-[18px] w-[18px]" />
               <span className="flex-1">Admin</span>
               {waiting > 0 && (
-                <span className="grid min-w-[20px] place-items-center rounded-full bg-accent-ginger px-1.5 text-[11px] font-semibold leading-5 text-surface-canvas" aria-label={`${waiting} sign-up requests waiting`}>
+                <span className="grid min-w-[20px] place-items-center rounded-full bg-accent-ginger px-1.5 text-[11px] font-semibold leading-5 text-surface-canvas" aria-label={`${waiting} waiting`}>
                   {waiting}
                 </span>
               )}
@@ -678,9 +680,52 @@ function AccountMenu({ name }: { name: string }) {
   );
 }
 
+/** Admin, in the sidebar for anyone whose role has an admin permission, with what's waiting there. */
+function AdminLink({ rail, row }: { rail: boolean; row: (active: boolean) => string }) {
+  const { session, can } = useSession();
+  const waiting = (can("admin.users") ? (session?.pendingRequests ?? 0) : 0) + (can("admin.audit") ? (session?.adminAlerts ?? 0) : 0);
+  return (
+    <div className="space-y-0.5">
+      <NavLink to="/admin" title={rail ? "Admin" : undefined} aria-label={rail ? (waiting ? `Admin, ${waiting} waiting` : "Admin") : undefined} className={({ isActive }) => `group relative ${row(isActive)}`}>
+        {({ isActive }) => (
+          <>
+            <span className={isActive ? "text-accent-teal" : "text-fg-muted group-hover:text-fg"}>
+              <Icon name="lock" className="h-[18px] w-[18px]" />
+            </span>
+            {!rail && <span className="flex-1 truncate">Admin</span>}
+            {waiting > 0 &&
+              (rail ? (
+                <span className="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-accent-ginger" />
+              ) : (
+                <span className="grid min-w-[20px] place-items-center rounded-full bg-accent-ginger px-1.5 text-[11px] font-semibold leading-5 text-surface-canvas">{waiting}</span>
+              ))}
+          </>
+        )}
+      </NavLink>
+    </div>
+  );
+}
+
+/** Two-step sign-in is required and the grace is over: set it up here, before anything else (PARSEC-T-34.4). */
+function TwoStepRequired() {
+  return (
+    <div className="card mx-auto max-w-xl space-y-4 p-5">
+      <div className="space-y-1">
+        <h1 className="text-lg font-semibold">Set up two-step sign-in</h1>
+        <p className="text-sm text-fg-muted">
+          Your admin requires a code from an authenticator app as well as your password. Set it up to carry on: it takes a minute, and you'll be asked for a code each time you sign in.
+        </p>
+      </div>
+      <TwoStep />
+    </div>
+  );
+}
+
 /** Signed in: sidebar, top bar with jump-to, and the page. */
 function AppShell() {
-  const { session } = useSession();
+  const { session, can } = useSession();
+  // Two-step sign-in required and its grace over (PARSEC-T-34.4): nothing else works until it's set up.
+  const twoStepDue = !!session?.twoFactorDue && new Date(session.twoFactorDue).getTime() <= Date.now() && !session.totpEnrolled;
   const loc = useLocation();
   const [rail, setRail] = useState(readRail);
   const [drawer, setDrawer] = useState(false);
@@ -742,18 +787,29 @@ function AppShell() {
           <div className="flex-1" />
           <AccountMenu name={name} />
         </header>
-        {session && session.hasPassword && !session.totpEnrolled && (
+        {session?.maintenance && (
+          <div role="status" className="border-b border-accent-ginger/40 bg-accent-ginger/10 px-4 py-2 text-center text-sm">
+            <b>{BRAND.name} is in maintenance.</b> {session.maintenance.message || "You can look around; changes wait until it's back."}
+            {seesAdmin(can) && can("admin.system") && (
+              <>
+                {" "}
+                <Link className="font-medium text-accent-teal underline" to="/admin/maintenance">
+                  Maintenance
+                </Link>
+              </>
+            )}
+          </div>
+        )}
+        {session && session.hasPassword && !session.totpEnrolled && !twoStepDue && (
           <div className="border-b border-status-warn/40 bg-status-warn/10 px-4 py-2 text-center text-sm">
-            Two-factor sign-in isn't on yet.{" "}
+            {session.twoFactorDue ? `Two-step sign-in is required from ${new Date(session.twoFactorDue).toLocaleDateString()}.` : "Two-step sign-in isn't on yet."}{" "}
             <Link className="font-medium text-accent-teal underline" to="/account#security">
               Set up an authenticator
             </Link>
           </div>
         )}
         <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
-          <ErrorBoundary resetKey={loc.pathname}>
-            <Outlet />
-          </ErrorBoundary>
+          <ErrorBoundary resetKey={loc.pathname}>{twoStepDue ? <TwoStepRequired /> : <Outlet />}</ErrorBoundary>
         </main>
       </div>
       <TabBar more={drawer} onMore={() => setDrawer(true)} />

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Loading, Spinner } from "../components/bits.tsx";
 import { PauseButton, ReplanButton } from "../components/plates.tsx";
 import { api, type Material, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
@@ -9,7 +9,8 @@ import { ago, date, plateNo } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
-import { EmailPicker, QuickPicks } from "../components/sharing.tsx";
+import { BRAND } from "../lib/brand.ts";
+import { EmailPicker, GroupShares, QuickPicks } from "../components/sharing.tsx";
 import { SourceLine, type ModelSource } from "./ImportReview.tsx";
 import { Switch, useAsk } from "../components/dialog.tsx";
 
@@ -41,10 +42,51 @@ export default function Settings() {
       {info.kind === "falcon" && <Files />}
       <Sources />
       <Activity />
+      {info.kind !== "falcon" && <KeepOrDelete />}
       <p className="text-sm text-fg-muted">
         Your sign-in, your printers and your storage are on <Link className="text-accent-teal" to="/account">Account</Link>.
       </p>
     </div>
+  );
+}
+
+/** Export the project as a zip, or delete it for good (PARSEC-T-36.5). */
+function KeepOrDelete() {
+  const { base, info } = useProject();
+  const { prompt } = useAsk();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  return (
+    <section id="export" className="card scroll-mt-20 space-y-3 p-4">
+      <h2 className="text-base font-semibold">Export or delete</h2>
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="min-w-0 flex-1 text-sm text-fg-muted">A zip of the whole project: parts, plates, steps, posts, files. Import it from Projects, here or on another {BRAND.name}, as a new project.</p>
+        <a className="btn-ghost" href={`${base}/project/export`} download>
+          Export project
+        </a>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 border-t border-edge pt-3">
+        <p className="min-w-0 flex-1 text-sm text-fg-muted">Deleting takes every part, plate and file with it, for everyone on it. It can't be undone: export it first if it might be wanted.</p>
+        <button
+          className="btn-bad"
+          onClick={async () => {
+            const typed = await prompt({ title: `Delete ${info!.name}?`, label: `Type ${info!.name} to confirm`, action: "Delete project", bad: true, check: (v) => v.trim() !== info!.name.trim() && "That isn't its name" });
+            if (typed === null) return;
+            try {
+              await api(`${base}/project`, { method: "DELETE", json: { confirm: typed } });
+              toast({ text: `${info!.name} is deleted`, tone: "good" });
+              await qc.invalidateQueries();
+              navigate("/projects");
+            } catch (e) {
+              toast({ text: (e as Error).message, tone: "bad" });
+            }
+          }}
+        >
+          Delete project
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -216,7 +258,10 @@ function People() {
   const { session } = useSession();
   const toast = useToast();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: [base, "members"], queryFn: () => api<{ members: Member[]; invites: { id: string; role: string; note: string; createdAt: string; expiresAt: string }[] }>(`${base}/members`) });
+  const q = useQuery({
+    queryKey: [base, "members"],
+    queryFn: () => api<{ members: Member[]; invites: { id: string; role: string; note: string; createdAt: string; expiresAt: string }[]; groups?: { id: number; name: string; role: "view" | "edit"; members: number }[] }>(`${base}/members`),
+  });
   const [role, setRole] = useState<"view" | "edit">("view");
   const [note, setNote] = useState("");
   const [link, setLink] = useState<string | null>(null);
@@ -272,6 +317,19 @@ function People() {
           </li>
         ))}
       </ul>
+      <GroupShares
+          className="space-y-2 rounded-xl bg-surface-sunken p-3"
+          what="this project"
+          current={(q.data.groups ?? []).map((g) => ({ ...g, level: g.role }))}
+          levels={[
+            { id: "view", name: "can view" },
+            { id: "edit", name: "can edit" },
+          ]}
+          onSet={async (groupId, level) => {
+            await api(`${base}/groups/${groupId}`, level ? { method: "PUT", json: { role: level } } : { method: "DELETE" });
+            refresh();
+          }}
+        />
       <form
         className="space-y-2 rounded-xl bg-surface-sunken p-3"
         onSubmit={(e) => {

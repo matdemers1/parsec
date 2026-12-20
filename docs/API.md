@@ -288,7 +288,39 @@ right password gets a `403` with `status: "pending" | "disabled"`.
 | `POST /api/admin/users/:id/sign-out` | End every session |
 | `GET`/`PUT /api/admin/settings` | `{ signupMode: "approval" \| "closed", defaultRole }`; `turnstile` says whether the human check is set up |
 | `GET /api/admin/roles` | Each role's permissions |
-| `GET /api/admin/audit?before=&limit=&user=` | The audit log, newest first: `{ entries, more }` |
+| `GET /api/admin/audit?…` | The audit log, newest first: `{ entries, more, keepDays }`. Filters: `before`, `limit`, `q`, `user`, `group`, `action`, `project`, `printer`, `from`, `to` |
+| `GET /api/admin/audit/filters` | The people, action groups and projects the filters offer |
+| `GET /api/admin/audit/export?format=csv\|json&…` | The matching entries, streamed (the export is itself logged) |
+| `PUT /api/admin/audit/settings` | `{ keepDays: 30…3650 \| null }` (null keeps everything) |
+
+### Enterprise admin (PARSEC-P-34…P-36, 1.17.0)
+
+Every route needs a permission from `src/shared/access.ts`; the table in `src/auth/routes.ts` says which. Built-in
+roles (Admin, Maker, Member, Viewer) can't be changed; custom roles can.
+
+| | |
+|---|---|
+| `GET`/`POST /api/admin/roles`, `PUT`/`DELETE …/roles/:id` | Roles and the permission groups: `{ name, blurb, permissions }`. A role in use can't be deleted |
+| `GET`/`POST /api/admin/groups`, `PATCH`/`DELETE …/groups/:id`, `PUT`/`DELETE …/groups/:id/members/:userId` | Groups: `{ name, note, roleId }`. A group's role adds to its members' own |
+| `GET /api/admin/directory` | Everyone, every project and printer, by name (what Groups and Who can pick from) |
+| `GET /api/admin/access?user=\|printer=\|project=` | Who can do what, and why (role, group, owner, member, share) |
+| `POST /api/admin/users/:id/reset-link`, `DELETE …/totp`, `POST …/unlock` | Password reset link, turn two-step off, end a lockout |
+| `GET …/users/:id/holdings`, `POST …/hand-over`, `DELETE /api/admin/users/:id`, `GET …/users/:id/export` | Offboarding: what they own, give it to someone (`{ to }`), delete (`{ confirm: email, deleteOwned? }`), their data as a zip |
+| `GET /api/admin/invites`, `DELETE …/invites/:id` | Open site invite links |
+| `GET`/`PUT /api/admin/security` | `{ require2fa: "off"\|"admins"\|"everyone", graceDays, passwordMin, idleMinutes, sessionMaxDays, tokenMaxDays, lockoutAfter, lockoutMinutes }` (null: no limit) |
+| `GET /api/admin/sessions`, `DELETE …/sessions/:id`, `POST …/sessions/end-all` | Everyone's sessions |
+| `GET /api/admin/tokens`, `DELETE …/tokens/:id`, `POST …/tokens/revoke-all` | Everyone's API tokens |
+| `GET /api/admin/alerts`, `POST …/alerts/seen`, `PUT …/alerts/settings` | Admin alerts (new requests, failed sign-ins, lockouts, admin grants, printer tokens, new printers) and which you mute |
+| `GET /api/admin/health` | Checks (database, disk, backups, slicing, errors, imports, printers) with `ok`/`warn`/`bad` |
+| `PUT /api/admin/maintenance` | `{ on, message? }`. While on, writes from anyone but admins get `503`; the session carries `maintenance` |
+| `GET`/`POST /api/admin/backups`, `PUT …/backups/settings` | Backup status and recent runs; ask for one now; `{ everyHours, keepDays }` |
+
+For yourself: `GET /api/me/sessions`, `DELETE /api/me/sessions/:id`, `POST /api/me/sessions/end-others`,
+`PATCH /api/me { displayName }`, `GET /api/me/export` (account.json and each project you own). Projects:
+`GET /api/p/:slug/project/export` (a `.parsec.zip`), `POST /api/projects/import` (the zip as the body; it comes in as a
+new private project of yours, planned on your printers), `DELETE /api/p/:slug/project { confirm: name }`, and
+`PUT`/`DELETE /api/p/:slug/groups/:groupId { role }`. Printers: `PUT /api/printers/:id/groups/:groupId { access }`.
+`GET /api/groups` lists groups to share with.
 
 Drop-off links ask for the human check once per visit: `POST /api/share/:token/human { human }` returns a `pass` (4 hours,
 that link only) for the `X-Parsec-Human` header on `POST …/uploads` and `POST …/sends`.

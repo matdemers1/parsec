@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { upsertOwner } from "../src/auth/login.ts";
-import { can, ROLE_PERMISSIONS, ROLES } from "../src/auth/rbac.ts";
+import { permissionsFor } from "../src/auth/rbac.ts";
+import { BUILTIN_ROLES } from "../src/shared/access.ts";
 import { checkHumanPass, issueHumanPass } from "../src/auth/turnstile.ts";
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
@@ -48,15 +49,13 @@ afterAll(async () => {
 });
 
 describe("roles", () => {
-  it("each role is a fixed set of permissions, admin has them all and viewer none", () => {
-    expect(ROLES).toEqual(["admin", "maker", "member", "viewer"]);
-    expect(ROLE_PERMISSIONS.viewer).toEqual([]);
-    expect(can("admin", "admin.users")).toBe(true);
-    expect(can("maker", "admin.users")).toBe(false);
-    expect(can("maker", "projects.create")).toBe(true);
-    expect(can("member", "projects.create")).toBe(false);
-    expect(can("member", "projects.edit")).toBe(true);
-    expect(can(null, "projects.edit")).toBe(false);
+  it("the built-in roles in the database are the ones in the code, admin with everything", async () => {
+    const rows = await sql<{ id: string; permissions: string[]; builtin: boolean }[]>`select id, permissions, builtin from roles where builtin order by id`;
+    expect(rows.map((r) => r.id).sort()).toEqual(BUILTIN_ROLES.map((r) => r.id).sort());
+    for (const b of BUILTIN_ROLES) expect([...rows.find((r) => r.id === b.id)!.permissions].sort()).toEqual([...b.permissions].sort());
+    const ownerId = (await idOf(OWNER.email))!;
+    expect((await permissionsFor(sql, ownerId)).has("admin.users")).toBe(true);
+    expect((await permissionsFor(sql, undefined)).size).toBe(0);
   });
 
   it("the first account is the admin, and the session says what it may do", async () => {
@@ -113,7 +112,7 @@ describe("asking for an account (approval)", () => {
     expect((await req("/api/admin/users", { cookie: sam.cookie })).status).toBe(403);
     expect((await req(`/api/admin/users/${id}/approve`, { method: "POST", cookie: admin })).status).toBe(403); // not pending any more
     const s = await j(req("/api/auth/session", { cookie: sam.cookie }));
-    expect(s).toMatchObject({ role: "viewer", permissions: [], isAdmin: false, canCreateProjects: false });
+    expect(s).toMatchObject({ role: "viewer", permissions: ["printers.watch", "schedule.view", "stats.view"], isAdmin: false, canCreateProjects: false });
     expect(s.pendingRequests).toBeUndefined();
   });
 

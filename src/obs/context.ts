@@ -8,6 +8,12 @@ import { randomBytes } from "node:crypto";
 export interface ObsContext {
   requestId: string;
   userId?: string;
+  /** For the audit log (PARSEC-T-34.1): where the request came from, and the API token it used. */
+  ip?: string;
+  userAgent?: string;
+  tokenId?: number;
+  /** Set once something in this request has written its own audit entry. */
+  audited?: boolean;
 }
 
 const store = new AsyncLocalStorage<ObsContext>();

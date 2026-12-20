@@ -21,6 +21,9 @@ import { attachOutlines, colourMap, projectModel, replan, reprintPieces, seedFil
 import { SEED_DIR } from "../routes/api.ts";
 import { readPending, reconcileJobs, syncCard } from "../domain/printerArchive.ts";
 import { summarizeJob } from "../domain/history.ts";
+import { backupEnv, backupLoop, listBackups, restoreBackup, takeBackup, backupSettings } from "../ops/backups.ts";
+import { resetTotp } from "../auth/login.ts";
+import { audit } from "../auth/rbac.ts";
 
 const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; default: ${config.defaultProject})
   import                      re-read Print Order.md and the STLs (keeps preset overrides; the v1 build only)
@@ -47,7 +50,13 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   history sync <printer id> [MB]   list and copy a printer's storage card now (the server does this every 20 minutes;
                               don't run both at once), read its print files and rebuild jobs
   history rebuild [printer id]     read copied print files and rebuild jobs from the card copy (no printer needed)
-  history summarize [job id]       work out job summaries again from their readings`;
+  history summarize [job id]       work out job summaries again from their readings
+  backup run                  take a backup now (BACKUP_DIR; encrypted with restic when BACKUP_PASSWORD is set)
+  backup loop                 the backup service: takes backups on the schedule set in Admin, and Back up now
+  backup list                 the backups there are, newest first
+  backup restore <id> --yes   wipe the database and load a backup (stop the app first; docs/RESTORE.md)
+  2fa reset <email>           take away someone's two-step sign-in, when they've lost their phone
+  unlock <email>              unlock an account locked after too many wrong passwords`;
 
 async function project(): Promise<Project> {
   const p = await projectBySlug(sql, process.env.PARSEC_PROJECT ?? config.defaultProject);
@@ -140,14 +149,14 @@ async function main() {
       const [sub, slug, ...rest] = args;
       if (sub === "add") {
         const [dir, profile, ...name] = rest;
-        const [admin] = await sql<{ id: string }[]>`select id from users where is_admin order by created_at limit 1`;
+        const [admin] = await sql<{ id: string }[]>`select id from users where user_can(id, 'admin.system') and status = 'active' order by created_at limit 1`;
         if (!admin) throw new Error("no admin account yet");
         const lib = await createLibrary(sql, admin.id, { slug, dir, profile: profile === "''" ? "" : profile, name: name.join(" ") || slug });
         console.log(`library ${lib.slug} -> ${libraryRoot(lib)}`);
         break;
       }
       if (sub === "gridfinity") {
-        const [admin] = await sql<{ id: string }[]>`select id from users where is_admin order by created_at limit 1`;
+        const [admin] = await sql<{ id: string }[]>`select id from users where user_can(id, 'admin.system') and status = 'active' order by created_at limit 1`;
         if (!admin) throw new Error("no admin account yet");
         const lib = await createGeneratedLibrary(sql, admin.id, { slug, name: rest.join(" ") || "Gridfinity", source: GRIDFINITY_SOURCE });
         console.log(`library ${lib.slug} -> ${libraryRoot(lib)}`);
@@ -229,6 +238,40 @@ async function main() {
         for (const j of jobs) await summarizeJob(sql, j.id);
         console.log(`${jobs.length} jobs summarised`);
       } else throw new Error("history sync|rebuild|summarize");
+      break;
+    }
+    case "backup": {
+      const env = backupEnv();
+      if (!env.databaseUrl) throw new Error("DATABASE_URL isn't set");
+      const [sub, id, yes] = args;
+      if (sub === "run") {
+        const r = await takeBackup(env, (await backupSettings(sql)).keepDays);
+        console.log(r.snapshot ? `snapshot ${r.snapshot}: ${r.bytes} bytes, ${r.addedBytes ?? 0} new` : `${r.file}: ${r.bytes} bytes`);
+      } else if (sub === "loop") await backupLoop(sql, env);
+      else if (sub === "list") for (const b of await listBackups(env)) console.log(`${b.id}\t${b.kind}\t${b.at.toISOString()}${b.bytes === null ? "" : `\t${b.bytes}`}`);
+      else if (sub === "restore") {
+        if (!id) throw new Error("usage: backup restore <id> --yes (see backup list)");
+        if (yes !== "--yes") throw new Error(`this wipes the database and loads ${id}; stop the app, then run it again with --yes`);
+        const r = await restoreBackup(env, id);
+        console.log(`restored ${id} (${r.kind}); start the app, then run: parsec files reconcile`);
+      } else throw new Error("usage: backup run|loop|list|restore <id> --yes");
+      break;
+    }
+    case "2fa":
+    case "unlock": {
+      const email = cmd === "2fa" ? (args[0] === "reset" ? args[1] : undefined) : args[0];
+      if (!email) throw new Error(cmd === "2fa" ? "usage: 2fa reset <email>" : "usage: unlock <email>");
+      const [u] = await sql<{ id: string }[]>`select id from users where lower(email) = lower(${email})`;
+      if (!u) throw new Error(`no account ${email}`);
+      if (cmd === "2fa") {
+        await resetTotp(sql, u.id);
+        await audit(sql, { actorId: null, action: "user.totp_reset", targetUserId: u.id, detail: { by: "the command line" } });
+        console.log(`two-step sign-in taken away from ${email}; they can sign in with their password and set it up again`);
+      } else {
+        await sql`update users set failed_signins = 0, locked_until = null where id = ${u.id}`;
+        await audit(sql, { actorId: null, action: "auth.unlocked", targetUserId: u.id, detail: { email, by: "the command line" } });
+        console.log(`${email} unlocked`);
+      }
       break;
     }
     default:

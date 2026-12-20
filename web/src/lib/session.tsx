@@ -1,5 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Capabilities, type Permission, type Session } from "./api.ts";
+import { ALL_PERMISSIONS, isAdminPermission } from "../../../src/shared/access.ts";
+
+/** Whether someone sees Admin at all: any admin permission, from their role or a group's (PARSEC-T-35.1). */
+export const seesAdmin = (can: (p: Permission) => boolean) => ALL_PERMISSIONS.filter(isAdminPermission).some(can);
 
 /** A server from before editions (PARSEC-T-23.1) can do everything a self-hosted one can. */
 const SELF: Capabilities = { lan: true, bambuCloud: true, relay: true, camera: true };

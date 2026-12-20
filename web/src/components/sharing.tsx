@@ -92,11 +92,11 @@ export function PrinterSharePanel({ printerId, name }: { printerId: number; name
   const qc = useQueryClient();
   const toast = useToast();
   const key = ["printers", printerId, "shares"];
-  const q = useQuery({ queryKey: key, queryFn: () => api<{ shares: PrinterShare[] }>(`/api/printers/${printerId}/shares`) });
+  const q = useQuery({ queryKey: key, queryFn: () => api<{ shares: PrinterShare[]; groups?: (GroupShare & { access: Level })[] }>(`/api/printers/${printerId}/shares`) });
   const [email, setEmail] = useState("");
   const [level, setLevel] = useState<Level>("watch");
   const done = (r: { shares: PrinterShare[]; replanned: string[] }) => {
-    qc.setQueryData(key, { shares: r.shares });
+    void qc.invalidateQueries({ queryKey: key });
     void qc.invalidateQueries({ queryKey: ["printers"] });
     void qc.invalidateQueries({ queryKey: ["people"] });
     if (r.replanned.length) toast({ text: `Re-planned ${r.replanned.join(", ")} without ${name}.`, tone: "good" });
@@ -183,6 +183,95 @@ export function PrinterSharePanel({ printerId, name }: { printerId: number; name
       <p className="text-xs text-fg-muted">
         {ACCESS_INFO[level].name}: {ACCESS_INFO[level].blurb}. Its access code, LAN settings and alerts stay yours.
       </p>
+      <GroupShares
+        what={name}
+        current={(q.data?.groups ?? []).map((g) => ({ ...g, level: g.access }))}
+        levels={(["watch", "use", "control"] as const).map((l) => ({ id: l, name: ACCESS_INFO[l].name }))}
+        onSet={async (groupId, access) => {
+          await api(`/api/printers/${printerId}/groups/${groupId}`, { method: "PUT", json: { access } });
+          void qc.invalidateQueries({ queryKey: key });
+          void qc.invalidateQueries({ queryKey: ["printers"] });
+        }}
+      />
+    </div>
+  );
+}
+
+interface GroupShare {
+  id: number;
+  name: string;
+  members: number;
+}
+
+/**
+ * Sharing with a group (PARSEC-T-35.3): everyone in it gets the level, and people who join later get it too.
+ * Groups are made in Admin; anyone sharing sees their names and sizes, never who's in them.
+ */
+export function GroupShares<L extends string>({ what, current, levels, onSet, className = "space-y-2" }: { what: string; current: (GroupShare & { level: L })[]; levels: { id: L; name: string }[]; onSet: (groupId: number, level: L | null) => Promise<unknown>; className?: string }) {
+  const { confirm } = useAsk();
+  const toast = useToast();
+  const all = useQuery({ queryKey: ["groups"], queryFn: () => api<{ groups: GroupShare[] }>("/api/groups"), staleTime: 60_000 });
+  const [pick, setPick] = useState("");
+  const [level, setLevel] = useState<L>(levels[0].id);
+  const run = (groupId: number, l: L | null, done: string) => onSet(groupId, l).then(() => toast({ text: done, tone: "good" }), (e: Error) => toast({ text: e.message, tone: "bad" }));
+  const open = (all.data?.groups ?? []).filter((g) => !current.some((c) => c.id === g.id));
+  if (!all.data?.groups.length && !current.length) return null;
+  return (
+    <div className={className}>
+      <div className="label">Groups</div>
+      {current.length > 0 && (
+        <ul className="divide-y divide-edge text-sm">
+          {current.map((g) => (
+            <li key={g.id} className="flex flex-wrap items-center gap-2 py-2">
+              <span className="min-w-0 flex-1 truncate">
+                {g.name} <span className="text-xs text-fg-muted">· {g.members} {g.members === 1 ? "person" : "people"}</span>
+              </span>
+              <select className="input input-sm w-28 shrink-0" aria-label={`Access for the ${g.name} group`} value={g.level} onChange={(e) => void run(g.id, e.target.value as L, `${g.name} changed`)}>
+                {levels.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="btn-quiet btn-sm text-status-bad"
+                onClick={async () => (await confirm({ title: `Stop sharing ${what} with ${g.name}?`, body: "People who only had it through the group lose it.", action: "Stop sharing", bad: true })) && void run(g.id, null, `Stopped sharing with ${g.name}`)}
+              >
+                Stop
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {open.length > 0 && (
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <select className="input min-w-0 flex-1" aria-label="Group" value={pick} onChange={(e) => setPick(e.target.value)}>
+            <option value="">Share with a group…</option>
+            {open.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name} ({g.members})
+              </option>
+            ))}
+          </select>
+          <select className="input sm:w-32" aria-label="Access" value={level} onChange={(e) => setLevel(e.target.value as L)}>
+            {levels.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+          <button
+            className="btn-primary"
+            disabled={!pick}
+            onClick={() => {
+              const g = open.find((x) => String(x.id) === pick);
+              if (g) void run(g.id, level, `Shared with ${g.name}`).then(() => setPick(""));
+            }}
+          >
+            Share
+          </button>
+        </div>
+      )}
     </div>
   );
 }

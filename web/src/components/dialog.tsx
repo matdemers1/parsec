@@ -145,6 +145,8 @@ interface Prompt {
   number?: boolean;
   /** Says what's wrong with an answer, or nothing when it's fine. */
   check?: (v: string) => string | null | undefined | false;
+  /** It takes something away: a red button. */
+  bad?: boolean;
 }
 type Asked = { id: number } & ({ kind: "confirm"; q: Confirm; done: (v: boolean) => void } | { kind: "prompt"; q: Prompt; done: (v: string | null) => void });
 interface Ask {
@@ -213,7 +215,7 @@ function PromptBox({ q, done }: { q: Prompt; done: (v: string | null) => void })
           <button type="button" className="btn-ghost" onClick={() => done(null)}>
             Cancel
           </button>
-          <button className="btn-primary">{q.action ?? "Save"}</button>
+          <button className={q.bad ? "btn-danger" : "btn-primary"}>{q.action ?? "Save"}</button>
         </DialogActions>
       </form>
     </Dialog>
@@ -348,11 +350,11 @@ export function Switch({ on, onChange, label, disabled }: { on: boolean; onChang
 }
 
 /** A checkbox with its words beside it, and what it means under them. */
-export function Check({ checked, onChange, label, hint, disabled, className = "" }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; hint?: ReactNode; disabled?: boolean; className?: string }) {
+export function Check({ checked, onChange, label, hint, disabled, className = "", hideLabel }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; hint?: ReactNode; disabled?: boolean; className?: string; hideLabel?: boolean }) {
   return (
     <label className={`flex items-start gap-2.5 text-sm ${disabled ? "cursor-not-allowed text-fg-muted" : "cursor-pointer"} ${className}`}>
       <input type="checkbox" className="mt-px" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <span className="min-w-0">
+      <span className={hideLabel ? "sr-only" : "min-w-0"}>
         {label}
         {hint && <span className="block text-xs text-fg-muted">{hint}</span>}
       </span>

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { hashPassword } from "../auth/passwords.ts";
+import { passwordProblem } from "./security.ts";
 import { audit } from "../auth/rbac.ts";
 import { revokeAllForUser } from "../auth/sessions.ts";
 import type { Sql } from "../db/index.ts";
@@ -55,7 +56,8 @@ export async function findResetLink(sql: Sql, token: string): Promise<ResetView 
 
 /** Set the new password and use the link up. Returns the account's email, for the sign-in page. */
 export async function redeemResetLink(sql: Sql, pepper: string, token: string, password: string, ip?: string | null): Promise<{ email: string }> {
-  if (password.length < MIN_PASSWORD) throw new Forbidden(`the password needs at least ${MIN_PASSWORD} characters`);
+  const problem = await passwordProblem(sql, password);
+  if (problem) throw new Forbidden(problem);
   // Hash first: it's slow, and the row lock below shouldn't wait on it.
   const passwordHash = await hashPassword(password, pepper);
   const done = await sql.begin(async (tx) => {
@@ -68,6 +70,7 @@ export async function redeemResetLink(sql: Sql, pepper: string, token: string, p
       insert into credentials (user_id, password_hash) values (${r.user_id}, ${passwordHash})
       on conflict (user_id) do update set password_hash = excluded.password_hash, password_updated_at = now()`;
     await tx`update password_resets set used_at = now() where id = ${r.id}`;
+    await tx`update users set failed_signins = 0, locked_until = null where id = ${r.user_id}`;
     await revokeAllForUser(tx as unknown as Sql, r.user_id);
     // Earlier wrong guesses shouldn't slow the first sign-in with the new password.
     await tx`delete from auth_throttle where scope = 'account' and key = ${r.email}`;

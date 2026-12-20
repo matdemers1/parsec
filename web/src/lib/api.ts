@@ -319,9 +319,18 @@ export interface Session {
   isAdmin?: boolean;
   canCreateProjects?: boolean;
   oidcAvailable: boolean;
-  /** Site role and what it allows (PARSEC-P-18). */
+  /** Site role and what it allows (PARSEC-P-18), with groups' roles added (PARSEC-T-35.3). */
   role?: SiteRole;
+  roleName?: string;
   permissions?: Permission[];
+  /** Unseen admin alerts, for people who read the audit log (PARSEC-T-34.5). */
+  adminAlerts?: number;
+  /** When two-step sign-in became (or becomes) required of them; null when it isn't (PARSEC-T-34.4). */
+  twoFactorDue?: string | null;
+  /** The shortest password the rules allow. */
+  passwordMin?: number;
+  /** Maintenance mode (PARSEC-T-36.4): changes wait while it's on. */
+  maintenance?: { message: string; since: string | null } | null;
   /** Sign-up requests waiting, for admins. */
   pendingRequests?: number;
   /** Signed out: whether anyone may ask for an account, and the Turnstile key to draw the check with. */
@@ -358,14 +367,20 @@ export interface Capabilities {
   camera: boolean;
 }
 
-export type SiteRole = "admin" | "maker" | "member" | "viewer";
-export type Permission = "admin.users" | "admin.settings" | "admin.audit" | "projects.create" | "projects.edit" | "printers.manage" | "tokens.create";
+/** A role's id: the four built-in ones, or one an admin made (PARSEC-T-35.2). */
+export type SiteRole = string;
+export type { Permission } from "../../../src/shared/access.ts";
+import type { Permission } from "../../../src/shared/access.ts";
 
 export interface AdminUser {
   id: string;
   email: string;
   displayName: string;
   role: SiteRole;
+  roleName: string;
+  groups: { id: number; name: string }[];
+  lockedUntil: string | null;
+  sessions: number;
   status: "pending" | "active" | "disabled";
   signupNote: string;
   createdAt: string;
@@ -392,10 +407,21 @@ export interface AuditEntry {
   action: string;
   detail: Record<string, unknown>;
   ip: string | null;
+  userAgent: string | null;
+  requestId: string | null;
   actor: string | null;
   actorId: string | null;
+  actorEmail: string | null;
   target: string | null;
   targetId: string | null;
+  object: string | null;
+  projectId: number | null;
+  project: string | null;
+  projectSlug: string | null;
+  printerId: number | null;
+  printer: string | null;
+  tokenId: number | null;
+  token: string | null;
 }
 
 export interface LibraryPrinter {

@@ -172,7 +172,7 @@ describe("sharing a printer", () => {
     await req(`/api/printers/${printer}/shares`, { method: "PUT", cookie: host.cookie, json: { email: looker.email, access: "control" } });
     const mine = (await j(req("/api/printers", { cookie: looker.cookie }))).find((p: { id: number }) => p.id === printer);
     expect(mine.access).toBe("watch");
-    expect((await req(`/api/printers/${printer}/command`, { method: "POST", cookie: looker.cookie, json: { kind: "pause" } })).status).toBe(404);
+    expect((await req(`/api/printers/${printer}/command`, { method: "POST", cookie: looker.cookie, json: { kind: "pause" } })).status).toBe(403);
   });
 
   it("stopping pauses it on their projects that have printed on it, and detaches it from the rest", async () => {

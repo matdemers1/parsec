@@ -19,7 +19,9 @@ export const requestContext: MiddlewareHandler<any> = async (c, next) => {
   const requestId = acceptRequestId(c.req.header("x-request-id")) ?? newRequestId();
   c.set("requestId", requestId);
   const t0 = performance.now();
-  await withObsContext({ requestId }, async () => {
+  // A call MCP makes into the app runs inside the outside request: it keeps that caller's address (PARSEC-T-34.1).
+  const outer = obsContext();
+  await withObsContext({ requestId, ip: outer?.ip, userAgent: outer?.userAgent }, async () => {
     try {
       await next();
     } finally {

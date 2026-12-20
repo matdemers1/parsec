@@ -6,7 +6,6 @@ import type { Sql } from "../db/index.ts";
 import { DEFAULT_MATERIAL, type Material } from "./materials.ts";
 import { DEFAULT_SETTINGS, withDefaults, type Settings } from "./settings.ts";
 import { createStages } from "./steps.ts";
-import { can, type SiteRole } from "../auth/rbac.ts";
 import { reachablePrinters } from "./sharing.ts";
 import { registerWorkError } from "../work/jobs.ts";
 import { edition } from "../edition.ts";
@@ -99,10 +98,9 @@ export async function defaultProject(sql: Sql): Promise<Project | null> {
 
 export async function roleIn(sql: Sql, projectId: number, userId: string | undefined): Promise<Role | null> {
   if (!userId) return null;
-  // A site Viewer is read-only in every project, whatever their project role (PARSEC-P-18).
+  // Themselves or through a group; read-only without projects.edit, whatever their project role (PARSEC-P-18, P-35).
   const [m] = await sql<{ role: Role }[]>`
-    select case when u.role = 'viewer' then 'view' else m.role end as role
-    from project_members m join users u on u.id = m.user_id
+    select m.role from project_access m join users u on u.id = m.user_id
     where m.project_id = ${projectId} and m.user_id = ${userId} and u.status = 'active'`;
   return m?.role ?? null;
 }
@@ -113,13 +111,13 @@ export async function listProjects(sql: Sql, userId: string | undefined, opts: {
     { id: number; slug: string; name: string; kind: string; public: boolean; material: Material; role: Role | null; parts: number; pieces: number; libraries: string[]; dueDate: string | null; rank: number; archivedAt: Date | null; runout: boolean }[]
   >`
     select p.id, p.slug, p.name, p.kind, p.public, p.material, p.runout,
-      case when m.role is not null and exists (select 1 from users u where u.id = m.user_id and u.role = 'viewer') then 'view' else m.role end as role,
+      m.role,
       to_char(p.due_date, 'YYYY-MM-DD') as "dueDate", p.rank, p.archived_at as "archivedAt",
       (select count(*)::int from parts where project_id = p.id and import_id is null) as parts,
       (select coalesce(sum(qty), 0)::int from parts where project_id = p.id and import_id is null) as pieces,
       -- Model libraries it uses, for its members only (PARSEC-REQ-030).
       case when m.role is null then '{}'::text[] else array(select l.slug from project_libraries pl join libraries l on l.id = pl.library_id where pl.project_id = p.id) end as libraries
-    from projects p left join project_members m on m.project_id = p.id and m.user_id = ${userId ?? null}
+    from projects p left join project_access m on m.project_id = p.id and m.user_id = ${userId ?? null}
     -- Hosted Parsec lists only your own projects: one customer's public projects aren't a directory for the rest (PARSEC-T-23.3).
     where ${opts.ids ? sql`p.id = any(${opts.ids}::int[])` : edition() === "hosted" ? sql`m.role is not null` : sql`(m.role is not null or p.public)`} and not p.setup and (${opts.runout ?? false} or not p.runout)
     order by (m.role is null), (p.archived_at is not null), p.rank, p.id`;
@@ -143,8 +141,8 @@ export async function createProject(
   input: { name: string; public?: boolean; printerIds?: number[]; material?: Material; dueDate?: string | null; setup?: boolean },
 ): Promise<Project> {
   return sql.begin(async (tx) => {
-    const [u] = await tx<{ role: SiteRole }[]>`select role from users where id = ${userId} and status = 'active'`;
-    if (!can(u?.role, "projects.create")) throw new Forbidden("your account can't create projects; ask an admin to make you a Maker");
+    const [u] = await tx<{ ok: boolean }[]>`select user_can(${userId}, 'projects.create') as ok`;
+    if (!u?.ok) throw new Forbidden("your account can't create projects; ask an admin to make you a Maker");
     const base = slugify(input.name);
     let slug = base;
     // On hosted Parsec many customers share one server: every slug gets a short random ending, so two "Shelf brackets"
@@ -266,6 +264,8 @@ export interface InviteSpec {
   projectId?: number;
   role?: "edit" | "view";
   canCreateProjects?: boolean;
+  /** The site role it gives (PARSEC-T-34.6); unset, Maker when it may create projects. */
+  siteRole?: string;
   note?: string;
 }
 
@@ -274,8 +274,8 @@ export async function createInvite(sql: Sql, createdBy: string, spec: InviteSpec
   if (!spec.projectId && !spec.canCreateProjects) throw new Forbidden("an invite needs a project or the right to create projects");
   const token = randomBytes(24).toString("base64url");
   const [row] = await sql<{ expires_at: Date }[]>`
-    insert into invites (token_hash, created_by, project_id, role, can_create_projects, note, expires_at)
-    values (${hashToken(token)}, ${createdBy}, ${spec.projectId ?? null}, ${spec.projectId ? (spec.role ?? "view") : null}, ${spec.canCreateProjects ?? false},
+    insert into invites (token_hash, created_by, project_id, role, can_create_projects, site_role, note, expires_at)
+    values (${hashToken(token)}, ${createdBy}, ${spec.projectId ?? null}, ${spec.projectId ? (spec.role ?? "view") : null}, ${spec.canCreateProjects ?? false}, ${spec.siteRole ?? null},
       ${spec.note ?? ""}, now() + make_interval(days => ${INVITE_DAYS}))
     returning expires_at`;
   return { token, expiresAt: row.expires_at };
@@ -304,8 +304,8 @@ export async function findInvite(sql: Sql, token: string): Promise<InviteView | 
 /** Use an invite for `userId`: membership and/or project creation. Single use; a better role already held is kept. */
 export async function redeemInvite(sql: Sql, token: string, userId: string): Promise<InviteView> {
   return sql.begin(async (tx) => {
-    const [inv] = await tx<{ id: string; project_id: number | null; role: "edit" | "view" | null; can_create_projects: boolean }[]>`
-      select id, project_id, role, can_create_projects from invites
+    const [inv] = await tx<{ id: string; project_id: number | null; role: "edit" | "view" | null; can_create_projects: boolean; site_role: string | null }[]>`
+      select id, project_id, role, can_create_projects, site_role from invites
       where token_hash = ${hashToken(token)} and used_at is null and expires_at > now() for update`;
     if (!inv) throw new NotFound("this invite link has been used or has expired");
     if (inv.project_id && inv.role) {
@@ -315,8 +315,12 @@ export async function redeemInvite(sql: Sql, token: string, userId: string): Pro
           when project_members.role = 'owner' or (project_members.role = 'edit' and excluded.role = 'view') then project_members.role
           else excluded.role end`;
     }
-    // An invite to start projects makes a Member or Viewer a Maker; an Admin stays one.
-    if (inv.can_create_projects) await tx`update users set role = 'maker' where id = ${userId} and role in ('member', 'viewer')`;
+    // A site invite gives its role (Maker, before roles could be picked), but never takes anything away: someone who
+    // already has a role that can do more keeps it.
+    const give = inv.site_role ?? (inv.can_create_projects ? "maker" : null);
+    if (give)
+      await tx`update users u set role = ${give} where u.id = ${userId}
+        and (select r.permissions from roles r where r.id = u.role) <@ (select r.permissions from roles r where r.id = ${give})`;
     await tx`update invites set used_at = now(), used_by = ${userId} where id = ${inv.id}`;
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${inv.project_id}, 'invite_used', ${tx.json({ invite: inv.id, role: inv.role })})`;
     return (await tx<InviteView[]>`

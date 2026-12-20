@@ -306,7 +306,7 @@ export async function visibleLibraries(sql: Sql, userId: string | undefined): Pr
   return sql<Library[]>`
     select distinct l.* from libraries l
     left join project_libraries pl on pl.library_id = l.id
-    left join project_members m on m.project_id = pl.project_id and m.user_id = ${userId}
+    left join project_access m on m.project_id = pl.project_id and m.user_id = ${userId}
     where l.owner_id = ${userId} or m.user_id is not null
     order by l.name`;
 }

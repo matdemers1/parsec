@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { bridgeConsole, log } from "./obs/log.ts";
 import { startDiagPrune } from "./domain/diag.ts";
+import { startHousekeeping } from "./ops/health.ts";
 import { startAccountChecks } from "./domain/bambuAccounts.ts";
 import { startCloudSync } from "./domain/cloudPrinters.ts";
 import { config } from "./config.ts";
@@ -86,6 +87,7 @@ if (caps.camera) startCameraSync(sql, config.secretKey);
 process.on("unhandledRejection", (e) => log.error({ component: "unhandled", err: e }, "unhandled rejection"));
 // Diagnostics are kept 30 days (PARSEC-T-21.2).
 startDiagPrune(sql);
+startHousekeeping(sql);
 // The install count (PARSEC-T-24.5): off unless PARSEC_INSTALL_PING=on, self-hosted only.
 startInstallPing(sql);
 // Linked Bambu accounts are checked every 6 hours (PARSEC-T-21.3).

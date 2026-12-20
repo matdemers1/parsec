@@ -9,12 +9,13 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, Loading, Spinner } from "../components/bits.tsx";
 import { api, PLAN_BLURBS, type AccountPlan, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
-import { useSession } from "../lib/session.tsx";
+import { seesAdmin, useSession } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
 import { PageHead, Pill } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
 import { BRAND, supportLine } from "../lib/brand.ts";
+import { ago } from "../lib/format.ts";
 import { Check, useAsk } from "../components/dialog.tsx";
 
 /**
@@ -37,7 +38,8 @@ export default function Account() {
     ["electricity", "Electricity"],
     ["storage", "Storage"],
     ["api", "API & Claude"],
-    ...(session.isAdmin ? ([["admin", "Admin"]] as [string, string][]) : []),
+    ["data", "Your data"],
+    ...(seesAdmin(can) ? ([["admin", "Admin"]] as [string, string][]) : []),
   ];
   return (
     <div className="space-y-6">
@@ -70,11 +72,12 @@ export default function Account() {
           <PowerSettings />
           <Storage />
           <ApiAccess />
-          {session.isAdmin && (
+          <YourData />
+          {seesAdmin(can) && (
             <section id="admin" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
               <div className="min-w-0 flex-1">
                 <h2 className="text-base font-semibold">Admin</h2>
-                <p className="text-sm text-fg-muted">People, roles, sign-up requests, invite links and the audit log are in the admin panel.</p>
+                <p className="text-sm text-fg-muted">People, roles and groups, the audit log, security rules, health and backups are in the admin panel.</p>
               </div>
               <Link className="btn-ghost" to="/admin">
                 Open Admin
@@ -125,83 +128,242 @@ function Appearance() {
   );
 }
 
-export const ROLE_NAMES = { admin: "Admin", maker: "Maker", member: "Member", viewer: "Viewer" } as const;
-export const ROLE_BLURBS = {
-  admin: "Everything, including people and settings.",
-  maker: "Runs their own printers and projects.",
-  member: "Works in projects they're invited to.",
-  viewer: "Looks, never changes anything.",
-} as const;
-
 function Security() {
   const { session, hosted } = useSession();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [enrol, setEnrol] = useState<{ secret: string; qr: string } | null>(null);
-  const [code, setCode] = useState("");
   const s = session!;
   return (
-    <section id="security" className="card scroll-mt-20 space-y-3 p-4">
-      <h2 className="text-base font-semibold">Sign-in</h2>
+    <section id="security" className="card scroll-mt-20 space-y-4 p-4">
+      <h2 className="text-base font-semibold">Sign-in &amp; security</h2>
+      <YourName />
       {s.role && (
         <p className="text-sm">
-          Your role: <b>{ROLE_NAMES[s.role]}</b> <span className="text-fg-muted">· {ROLE_BLURBS[s.role]}</span>
+          Your role: <b>{s.roleName ?? s.role}</b>{" "}
+          <span className="text-fg-muted">
+            · {s.permissions?.length ?? 0} permissions{seesAdmin((p) => s.permissions?.includes(p) ?? false) ? ", admin included" : ""}
+          </span>
         </p>
       )}
       {s.hasPassword && (
         <>
-          <div className="text-sm">
-            Authenticator (TOTP): <b className={s.totpEnrolled ? "text-status-good" : "text-status-warn"}>{s.totpEnrolled ? "on" : "off"}</b>
-          </div>
-          {!enrol ? (
-            <button className="btn-ghost" onClick={async () => setEnrol(await api("/api/auth/totp/enrol", { method: "POST" }))}>
-              {s.totpEnrolled ? "Replace authenticator" : "Set up an authenticator"}
-            </button>
-          ) : (
-            <form
-              className="space-y-3"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                try {
-                  await api("/api/auth/totp/confirm", { method: "POST", json: { code } });
-                  toast({ text: "Authenticator on. You'll need a code next time you sign in.", tone: "good" });
-                  setEnrol(null);
-                  void qc.invalidateQueries({ queryKey: ["session"] });
-                } catch (err) {
-                  toast({ text: (err as Error).message, tone: "bad" });
-                }
-              }}
-            >
-              <img src={enrol.qr} alt="QR code for your authenticator app" className="rounded-xl bg-white p-2" width={220} height={220} />
-              <p className="break-all font-mono text-xs text-fg-muted">{enrol.secret}</p>
-              <input className="input max-w-[12rem] font-mono" inputMode="numeric" placeholder="6-digit code" value={code} onChange={(e) => setCode(e.target.value)} />
-              <button className="btn-primary">Turn on</button>
-            </form>
-          )}
+          <TwoStep />
           <PasswordForm />
         </>
       )}
       {/* D3 Auth is this install's own sign-in: hosted shows it only once it's set up (PARSEC-T-24.2). */}
       {(!hosted || s.oidcAvailable || s.d3AuthLinked) && (
+        <div className="text-sm">
+          Sign in with D3 Auth:{" "}
+          {s.d3AuthLinked ? (
+            <b className="text-status-good">linked</b>
+          ) : s.oidcAvailable ? (
+            <a className="font-semibold text-accent-teal" href="/auth/oidc/start?link=1">
+              Link my D3 Auth account
+            </a>
+          ) : (
+            <span className="text-fg-muted">not set up yet (the client has to be registered in the D3 Auth console)</span>
+          )}
+        </div>
+      )}
+      <MySessions />
+    </section>
+  );
+}
+
+/** The name people see instead of your email (PARSEC-T-34.6). */
+function YourName() {
+  const { session } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [name, setName] = useState(session?.user?.displayName ?? "");
+  const changed = name.trim() !== (session?.user?.displayName ?? "");
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        try {
+          await api("/api/me", { method: "PATCH", json: { displayName: name.trim() } });
+          toast({ text: "Name saved", tone: "good" });
+          void qc.invalidateQueries({ queryKey: ["session"] });
+        } catch (err) {
+          toast({ text: (err as Error).message, tone: "bad" });
+        }
+      }}
+    >
+      <label className="min-w-0 flex-1 basis-56 space-y-1 text-sm">
+        <span className="text-fg-muted">Your name</span>
+        <input className="input w-full" value={name} maxLength={80} placeholder={session?.user?.email} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <button className="btn-ghost" disabled={!changed}>
+        Save name
+      </button>
+    </form>
+  );
+}
+
+/** Two-step sign-in with an authenticator app (TOTP): set up, or replaced with a new one. */
+export function TwoStep({ onDone }: { onDone?: () => void }) {
+  const { session } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [enrol, setEnrol] = useState<{ secret: string; qr: string } | null>(null);
+  const [code, setCode] = useState("");
+  const on = session?.totpEnrolled;
+  return (
+    <div className="space-y-3">
       <div className="text-sm">
-        Sign in with D3 Auth:{" "}
-        {s.d3AuthLinked ? (
-          <b className="text-status-good">linked</b>
-        ) : s.oidcAvailable ? (
-          <a className="font-semibold text-accent-teal" href="/auth/oidc/start?link=1">
-            Link my D3 Auth account
-          </a>
-        ) : (
-          <span className="text-fg-muted">not set up yet (the client has to be registered in the D3 Auth console)</span>
+        Two-step sign-in (authenticator app): <b className={on ? "text-status-good" : "text-status-warn"}>{on ? "on" : "off"}</b>
+      </div>
+      {!enrol ? (
+        <button
+          className={on ? "btn-ghost" : "btn-primary"}
+          onClick={async () => {
+            try {
+              setEnrol(await api("/api/auth/totp/enrol", { method: "POST" }));
+            } catch (err) {
+              toast({ text: (err as Error).message, tone: "bad" });
+            }
+          }}
+        >
+          {on ? "Replace authenticator" : "Set up an authenticator"}
+        </button>
+      ) : (
+        <form
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await api("/api/auth/totp/confirm", { method: "POST", json: { code } });
+              toast({ text: "Two-step sign-in is on. You'll need a code next time you sign in.", tone: "good" });
+              setEnrol(null);
+              await qc.invalidateQueries();
+              onDone?.();
+            } catch (err) {
+              toast({ text: (err as Error).message, tone: "bad" });
+            }
+          }}
+        >
+          <p className="text-sm text-fg-secondary">Scan this with an authenticator app (1Password, Google Authenticator, Authy…), then type the 6-digit code it shows.</p>
+          <img src={enrol.qr} alt="QR code for your authenticator app" className="rounded-xl bg-white p-2" width={220} height={220} />
+          <p className="break-all font-mono text-xs text-fg-muted">{enrol.secret}</p>
+          <div className="flex flex-wrap gap-2">
+            <input className="input max-w-[12rem] font-mono" inputMode="numeric" autoComplete="one-time-code" placeholder="6-digit code" aria-label="The 6-digit code" value={code} onChange={(e) => setCode(e.target.value)} />
+            <button className="btn-primary">Turn on</button>
+            <button type="button" className="btn-quiet" onClick={() => setEnrol(null)}>
+              Not now
+            </button>
+          </div>
+          {on && <p className="text-xs text-fg-muted">Your old authenticator keeps working until you confirm the new one.</p>}
+        </form>
+      )}
+    </div>
+  );
+}
+
+interface MySession {
+  id: string;
+  method: "password" | "oidc";
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
+/** Where you're signed in, and ending any of it (PARSEC-T-34.3). */
+function MySessions() {
+  const q = useQuery({ queryKey: ["me", "sessions"], queryFn: () => api<{ sessions: MySession[] }>("/api/me/sessions") });
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { confirm } = useAsk();
+  const run = (fn: () => Promise<unknown>, done: string) =>
+    fn().then(
+      () => {
+        toast({ text: done, tone: "good" });
+        void qc.invalidateQueries();
+      },
+      (e: Error) => toast({ text: e.message, tone: "bad" }),
+    );
+  const others = (q.data?.sessions ?? []).filter((x) => !x.current);
+  const [all, setAll] = useState(false);
+  const sorted = [...(q.data?.sessions ?? [])].sort((a, b) => Number(b.current) - Number(a.current));
+  const shown = all ? sorted : sorted.slice(0, 5);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="flex-1 text-sm font-semibold">Where you're signed in</h3>
+        {others.length > 0 && (
+          <button
+            className="btn-ghost btn-sm"
+            onClick={async () => {
+              if (await confirm({ title: `Sign out ${others.length} other ${others.length === 1 ? "session" : "sessions"}?`, body: "Every other browser and device signs in again. This one stays.", action: "Sign them out" }))
+                void run(() => api("/api/me/sessions/end-others", { method: "POST" }), "Other sessions signed out");
+            }}
+          >
+            Sign out everywhere else
+          </button>
         )}
       </div>
+      {!q.data ? (
+        <Loading inline q={q} what="your sessions" />
+      ) : (
+        <ul className="divide-y divide-edge rounded-xl border border-edge">
+          {shown.map((x) => (
+            <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1">
+                <span className="font-medium">{deviceOf(x.userAgent)}</span> {x.current && <Pill tone="teal">This one</Pill>}
+                <span className="block text-xs text-fg-muted">
+                  {x.method === "oidc" ? "D3 Auth" : "Password"}
+                  {x.ip ? ` · ${x.ip}` : ""} · signed in {ago(x.createdAt)} · seen {ago(x.lastSeenAt)}
+                </span>
+              </span>
+              {!x.current && (
+                <button className="btn-quiet btn-sm" onClick={() => void run(() => api(`/api/me/sessions/${x.id}`, { method: "DELETE" }), "Signed out there")}>
+                  Sign out
+                </button>
+              )}
+            </li>
+          ))}
+          {sorted.length > shown.length && (
+            <li>
+              <button className="w-full px-3 py-2 text-left text-sm text-accent-teal hover:underline" onClick={() => setAll(true)}>
+                Show all {sorted.length}
+              </button>
+            </li>
+          )}
+        </ul>
       )}
+    </div>
+  );
+}
+
+/** "Firefox on macOS" from a user agent. */
+const deviceOf = (ua: string | null) => {
+  if (!ua) return "Unknown device";
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : /curl|node|python/i.test(ua) ? "A script" : "A browser";
+  const os = /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
+  return os ? `${browser} on ${os}` : browser;
+};
+
+/** Everything of yours, as a file to keep or take to another install (PARSEC-T-36.5). */
+function YourData() {
+  return (
+    <section id="data" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-base font-semibold">Your data</h2>
+        <p className="text-sm text-fg-muted">A zip of your account, printers, shelf and every project you own. Each project inside can be imported on its own, here or on another {BRAND.name}.</p>
+      </div>
+      <a className="btn-ghost" href="/api/me/export" download>
+        Download my data
+      </a>
     </section>
   );
 }
 
 function PasswordForm() {
   const toast = useToast();
+  const min = useSession().session?.passwordMin ?? 12;
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   return (
@@ -220,7 +382,7 @@ function PasswordForm() {
       }}
     >
       <input className="input" type="password" autoComplete="current-password" placeholder="Current password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
-      <input className="input" type="password" autoComplete="new-password" placeholder="New password (12+ characters)" minLength={12} value={next} onChange={(e) => setNext(e.target.value)} required />
+      <input className="input" type="password" autoComplete="new-password" placeholder={`New password (${min}+ characters)`} minLength={min} value={next} onChange={(e) => setNext(e.target.value)} required />
       <button className="btn-ghost">Change password</button>
     </form>
   );
@@ -536,42 +698,6 @@ function ApiAccess() {
 }
 
 /** An invite to start projects of one's own: a Maker, in at once (PARSEC-REQ-020). Lives in the admin panel. */
-export function AdminInvite() {
-  const toast = useToast();
-  const [note, setNote] = useState("");
-  const [link, setLink] = useState<string | null>(null);
-  const make = useMutation({
-    mutationFn: () => api<{ url: string }>("/api/invites", { method: "POST", json: { note } }),
-    onSuccess: (r) => setLink(r.url),
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  return (
-    <section id="invites" className="card scroll-mt-20 space-y-3 p-4">
-      <h2 className="text-base font-semibold">Invite someone as a Maker</h2>
-      <p className="text-sm text-fg-muted">The link skips the request queue: they're in as soon as they sign up, able to start projects and add printers.</p>
-      <p className="text-sm text-fg-muted">
-        To share one project, make the link from that project's{" "}
-        <Link className="text-accent-teal" to="/projects">
-          Settings
-        </Link>{" "}
-        instead.
-      </p>
-      <div className="flex gap-2">
-        <input className="input min-w-0 flex-1" placeholder="Who it's for" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
-        <button className="btn-primary" disabled={make.isPending} onClick={() => make.mutate()}>
-          Make link
-        </button>
-      </div>
-      {link && (
-        <>
-          <input className="input w-full font-mono text-xs" readOnly value={link} onFocus={(e) => e.target.select()} />
-          <p className="text-xs text-status-warn">Shown once, works once, for 14 days.</p>
-        </>
-      )}
-    </section>
-  );
-}
-
 interface Lan {
   lan: { host: string; serial: string; enabled: boolean; pinned: boolean; hasCode: boolean } | null;
   status: { connected: boolean; error: string | null; state: string | null; percent: number | null; updated_at: string } | null;

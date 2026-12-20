@@ -7,6 +7,7 @@ import { decryptSecret, encryptSecret, keyId, sealedWith } from "./totp.ts";
  */
 export const SEALED_COLUMNS: { table: string; key: string; column: string; where?: string }[] = [
   { table: "credentials", key: "user_id", column: "totp_secret" },
+  { table: "credentials", key: "user_id", column: "totp_pending" },
   { table: "printer_lan", key: "printer_id", column: "access_code" },
   { table: "share_links", key: "id", column: "token_sealed" },
   { table: "alert_settings", key: "user_id", column: "bark_url" },

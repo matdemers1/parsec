@@ -87,7 +87,7 @@ describe("password reset links", () => {
     // Used up.
     expect((await req(`/api/auth/reset/${token}`)).status).toBe(404);
     expect((await req(`/api/auth/reset/${token}`, { method: "POST", json: { password: "yet-another-password" } })).status).toBe(404);
-    const [a] = await sql`select action, actor_id from audit_log where target_user_id = ${dadId} order by id desc limit 1`;
+    const [a] = await sql`select action, actor_id from audit_log where target_user_id = ${dadId} and action <> 'auth.signed_in' order by id desc limit 1`;
     expect(a).toMatchObject({ action: "user.password_reset", actor_id: dadId });
   });
 

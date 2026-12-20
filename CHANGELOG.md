@@ -9,7 +9,38 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 
 ## 1.17.0 — 2026-12-20
 
+### New
+
+- Admin is rebuilt for running a server for a team, in four parts: People, Access, Activity and Instance.
+- **Roles you make yourself.** Pick exactly what a role may do from a list of permissions, grouped by Projects,
+  Printers, Workshop and Admin, and see every role side by side. The four built-in roles stay as they were, except that
+  a Viewer who owns printers can now only watch them.
+- **Groups.** Put people in a group, share a project or a printer with the whole group, and have the group give its
+  members a role on top of their own.
+- **Who can.** Pick a person, a printer or a project and see who can do what with it, and why.
+- **A full audit log.** Every change anyone makes is written down: who, what, when, from where and on which project
+  or printer. Search and filter it, open an entry for the details, export it as CSV or JSON, and choose how long it's
+  kept. Nobody can edit or delete entries, not even in the database.
+- **Alerts for admins**, for sign-up requests, repeated failed sign-ins, locked accounts, new admins, printer-capable
+  API tokens and new printers. Mute the ones you don't want.
+- **Security rules**: require two-step sign-in for admins or everyone (with time to set it up), a minimum password
+  length, signing out after days unused, a longest session, a longest API token life, and locking an account after
+  too many wrong passwords. Admins can unlock an account or reset someone's two-step sign-in.
+- **Sessions and tokens** for everyone in one place, to end any of them, or all at once.
+- **Offboarding**: see what someone owns, hand it to someone else, export their data, then remove the account. The
+  audit log keeps what they did, without their email.
+- **Health**: database, disk, backups, slicing, errors, imports and printers at a glance.
+- **Backups you can see**: the backup service now runs from the app's own image, encrypts with a password if you set
+  `BACKUP_PASSWORD`, reports in, and can be asked for a backup now. docs/RESTORE.md walks through putting one back.
+- **Maintenance mode**: a banner for everyone and no changes except by admins, for before a restore or a move.
+- **Export and import a project** as one file, to move it between servers or keep a copy, and **delete a project**
+  from its Settings. Download everything of yours from Account → Your data.
+- Invite links can give a role, and you can see and stop the site's open invite links.
+
 ### Better
+
+- Account → Sign-in & security shows your role, where you're signed in (sign any of them out), and lets you change your
+  name.
 
 - Questions like "Delete this part?" are Parsec's own windows now, in your theme, and say what will happen. Esc closes
   them, and the keyboard goes back to where you were.
@@ -30,6 +61,8 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 ### Behind the scenes
 
 - Dialogs, menus, tables, tabs, empty and error states are shared pieces, and the old colour names are gone.
+- Every route's permission and audit entry come from one table, checked by a test. Migrations 054–056.
+- New commands: `parsec backup run|loop|list|restore`, `parsec 2fa reset <email>` and `parsec unlock <email>`.
 
 ## 1.16.0 — 2026-12-20
 

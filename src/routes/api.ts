@@ -60,7 +60,15 @@ import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraf
 import { ZipError, ZipLimitError } from "../domain/zipread.ts";
 import { jobAnswer, waitFor, WorkPending } from "../work/jobs.ts";
 import { appendChunk, CHUNK_MAX, completeUpload, listFiles, putFile, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
-import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
+import { createToken, listTokens, revokeToken, TokenError } from "../auth/tokens.ts";
+import { listSessions, revoke as revokeSession, revokeAllBut } from "../auth/sessions.ts";
+import { groupNames, printerGroups, projectGroups, setPrinterGroup, setProjectGroup } from "../domain/access.ts";
+import { deleteProject, exportAccount, exportProject, importProject } from "../domain/exportData.ts";
+import { assertHolds } from "../auth/rbac.ts";
+import { createWriteStream, mkdtempSync, rmSync as rmTmp } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
+import { pipeline as pipe } from "node:stream/promises";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
@@ -93,7 +101,7 @@ import { cannotPrint, catalogue, nozzlesFor } from "../domain/bambuProfiles.ts";
 import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
 import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS, reachablePrinters, reaches, setPrinterShare } from "../domain/sharing.ts";
-import { audit, can, siteRole } from "../auth/rbac.ts";
+import { audit, userCan } from "../auth/rbac.ts";
 import { edition } from "../edition.ts";
 import { BRAND } from "../brand.ts";
 
@@ -301,7 +309,7 @@ function projectRoutes() {
       const [elsewhere] = await sql<{ project: string; seq: number | null }[]>`
         select case when visible then pj.name else 'another project' end as project, case when visible then p.seq end as seq
         from plates p join projects pj on pj.id = p.project_id,
-          lateral (select (pj.public and not pj.setup) or exists (select 1 from project_members m where m.project_id = pj.id and m.user_id = ${c.get("userId") ?? null}) as visible) v
+          lateral (select (pj.public and not pj.setup) or exists (select 1 from project_access m where m.project_id = pj.id and m.user_id = ${c.get("userId") ?? null}) as visible) v
         where p.printer_id = ${pr.id} and p.status = 'printing' and p.project_id <> ${pid(c)}`;
       // What the printer itself last said, when it's watched (PARSEC-T-9.2). The question is only for this project's plate.
       const [st] = await sql<{ connected: boolean; state: string | null; job: string | null; percent: number | null; remaining_min: number | null; layer: number | null; layers: number | null; updated_at: Date; prompt: string | null; prompt_plate_id: number | null; seq: number | null; watched: boolean; plate_id: number | null }[]>`
@@ -1090,7 +1098,32 @@ function projectRoutes() {
     return c.json({ ok: true });
   });
 
-  r.get("/members", owner, async (c) => c.json({ members: await members(sql, pid(c)), invites: await pendingInvites(sql, pid(c)) }));
+  r.get("/members", owner, async (c) => c.json({ members: await members(sql, pid(c)), invites: await pendingInvites(sql, pid(c)), groups: await projectGroups(sql, pid(c)) }));
+
+  /** Share this project with a group at view or edit (PARSEC-T-35.3); DELETE stops. */
+  r.put("/groups/:groupId", owner, async (c) => {
+    const b = z.object({ role: z.enum(["view", "edit"]) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    await setProjectGroup(sql, { actorId: uid(c)!, ip: clientIp(c) }, c.get("project"), Number(param(c, "groupId")), b.data.role);
+    return c.json({ groups: await projectGroups(sql, pid(c)) });
+  });
+  r.delete("/groups/:groupId", owner, async (c) => {
+    await setProjectGroup(sql, { actorId: uid(c)!, ip: clientIp(c) }, c.get("project"), Number(param(c, "groupId")), null);
+    return c.json({ groups: await projectGroups(sql, pid(c)) });
+  });
+
+  /** The whole project as a zip, to keep or bring in elsewhere (PARSEC-T-36.5). */
+  r.get("/project/export", owner, async (c) => exportProject(c, sql, c.get("project")));
+
+  /** Delete it for good, rows and files. The body says its name, so it isn't done by accident. */
+  r.delete("/project", owner, async (c) => {
+    const b = z.object({ confirm: z.string() }).safeParse(await body(c));
+    const p = c.get("project");
+    if (!b.success || b.data.confirm.trim() !== p.name.trim()) return c.json({ error: "type the project's name to confirm" }, 400);
+    await deleteProject(sql, p);
+    await audit(sql, { actorId: uid(c), action: "project.deleted", object: p.name, detail: { slug: p.slug } });
+    return c.json({ ok: true });
+  });
 
   r.patch("/members/:userId", owner, async (c) => {
     const b = z.object({ role: z.enum(["owner", "edit", "view"]).nullable() }).safeParse(await body(c));
@@ -1513,7 +1546,7 @@ function accountRoutes() {
   /** The printer's jobs, newest first, as the watcher saw them start and end (PARSEC-T-17.5). Owner only. */
   r.get("/printers/:id/jobs", requireUser, async (c) => {
     const userId = c.get("userId")!;
-    const see = sql`(p.owner_id = ${userId} or pj.public or exists (select 1 from project_members m where m.project_id = pj.id and m.user_id = ${userId}))`;
+    const see = sql`(p.owner_id = ${userId} or pj.public or exists (select 1 from project_access m where m.project_id = pj.id and m.user_id = ${userId}))`;
     const rows = await sql`
       select j.id, j.name, j.started_at as "startedAt", j.ended_at as "endedAt", j.result, j.print_error as "printError",
         pl.id as "plateId", pl.seq,
@@ -1613,7 +1646,7 @@ function accountRoutes() {
 
   /** Watching a printer over the LAN (PARSEC-T-9.2): its address, serial and status. The access code never comes back. */
   /** Who a printer of yours is shared with (PARSEC-P-19). */
-  r.get("/printers/:id/shares", runPrinters, async (c) => c.json({ shares: await printerShares(sql, c.get("userId")!, Number(param(c, "id"))) }));
+  r.get("/printers/:id/shares", runPrinters, async (c) => c.json({ shares: await printerShares(sql, c.get("userId")!, Number(param(c, "id"))), groups: await printerGroups(sql, Number(param(c, "id"))) }));
 
   /** Share it with someone who has an account (`email`), change their level, or stop (`access: null`, by `userId`). */
   r.put("/printers/:id/shares", runPrinters, async (c) => {
@@ -1627,10 +1660,21 @@ function accountRoutes() {
     return c.json({ ...r, shares: await printerShares(sql, c.get("userId")!, id) });
   });
 
+  /** Share a printer of yours with a group at watch, use or control (PARSEC-T-35.3); `access: null` stops. */
+  r.put("/printers/:id/groups/:groupId", runPrinters, async (c) => {
+    const b = z.object({ access: z.enum(PRINTER_LEVELS).nullable() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const id = Number(param(c, "id"));
+    const [p] = await sql<{ id: number; name: string }[]>`select id, name from printers where id = ${id} and owner_id = ${c.get("userId")!}`;
+    if (!p) return c.json({ error: "no such printer" }, 404);
+    await setPrinterGroup(sql, { actorId: c.get("userId")!, ip: clientIp(c) }, p, Number(param(c, "groupId")), b.data.access);
+    return c.json({ groups: await printerGroups(sql, id) });
+  });
+
   /** People to share with: those you already share something with; an admin's `?q=` searches everyone. */
   r.get("/people", requireUser, async (c) => {
     const userId = c.get("userId")!;
-    return c.json(await people(sql, userId, { q: c.req.query("q"), everyone: can(await siteRole(sql, userId), "admin.users") }));
+    return c.json(await people(sql, userId, { q: c.req.query("q"), everyone: await userCan(sql, userId, "admin.users") }));
   });
 
   r.get("/printers/:id/lan", requireUser, async (c) => c.json(await printerLan(sql, c.get("userId")!, Number(param(c, "id")))));
@@ -1828,22 +1872,88 @@ function accountRoutes() {
     const b = z.object({ name: z.string().trim().min(1).max(60), scope: z.enum(["read", "write"]), days: z.number().int().min(1).max(3650).nullable().optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     try {
-      return c.json(await createToken(sql, c.get("userId")!, b.data));
+      const t = await createToken(sql, c.get("userId")!, b.data);
+      await audit(sql, { actorId: c.get("userId"), action: "token.created", detail: { name: t.name, scope: t.scope, token: t.id, expiresAt: t.expiresAt } });
+      return c.json(t);
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      if (e instanceof TokenError) return c.json({ error: e.message }, 400);
+      throw e;
     }
   });
 
   r.delete("/me/tokens/:id", requireUser, async (c) => {
-    if (!(await revokeToken(sql, c.get("userId")!, Number(param(c, "id"))))) return c.json({ error: "no such token" }, 404);
+    const done = await revokeToken(sql, c.get("userId")!, Number(param(c, "id")));
+    if (!done) return c.json({ error: "no such token" }, 404);
+    await audit(sql, { actorId: c.get("userId"), action: "token.revoked", targetUserId: done.userId, detail: { name: done.name, token: Number(param(c, "id")) } });
     return c.json({ ok: true });
   });
 
+  // ---------- your sessions (PARSEC-T-34.3) ----------
+  r.get("/me/sessions", requireUser, async (c) => {
+    const rows = await listSessions(sql, c.get("userId")!);
+    return c.json({ sessions: rows.map(({ email: _e, name: _n, ...s }) => ({ ...s, current: s.id === c.get("sessionId") })) });
+  });
+
+  r.delete("/me/sessions/:id", requireUser, async (c) => {
+    if (!(await revokeSession(sql, param(c, "id"), c.get("userId")!))) return c.json({ error: "no such session" }, 404);
+    await audit(sql, { actorId: c.get("userId"), action: "session.revoked", targetUserId: c.get("userId"), detail: { session: param(c, "id").slice(0, 8), current: param(c, "id") === c.get("sessionId") } });
+    return c.json({ ok: true });
+  });
+
+  r.post("/me/sessions/end-others", requireUser, async (c) => {
+    const n = await revokeAllBut(sql, c.get("sessionId") ?? "00000000-0000-0000-0000-000000000000", c.get("userId")!);
+    await audit(sql, { actorId: c.get("userId"), action: "session.others_revoked", targetUserId: c.get("userId"), detail: { sessions: n } });
+    return c.json({ sessions: n });
+  });
+
+  /** Your own name (PARSEC-T-34.6). */
+  r.patch("/me", requireUser, async (c) => {
+    const b = z.object({ displayName: z.string().trim().max(80) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const [cur] = await sql<{ display_name: string }[]>`select display_name from users where id = ${c.get("userId")!}`;
+    await sql`update users set display_name = ${b.data.displayName} where id = ${c.get("userId")!}`;
+    await audit(sql, { actorId: c.get("userId"), action: "user.renamed", targetUserId: c.get("userId"), detail: { from: cur?.display_name ?? "", to: b.data.displayName } });
+    return c.json({ displayName: b.data.displayName });
+  });
+
+  /** Everything of yours, as a file (PARSEC-T-36.5). */
+  r.get("/me/export", requireUser, async (c) => exportAccount(c, sql, c.get("userId")!));
+
+  /** Bring in a project exported from here or another install (PARSEC-T-36.5). The body is the zip. */
+  r.post("/projects/import", requireUser, async (c) => {
+    if (!c.req.raw.body) return c.json({ error: "send the export's zip as the body" }, 400);
+    const dir = mkdtempSync(joinPath(tmpdir(), "parsec-upload-"));
+    try {
+      const file = joinPath(dir, "project.zip");
+      let bytes = 0;
+      const limit = 20 * 1024 ** 3;
+      const body = Readable.fromWeb(c.req.raw.body as never).on("data", (b: Buffer) => {
+        bytes += b.length;
+        if (bytes > limit) body.destroy(new Error("too big"));
+      });
+      await pipe(body, createWriteStream(file));
+      const r2 = await importProject(sql, c.get("userId")!, file);
+      void replan(sql, r2.id, c.get("userId")!, "imported").catch(() => {});
+      return c.json(r2);
+    } finally {
+      rmTmp(dir, { recursive: true, force: true });
+    }
+  });
+
+  /** Group names, to share a project or printer with one (PARSEC-T-35.3). */
+  r.get("/groups", requireUser, async (c) => c.json({ groups: await groupNames(sql) }));
+
   /** Admin: an invite that lets someone create their own projects (PARSEC-REQ-020). */
   r.post("/invites", requirePermission(sql, "admin.users"), async (c) => {
-    const b = z.object({ note: z.string().max(200).optional() }).safeParse(await body(c));
+    const b = z.object({ note: z.string().max(200).optional(), role: z.string().min(1).max(40).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    const inv = await createInvite(sql, c.get("userId")!, { canCreateProjects: true, note: b.data.note });
+    // Any role without admin permissions, that you hold all of (PARSEC-T-34.6); unset, Maker, as before.
+    const role = b.data.role ?? "maker";
+    const [ro] = await sql<{ name: string; permissions: string[] }[]>`select name, permissions from roles where id = ${role}`;
+    if (!ro) return c.json({ error: `there's no role called ${role}` }, 400);
+    if (ro.permissions.some((x) => x.startsWith("admin."))) return c.json({ error: "an invite can't hand out admin permissions; change their role once they're in" }, 403);
+    await assertHolds(sql, c.get("userId")!, ro.permissions, `the ${ro.name} role`);
+    const inv = await createInvite(sql, c.get("userId")!, { canCreateProjects: true, siteRole: role, note: b.data.note });
     return c.json({ url: new URL(`/invite/${inv.token}`, config.baseUrl).toString(), expiresAt: inv.expiresAt });
   });
 

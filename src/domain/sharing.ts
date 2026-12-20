@@ -23,25 +23,26 @@ export const reaches = (a: PrinterAccess | null | undefined, need: PrinterAccess
 const levelsFrom = (need: Exclude<PrinterAccess, "owner">) => PRINTER_LEVELS.filter((l) => RANK[l] >= RANK[need]);
 
 /**
- * Printer ids this user reaches at `need` or above: their own, and those shared with them. A site Viewer only ever
- * watches (PARSEC-P-18). A fragment to put after `in`.
+ * Printer ids this user reaches at `need` or above: their own, and those shared with them or a group they're in. The
+ * `printer_access` view holds a share to what their role allows: with only printers.watch, a share at Control watches
+ * (PARSEC-P-35). A fragment to put after `in`.
  */
 export function reachablePrinters(sql: Sql, userId: string, need: Exclude<PrinterAccess, "owner"> = "watch") {
   const ok = need === "watch" ? levelsFrom("watch") : levelsFrom(need);
   return sql`(
     select p.id from printers p join users u on u.id = p.owner_id where p.owner_id = ${userId} and u.status = 'active'
     union
-    select s.printer_id from printer_shares s join users u on u.id = s.user_id
-    where s.user_id = ${userId} and u.status = 'active' and (case when u.role = 'viewer' then 'watch' else s.access end) = any(${ok}::text[])
+    select a.printer_id from printer_access a join users u on u.id = a.user_id
+    where a.user_id = ${userId} and u.status = 'active' and a.access = any(${ok}::text[])
   )`;
 }
 
 export async function printerAccess(sql: Sql, userId: string | undefined, printerId: number): Promise<PrinterAccess | null> {
   if (!userId) return null;
   const [r] = await sql<{ access: PrinterAccess | null }[]>`
-    select case when p.owner_id = ${userId} then 'owner' when u.role = 'viewer' and s.access is not null then 'watch' else s.access end as access
+    select case when p.owner_id = ${userId} then 'owner' else s.access end as access
     from printers p join users u on u.id = ${userId} and u.status = 'active'
-    left join printer_shares s on s.printer_id = p.id and s.user_id = ${userId}
+    left join printer_access s on s.printer_id = p.id and s.user_id = ${userId}
     where p.id = ${printerId}`;
   return r?.access ?? null;
 }
