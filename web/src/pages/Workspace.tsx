@@ -6,8 +6,8 @@ import { DropOffLinks } from "./Settings.tsx";
 import { clock, dayMonth, PageHead, Panel, Pill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
 import { type Attention, type ScheduleJob, type ScheduleSlot, type ScheduleView, type WorkspacePrinter, type WorkspaceProject } from "../lib/api.ts";
 import { ModelView } from "../components/ModelView.tsx";
-import { MODEL_NAMES, usePrintersLive, type PrinterLive } from "../lib/printers.ts";
-import { active, stateOf } from "./Printers.tsx";
+import { usePrintersLive, type PrinterLive } from "../lib/printers.ts";
+import { active, modelOf, stateOf } from "./Printers.tsx";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { hours, int } from "../lib/format.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
@@ -232,7 +232,7 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
         <Link to={`/printers/${printer.ref}`} className="text-lg font-semibold hover:underline">
           {printer.name}
         </Link>
-        <span className="text-sm text-fg-muted">{MODEL_NAMES[printer.model] ?? printer.model.toUpperCase()}</span>
+        {modelOf(printer) && <span className="text-sm text-fg-muted">{modelOf(printer)}</span>}
         <span className="flex-1" />
         {issues.length > 0 && (
           <Link
@@ -434,7 +434,7 @@ function Timeline({ sched, days, hidden }: { sched: ScheduleView; days: number; 
               <div className="w-40 shrink-0 space-y-0.5 px-4 py-4">
                 <div className="text-sm font-semibold">{pr.name}</div>
                 <div className="text-xs text-fg-muted">
-                  {pr.printing ? (pr.printing.overdue ? "Should be done" : `Printing · free ${clock(pr.freeAt)}`) : pr.slots.length ? "Free now" : "Nothing queued"}
+                  {pr.printing ? (pr.printing.overdue ? "Should be done" : `Printing · free ${clock(pr.freeAt)}`) : pr.slots.length ? "Ready for next plate" : "Nothing queued"}
                 </div>
                 <div className="text-xs text-fg-muted">{pr.queued} plates queued</div>
               </div>
@@ -511,6 +511,8 @@ function Timeline({ sched, days, hidden }: { sched: ScheduleView; days: number; 
 
 const JOB_ICON: Record<ScheduleView["jobs"][number]["kind"], IconName> = { start: "play", clear: "hand", swap: "swap", material: "drop" };
 
+const jobTime = (j: ScheduleJob, today: Date) => (j.overdue ? "Now" : new Date(j.at).toLocaleString(undefined, { weekday: new Date(j.at).getDate() === today.getDate() ? undefined : "short", hour: "numeric", minute: "2-digit" }));
+
 export function Schedule() {
   const [days, setDays] = useState(7);
   const [hidden, setHidden] = useState<Set<number>>(new Set());
@@ -562,13 +564,17 @@ export function Schedule() {
             <ul className="divide-y divide-edge">
               {sched.jobs.map((j, i) => (
                 <li key={i} className="flex items-center gap-3 px-5 py-2.5 text-sm">
-                  <span className={`w-24 shrink-0 whitespace-nowrap font-mono text-xs ${j.overdue ? "text-status-warn" : "text-fg"}`}>{j.overdue ? "Now" : new Date(j.at).toLocaleString(undefined, { weekday: new Date(j.at).getDate() === first.getDate() ? undefined : "short", hour: "numeric", minute: "2-digit" })}</span>
-                  <span className="w-20 shrink-0 truncate text-fg-muted">{j.printer}</span>
+                  <span className={`hidden w-24 shrink-0 whitespace-nowrap font-mono text-xs sm:block ${j.overdue ? "text-status-warn" : "text-fg"}`}>{jobTime(j, first)}</span>
+                  <span className="hidden w-20 shrink-0 truncate text-fg-muted sm:block">{j.printer}</span>
                   <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ${j.kind === "material" ? "bg-status-bad/10 text-status-bad" : j.kind === "swap" ? "bg-accent-ginger/10 text-accent-ginger" : "bg-accent-teal/10 text-accent-teal"}`}>
                     <Icon name={JOB_ICON[j.kind]} className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{j.title}</div>
+                    {/* On a phone the time and the printer share a line above the job, which needs the width. */}
+                    <div className="truncate text-xs text-fg-muted sm:hidden">
+                      <span className={`font-mono ${j.overdue ? "text-status-warn" : "text-fg"}`}>{jobTime(j, first)}</span> · {j.printer}
+                    </div>
+                    <div className="font-medium sm:truncate">{j.title}</div>
                     <div className="truncate text-xs text-fg-muted">{j.detail}</div>
                   </div>
                   {j.plate && (

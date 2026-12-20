@@ -1,4 +1,5 @@
-import { Link, Navigate, NavLink, Outlet } from "react-router-dom";
+import { useState } from "react";
+import { Link, Navigate, Outlet } from "react-router-dom";
 import type { WorkspaceProject } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
@@ -7,16 +8,18 @@ import { useSession } from "../lib/session.tsx";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
 import { Icon } from "./Layout.tsx";
 import { DueDateInput, usePatchProject } from "./projectFields.tsx";
-import { dayMonth, StatusPill } from "./ui.tsx";
+import { dayMonth, LinkTabs, StatusPill } from "./ui.tsx";
 import { materialLabel } from "../lib/materials.ts";
 
 /**
  * One project's pages: its header, its properties, its tabs, then the page (PARSEC-T-16.2, T-16.6). Members see the
  * portfolio properties (status, due, finish, place in the list…) from the workspace; visitors to a public project see the name.
+ * On a phone it's the name, the status and the next plate: the rest is under Details, so every tab starts on the first screen.
  */
 export function ProjectFrame() {
   const { info, to, falcon, canEdit, isOwner, missing } = useProject();
   const { signedIn } = useSession();
+  const [details, setDetails] = useState(false);
   const member = !!info?.role;
   const ws = useWorkspace(signedIn && member);
   const sched = useSchedule(7, signedIn && member);
@@ -43,7 +46,7 @@ export function ProjectFrame() {
   return (
     <div className="space-y-6">
       {!missing && (
-        <div className="space-y-4 border-b border-edge">
+        <div className="space-y-3 border-b border-edge sm:space-y-4">
           {signedIn && (
             <div className="flex items-center gap-1.5 text-sm text-fg-muted">
               <Link to="/projects" className="hover:text-fg">
@@ -53,14 +56,20 @@ export function ProjectFrame() {
               <span className="truncate text-fg-secondary">{info?.name ?? "…"}</span>
             </div>
           )}
-          <div className="flex flex-wrap items-start gap-4">
-            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl" style={info ? { background: projectTint(info.id, 0.16) } : undefined}>
+          <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+            <span className="hidden h-12 w-12 shrink-0 place-items-center rounded-xl sm:grid" style={info ? { background: projectTint(info.id, 0.16) } : undefined}>
               {info && <span className="h-3 w-3 rounded-full" style={{ background: projectColour(info.id) }} />}
             </span>
-            <div className="min-w-[min(100%,14rem)] flex-1 space-y-1">
-              <h1 className="text-2xl font-semibold sm:truncate">{info?.name ?? " "}</h1>
+            <div className="min-w-0 flex-1 space-y-1 sm:min-w-[14rem]">
+              <h1 className="break-words text-2xl font-semibold sm:truncate">{info?.name ?? " "}</h1>
+              {card && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg-muted sm:hidden">
+                  <StatusPill project={card} />
+                  {card.eta && <span className={card.late ? "text-status-warn" : ""}>Finish {dayMonth(card.eta)}</span>}
+                </div>
+              )}
               {card ? (
-                <p className="text-sm text-fg-muted">
+                <p className="hidden text-sm text-fg-muted sm:block">
                   {card.progress.of ? `${int(card.progress.of)} pieces · ${int(card.progress.pieces)} printed` : "No parts yet"} · {info?.materialName}
                 </p>
               ) : (
@@ -72,35 +81,43 @@ export function ProjectFrame() {
                 )
               )}
             </div>
-            <div className="flex flex-wrap gap-2">
-              {isOwner && (
-                <Link className="btn-ghost" to={falcon ? to("/settings") : `/dropoffs#${info?.slug}`}>
-                  <Icon name="share" className="h-4 w-4" />
-                  Share
-                </Link>
-              )}
-              {canEdit && !falcon && (
-                <Link className="btn-ghost" to={to("/import")}>
-                  <Icon name="import" className="h-4 w-4" />
-                  Import files
-                </Link>
-              )}
-              {canEdit && nextPlate && (
-                <Link className="btn-primary" to={to(`/plates/${nextPlate.id}`)} title={`#${nextPlate.seq} in ${nextPlate.filament}, ${new Date(nextPlate.start).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`}>
-                  <Icon name="play" className="h-4 w-4" />
-                  Print next plate
-                </Link>
-              )}
-            </div>
+            {card && (
+              <button className="btn-ghost min-h-[36px] shrink-0 px-3 sm:hidden" aria-expanded={details} aria-controls="project-details" onClick={() => setDetails((v) => !v)}>
+                {details ? "Less" : "Details"}
+              </button>
+            )}
+            {canEdit && (
+              <div className="flex w-full flex-wrap gap-2 empty:hidden sm:w-auto">
+                {/* On a phone these wait under Details. The wrapper hides them: .btn's own display beats `hidden`. */}
+                <div className={details || !card ? "contents" : "hidden sm:contents"}>
+                  {isOwner && (
+                    <Link className="btn-ghost" to={`${to("/settings")}#people`} title="Who can see and work on this project">
+                      <Icon name="share" className="h-4 w-4" />
+                      Share
+                    </Link>
+                  )}
+                  {!falcon && (
+                    <Link className="btn-ghost" to={to("/import")}>
+                      <Icon name="import" className="h-4 w-4" />
+                      Import files
+                    </Link>
+                  )}
+                </div>
+                {nextPlate && (
+                  <Link className="btn-primary order-first grow basis-full sm:order-none sm:grow-0 sm:basis-auto" to={to(`/plates/${nextPlate.id}`)} title={`#${nextPlate.seq} in ${nextPlate.filament}, ${new Date(nextPlate.start).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`}>
+                    <Icon name="play" className="h-4 w-4" />
+                    Print next plate
+                  </Link>
+                )}
+              </div>
+            )}
           </div>
-          {card && info && <Properties card={card} slug={info.slug} owner={isOwner} place={place} />}
-          <nav className="-mb-px flex gap-5 overflow-x-auto" aria-label="Project pages">
-            {tabs.map((t) => (
-              <NavLink key={t.label} to={t.to} end={t.end} className={({ isActive }) => `shrink-0 border-b-2 pb-2.5 text-sm ${isActive ? "border-accent-teal font-medium text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}>
-                {t.label}
-              </NavLink>
-            ))}
-          </nav>
+          {card && info && (
+            <div id="project-details" className={details ? "" : "hidden sm:block"}>
+              <Properties card={card} slug={info.slug} owner={isOwner} place={place} />
+            </div>
+          )}
+          <LinkTabs tabs={tabs} label="Project pages" />
         </div>
       )}
       <Outlet />

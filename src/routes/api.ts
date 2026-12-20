@@ -351,7 +351,7 @@ function projectRoutes() {
     const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
     const view = plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c)), s.checkIn);
     const scrapped = new Map((await sql<{ elem: string; scrapped: number }[]>`select elem, scrapped from plate_items where plate_id = ${p.id}`).map((r) => [r.elem, r.scrapped]));
-    const withSupports = new Set((await sql<{ elem: string }[]>`select elem from parts where project_id = ${pid(c)} and supports and elem in ${sql([...new Set(p.layout.map((l) => l.elem)), ""])}`).map((r) => r.elem));
+    const parts = new Map((await sql<{ elem: string; name: string; supports: boolean }[]>`select elem, name, supports from parts where project_id = ${pid(c)} and elem in ${sql([...new Set(p.layout.map((l) => l.elem)), ""])}`).map((r) => [r.elem, r]));
     // While it prints on a watched printer: how far along it is, from the printer's last report.
     const [st] =
       p.status === "printing"
@@ -362,7 +362,7 @@ function projectRoutes() {
       ...view,
       live: st ? { connected: st.connected, state: st.state, percent: st.percent, remainingMin: st.remaining_min, layer: st.layer, layers: st.layers, at: st.updated_at } : null,
       // Pieces being printed again (reprint): still on this plate, queued again elsewhere.
-      items: view.items.map((i) => ({ ...i, reprint: scrapped.get(i.elem) ?? 0, supports: withSupports.has(i.elem) })),
+      items: view.items.map((i) => ({ ...i, name: parts.get(i.elem)?.name || i.elem, reprint: scrapped.get(i.elem) ?? 0, supports: parts.get(i.elem)?.supports ?? false })),
       layout: p.layout,
       bed: { x: pr.bed_x, y: pr.bed_y, z: pr.bed_z },
       // A multi-colour plate's prime tower corner is kept free like an excluded area (PARSEC-T-22.6).

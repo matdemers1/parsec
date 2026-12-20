@@ -2,7 +2,7 @@ import { ACCESS_INFO } from "../components/sharing.tsx";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Spinner } from "../components/bits.tsx";
+import { LoadError, Spinner } from "../components/bits.tsx";
 import { Icon } from "../components/Layout.tsx";
 import { PageHead, Pill, Segmented, type Tone } from "../components/ui.tsx";
 import { api, PLAN_BLURBS, PLAN_NAMES, type AdminUser, type AuditEntry, type Permission, type Plan, type SiteRole } from "../lib/api.ts";
@@ -775,7 +775,8 @@ function Audit() {
       )}
       <section className="card divide-y divide-edge">
         {q.isLoading && <Spinner />}
-        {!q.isLoading && entries.length === 0 && <p className="px-4 py-6 text-sm text-fg-muted">Nothing recorded yet.</p>}
+        {q.isError && <LoadError what={entries.length ? "more of the audit log" : "the audit log"} error={q.error} retry={() => void (entries.length ? q.fetchNextPage() : q.refetch())} />}
+        {q.isSuccess && entries.length === 0 && <p className="px-4 py-6 text-sm text-fg-muted">Nothing recorded yet.</p>}
         {entries.map((e) => (
           <div key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5 text-sm">
             <span className="w-28 shrink-0 text-xs tabular text-fg-muted" title={new Date(e.at).toLocaleString()}>

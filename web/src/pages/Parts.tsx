@@ -231,7 +231,6 @@ function PartCard({ part: p, nPrinters }: { part: Part; nPrinters: number }) {
           </div>
         )}
         {canEdit && editFit && <FitEditor part={p} busy={fit.isPending} onSave={(json) => fit.mutate(json)} />}
-        <div className="text-[11px] leading-snug text-muted">{p.presetRule}</div>
       </div>
     </li>
   );

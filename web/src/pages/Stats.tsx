@@ -129,7 +129,25 @@ export function Stats() {
 
   if (q.isLoading) return <Spinner />;
   if (q.isError || !data) return <Empty>Couldn't load stats: {(q.error as Error)?.message}</Empty>;
-  if (!known.length) return <Empty>No printers yet. Add one on the Printers page and set up its live status to start collecting history.</Empty>;
+  if (!known.length) {
+    const names = data.printers.map((p) => p.name);
+    return (
+      <div className="space-y-6">
+        <PrintersTabs />
+        <PageHead title="Stats" />
+        <div className="card flex flex-col items-center gap-3 p-8 text-center text-sm">
+          <p className="max-w-md text-fg-secondary">
+            {names.length
+              ? `${new Intl.ListFormat("en", { type: "conjunction" }).format(names)} ${names.length === 1 ? "isn't" : "aren't"} being watched yet. Stats start with the first print after a printer's live status is set up.`
+              : "Stats come from your printers. Add one and set up its live status, and every print from then on shows here."}
+          </p>
+          <Link className="btn-primary" to="/printers#manage">
+            {names.length ? "Set up live status" : "Add a printer"}
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const series = printers.map((p) => ({ name: p.name, colour: colourOf.get(p.id)! }));
   const checks = data.checks.filter((c) => printer === "all" || c.printerId === null || String(c.printerId) === printer);

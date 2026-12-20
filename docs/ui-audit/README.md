@@ -93,6 +93,8 @@ Each of these is one fix in a shared place that improves many screens. They make
 
 ## S1: broken or misleading (fix first, T-33.7)
 
+All 18 are fixed in 1.16.0. The table stays as the record of what was wrong.
+
 | Screen | Problem | Fix |
 | --- | --- | --- |
 | Filament (project) | A colour with no spools never turns red, so the warning misses exactly the case it's for | Count untracked as 0 on hand: red, the banner, and an "Add a spool" link |

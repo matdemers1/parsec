@@ -247,7 +247,7 @@ function People() {
   if (!q.data) return <Spinner />;
   const memberEmails = q.data.members.map((m) => m.email);
   return (
-    <section className="card space-y-4 p-4">
+    <section id="people" className="card scroll-mt-20 space-y-4 p-4">
       <h2 className="text-base font-semibold">People</h2>
       <ul className="divide-y divide-line text-sm">
         {q.data.members.map((m) => (

@@ -156,7 +156,7 @@ function NeedsYou({ printer, live }: { printer: WorkspacePrinter; live: PrinterL
 export function stateOf(printer: WorkspacePrinter, live: PrinterLive | undefined): { label: string; tone: Tone } {
   const t = live?.telemetry;
   if (!printer.watched || !live?.watched)
-    return printer.printing ? (printer.printing.overdue ? { label: "Should be done", tone: "warn" } : { label: "Printing (plan)", tone: "good" }) : printer.next.length ? { label: "Free", tone: "warn" } : { label: "Idle", tone: "muted" };
+    return printer.printing ? (printer.printing.overdue ? { label: "Should be done", tone: "warn" } : { label: "Printing (plan)", tone: "good" }) : printer.next.length ? { label: "Ready for next plate", tone: "muted" } : { label: "Idle", tone: "muted" };
   if (!live.connected) return { label: "Not connected", tone: "muted" };
   if (!t) return { label: "Connecting…", tone: "muted" };
   const hurt = t.hms.some((h) => h.severity === "fatal" || h.severity === "serious");
@@ -177,6 +177,12 @@ export function stateOf(printer: WorkspacePrinter, live: PrinterLive | undefined
       return hurt ? { label: "Error", tone: "bad" } : { label: "Idle", tone: "muted" };
   }
 }
+
+/** The printer's model, unless that's what it's called already. */
+export const modelOf = (p: { name: string; model: string }) => {
+  const m = MODEL_NAMES[p.model] ?? p.model.toUpperCase();
+  return m.toLowerCase() === p.name.trim().toLowerCase() ? null : m;
+};
 
 export const active = (t: Telemetry | null | undefined) => !!t && ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
 
@@ -290,7 +296,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
           <Link to={`/printers/${printer.ref}`} className="text-lg font-semibold hover:underline">
             {printer.name}
           </Link>
-          <span className="text-sm text-fg-muted">{MODEL_NAMES[printer.model] ?? printer.model.toUpperCase()}</span>
+          {modelOf(printer) && <span className="text-sm text-fg-muted">{modelOf(printer)}</span>}
           <span className="flex-1" />
           {t?.wifiDbm !== null && t?.wifiDbm !== undefined && (
             <span className="flex items-center gap-1 font-mono text-[11px] text-fg-muted" title="Wi-Fi signal">

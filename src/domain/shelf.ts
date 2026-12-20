@@ -144,6 +144,11 @@ export interface StockRow {
    * on the list take theirs. The list order is the priority, so a project lower down never holds one above it back.
    */
   short: boolean;
+  /**
+   * The shelf can't cover its next plates, counting a filament with no spools logged as none on hand. Shown to people;
+   * only `short` holds plates back, so queues keep moving for someone who doesn't log their spools.
+   */
+  low: boolean;
 }
 
 export async function projectStock(sql: Sql, projectId: number): Promise<StockRow[]> {
@@ -169,6 +174,7 @@ export async function projectStock(sql: Sql, projectId: number): Promise<StockRo
     const onHand = s?.onHand ?? 0;
     const needNext = next.reduce((a, u) => a + u.grams, 0);
     const needAhead = (s?.projects ?? []).filter((p) => p.id !== projectId && above(p.id)).reduce((a, p) => a + p.next, 0);
+    const low = needNext > 0 && needAhead + needNext > onHand;
     return {
       ...f,
       tracked: tracked.has(f.code),
@@ -178,7 +184,8 @@ export async function projectStock(sql: Sql, projectId: number): Promise<StockRo
       needAll: mine.reduce((a, u) => a + u.grams, 0),
       needAllProjects: s?.needAll ?? 0,
       needAhead,
-      short: tracked.has(f.code) && needNext > 0 && needAhead + needNext > onHand,
+      short: tracked.has(f.code) && low,
+      low,
     };
   });
 }

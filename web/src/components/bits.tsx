@@ -47,13 +47,28 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 }
 
 /** `v` changes the URL when the render would change (a generic part's orientation or filament). */
-export function PartThumb({ elem, size = 56, className = "", v = "" }: { elem: string; size?: number; className?: string; v?: string }) {
+export function PartThumb({ elem, name, size = 56, className = "", v = "" }: { elem: string; name?: string; size?: number; className?: string; v?: string }) {
   const { base } = useProject();
-  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={`Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-bg2 object-contain ${className}`} style={{ width: size, height: size }} />;
+  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={name ?? `Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-bg2 object-contain ${className}`} style={{ width: size, height: size }} />;
 }
 
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="card p-6 text-center text-sm text-muted">{children}</div>;
+}
+
+/** Something didn't load: say so and offer another go, so a failure never looks like "still loading" or "nothing here". */
+export function LoadError({ what, error, retry }: { what: string; error: unknown; retry: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm" role="alert">
+      <p className="text-fg-secondary">
+        Couldn't load {what}
+        {error instanceof Error && error.message ? `: ${error.message}` : "."}
+      </p>
+      <button className="btn-ghost" onClick={retry}>
+        Try again
+      </button>
+    </div>
+  );
 }
 
 export function Spinner() {

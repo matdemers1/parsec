@@ -39,7 +39,8 @@ export function useCheckIn(plate: Pick<Plate, "id" | "printer" | "seq">) {
 
 /** The check-in on the plate page: the whole question, with a count for each part on the plate. */
 export function CheckInCard({ plate: p, openFailed = false }: { plate: Plate; openFailed?: boolean }) {
-  const { base } = useProject();
+  const { base, falcon } = useProject();
+  const nameOf = (i: Plate["items"][number]) => (falcon ? i.elem : i.name || i.elem);
   const ov = useQuery({ queryKey: [base, "overview"], queryFn: () => api<Overview>(`${base}/overview`), enabled: p.checkIn === "pending" });
   const send = useCheckIn(p);
   const [picking, setPicking] = useState(openFailed && p.checkIn === "pending");
@@ -100,12 +101,12 @@ export function CheckInCard({ plate: p, openFailed = false }: { plate: Plate; op
           <ul className="space-y-1">
             {p.items.map((i) => (
               <li key={i.elem} className="flex items-center gap-3 rounded-xl bg-surface-raised p-2">
-                <PartThumb elem={i.elem} size={40} />
+                <PartThumb elem={i.elem} name={nameOf(i)} size={40} />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-mono text-sm font-semibold">{i.elem}</div>
+                  <div className={`truncate text-sm font-semibold ${falcon ? "font-mono" : ""}`}>{nameOf(i)}</div>
                   <div className="text-xs text-fg-muted">{i.count} on the plate</div>
                 </div>
-                <Stepper value={counts[i.elem] ?? 0} max={i.count} label={i.elem} onChange={(v) => setCounts({ ...counts, [i.elem]: v })} />
+                <Stepper value={counts[i.elem] ?? 0} max={i.count} label={nameOf(i)} onChange={(v) => setCounts({ ...counts, [i.elem]: v })} />
               </li>
             ))}
           </ul>

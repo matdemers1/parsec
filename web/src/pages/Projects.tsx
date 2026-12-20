@@ -28,8 +28,9 @@ type Tab = "active" | "archived" | "shared";
 
 const usePatch = usePatchProject;
 
-// Grid columns: grip, place, project, status, progress, due, finish, archive.
-const COLS = "grid grid-cols-[18px_20px_minmax(160px,1fr)_140px_110px_116px_64px_28px] items-center gap-3";
+// Grid columns: grip, place, project, status, progress, due, finish, archive. Below md the same cells stack into a card:
+// the project and its archive button, then status and finish, then progress, then due.
+const COLS = "grid items-center gap-x-3 md:grid-cols-[18px_20px_minmax(160px,1fr)_140px_110px_116px_64px_28px]";
 
 function DueDate({ p, onChange }: { p: WorkspaceProject; onChange: (v: string | null) => void }) {
   return <DueDateInput value={p.dueDate} late={p.late} label={`Due date for ${p.name}`} onChange={onChange} />;
@@ -43,7 +44,7 @@ function Row({ p, n, owner }: { p: WorkspaceProject; n: number; owner: boolean }
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`${COLS} border-b border-edge px-4 py-3 text-sm last:border-b-0 ${isDragging ? "relative z-10 bg-surface-sunken shadow-lg" : "bg-surface-raised"}`}
+      className={`${COLS} grid-cols-[18px_20px_minmax(0,1fr)_auto_28px] gap-y-2 border-b border-edge px-4 py-3 text-sm last:border-b-0 ${isDragging ? "relative z-10 bg-surface-sunken shadow-lg" : "bg-surface-raised"}`}
     >
       <button className={`text-fg-muted ${owner ? "cursor-grab touch-none hover:text-fg" : "invisible"}`} aria-label={`Move ${p.name}`} {...attributes} {...listeners}>
         <Icon name="grip" className="h-4 w-4" />
@@ -51,7 +52,7 @@ function Row({ p, n, owner }: { p: WorkspaceProject; n: number; owner: boolean }
       <span className="text-right font-mono text-sm text-fg-muted" aria-label={`Number ${n}`}>
         {n}
       </span>
-      <Link to={`/p/${p.slug}`} className="min-w-0 hover:underline">
+      <Link to={`/p/${p.slug}`} className="col-span-2 min-w-0 hover:underline md:col-span-1">
         <div className="flex items-center gap-2">
           <ProjectDot id={p.id} />
           <span className="truncate font-medium">{p.name}</span>
@@ -60,22 +61,26 @@ function Row({ p, n, owner }: { p: WorkspaceProject; n: number; owner: boolean }
           {materialLabel(p.material)} · {p.public ? "public page" : "private"}
         </div>
       </Link>
-      <div>
+      <div className="col-start-3 row-start-2 md:col-start-auto md:row-start-auto">
         <StatusPill project={p} />
       </div>
-      <div className="flex items-center gap-2">
+      <div className="col-span-3 col-start-3 row-start-3 flex items-center gap-2 md:col-span-1 md:col-start-auto md:row-start-auto">
         <Bar value={pc} of={100} colour={projectColour(p.id)} className="h-1.5" />
         <span className="w-12 shrink-0 text-right font-mono text-xs text-fg-secondary">{p.progress.of ? `${pc.toFixed(pc > 0 && pc < 10 ? 1 : 0)}%` : "—"}</span>
       </div>
-      <div>
+      <div className="col-span-3 col-start-3 row-start-4 flex items-center gap-2 md:col-span-1 md:col-start-auto md:row-start-auto md:block">
+        <span className="text-xs text-fg-muted md:hidden">Due</span>
         {owner ? (
           <DueDate p={p} onChange={(v) => patch.mutate({ slug: p.slug, body: { dueDate: v } })} />
         ) : (
           <span className="font-mono text-xs text-fg-secondary">{p.dueDate ? dayMonth(p.dueDate) : "—"}</span>
         )}
       </div>
-      <div className="font-mono text-xs text-fg-secondary">{p.eta ? dayMonth(p.eta) : "—"}</div>
-      <div>
+      <div className="col-span-2 col-start-4 row-start-2 justify-self-end font-mono text-xs text-fg-secondary md:col-span-1 md:col-start-auto md:row-start-auto md:justify-self-auto">
+        {p.eta && <span className="font-sans text-fg-muted md:hidden">Finish </span>}
+        {p.eta ? dayMonth(p.eta) : <span className="hidden md:inline">—</span>}
+      </div>
+      <div className="col-start-5 row-start-1 md:col-start-auto md:row-start-auto">
         {owner && (
           <button className="grid h-7 w-7 place-items-center rounded-md text-fg-muted hover:bg-surface-sunken hover:text-fg" title="Archive: put it away, keeping its files and history" aria-label={`Archive ${p.name}`} onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
             <Icon name="archive" className="h-4 w-4" />
@@ -111,8 +116,8 @@ function ActiveList({ projects }: { projects: WorkspaceProject[] }) {
   return (
     <Panel>
       <div className="overflow-x-auto">
-        <div className="min-w-[840px]">
-          <div className={`${COLS} border-b border-edge bg-surface-sunken px-4 py-2 text-xs font-medium text-fg-muted`}>
+        <div className="md:min-w-[840px]">
+          <div className={`${COLS} hidden md:grid border-b border-edge bg-surface-sunken px-4 py-2 text-xs font-medium text-fg-muted`}>
             <span />
             <span className="text-right">#</span>
             <span>Project</span>

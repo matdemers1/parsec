@@ -46,7 +46,7 @@ export default function Materials() {
     codes.forEach((code, i) => totals.set(code, (totals.get(code) ?? 0) + p.grams * p.qty * (p.shares?.[i] ?? 1 / codes.length)));
   }
   const select = (value: string, onChange: (code: string) => void, label: string) => (
-    <select className="input !w-auto py-1 text-sm" aria-label={label} value={value} disabled={!canEdit || set.isPending} onChange={(e) => onChange(e.target.value)}>
+    <select className="input min-w-0 py-1 text-sm sm:!w-auto" aria-label={label} value={value} disabled={!canEdit || set.isPending} onChange={(e) => onChange(e.target.value)}>
       {value === "" && <option value="">mixed…</option>}
       {fil.data!.map((f) => (
         <option key={f.code} value={f.code}>
@@ -83,13 +83,14 @@ export default function Materials() {
               {select(codes.size === 1 ? [...codes][0] ?? "" : "", (code) => set.mutate({ code, elems: list.map((p) => p.elem) }), `Filament for ${s}`)}
             </div>
             {list.map((p) => (
-              <div key={p.elem} className="flex items-center gap-3 px-4 py-2">
-                <PartThumb elem={p.elem} size={40} v={p.filament ?? ""} />
-                <span className="min-w-0 flex-1 truncate text-sm">
+              // On a phone the filament goes under the part, so its name has the row to itself.
+              <div key={p.elem} className="grid grid-cols-[40px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-2 sm:grid-cols-[40px_minmax(0,1fr)_auto]">
+                <PartThumb elem={p.elem} name={p.name || p.elem} size={40} v={p.filament ?? ""} />
+                <span className="min-w-0 text-sm sm:truncate">
                   {p.name || p.elem} <span className="text-xs text-muted">×{p.qty}</span>
                 </span>
                 {p.palette ? (
-                  <span className="flex flex-wrap items-center justify-end gap-1.5">
+                  <span className="col-start-2 flex flex-wrap items-center gap-1.5 sm:col-start-3 sm:justify-end">
                     {p.palette.map((f, i) => (
                       <span key={i} className="flex items-center gap-1">
                         <span className="text-xs text-muted">{i + 1}</span>
@@ -98,7 +99,7 @@ export default function Materials() {
                     ))}
                   </span>
                 ) : (
-                  select(p.filament ?? "", (code) => set.mutate({ code, elems: [p.elem] }), `Filament for ${p.name}`)
+                  <span className="col-start-2 flex sm:col-start-3">{select(p.filament ?? "", (code) => set.mutate({ code, elems: [p.elem] }), `Filament for ${p.name}`)}</span>
                 )}
               </div>
             ))}

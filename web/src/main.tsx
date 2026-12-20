@@ -32,6 +32,7 @@ import Common from "./pages/Common.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import SignUp from "./pages/SignUp.tsx";
 import Admin from "./pages/Admin.tsx";
+import NotFound from "./pages/NotFound.tsx";
 import Stock from "./pages/Stock.tsx";
 import Timeline from "./pages/Timeline.tsx";
 import { DropOffs, Schedule, WorkspaceHome } from "./pages/Workspace.tsx";
@@ -104,7 +105,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/library" element={<LibraryIndex />} />
               <Route path="/library/:slug" element={<Library />} />
               <Route path="/library/:slug/kits/:id" element={<KitPage />} />
-              <Route path="*" element={<p className="text-muted">Nothing here.</p>} />
+              <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>
         </BrowserRouter>

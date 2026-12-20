@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Bar, Empty, FilamentTag, Spinner, Swatch } from "../components/bits.tsx";
 import { PageHead, Segmented } from "../components/ui.tsx";
 import { Scanner, type Read } from "../components/Scanner.tsx";
@@ -10,6 +10,7 @@ import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { materialLabel } from "../lib/materials.ts";
 import { BRAND } from "../lib/brand.ts";
+import { shoppingList } from "../../../src/shared/shopping.ts";
 
 type FilamentOption = { code: string; name: string; hex: string; material: string; materialName: string };
 
@@ -42,6 +43,13 @@ function useShelfAction() {
 export default function Shelf() {
   const { signedIn } = useSession();
   const q = useQuery({ queryKey: ["shelf"], queryFn: () => api<ShelfData>("/api/shelf"), enabled: signedIn });
+  // ?add=<filament> (from a project's Filament page, or the shopping list): the form below, with it picked.
+  const [params, setParams] = useSearchParams();
+  const adding = params.get("add");
+  const ready = !!q.data;
+  useEffect(() => {
+    if (ready && adding) document.getElementById("add-spools")?.scrollIntoView({ block: "center" });
+  }, [ready, adding]);
   if (!signedIn) return <Empty>Sign in to see your filament shelf.</Empty>;
   if (!q.data) return <Spinner />;
   const s = q.data;
@@ -52,7 +60,7 @@ export default function Shelf() {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-5">
           <ScanPanel barcodes={s.barcodes} />
-          <AddSpools />
+          <AddSpools key={adding} initial={adding ?? ""} />
           {s.filaments.length === 0 ? (
             <Empty>No spools yet. Add what's on your shelf above.</Empty>
           ) : (
@@ -64,29 +72,18 @@ export default function Shelf() {
           )}
           {s.barcodes.length > 0 && <Barcodes barcodes={s.barcodes} />}
         </div>
-        <ShoppingList filaments={s.filaments} />
+        <ShoppingList filaments={s.filaments} onAdd={(code) => setParams({ add: code }, { replace: true })} />
       </div>
     </div>
   );
 }
 
-/**
- * What to buy (PARSEC-T-16.7): tracked colours the queued plates need more of than the shelf has, in whole 1 kg spools,
- * for the next few plates or for everything queued. Untracked colours aren't counted; weigh them in first.
- */
-function ShoppingList({ filaments }: { filaments: ShelfData["filaments"] }) {
+/** What to buy (shared/shopping.ts), for the next few plates or for everything queued. */
+function ShoppingList({ filaments, onAdd }: { filaments: ShelfData["filaments"]; onAdd: (code: string) => void }) {
   const toast = useToast();
   const [scope, setScope] = useState<"next" | "all">("next");
-  const rows = filaments
-    .filter((f) => f.spools > 0 || f.onHand > 0)
-    .map((f) => {
-      const need = scope === "next" ? f.needNext : f.needAll;
-      const missing = Math.max(0, need - f.onHand);
-      return { f, need, missing, spools: Math.ceil(missing / 1000) };
-    })
-    .filter((r) => r.spools > 0)
-    .sort((a, b) => Number(b.f.short) - Number(a.f.short) || b.missing - a.missing);
-  const untracked = filaments.filter((f) => f.spools === 0 && f.onHand === 0 && f.needAll > 0).length;
+  const rows = shoppingList(filaments, scope);
+  const unlogged = rows.some((r) => r.unlogged);
   const total = rows.reduce((a, r) => a + r.spools, 0);
   const text = rows.map((r) => `${materialLabel(r.f.material)} ${r.f.name} (${r.f.code}) × ${r.spools}`).join("\n");
   return (
@@ -106,7 +103,7 @@ function ShoppingList({ filaments }: { filaments: ShelfData["filaments"] }) {
           onChange={setScope}
         />
         {rows.length === 0 ? (
-          <p className="text-sm text-fg-muted">Nothing to buy: the shelf covers {scope === "next" ? "the next plates" : "everything queued"} for the colours you track.</p>
+          <p className="text-sm text-fg-muted">Nothing to buy: {filaments.some((f) => f.needAll > 0) ? `the shelf covers ${scope === "next" ? "the next plates" : "everything queued"}.` : "nothing is queued."}</p>
         ) : (
           <ul className="space-y-3">
             {rows.map((r) => (
@@ -120,9 +117,14 @@ function ShoppingList({ filaments }: { filaments: ShelfData["filaments"] }) {
                     <span className="shrink-0 font-mono text-xs text-fg-secondary">{r.spools} × 1 kg</span>
                   </div>
                   <div className={`text-xs ${r.f.short ? "text-status-bad" : "text-fg-muted"}`}>
-                    Need {kg(r.need)}, have {kg(r.f.onHand)}
+                    Need {kg(r.need)}, {r.unlogged ? "none on your shelf" : `have ${kg(r.f.onHand)}`}
                   </div>
                   <div className="truncate text-xs text-fg-muted">{r.f.projects.map((p) => p.name).join(", ")}</div>
+                  {r.unlogged && (
+                    <button className="mt-1 text-xs text-accent-teal hover:underline" onClick={() => onAdd(r.f.code)}>
+                      Already have some? Add spools
+                    </button>
+                  )}
                 </div>
               </li>
             ))}
@@ -130,14 +132,14 @@ function ShoppingList({ filaments }: { filaments: ShelfData["filaments"] }) {
         )}
         {rows.length > 0 && (
           <div className="flex items-center gap-2 border-t border-edge pt-3">
-            <span className="min-w-0 flex-1 text-sm font-medium">{total} spools</span>
+            <span className="min-w-0 flex-1 text-sm font-medium">{total} {total === 1 ? "spool" : "spools"}</span>
             <button className="btn-ghost min-h-[32px] px-3 text-xs" onClick={() => void navigator.clipboard?.writeText(text).then(() => toast({ text: "List copied", tone: "good" }, 2000))}>
               Copy list
             </button>
           </div>
         )}
         <p className="text-xs text-fg-muted">
-          Rounded up to whole 1 kg spools.{untracked > 0 && ` ${untracked} colour${untracked === 1 ? " isn't" : "s aren't"} tracked yet: weigh them in so ${BRAND.name} can tell you before they run out.`}
+          Rounded up to whole 1 kg spools.{unlogged && ` Until a colour is on your shelf, ${BRAND.name} can't hold its plates back when it runs low.`}
         </p>
       </div>
     </section>
@@ -394,10 +396,10 @@ function Barcodes({ barcodes }: { barcodes: KnownBarcode[] }) {
   );
 }
 
-function AddSpools() {
+function AddSpools({ initial }: { initial: string }) {
   const action = useShelfAction();
   const fil = useFilaments();
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(initial);
   const [grams, setGrams] = useState(1000);
   const [count, setCount] = useState(1);
   const chosen = fil.data?.find((f) => f.code === code);
@@ -406,7 +408,8 @@ function AddSpools() {
   );
   return (
     <form
-      className="card flex flex-col gap-2 p-4 sm:flex-row sm:items-end"
+      id="add-spools"
+      className={`card flex scroll-mt-20 flex-col gap-2 p-4 sm:flex-row sm:items-end ${initial ? "border-accent-teal" : ""}`}
       onSubmit={(e) => {
         e.preventDefault();
         if (code) add.mutate();
@@ -431,7 +434,7 @@ function FilamentCard({ f, spools }: { f: ShelfData["filaments"][number]; spools
   const [open, setOpen] = useState(false);
   const live = spools.filter((s) => s.status !== "empty");
   const capacity = live.reduce((a, s) => a + s.grams, 0);
-  const isShort = f.short && f.spools > 0;
+  const isShort = f.short;
   return (
     <li className={`card ${isShort ? "border-bad/60" : ""}`}>
       <button className="flex w-full flex-wrap items-center gap-3 p-4 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>

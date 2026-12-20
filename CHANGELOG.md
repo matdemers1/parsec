@@ -7,6 +7,33 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.16.0 — 2026-12-20
+
+### Better
+
+- On a phone, a project opens on its name, status and "Print next plate", with the rest under Details, so each tab's
+  content starts on the first screen. The tab you're on is always in view, and the strip fades where there's more.
+- On a phone, Projects is a list of cards with status, progress, finish and due date, instead of a table that ran off
+  the screen. The Schedule's jobs and the Materials list show full names too.
+- The shopping list includes colours you have none of, with a link to add spools if they're already on your shelf.
+- "Start" on a plate is now "Mark started": it never started the printer, it only notes that you did. Send is still the
+  button that prints.
+- A plate's pieces are listed by name, not by their internal id.
+- Share on a project opens its people and invite links. Drop-off links stay on the Drop-offs page.
+- A printer Parsec isn't watching says "Ready for next plate" instead of an amber "Free".
+- An address that goes nowhere gets a proper page, with a way back.
+
+### Fixed
+
+- Filament: a colour with no spools on the shelf now turns red when the next plates need it. Before, it was the one
+  case the page didn't warn about. Plates are only held back for colours you keep on the shelf, as before.
+- Schedule: the hands-on jobs give the time a plate is planned to start, the same as the timeline. They used to say
+  "now" for plates planned for the morning.
+- A link to a plate that was re-planned or removed says so, instead of loading forever.
+- Stats no longer says there are no printers when there are some that aren't watched yet.
+- Admin: an audit log that fails to load says so and offers another try, instead of "Nothing recorded yet".
+- Panel titles and their notes no longer print over each other on a phone.
+
 ## 1.15.1 — 2026-12-20
 
 ### Better

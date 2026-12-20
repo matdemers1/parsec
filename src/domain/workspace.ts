@@ -247,7 +247,10 @@ export async function overviewWithFinish(sql: Sql, projectId: number) {
   return overview(sql, projectId);
 }
 
-/** The hands-on jobs that follow from the timelines: clear a bed, load a spool, switch material (PARSEC-T-16.5). */
+/**
+ * The hands-on jobs that follow from the timelines: clear a bed, load a spool, switch material (PARSEC-T-16.5). Each is
+ * for when its plate is planned to start (in hands-on hours), so the list and the timeline give the same time.
+ */
 function jobs(tl: Timeline[], withinHours: number) {
   const until = Date.now() + withinHours * 3600_000;
   const out: { at: string; printerId: number; printer: string; kind: "start" | "clear" | "swap" | "material"; title: string; detail: string; overdue: boolean; plate: { id: number; slug: string } | null }[] = [];
@@ -257,7 +260,7 @@ function jobs(tl: Timeline[], withinHours: number) {
     const name = t.printer.name;
     let first = true;
     for (const s of t.slots) {
-      const at = first ? t.freeAt : s.start;
+      const at = s.start;
       if (new Date(at).getTime() > until) break;
       const onBed = first ? t.printing !== null : true;
       const kind = s.materialChange ? "material" : s.swap ? "swap" : onBed ? "clear" : "start";

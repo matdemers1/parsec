@@ -136,6 +136,8 @@ no entry.
   (`dist/worker.js`). `src/net/trustedProxy.ts` who may set the visitor's address. `src/domain/reconcile.ts`
   `parsec files reconcile`, for after a restore.
 - `web/src/{pages,components,lib}` the SPA; `web/public/` static files (`sw.js`, `theme-init.js`).
+  Shared pieces live in `components/ui.tsx` and `bits.tsx`: a query that can fail shows `LoadError` (never an endless
+  `Spinner`, or an empty state for a failure), and tabs that are links use `LinkTabs`. UI findings: `docs/ui-audit/`.
 - `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
 - `seed/` printer library, flattened Bambu profiles and 3MF templates, slice data, booklet steps. **Generated**:
   `seed/printer-library.json` and `seed/profiles/` come from `tools/profiles/flatten.py` and
@@ -241,6 +243,11 @@ no entry.
 
 ## Gotchas
 
+- **Hiding a button:** `.btn*` sets `display` after Tailwind's utilities, so a bare `hidden` on one does nothing. Hide a
+  wrapper (`hidden sm:contents`) instead; responsive variants like `sm:hidden` do work.
+- **Filament: `short` vs `low`** (`domain/shelf.ts`): `short` holds plates back in dispatch, and only for filaments with
+  spools logged. `low` is the warning people see, and counts unlogged as none. Don't merge them: every queue would stop
+  for anyone who doesn't log spools.
 - **Tests need a `parsec_test` database.** `vitest.config.ts` defaults to `parsec_test` on `:5435`, but
   `docker-compose.dev.yml` only creates `parsec`. Create it once on the dev container (unverified:
   `docker compose -f docker-compose.dev.yml exec postgres createdb -U parsec parsec_test`) or set `TEST_DATABASE_URL`.

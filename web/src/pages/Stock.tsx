@@ -15,14 +15,14 @@ export default function Stock() {
   const { isOwner } = useProject();
   const q = useStock();
   if (!q.data) return <Spinner />;
-  const short = q.data.filter((r) => r.short);
+  const low = q.data.filter((r) => r.low);
   return (
     <div className="space-y-4">
       <div>
         <h1 className="text-[28px] font-semibold leading-tight">Filament</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">
           What this project needs, against {isOwner ? "your" : "the owner's"} filament shelf, which every project {isOwner ? "you own" : "of theirs"} prints from. Finished
-          plates come off the shelf. A colour turns red when the next 8 queued plates of it, in every project, need more than is on hand.
+          plates come off the shelf. A colour turns red when the next 8 queued plates of it, in every project, need more than is on hand, or there are no spools of it at all.
         </p>
         {isOwner && (
           <Link className="btn-ghost mt-3" to="/filament">
@@ -30,24 +30,24 @@ export default function Stock() {
           </Link>
         )}
       </div>
-      {short.length > 0 && (
+      {low.length > 0 && (
         <div className="rounded-2xl border border-bad/50 bg-bad/10 p-4 text-sm">
-          <b className="text-bad">Running short:</b> {short.map((r) => r.name).join(", ")}
+          <b className="text-bad">Not enough for the next plates:</b> {low.map((r) => (r.tracked ? r.name : `${r.name} (none on the shelf)`)).join(", ")}
         </div>
       )}
       <ul className="grid gap-3 md:grid-cols-2">
         {q.data.map((r) => (
-          <StockCard key={r.code} row={r} />
+          <StockCard key={r.code} row={r} mine={isOwner} />
         ))}
       </ul>
     </div>
   );
 }
 
-function StockCard({ row: r }: { row: StockRow }) {
+function StockCard({ row: r, mine }: { row: StockRow; mine: boolean }) {
   const others = r.needAllProjects - r.needAll;
   return (
-    <li className={`card space-y-3 p-4 ${r.short ? "border-bad/60" : ""}`}>
+    <li className={`card space-y-3 p-4 ${r.low ? "border-bad/60" : ""}`}>
       <div className="flex items-center justify-between gap-2">
         <FilamentTag name={r.name} hex={r.hex} />
         <span className="text-xs text-muted">#{r.code}</span>
@@ -55,7 +55,7 @@ function StockCard({ row: r }: { row: StockRow }) {
       <div className="flex items-end justify-between gap-2 tabular">
         <div>
           <div className="label">On the shelf</div>
-          <div className={`text-2xl font-semibold ${r.short ? "text-bad" : ""}`}>{r.tracked ? kg(Math.max(0, r.onHand)) : "—"}</div>
+          <div className={`text-2xl font-semibold ${r.low ? "text-bad" : ""}`}>{r.tracked ? kg(Math.max(0, r.onHand)) : "none"}</div>
         </div>
         <div className="text-right text-xs text-muted">
           next {r.nextPlates} plates need <b className="text-ink">{kg(r.needNext)}</b>
@@ -69,8 +69,17 @@ function StockCard({ row: r }: { row: StockRow }) {
           )}
         </div>
       </div>
-      {r.tracked && <Bar value={Math.max(0, r.onHand)} of={Math.max(r.needAllProjects, r.onHand, 1)} colour={r.short ? "rgb(var(--bad))" : "rgb(var(--good))"} />}
-      {!r.tracked && <p className="text-xs text-muted">No spools of it on the shelf.</p>}
+      {r.tracked && <Bar value={Math.max(0, r.onHand)} of={Math.max(r.needAllProjects, r.onHand, 1)} colour={r.low ? "rgb(var(--bad))" : "rgb(var(--good))"} />}
+      {!r.tracked && (
+        <p className="text-xs text-muted">
+          No spools of it on the shelf{r.low ? ", so its plates aren't held back" : ""}.{" "}
+          {mine && (
+            <Link className="text-accent-teal hover:underline" to={`/filament?add=${encodeURIComponent(r.code)}`}>
+              Add spools
+            </Link>
+          )}
+        </p>
+      )}
     </li>
   );
 }

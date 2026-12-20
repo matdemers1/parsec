@@ -163,8 +163,8 @@ export interface Plate {
    * Null on a plate that isn't done. Plate page and Queues' recently done only.
    */
   checkIn?: "pending" | "good" | "some" | null;
-  /** `reprint`: pieces being printed again; `supports`: printed with Bambu's tree supports (plate page only). */
-  items: { elem: string; count: number; reprint?: number; supports?: boolean }[];
+  /** `name`: what the part is called; `reprint`: pieces being printed again; `supports`: printed with Bambu's tree supports (plate page only). */
+  items: { elem: string; name?: string; count: number; reprint?: number; supports?: boolean }[];
   layout?: { elem: string; x: number; y: number; w: number; d: number; h: number; rot: number; down: string }[];
   bed?: Bed;
   exclude?: Rect[];
@@ -475,7 +475,10 @@ export interface StockRow {
   needAll: number;
   /** All the owner's projects, this one included. */
   needAllProjects: number;
+  /** Its next plates are held back until there's more of it. */
   short: boolean;
+  /** The shelf can't cover its next plates, even if no spools of it were ever logged (so nothing is held back). */
+  low: boolean;
 }
 
 export type SpoolStatus = "sealed" | "open" | "empty";

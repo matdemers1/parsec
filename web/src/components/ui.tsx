@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { NavLink, useLocation } from "react-router-dom";
 import type { ProjectStatus, WorkspaceProject } from "../lib/api.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 
@@ -92,13 +93,51 @@ export function Segmented<T extends string>({ options, value, onChange, label }:
   );
 }
 
+/**
+ * Tabs that are links. Where they don't all fit they scroll sideways: the one you're on is brought into view, and an
+ * edge with more tabs past it fades.
+ */
+export function LinkTabs({ tabs, label }: { tabs: { to: string; label: string; end?: boolean }[]; label: string }) {
+  const ref = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  const [more, setMore] = useState({ left: false, right: false });
+  const measure = () => {
+    const el = ref.current;
+    if (!el) return;
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+  };
+  const names = tabs.map((t) => t.label).join("|");
+  useEffect(() => {
+    const el = ref.current;
+    const on = el?.querySelector<HTMLElement>("[aria-current=page]");
+    // Only this strip scrolls: scrollIntoView would move the page too.
+    if (el && on) el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [pathname, names]);
+  const mask = more.left || more.right ? `linear-gradient(to right, ${more.left ? "transparent, black 2.5rem" : "black"}, ${more.right ? "black calc(100% - 2.5rem), transparent" : "black"})` : undefined;
+  return (
+    <nav ref={ref} onScroll={measure} className="relative -mb-px flex gap-5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ maskImage: mask, WebkitMaskImage: mask }} aria-label={label}>
+      {tabs.map((t) => (
+        <NavLink key={t.label} to={t.to} end={t.end} className={({ isActive }) => `shrink-0 border-b-2 pb-2.5 text-sm ${isActive ? "border-accent-teal font-medium text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}>
+          {t.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
 /** A card with an optional heading row. */
 export function Panel({ title, right, children, className = "" }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={`card overflow-hidden ${className}`}>
       {title && (
-        <div className="flex items-center gap-3 border-b border-edge px-5 py-3.5">
-          <h2 className="min-w-0 flex-1 font-semibold">{title}</h2>
+        // The title keeps its own width, so a long note beside it wraps under it on a phone rather than over it.
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-edge px-5 py-3.5">
+          <h2 className="min-w-0 flex-auto font-semibold">{title}</h2>
           {right}
         </div>
       )}

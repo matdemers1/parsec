@@ -399,7 +399,7 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
       select id, filament_code, grams, printer_id from plates where status = 'queued' and project_id = 1 order by position limit 1`;
     await sql`update plates set status = 'queued' where printer_id = ${p.printer_id} and status = 'printing'`;
     const code = p.filament_code;
-    const row = async () => ((await j(req("/api/stock"))) as { code: string; onHand: number; short: boolean; tracked: boolean; needAllProjects: number }[]).find((r) => r.code === code)!;
+    const row = async () => ((await j(req("/api/stock"))) as { code: string; onHand: number; short: boolean; low: boolean; tracked: boolean; needAllProjects: number }[]).find((r) => r.code === code)!;
     const shelf = async () => j(req("/api/shelf", { cookie }));
 
     // The old per-project stock is offered as the starting count; nothing is charged until the shelf is set up.
@@ -407,7 +407,8 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
     let sh = await shelf();
     expect(sh.started).toBe(false);
     expect(sh.starting.find((x: { code: string }) => x.code === code)).toMatchObject({ grams: 100 });
-    expect((await row()).tracked).toBe(false);
+    // No spools logged: shown as not enough, but its plates aren't held back (PARSEC-T-33.7).
+    expect(await row()).toMatchObject({ tracked: false, onHand: 0, low: true, short: false });
     expect((await req("/api/shelf/start", { method: "POST", cookie, json: { counts: [{ code, grams: 100 }] } })).status).toBe(200);
     expect((await req("/api/shelf/start", { method: "POST", cookie, json: { counts: [] } })).status).toBe(400);
     sh = await shelf();
@@ -419,7 +420,7 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
     // Ten sealed 10 kg spools: no longer short.
     const { ids } = await j(req("/api/shelf/spools", { method: "POST", cookie, json: { code, grams: 10_000, count: 10 } }));
     expect(ids).toHaveLength(10);
-    expect((await row())).toMatchObject({ onHand: 100_100, short: false });
+    expect((await row())).toMatchObject({ onHand: 100_100, short: false, low: false });
 
     // Done: the open spool goes first (least left), then the oldest sealed one, which opens.
     const done = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
@@ -764,6 +765,15 @@ describe("the workshop: due dates, order, archive, workspace and schedule (PARSE
     expect(o.eta.handsOn).toBe(true);
     await req("/api/me/hands-on", { method: "PUT", cookie: owner, json: { tz: "America/New_York", week: Array(7).fill([[480, 1380]]) } });
     expect((await j(req("/api/me/hands-on", { cookie: owner }))).tz).toBe("America/New_York");
+    // Outside hands-on hours the first plate waits, and its job gives the time the timeline does, not now (PARSEC-T-33.7).
+    const opens = ((new Date().getUTCHours() + 3) % 24) * 60;
+    await req("/api/me/hands-on", { method: "PUT", cookie: owner, json: { tz: "UTC", week: Array(7).fill([[opens, opens + 60]]) } });
+    const s3 = await j(req("/api/schedule?days=2", { cookie: owner }));
+    const starts = new Map(s3.printers.flatMap((p: { slots: { id: number; start: string }[] }) => p.slots.map((x) => [x.id, x.start])));
+    expect(s3.jobs.length).toBeGreaterThan(0);
+    for (const job of s3.jobs) expect(job.at).toBe(starts.get(job.plate.id));
+    expect(Date.parse(s3.jobs[0].at)).toBeGreaterThan(Date.now() + 3600_000);
+    await req("/api/me/hands-on", { method: "PUT", cookie: owner, json: { tz: "America/New_York", week: Array(7).fill([[480, 1380]]) } });
     // A plate goes on a printer, so the first job on each is to start it or clear the bed for it.
     expect(s.jobs.length).toBeGreaterThan(0);
     expect(["start", "clear", "swap", "material"]).toContain(s.jobs[0].kind);
@@ -1047,6 +1057,17 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     const p = await plate(a);
     expect(p.pinned).toBe(false);
     for (const l of p.layout) expect(p.footprints[`${l.elem}|${l.down}`]?.[0].length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("a plate's pieces come with their part's name, not just its id (PARSEC-T-33.7)", async () => {
+    const { items } = await j(req(`${P}/plates/${a}`, { cookie: owner }));
+    expect(items.length).toBeGreaterThan(0);
+    for (const i of items as { elem: string; name: string }[]) {
+      const [part] = await sql<{ name: string }[]>`select name from parts where elem = ${i.elem} and project_id = (select id from projects where slug = 'trench-run')`;
+      expect(part.name).not.toBe("");
+      expect(i.name).toBe(part.name);
+    }
+    expect((await req(`${P}/plates/99999999`, { cookie: owner })).status).toBe(404);
   });
 
   it("rearranging by hand: any angle is fine, touching or off the bed isn't, and the plate is pinned", async () => {
