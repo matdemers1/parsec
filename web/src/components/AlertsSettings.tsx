@@ -3,8 +3,8 @@ import { useState } from "react";
 import { api } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
-import { Switch } from "./printerControls.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { Switch } from "./dialog.tsx";
 
 /**
  * Where printer alerts go (PARSEC-T-17.6): Bark, with the owner's own Bark push URL, and browser notifications on each
@@ -112,7 +112,7 @@ export function AlertsSettings() {
           <Icon name="bell" className="h-4 w-4 text-fg-secondary" />
           <h3 className="flex-1 text-sm font-semibold">Bark</h3>
           {a.bark.set && !editing && (
-            <button className="btn-ghost min-h-[30px] px-3 text-xs" disabled={test.isPending} onClick={() => test.mutate("bark")}>
+            <button className="btn-ghost btn-sm" disabled={test.isPending} onClick={() => test.mutate("bark")}>
               Send a test
             </button>
           )}
@@ -122,10 +122,10 @@ export function AlertsSettings() {
             <span className="min-w-0 flex-1 truncate">
               Sending to <span className="font-mono text-xs">{a.bark.server}</span> <span className="text-fg-muted">(device key saved, not shown)</span>
             </span>
-            <button className="text-xs text-accent-teal" onClick={() => setEditing(true)}>
+            <button className="btn-quiet btn-sm" onClick={() => setEditing(true)}>
               Replace
             </button>
-            <button className="text-xs text-status-bad" onClick={() => save.mutate({ barkUrl: null })}>
+            <button className="btn-quiet btn-sm text-status-bad" onClick={() => save.mutate({ barkUrl: null })}>
               Remove
             </button>
           </div>
@@ -167,7 +167,7 @@ export function AlertsSettings() {
           <Icon name="monitor" className="h-4 w-4 text-fg-secondary" />
           <h3 className="flex-1 text-sm font-semibold">Browser notifications</h3>
           {a.devices.length > 0 && (
-            <button className="btn-ghost min-h-[30px] px-3 text-xs" disabled={test.isPending} onClick={() => test.mutate("web")}>
+            <button className="btn-ghost btn-sm" disabled={test.isPending} onClick={() => test.mutate("web")}>
               Send a test
             </button>
           )}
@@ -178,7 +178,7 @@ export function AlertsSettings() {
               <li key={d.id} className="flex items-center gap-2 text-sm">
                 <span className="min-w-0 flex-1 truncate">{d.label || "A browser"}</span>
                 <span className="text-xs text-fg-muted">{d.lastOkAt ? "working" : "added"}</span>
-                <button className="text-xs text-status-bad" onClick={() => void remove(d.id)}>
+                <button className="btn-quiet btn-sm text-status-bad" onClick={() => void remove(d.id)}>
                   Remove
                 </button>
               </li>
@@ -191,7 +191,7 @@ export function AlertsSettings() {
           ) : iosNotInstalled ? (
             <p className="text-xs text-fg-muted">On iPhone and iPad, add {BRAND.name} to your Home Screen (Share → Add to Home Screen), open it from there, then turn notifications on here.</p>
           ) : (
-            <button className="btn-ghost min-h-[32px] px-3 text-xs" disabled={subscribing} onClick={() => void subscribe()}>
+            <button className="btn-ghost btn-sm" disabled={subscribing} onClick={() => void subscribe()}>
               <Icon name="bell" className="h-3.5 w-3.5" />
               {subscribing ? "Asking…" : "Turn on for this browser"}
             </button>

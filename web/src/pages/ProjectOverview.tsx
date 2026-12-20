@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Bar, PartThumb, Spinner } from "../components/bits.tsx";
+import { Bar, Loading, PartThumb, Spinner } from "../components/bits.tsx";
 import { Icon } from "../components/Layout.tsx";
 import { Panel, Pill, type Tone } from "../components/ui.tsx";
 import { api, type Board, type Part, type ScheduleView, type WorkspaceProject } from "../lib/api.ts";
-import { ago, int, kg } from "../lib/format.ts";
+import { ago, int, kg, plateNo } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
@@ -27,7 +27,7 @@ function MemberOverview() {
   const ws = useWorkspace();
   const sched = useSchedule(7);
   const card = ws.data?.projects.find((p) => p.id === info!.id);
-  if (!ws.data) return <Spinner />;
+  if (!ws.data) return <Loading q={ws} what="this project" />;
   if (!card)
     return (
       <Panel>
@@ -75,7 +75,7 @@ function Blockers({ card, to }: { card: WorkspaceProject; to: (p: string) => str
               <div className="font-semibold text-callout-warn-text">{b.title}</div>
               <p className="text-sm text-callout-warn-text/90">{b.detail}</p>
             </div>
-            <Link to={b.action.to} className="btn-primary ml-7 min-h-[32px] shrink-0 px-3 text-xs sm:ml-0">
+            <Link to={b.action.to} className="btn-primary btn-sm ml-7 shrink-0 sm:ml-0">
               {b.action.label}
             </Link>
           </div>
@@ -165,10 +165,10 @@ function Parts({ base, to }: { base: string; to: (p: string) => string }) {
             </div>
             <div className="flex items-baseline justify-between gap-1">
               <span className="truncate text-sm font-medium">{p.name || p.elem}</span>
-              <span className="shrink-0 font-mono text-xs text-fg-muted">×{p.qty}</span>
+              <span className="shrink-0 tabular text-xs text-fg-muted">×{p.qty}</span>
             </div>
             <div className="flex items-center gap-1.5 text-xs text-fg-muted">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: p.hex }} />
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full filament-edge" style={{ background: p.hex }} />
               <span className="truncate">{p.colour}</span>
             </div>
           </li>
@@ -205,14 +205,14 @@ function OnThePrinters({ sched, card, to }: { sched: ScheduleView; card: Workspa
               <div className="flex items-center gap-2">
                 <Icon name="printer" className="h-4 w-4 text-fg-muted" />
                 <span className="font-medium">{pr.name}</span>
-                {pr.printing?.projectId === card.id && <Pill tone="good" dot>Printing #{pr.printing.seq}</Pill>}
+                {pr.printing?.projectId === card.id && <Pill tone="good" dot>Printing {plateNo(pr.printing.seq)}</Pill>}
               </div>
               <p className="text-fg-muted">
                 {slot ? (
                   <>
                     Next:{" "}
                     <Link to={to(`/plates/${slot.id}`)} className="text-fg hover:underline">
-                      #{slot.seq} in {slot.filament}
+                      {plateNo(slot.seq)} in {slot.filament}
                     </Link>
                     , {new Date(slot.start).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
                     {before.length > 0 && `, after ${before.length} ${before.length === 1 ? "plate" : "plates"} from ${others.join(", ")}`}
@@ -253,13 +253,13 @@ interface EventRow {
   after?: Record<string, unknown> | null;
 }
 
-const plateNo = (e: EventRow) => (e.seq !== null ? ` #${e.seq}` : "");
+const ofPlate = (e: EventRow) => (e.seq !== null ? ` ${plateNo(e.seq)}` : "");
 const onPrinter = (e: EventRow) => (e.printer ? ` on ${e.printer.toUpperCase()}` : "");
 const ACTION: Record<string, (e: EventRow) => string> = {
-  done: (e) => `Printed plate${plateNo(e)}${onPrinter(e)}`,
-  start: (e) => `Started plate${plateNo(e)}${onPrinter(e)}`,
-  failed: (e) => `Plate${plateNo(e)} failed and went back in the queue`,
-  reprint: (e) => `Queued a reprint${e.seq !== null ? ` from plate #${e.seq}` : ""}`,
+  done: (e) => `Printed plate${ofPlate(e)}${onPrinter(e)}`,
+  start: (e) => `Started plate${ofPlate(e)}${onPrinter(e)}`,
+  failed: (e) => `Plate${ofPlate(e)} failed and went back in the queue`,
+  reprint: (e) => `Queued a reprint${e.seq !== null ? ` from plate ${plateNo(e.seq)}` : ""}`,
   check_in: (e) => {
     const a = e.after ?? {};
     const n = Array.isArray(a.failed) ? (a.failed as { count: number }[]).reduce((t, f) => t + f.count, 0) : 0;
@@ -329,7 +329,7 @@ export function SharedQueueNote() {
               <>
                 {i} {i === 1 ? "plate" : "plates"} from {[...new Set(pr.slots.slice(0, i).map((s) => s.project))].join(", ")} first, then{" "}
                 <Link to={to(`/plates/${slot.id}`)} className="text-fg hover:underline">
-                  #{slot.seq}
+                  {plateNo(slot.seq)}
                 </Link>{" "}
                 ({new Date(slot.start).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })})
               </>

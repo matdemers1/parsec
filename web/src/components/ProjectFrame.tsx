@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, Outlet } from "react-router-dom";
 import type { WorkspaceProject } from "../lib/api.ts";
-import { int } from "../lib/format.ts";
+import { int, plateNo } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { useSession } from "../lib/session.tsx";
@@ -46,7 +46,7 @@ export function ProjectFrame() {
   return (
     <div className="space-y-6">
       {!missing && (
-        <div className="space-y-3 border-b border-edge sm:space-y-4">
+        <div className="space-y-3 sm:space-y-4">
           {signedIn && (
             <div className="flex items-center gap-1.5 text-sm text-fg-muted">
               <Link to="/projects" className="hover:text-fg">
@@ -61,7 +61,7 @@ export function ProjectFrame() {
               {info && <span className="h-3 w-3 rounded-full" style={{ background: projectColour(info.id) }} />}
             </span>
             <div className="min-w-0 flex-1 space-y-1 sm:min-w-[14rem]">
-              <h1 className="break-words text-2xl font-semibold sm:truncate">{info?.name ?? " "}</h1>
+              <h1 className="title break-words sm:truncate">{info?.name ?? " "}</h1>
               {card && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-fg-muted sm:hidden">
                   <StatusPill project={card} />
@@ -82,13 +82,13 @@ export function ProjectFrame() {
               )}
             </div>
             {card && (
-              <button className="btn-ghost min-h-[36px] shrink-0 px-3 sm:hidden" aria-expanded={details} aria-controls="project-details" onClick={() => setDetails((v) => !v)}>
+              <button className="btn-ghost btn-sm shrink-0 sm:hidden" aria-expanded={details} aria-controls="project-details" onClick={() => setDetails((v) => !v)}>
                 {details ? "Less" : "Details"}
               </button>
             )}
             {canEdit && (
               <div className="flex w-full flex-wrap gap-2 empty:hidden sm:w-auto">
-                {/* On a phone these wait under Details. The wrapper hides them: .btn's own display beats `hidden`. */}
+                {/* On a phone these wait under Details. */}
                 <div className={details || !card ? "contents" : "hidden sm:contents"}>
                   {isOwner && (
                     <Link className="btn-ghost" to={`${to("/settings")}#people`} title="Who can see and work on this project">
@@ -104,7 +104,7 @@ export function ProjectFrame() {
                   )}
                 </div>
                 {nextPlate && (
-                  <Link className="btn-primary order-first grow basis-full sm:order-none sm:grow-0 sm:basis-auto" to={to(`/plates/${nextPlate.id}`)} title={`#${nextPlate.seq} in ${nextPlate.filament}, ${new Date(nextPlate.start).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`}>
+                  <Link className="btn-primary order-first grow basis-full sm:order-none sm:grow-0 sm:basis-auto" to={to(`/plates/${nextPlate.id}`)} title={`${plateNo(nextPlate.seq)} in ${nextPlate.filament}, ${new Date(nextPlate.start).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}`}>
                     <Icon name="play" className="h-4 w-4" />
                     Print next plate
                   </Link>

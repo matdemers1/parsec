@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { decodePreview } from "../../../src/shared/preview.ts";
+import { Dialog, DialogActions } from "./dialog.tsx";
 
 /**
  * A library model in 3D (PARSEC-T-10.4): the indexer's light copy, as modelled, standing on a 10 mm bed grid. Drag to
@@ -248,7 +249,7 @@ export function ModelView({
     const home = { yaw: -Math.PI / 2 - 0.6, pitch: 0.45, dist: radius * 3.2 };
     const cam = { ...home };
     const target: V3 = [0, 0, (onBed ? model.size[2] : sz) / 2];
-    const ink = cssRgb("--ink"), warn = cssRgb("--warn");
+    const ink = cssRgb("--text-primary"), warn = cssRgb("--status-warn");
     // A plate's bed is seen from the front, a little above.
     if (onBed) {
       Object.assign(home, { yaw: -Math.PI / 2 - 0.35, pitch: 0.75, dist: radius * 2.3 });
@@ -393,40 +394,23 @@ export function ModelView({
 
   return (
     <div className={`relative ${className}`}>
-      {model && <canvas ref={canvas} tabIndex={0} aria-label={`${label}: drag to turn, scroll or pinch to zoom, double-click to reset`} className="h-full w-full cursor-grab touch-none rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ginger/50 active:cursor-grabbing" />}
-      {state.status === "loading" && <div className="absolute inset-0 flex items-center justify-center text-sm text-muted">Loading the model…</div>}
-      {state.status === "error" && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted">{state.message}</div>}
+      {model && <canvas ref={canvas} tabIndex={0} aria-label={`${label}: drag to turn, scroll or pinch to zoom, double-click to reset`} className="h-full w-full cursor-grab touch-none rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-accent-teal/50 active:cursor-grabbing" />}
+      {state.status === "loading" && <div className="absolute inset-0 flex items-center justify-center text-sm text-fg-muted">Loading the model…</div>}
+      {state.status === "error" && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-fg-muted">{state.message}</div>}
     </div>
   );
 }
 
 /** The 3D view in a dialog, for a library file: its name and size, the view, and the STL to download. */
 export function ModelDialog({ slug, file, colour, onClose }: { slug: string; file: { id: number; title: string; size: [number, number, number] | null; bytes?: number }; colour?: string; onClose: () => void }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={onClose}>
-      <div role="dialog" aria-modal aria-label={file.title} className="flex w-full max-w-3xl flex-col gap-3 rounded-t-3xl border border-line bg-card p-4 sm:rounded-3xl sm:p-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold">{file.title}</h2>
-            {file.size && <div className="text-xs text-muted tabular">{file.size.map((v) => Math.round(v)).join(" × ")} mm, as it sits on the bed</div>}
-          </div>
-          <button className="btn shrink-0" onClick={onClose} aria-label="Close">
-            ×
-          </button>
-        </div>
-        <ModelView url={`/api/libraries/${slug}/files/${file.id}/preview.bin`} colour={colour} className="h-[60vh] max-h-[640px] min-h-[280px] rounded-2xl bg-bg2" />
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-          <span>Drag to turn · scroll or pinch to zoom · double-click to reset. A light copy: download the STL for the real thing.</span>
-          <a className="btn-primary" href={`/api/libraries/${slug}/files/${file.id}/raw`} download>
-            Download STL
-          </a>
-        </div>
-      </div>
-    </div>
+    <Dialog title={file.title} sub={file.size && <span className="tabular">{file.size.map((v) => Math.round(v)).join(" × ")} mm, as it sits on the bed</span>} width="lg" onClose={onClose}>
+      <ModelView url={`/api/libraries/${slug}/files/${file.id}/preview.bin`} colour={colour} className="h-[60vh] max-h-[640px] min-h-[280px] rounded-xl bg-surface-viewer" />
+      <DialogActions note="Drag to turn · scroll or pinch to zoom · double-click to reset. A light copy: download the STL for the real thing.">
+        <a className="btn-primary" href={`/api/libraries/${slug}/files/${file.id}/raw`} download>
+          Download STL
+        </a>
+      </DialogActions>
+    </Dialog>
   );
 }

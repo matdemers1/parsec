@@ -89,7 +89,7 @@ function RobotCheck({ challenge, onSolved, onError }: { challenge: CaptchaChalle
   return (
     <div className="rounded-lg border border-accent-teal/40 bg-accent-teal/10 px-3 py-2.5 text-sm">
       <p className="mb-2">Bambu wants a quick robot check to confirm it's really you. It opens in a small window — solve it and {BRAND.name} finishes signing you in.</p>
-      <button type="button" className="btn-primary min-h-[32px] px-3 text-sm" disabled={busy} onClick={() => void run()}>
+      <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void run()}>
         {busy ? "Opening the check…" : "Do the robot check"}
       </button>
     </div>
@@ -161,11 +161,11 @@ function SignInForm({ email: initial, region: initialRegion, onToken, onCancel, 
     <form className="space-y-3" onSubmit={submit}>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block space-y-1">
-          <span className="text-sm font-medium">Bambu email</span>
+          <span className="label">Bambu email</span>
           <input className="input" type="email" autoComplete="off" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
         <label className="block space-y-1">
-          <span className="text-sm font-medium">Bambu password</span>
+          <span className="label">Bambu password</span>
           {/* Not autocomplete="current-password": the browser would offer Parsec's own password. */}
           <input className="input" type="password" autoComplete="new-password" value={password} placeholder="Blank: email me a code" onChange={(e) => setPassword(e.target.value)} />
           <span className="block text-xs text-fg-muted">Sign in to Bambu with Google or Apple? Leave this blank.</span>
@@ -262,12 +262,12 @@ function TokenForm({ email: initial, region: initialRegion, onCancel, onDone }: 
         </p>
       </div>
       <label className="block space-y-1">
-        <span className="text-sm font-medium">Bambu email</span>
+        <span className="label">Bambu email</span>
         <input className="input" type="email" autoComplete="off" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <span className="block text-xs text-fg-muted">Just a label, so you know which account this is.</span>
       </label>
       <label className="block space-y-1">
-        <span className="text-sm font-medium">Access token</span>
+        <span className="label">Access token</span>
         <textarea className="input min-h-[72px] py-2 font-mono text-xs" required value={token} placeholder="eyJ…" onChange={(e) => setToken(e.target.value)} />
       </label>
       <label className="flex flex-wrap items-center gap-2 text-sm">

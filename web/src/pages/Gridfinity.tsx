@@ -8,6 +8,8 @@ import { useToast } from "../lib/toast.tsx";
 import { Checks, ItemList, type Recipe } from "./Kits.tsx";
 import type { LibFile, LibraryData, LibrarySummary } from "./Library.tsx";
 import { mb } from "./Library.tsx";
+import { Check } from "../components/dialog.tsx";
+import { Segmented } from "../components/ui.tsx";
 
 /**
  * A generated Gridfinity library (PARSEC-P-11): make a bin or a baseplate of any size (T-11.3), the bins that fill a
@@ -20,18 +22,14 @@ export function Num({ label, value, onChange, min, max, step = 1, suffix }: { la
   return (
     <label className="flex items-center gap-1.5 text-sm">
       <span className="label">{label}</span>
-      <input className="input !w-20 py-1 tabular" type="number" min={min} max={max} step={step} value={value} onChange={(e) => Number.isFinite(Number(e.target.value)) && onChange(Math.max(min, Math.min(max, Number(e.target.value))))} />
-      {suffix && <span className="text-xs text-muted">{suffix}</span>}
+      <input className="input input-sm w-20 tabular" type="number" min={min} max={max} step={step} value={value} onChange={(e) => Number.isFinite(Number(e.target.value)) && onChange(Math.max(min, Math.min(max, Number(e.target.value))))} />
+      {suffix && <span className="text-xs text-fg-muted">{suffix}</span>}
     </label>
   );
 }
 
 export function Tick({ label, on, set }: { label: string; on: boolean; set: (v: boolean) => void }) {
-  return (
-    <label className="flex items-center gap-2 text-sm">
-      <input type="checkbox" className="h-4 w-4" checked={on} onChange={(e) => set(e.target.checked)} /> {label}
-    </label>
-  );
+  return <Check checked={on} onChange={set} label={label} />;
 }
 
 export const HOLES: [Holes, string][] = [
@@ -75,13 +73,7 @@ export function MakeGridfinity({ lib }: { lib: LibraryData }) {
     <section className="card space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">Make any size</h2>
-        <div className="flex gap-1.5">
-          {(["bin", "plate"] as const).map((k) => (
-            <button key={k} className={`chip min-h-[30px] ${what === k ? "border-ginger bg-ginger/15 text-ink" : ""}`} aria-pressed={what === k} onClick={() => (setWhat(k), setMade(null))}>
-              {k === "bin" ? "Bin" : "Baseplate"}
-            </button>
-          ))}
-        </div>
+        <Segmented label="What to make" value={what} onChange={(k) => (setWhat(k), setMade(null))} options={[{ id: "bin", label: "Bin" }, { id: "plate", label: "Baseplate" }]} />
       </div>
       {what === "bin" ? (
         <div className="space-y-2">
@@ -93,13 +85,13 @@ export function MakeGridfinity({ lib }: { lib: LibraryData }) {
           <div className="flex flex-wrap gap-3">
             <Num label="Compartments across" value={b.divx} onChange={(divx) => setB({ divx })} min={0} max={12} />
             <Num label="front to back" value={b.divy} onChange={(divy) => setB({ divy })} min={0} max={12} />
-            <span className="self-center text-xs text-muted">0 makes a solid block</span>
+            <span className="self-center text-xs text-fg-muted">0 makes a solid block</span>
           </div>
           <div className="flex flex-wrap items-center gap-4">
             <Tick label="Finger scoop" on={b.scoop} set={(scoop) => setB({ scoop })} />
             <Tick label="Label tabs" on={b.tabs} set={(tabs) => setB({ tabs })} />
             <Tick label="Stacking lip" on={b.lip} set={(lip) => setB({ lip })} />
-            <select className="input !w-auto py-1" value={b.holes} onChange={(e) => setB({ holes: e.target.value as Holes })} aria-label="Base holes">
+            <select className="input input-sm w-auto" value={b.holes} onChange={(e) => setB({ holes: e.target.value as Holes })} aria-label="Base holes">
               {HOLES.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
@@ -107,7 +99,7 @@ export function MakeGridfinity({ lib }: { lib: LibraryData }) {
               ))}
             </select>
           </div>
-          <p className="text-xs text-muted">
+          <p className="text-xs text-fg-muted">
             {b.w * 42} × {b.d * 42} mm footprint. Cells are 42 mm; a unit of height is 7 mm.
           </p>
         </div>
@@ -128,14 +120,14 @@ export function MakeGridfinity({ lib }: { lib: LibraryData }) {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-4">
-            <select className="input !w-auto py-1" value={plate.style} onChange={(e) => setP({ style: e.target.value as typeof plate.style })} aria-label="Style">
+            <select className="input input-sm w-auto" value={plate.style} onChange={(e) => setP({ style: e.target.value as typeof plate.style })} aria-label="Style">
               <option value="thin">Thin (least plastic)</option>
               <option value="weighted">Weighted (stays put)</option>
               <option value="skeletonized">Skeletonized</option>
             </select>
             <Tick label="Magnet holes" on={plate.magnets} set={(magnets) => setP({ magnets })} />
           </div>
-          <p className="text-xs text-muted">
+          <p className="text-xs text-fg-muted">
             {plate.w} × {plate.d} cells ({plate.w * 42} × {plate.d * 42} mm). Bigger than your biggest bed, it's cut into pieces that fit.
           </p>
         </div>
@@ -144,33 +136,33 @@ export function MakeGridfinity({ lib }: { lib: LibraryData }) {
         {go.isPending ? "Making it…" : what === "bin" ? "Make this bin" : "Make this baseplate"}
       </button>
       {made && (
-        <div className="space-y-2 border-t border-line pt-3">
-          {made.note && <p className="text-sm text-muted">{made.note}</p>}
-          <ul className="divide-y divide-line rounded-xl border border-line">
+        <div className="space-y-2 border-t border-edge pt-3">
+          {made.note && <p className="text-sm text-fg-muted">{made.note}</p>}
+          <ul className="divide-y divide-edge rounded-xl border border-edge">
             {made.files.map((f) => (
               <li key={f.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-                <button onClick={() => setView(f)} className="shrink-0 rounded-lg hover:ring-2 hover:ring-ginger/40" aria-label={`See ${f.title} in 3D`}>
-                  <img src={`/api/libraries/${lib.slug}/files/${f.id}/thumb.png`} alt="" width={56} height={56} className="rounded-lg bg-bg2" />
+                <button onClick={() => setView(f)} className="shrink-0 rounded-lg hover:ring-2 hover:ring-accent-teal/40" aria-label={`See ${f.title} in 3D`}>
+                  <img src={`/api/libraries/${lib.slug}/files/${f.id}/thumb.png`} alt="" width={56} height={56} className="rounded-lg bg-surface-sunken" />
                 </button>
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold">
                     {f.qty > 1 && `${f.qty} × `}
                     {f.title}
                   </div>
-                  <div className="text-xs text-muted tabular">
+                  <div className="text-xs text-fg-muted tabular">
                     {f.size?.map((v) => Math.round(v)).join(" × ")} mm · {mb(f.bytes)}
                   </div>
                 </div>
-                <button className="btn-ghost min-h-[36px] py-1" onClick={() => setView(f)}>
+                <button className="btn-ghost btn-sm" onClick={() => setView(f)}>
                   3D
                 </button>
-                <a className="btn-ghost min-h-[36px] py-1" href={`/api/libraries/${lib.slug}/files/${f.id}/raw`} download>
+                <a className="btn-ghost btn-sm" href={`/api/libraries/${lib.slug}/files/${f.id}/raw`} download>
                   Download
                 </a>
               </li>
             ))}
           </ul>
-          <p className="text-xs text-muted">It's in the library now: tick it below to download with others, or put it in a kit from the Kits tab.</p>
+          <p className="text-xs text-fg-muted">It's in the library now: tick it below to download with others, or put it in a kit from the Kits tab.</p>
         </div>
       )}
       {view && <ModelDialog slug={lib.slug} file={view} onClose={() => setView(null)} />}
@@ -223,12 +215,12 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
   });
   // VAULT is a self-hosted library (PARSEC-T-24.2): hosted Parsec doesn't mention it.
   if (libs.data && !vault && hosted) return null;
-  if (libs.data && !vault) return <p className="card p-4 text-sm text-muted">Filling drawers needs the VAULT library: it measures each drawer from VAULT's own files.</p>;
+  if (libs.data && !vault) return <p className="card p-4 text-sm text-fg-muted">Filling drawers needs the VAULT library: it measures each drawer from VAULT's own files.</p>;
   const chips = <T extends string | number>(label: string, values: readonly T[], value: T, on: (v: T) => void, show = (v: T) => String(v)) => (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="label w-16">{label}</span>
       {values.map((v) => (
-        <button key={String(v)} className={`chip min-h-[30px] ${v === value ? "border-ginger bg-ginger/15 text-ink" : ""}`} aria-pressed={v === value} onClick={() => on(v)}>
+        <button key={String(v)} className="chip" aria-pressed={v === value} onClick={() => on(v)}>
           {show(v)}
         </button>
       ))}
@@ -239,13 +231,13 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
     <section className="card space-y-3 p-4">
       <div>
         <h2 className="text-base font-semibold">VAULT drawer kit</h2>
-        <p className="text-xs text-muted">Bins sized to the drawer's Gridfinity baseplate and as tall as its box takes. Save it, then add it to the same project as the drawers.</p>
+        <p className="text-xs text-fg-muted">Bins sized to the drawer's Gridfinity baseplate and as tall as its box takes. Save it, then add it to the same project as the drawers.</p>
       </div>
       {chips("Size", ["S", "M", "L"] as const, o.family, (family) => set({ family }))}
       {chips("Depth", [3, 4, 5, 6, 7] as const, o.depth as 3, (depth) => set({ depth }))}
       {chips("Box", ["1F", "2F", "4F"] as const, o.height, (height) => set({ height, h: 0 }))}
       <div className="flex flex-wrap items-center gap-3">
-        <select className="input !w-auto py-1" value={o.layout} onChange={(e) => set({ layout: e.target.value as FillLayout })} aria-label="Layout">
+        <select className="input input-sm w-auto" value={o.layout} onChange={(e) => set({ layout: e.target.value as FillLayout })} aria-label="Layout">
           {LAYOUTS.map(([v, l]) => (
             <option key={v} value={v}>
               {l}
@@ -255,7 +247,7 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
         <Num label="Tall" value={o.h || r?.units || 1} onChange={(h) => set({ h })} min={1} max={30} suffix={r ? `units (most: as shown)` : "units"} />
         <Num label="Split long bins in" value={o.split} onChange={(split) => set({ split })} min={1} max={4} />
         <Tick label="Stacking lip" on={o.lip} set={(lip) => set({ lip, h: 0 })} />
-        <select className="input !w-auto py-1" value={o.holes} onChange={(e) => set({ holes: e.target.value as Holes })} aria-label="Base holes">
+        <select className="input input-sm w-auto" value={o.holes} onChange={(e) => set({ holes: e.target.value as Holes })} aria-label="Base holes">
           {HOLES.map(([v, l]) => (
             <option key={v} value={v}>
               {l}
@@ -263,17 +255,17 @@ export function FillDrawer({ lib }: { lib: LibraryData }) {
           ))}
         </select>
       </div>
-      {recipe.error && <p className="text-sm text-bad">{(recipe.error as Error).message}</p>}
-      {!r && recipe.isFetching && <p className="text-sm text-muted">Measuring the drawer and making the bins (the first time takes a few seconds)…</p>}
+      {recipe.error && <p className="text-sm text-status-bad">{(recipe.error as Error).message}</p>}
+      {!r && recipe.isFetching && <p className="text-sm text-fg-muted">Measuring the drawer and making the bins (the first time takes a few seconds)…</p>}
       {r && (
-        <div className={`space-y-3 border-t border-line pt-3 ${recipe.isFetching ? "opacity-60" : ""}`}>
+        <div className={`space-y-3 border-t border-edge pt-3 ${recipe.isFetching ? "opacity-60" : ""}`}>
           <p className="text-sm">
             The {o.family}
             {o.depth} drawer's grid is <b>{r.grid[0]} × {r.grid[1]} cells</b>; bins {r.units} units tall.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <input className="input min-w-0 flex-1 py-1 font-semibold" value={name} onChange={(e) => setName(e.target.value)} aria-label="Kit name" maxLength={120} />
-            <button className="btn-primary py-1" disabled={save.isPending || r.items.length === 0} onClick={() => save.mutate()}>
+            <input className="input input-sm min-w-0 flex-1 font-semibold" value={name} onChange={(e) => setName(e.target.value)} aria-label="Kit name" maxLength={120} />
+            <button className="btn-primary btn-sm" disabled={save.isPending || r.items.length === 0} onClick={() => save.mutate()}>
               Save and add to a project
             </button>
           </div>

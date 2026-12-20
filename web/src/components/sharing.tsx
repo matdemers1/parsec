@@ -4,6 +4,7 @@ import { api, type Person, type PrinterAccess, type PrinterShare } from "../lib/
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { useAsk } from "./dialog.tsx";
 
 /** Sharing with people who have an account (PARSEC-P-19). */
 
@@ -75,9 +76,9 @@ export function QuickPicks({ onPick, exclude = [] }: { onPick: (email: string) =
   if (!picks.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-      <span className="text-muted">People you share with:</span>
+      <span className="text-fg-muted">People you share with:</span>
       {picks.map((p) => (
-        <button key={p.id} type="button" className="rounded-full border border-line px-2.5 py-1 hover:bg-surface-sunken" onClick={() => onPick(p.email)}>
+        <button key={p.id} type="button" className="rounded-full border border-edge px-2.5 py-1 hover:bg-surface-sunken" onClick={() => onPick(p.email)}>
           {personName(p)}
         </button>
       ))}
@@ -87,6 +88,7 @@ export function QuickPicks({ onPick, exclude = [] }: { onPick: (email: string) =
 
 /** Who one of your printers is shared with, at which level, and sharing it with someone else. */
 export function PrinterSharePanel({ printerId, name }: { printerId: number; name: string }) {
+  const { confirm } = useAsk();
   const qc = useQueryClient();
   const toast = useToast();
   const key = ["printers", printerId, "shares"];
@@ -117,25 +119,25 @@ export function PrinterSharePanel({ printerId, name }: { printerId: number; name
   });
   const shares = q.data?.shares ?? [];
   return (
-    <div className="mt-1 basis-full space-y-3 rounded-xl border border-line bg-surface p-3">
+    <div className="mt-1 basis-full space-y-3 rounded-xl border border-edge bg-surface p-3">
       {shares.length > 0 && (
-        <ul className="divide-y divide-line">
+        <ul className="divide-y divide-edge">
           {shares.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-2 py-2">
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{personName(s)}</span>
-                <span className="block truncate text-xs text-muted">
+                <span className="block truncate text-xs text-fg-muted">
                   {s.displayName && `${s.email} · `}
                   {s.projects.length ? `prints ${s.projects.join(", ")} on it` : "no projects on it"}
                 </span>
               </span>
               <select
-                className="input !w-28 shrink-0 py-1 text-sm"
+                className="input input-sm w-28 shrink-0"
                 aria-label={`Access for ${s.email}`}
                 value={s.access}
-                onChange={(e) => {
+                onChange={async (e) => {
                   const next = e.target.value as Level;
-                  if (next === "watch" && s.projects.length && !confirm(`Watch only: ${s.projects.join(", ")} stop printing on ${name}. Their plates move to their other printers.`)) return;
+                  if (next === "watch" && s.projects.length && !(await confirm({ title: `Let ${personName(s)} only watch ${name}?`, body: `${s.projects.join(", ")} can't print on it any more. Their plates move to their other printers.`, action: "Watch only" }))) return;
                   change.mutate({ userId: s.id, access: next });
                 }}
               >
@@ -146,9 +148,9 @@ export function PrinterSharePanel({ printerId, name }: { printerId: number; name
                 ))}
               </select>
               <button
-                className="text-xs text-bad"
-                onClick={() =>
-                  confirm(`Stop sharing ${name} with ${s.email}?${s.projects.length ? ` ${s.projects.join(", ")} stop printing on it.` : ""}`) && change.mutate({ userId: s.id, access: null })
+                className="btn-quiet btn-sm text-status-bad"
+                onClick={async () =>
+                  (await confirm({ title: `Stop sharing ${name} with ${personName(s)}?`, body: s.projects.length ? `${s.projects.join(", ")} can't print on it any more.` : "They won't see it any more.", action: "Stop sharing", bad: true })) && change.mutate({ userId: s.id, access: null })
                 }
               >
                 Stop
@@ -166,7 +168,7 @@ export function PrinterSharePanel({ printerId, name }: { printerId: number; name
         }}
       >
         <EmailPicker value={email} onChange={setEmail} exclude={shares.map((s) => s.email)} />
-        <select className="input sm:!w-32" aria-label="Access" value={level} onChange={(e) => setLevel(e.target.value as Level)}>
+        <select className="input sm:w-32" aria-label="Access" value={level} onChange={(e) => setLevel(e.target.value as Level)}>
           {(["watch", "use", "control"] as const).map((l) => (
             <option key={l} value={l}>
               {ACCESS_INFO[l].name}
@@ -178,7 +180,7 @@ export function PrinterSharePanel({ printerId, name }: { printerId: number; name
         </button>
       </form>
       <QuickPicks onPick={setEmail} exclude={shares.map((s) => s.email)} />
-      <p className="text-xs text-muted">
+      <p className="text-xs text-fg-muted">
         {ACCESS_INFO[level].name}: {ACCESS_INFO[level].blurb}. Its access code, LAN settings and alerts stay yours.
       </p>
     </div>

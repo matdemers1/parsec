@@ -1,10 +1,10 @@
 import { ACCESS_INFO } from "../components/sharing.tsx";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { LoadError, Spinner } from "../components/bits.tsx";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useMemo, useState, type ReactNode } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { LoadError, Loading, Spinner } from "../components/bits.tsx";
 import { Icon } from "../components/Layout.tsx";
-import { PageHead, Pill, Segmented, type Tone } from "../components/ui.tsx";
+import { LinkTabs, PageHead, Pill, Segmented, type Tone } from "../components/ui.tsx";
 import { api, PLAN_BLURBS, PLAN_NAMES, type AdminUser, type AuditEntry, type Permission, type Plan, type SiteRole } from "../lib/api.ts";
 import { ago, date } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
@@ -12,6 +12,7 @@ import { useToast } from "../lib/toast.tsx";
 import { AdminInvite, ROLE_BLURBS, ROLE_NAMES } from "./Account.tsx";
 import { Diagnostics } from "./Diagnostics.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { Menu, MenuItem, useAsk } from "../components/dialog.tsx";
 
 const PLANS: Plan[] = ["basic", "farm"];
 
@@ -25,7 +26,6 @@ const ROLES: SiteRole[] = ["admin", "maker", "member", "viewer"];
 
 export default function Admin() {
   const { tab = "people" } = useParams();
-  const nav = useNavigate();
   const { session, loading, can } = useSession();
   const users = useQuery({ queryKey: ["admin", "users"], queryFn: () => api<{ users: AdminUser[]; pending: number }>("/api/admin/users"), enabled: can("admin.users") });
   if (loading) return <Spinner />;
@@ -48,11 +48,9 @@ export default function Admin() {
   return (
     <div className="space-y-6">
       <PageHead title="Admin" sub="Who has an account, what their role lets them do, and who may ask for one." />
-      <div className="max-w-2xl overflow-x-auto">
-        <Segmented label="Admin sections" options={tabs} value={tab as Tab} onChange={(t) => nav(t === "people" ? "/admin" : `/admin/${t}`)} />
-      </div>
-      {tab === "people" && <People users={users.data?.users} loading={users.isLoading} me={session.user!.id} />}
-      {tab === "requests" && <Requests users={users.data?.users} loading={users.isLoading} />}
+      <LinkTabs label="Admin sections" tabs={tabs.map((t) => ({ to: t.id === "people" ? "/admin" : `/admin/${t.id}`, label: t.label, end: true }))} />
+      {tab === "people" && <People q={users} me={session.user!.id} />}
+      {tab === "requests" && <Requests q={users} />}
       {tab === "roles" && <Roles users={users.data?.users} />}
       {tab === "signup" && <SignUpSettings />}
       {tab === "audit" && <Audit />}
@@ -92,7 +90,12 @@ function Initials({ u }: { u: Pick<AdminUser, "displayName" | "email"> }) {
   return <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface-sunken text-xs font-semibold text-fg-secondary">{n}</span>;
 }
 
-function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean; me: string }) {
+type UsersQuery = UseQueryResult<{ users: AdminUser[]; pending: number }>;
+
+function People({ q: all, me }: { q: UsersQuery; me: string }) {
+  const users = all.data?.users;
+  const { confirm, prompt } = useAsk();
+  const toast = useToast();
   const [q, setQ] = useState("");
   const [show, setShow] = useState<"all" | "active" | "disabled">("all");
   const [inviting, setInviting] = useState(false);
@@ -103,7 +106,7 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
   const setPlan = (u: AdminUser, json: { plan?: Plan; printers?: number | null }, done: string) =>
     act(async () => {
       const r = await api<{ switchedOff: string[] }>(`/api/admin/users/${u.id}`, { method: "PATCH", json });
-      if (r.switchedOff.length) alert(`Switched off to fit the plan: ${r.switchedOff.join(", ")}`);
+      if (r.switchedOff.length) toast({ text: `Switched off to fit the plan: ${r.switchedOff.join(", ")}`, tone: "info" }, 20_000);
     }, done);
   const makeReset = (u: AdminUser) =>
     act(async () => {
@@ -118,11 +121,11 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
         .filter((u) => !q.trim() || `${u.displayName} ${u.email}`.toLowerCase().includes(q.trim().toLowerCase())),
     [users, q, show],
   );
-  if (loading) return <Spinner />;
+  if (!users) return <Loading q={all} what="the people" />;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <input className="input max-w-xs flex-1" type="search" placeholder="Find someone" aria-label="Find someone" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input basis-full sm:max-w-xs sm:flex-1 sm:basis-0" type="search" placeholder="Find someone" aria-label="Find someone" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="w-60">
           <Segmented
             label="Which accounts"
@@ -150,7 +153,7 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
         {list.length === 0 && <p className="px-4 py-6 text-sm text-fg-muted">Nobody matches.</p>}
         {list.map((u) => {
           const self = u.id === me;
-          const btn = "btn-ghost min-h-[32px] whitespace-nowrap px-2.5 py-0.5 text-xs";
+          const btn = "btn-ghost btn-sm whitespace-nowrap";
           return (
             <div key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3 xl:grid xl:grid-cols-[minmax(0,1fr)_140px_minmax(0,200px)_190px]">
               <div className="flex min-w-0 basis-full items-center gap-3 xl:basis-auto">
@@ -171,14 +174,14 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
               </div>
               <div className="flex flex-col gap-1.5">
               <select
-                className="input !w-[140px] min-h-[34px] py-1 text-sm"
+                className="input input-sm w-[140px]"
                 aria-label={`${nameOf(u)}'s role`}
                 value={u.role}
                 disabled={self}
                 title={self ? "Another admin has to change your role" : ROLE_BLURBS[u.role]}
-                onChange={(e) => {
+                onChange={async (e) => {
                   const role = e.target.value as SiteRole;
-                  if (role === "admin" && !confirm(`Make ${nameOf(u)} an admin? They'll be able to change anyone's role, including yours.`)) return;
+                  if (role === "admin" && !(await confirm({ title: `Make ${nameOf(u)} an admin?`, body: "They'll be able to change anyone's role, including yours, and turn accounts off.", action: "Make admin" }))) return;
                   void act(() => api(`/api/admin/users/${u.id}`, { method: "PATCH", json: { role } }), `${nameOf(u)} is now a ${ROLE_NAMES[role]}`);
                 }}
               >
@@ -191,13 +194,13 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
               {hosted && (
                 <>
                   <select
-                    className="input !w-[140px] min-h-[34px] py-1 text-sm"
+                    className="input input-sm w-[140px]"
                     aria-label={`${nameOf(u)}'s plan`}
                     value={u.plan}
                     title={PLAN_BLURBS[u.plan]}
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const plan = e.target.value as Plan;
-                      if (plan === "basic" && u.printerList.some((p) => p.connection !== "none") && !confirm(`Move ${nameOf(u)} to Basic? Their live printers will be switched off.`)) return;
+                      if (plan === "basic" && u.printerList.some((p) => p.connection !== "none") && !(await confirm({ title: `Move ${nameOf(u)} to Basic?`, body: "Their live printers are switched off.", action: "Move to Basic", bad: true }))) return;
                       void setPlan(u, { plan }, `${nameOf(u)} is on ${PLAN_NAMES[plan]}`);
                     }}
                   >
@@ -209,13 +212,19 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
                   </select>
                   {u.plan === "farm" && (
                     <button
-                      className="self-start text-xs text-accent-teal"
+                      className="btn-quiet btn-sm self-start"
                       title="How many printers may be live at once"
-                      onClick={() => {
-                        const v = prompt(`Live printers for ${nameOf(u)} (blank: the plan's 10)`, u.planPrinters === null ? "" : String(u.planPrinters));
+                      onClick={async () => {
+                        const v = await prompt({
+                          title: `Live printers for ${nameOf(u)}`,
+                          label: "How many may be live at once",
+                          hint: "Blank: the plan's 10",
+                          number: true,
+                          value: u.planPrinters === null ? "" : String(u.planPrinters),
+                          check: (x) => !/^(\d{0,3}|1000)$/.test(x) && "A whole number from 0 to 1000",
+                        });
                         if (v === null) return;
-                        const printers = v.trim() === "" ? null : Number(v);
-                        if (printers !== null && !(Number.isInteger(printers) && printers >= 0 && printers <= 1000)) return alert("A whole number from 0 to 1000");
+                        const printers = v === "" ? null : Number(v);
                         void setPlan(u, { printers }, `${nameOf(u)} may have ${printers ?? 10} live printers`);
                       }}
                     >
@@ -243,41 +252,36 @@ function People({ users, loading, me }: { users?: AdminUser[]; loading: boolean;
                       Turn on
                     </button>
                   ) : (
-                    <RowMenu label={`More for ${nameOf(u)}`} className={btn}>
-                      {(close) => (
-                        <>
-                          <MenuItem
-                            hint="A link to choose a new password. You send it to them."
-                            onClick={() => {
-                              close();
-                              if (!resets[u.id] || confirm(`Make a new reset link for ${nameOf(u)}? The one you made before stops working.`)) void makeReset(u);
-                            }}
-                          >
-                            Reset password
-                          </MenuItem>
-                          <MenuItem
-                            hint="End every session; they sign in again."
-                            onClick={() => {
-                              close();
-                              void act(() => api(`/api/admin/users/${u.id}/sign-out`, { method: "POST" }), `${nameOf(u)} is signed out everywhere`);
-                            }}
-                          >
-                            Sign out everywhere
-                          </MenuItem>
-                          <MenuItem
-                            bad
-                            hint="They can't sign in until you turn it back on."
-                            onClick={() => {
-                              close();
-                              if (confirm(`Turn off ${nameOf(u)}'s account? They're signed out at once and their API tokens stop working for good. Their projects stay. You can turn it back on.`))
-                                void act(() => api(`/api/admin/users/${u.id}`, { method: "PATCH", json: { disabled: true } }), `${nameOf(u)}'s account is off`);
-                            }}
-                          >
-                            Turn off account
-                          </MenuItem>
-                        </>
-                      )}
-                    </RowMenu>
+                    <Menu label={`More for ${nameOf(u)}`} className={btn} width="w-64">
+                      <MenuItem
+                        hint="A link to choose a new password. You send it to them."
+                        onClick={async () => {
+                          if (!resets[u.id] || (await confirm({ title: `Make a new reset link for ${nameOf(u)}?`, body: "The one you made before stops working.", action: "Make a new link" }))) void makeReset(u);
+                        }}
+                      >
+                        Reset password
+                      </MenuItem>
+                      <MenuItem hint="End every session; they sign in again." onClick={() => void act(() => api(`/api/admin/users/${u.id}/sign-out`, { method: "POST" }), `${nameOf(u)} is signed out everywhere`)}>
+                        Sign out everywhere
+                      </MenuItem>
+                      <MenuItem
+                        bad
+                        hint="They can't sign in until you turn it back on."
+                        onClick={async () => {
+                          if (
+                            await confirm({
+                              title: `Turn off ${nameOf(u)}'s account?`,
+                              body: "They're signed out at once and their API tokens stop working for good. Their projects stay. You can turn the account back on.",
+                              action: "Turn off account",
+                              bad: true,
+                            })
+                          )
+                            void act(() => api(`/api/admin/users/${u.id}`, { method: "PATCH", json: { disabled: true } }), `${nameOf(u)}'s account is off`);
+                        }}
+                      >
+                        Turn off account
+                      </MenuItem>
+                    </Menu>
                   ))}
               </div>
               <PersonDetails u={u} />
@@ -302,6 +306,7 @@ const VIA = { lan: "LAN", cloud: "cloud", relay: "relay", none: "not watched" } 
  * second printer owner can be helped from here and Diagnostics. Never their tokens: unlinking deletes them unseen.
  */
 function PersonDetails({ u }: { u: AdminUser }) {
+  const { confirm } = useAsk();
   const act = useAdminAction();
   if (!u.printerList.length && !u.bambu && !u.openReports) return null;
   const off = u.status === "disabled";
@@ -332,9 +337,9 @@ function PersonDetails({ u }: { u: AdminUser }) {
             {u.bambu.expiresAt ? ` · until ${date(u.bambu.expiresAt)}` : ""}
           </span>
           <button
-            className="btn-ghost min-h-[26px] px-2 py-0 text-xs text-status-bad"
-            onClick={() => {
-              if (confirm(`Unlink ${nameOf(u)}'s Bambu account? ${BRAND.name} deletes its sign-in at once and stops watching their cloud printers. They can sign in to Bambu again from Settings.`))
+            className="btn-ghost btn-sm text-status-bad"
+            onClick={async () => {
+              if (await confirm({ title: `Unlink ${nameOf(u)}'s Bambu account?`, body: `${BRAND.name} deletes its sign-in at once and stops watching their cloud printers. They can sign in to Bambu again from Settings.`, action: "Unlink", bad: true }))
                 void act(() => api(`/api/admin/users/${u.id}/bambu`, { method: "DELETE" }), `${nameOf(u)}'s Bambu account is unlinked`);
             }}
           >
@@ -354,44 +359,6 @@ function PersonDetails({ u }: { u: AdminUser }) {
   );
 }
 
-/** A small "More" menu for a row's less common actions. Closes on a pick, a click elsewhere, or Escape. */
-function RowMenu({ label, className, children }: { label: string; className: string; children: (close: () => void) => ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-  return (
-    <div ref={box} className="relative">
-      <button className={className} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        More <Icon name="down" className="h-3.5 w-3.5" />
-      </button>
-      {open && (
-        <div role="menu" className="absolute right-0 z-20 mt-1 w-64 rounded-lg border border-edge bg-surface-raised p-1 shadow-lg">
-          {children(() => setOpen(false))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MenuItem({ children, hint, bad, onClick }: { children: ReactNode; hint?: string; bad?: boolean; onClick: () => void }) {
-  return (
-    <button role="menuitem" className="block w-full rounded-md px-2.5 py-2 text-left hover:bg-surface-sunken focus:bg-surface-sunken focus:outline-none" onClick={onClick}>
-      <span className={`block text-sm font-medium ${bad ? "text-status-bad" : ""}`}>{children}</span>
-      {hint && <span className="block text-xs text-fg-muted">{hint}</span>}
-    </button>
-  );
-}
-
 /** A reset link, shown once under the person's row (PARSEC-T-18.6). */
 function ResetLink({ name, link, onClose }: { name: string; link: { url: string; expiresAt: string }; onClose: () => void }) {
   const toast = useToast();
@@ -400,7 +367,7 @@ function ResetLink({ name, link, onClose }: { name: string; link: { url: string;
       <div className="flex items-center gap-2">
         <input className="input min-w-0 flex-1 font-mono text-xs" readOnly aria-label={`Password reset link for ${name}`} value={link.url} onFocus={(e) => e.target.select()} />
         <button
-          className="btn-primary min-h-[34px] px-3 py-1 text-sm"
+          className="btn-primary btn-sm"
           onClick={() =>
             void navigator.clipboard.writeText(link.url).then(
               () => toast({ text: "Link copied", tone: "good" }),
@@ -410,7 +377,7 @@ function ResetLink({ name, link, onClose }: { name: string; link: { url: string;
         >
           Copy
         </button>
-        <button className="btn-ghost min-h-[34px] px-2.5 py-1 text-sm" aria-label="Hide the link" onClick={onClose}>
+        <button className="btn-ghost btn-sm" aria-label="Hide the link" onClick={onClose}>
           Done
         </button>
       </div>
@@ -421,11 +388,13 @@ function ResetLink({ name, link, onClose }: { name: string; link: { url: string;
   );
 }
 
-function Requests({ users, loading }: { users?: AdminUser[]; loading: boolean }) {
+function Requests({ q }: { q: UsersQuery }) {
+  const users = q.data?.users;
+  const { confirm } = useAsk();
   const settings = useQuery({ queryKey: ["admin", "settings"], queryFn: () => api<{ signupMode: string; defaultRole: SiteRole }>("/api/admin/settings") });
   const [roles, setRoles] = useState<Record<string, SiteRole>>({});
   const act = useAdminAction();
-  if (loading) return <Spinner />;
+  if (!users) return <Loading q={q} what="the requests" />;
   const pending = (users ?? []).filter((u) => u.status === "pending");
   if (!pending.length)
     return (
@@ -466,7 +435,7 @@ function Requests({ users, loading }: { users?: AdminUser[]; loading: boolean })
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-2 text-sm">
                 <span className="text-fg-muted">Let in as</span>
-                <select className="input !w-auto min-h-[36px] py-1" value={role} onChange={(e) => setRoles((r) => ({ ...r, [u.id]: e.target.value as SiteRole }))}>
+                <select className="input input-sm w-auto" value={role} onChange={(e) => setRoles((r) => ({ ...r, [u.id]: e.target.value as SiteRole }))}>
                   {ROLES.filter((r) => r !== "admin").map((r) => (
                     <option key={r} value={r}>
                       {ROLE_NAMES[r]}
@@ -477,12 +446,12 @@ function Requests({ users, loading }: { users?: AdminUser[]; loading: boolean })
               <span className="text-xs text-fg-muted">{ROLE_BLURBS[role]}</span>
               <div className="ml-auto flex gap-2">
                 <button
-                  className="btn-bad min-h-[36px] py-1"
-                  onClick={() => confirm(`Decline ${nameOf(u)}? The request is deleted; they can ask again.`) && void act(() => api(`/api/admin/users/${u.id}/decline`, { method: "POST" }), "Request declined")}
+                  className="btn-bad btn-sm"
+                  onClick={async () => (await confirm({ title: `Decline ${nameOf(u)}?`, body: "The request is deleted. They can ask again.", action: "Decline", bad: true })) && void act(() => api(`/api/admin/users/${u.id}/decline`, { method: "POST" }), "Request declined")}
                 >
                   Decline
                 </button>
-                <button className="btn-primary min-h-[36px] py-1" onClick={() => void act(() => api(`/api/admin/users/${u.id}/approve`, { method: "POST", json: { role } }), `${nameOf(u)} is in as a ${ROLE_NAMES[role]}`)}>
+                <button className="btn-primary btn-sm" onClick={() => void act(() => api(`/api/admin/users/${u.id}/approve`, { method: "POST", json: { role } }), `${nameOf(u)} is in as a ${ROLE_NAMES[role]}`)}>
                   Approve
                 </button>
               </div>
@@ -500,19 +469,19 @@ function Roles({ users }: { users?: AdminUser[] }) {
     queryKey: ["admin", "roles"],
     queryFn: () => api<{ roles: { id: SiteRole; name: string; blurb: string; permissions: Permission[] }[]; permissions: { id: Permission; label: string }[] }>("/api/admin/roles"),
   });
-  if (!q.data) return <Spinner />;
+  if (!q.data) return <Loading q={q} what="the roles" />;
   const count = (r: SiteRole) => (users ?? []).filter((u) => u.role === r && u.status === "active").length;
   return (
-    <div className="max-w-4xl space-y-4">
+    <div className="max-w-3xl space-y-4">
       <section className="card overflow-x-auto">
-        <table className="w-full min-w-[560px] text-sm">
+        <table className="w-full text-xs sm:text-sm" aria-label="What each role can do">
           <thead>
             <tr className="border-b border-edge text-left">
-              <th className="px-4 py-3 font-medium text-fg-muted">What they can do</th>
+              <th scope="col" className="label px-4 py-3 font-medium">What they can do</th>
               {q.data.roles.map((r) => (
-                <th key={r.id} className="px-3 py-3 text-center">
+                <th key={r.id} scope="col" className="px-1.5 py-3 text-center sm:px-3">
                   <div className="font-semibold">{r.name}</div>
-                  <div className="text-xs font-normal text-fg-muted">
+                  <div className="hidden text-xs font-normal text-fg-muted sm:block">
                     {count(r.id)} {count(r.id) === 1 ? "person" : "people"}
                   </div>
                 </th>
@@ -524,9 +493,11 @@ function Roles({ users }: { users?: AdminUser[] }) {
               <tr key={p.id}>
                 <td className="px-4 py-2.5 text-fg-secondary">{p.label}</td>
                 {q.data.roles.map((r) => (
-                  <td key={r.id} className="px-3 py-2.5 text-center">
+                  <td key={r.id} className="px-1.5 py-2.5 text-center sm:px-3">
                     {r.permissions.includes(p.id) ? (
-                      <Icon name="check" className="mx-auto h-4 w-4 text-accent-teal" />
+                      <span role="img" aria-label="yes">
+                        <Icon name="check" className="mx-auto h-4 w-4 text-accent-teal" />
+                      </span>
                     ) : (
                       <span className="text-fg-muted" aria-label="no">
                         –
@@ -572,10 +543,10 @@ function SignUpSettings() {
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  if (!q.data) return <Spinner />;
+  if (!q.data) return <Loading q={q} what="the sign-up settings" />;
   const s = q.data;
   return (
-    <div className="max-w-2xl space-y-4">
+    <div className="max-w-3xl space-y-4">
       <section className="card space-y-4 p-4">
         <div>
           <h2 className="font-semibold">Who can ask for an account</h2>
@@ -602,7 +573,7 @@ function SignUpSettings() {
         </div>
         <label className="flex flex-wrap items-center gap-2 text-sm">
           <span>New requests are let in as</span>
-          <select className="input !w-auto min-h-[36px] py-1" value={s.defaultRole} onChange={(e) => save.mutate({ defaultRole: e.target.value })}>
+          <select className="input input-sm w-auto" value={s.defaultRole} onChange={(e) => save.mutate({ defaultRole: e.target.value })}>
             {ROLES.filter((r) => r !== "admin").map((r) => (
               <option key={r} value={r}>
                 {ROLE_NAMES[r]}
@@ -764,18 +735,18 @@ function Audit() {
   const entries = q.data?.pages.flatMap((p) => p.entries) ?? [];
   const focus = user && entries.find((e) => e.targetId === user || e.actorId === user);
   return (
-    <div className="max-w-4xl space-y-3">
+    <div className="max-w-3xl space-y-3">
       {user && (
         <div className="flex items-center gap-2 text-sm">
           <Pill tone="teal">Only {focus ? (focus.targetId === user ? focus.target : focus.actor) : "one person"}</Pill>
-          <button className="text-accent-teal" onClick={() => setParams({})}>
+          <button className="btn-quiet btn-sm" onClick={() => setParams({})}>
             Show everyone
           </button>
         </div>
       )}
       <section className="card divide-y divide-edge">
-        {q.isLoading && <Spinner />}
-        {q.isError && <LoadError what={entries.length ? "more of the audit log" : "the audit log"} error={q.error} retry={() => void (entries.length ? q.fetchNextPage() : q.refetch())} />}
+        {q.isLoading && <Spinner inline />}
+        {q.isError && <LoadError inline what={entries.length ? "more of the audit log" : "the audit log"} error={q.error} retry={() => void (entries.length ? q.fetchNextPage() : q.refetch())} />}
         {q.isSuccess && entries.length === 0 && <p className="px-4 py-6 text-sm text-fg-muted">Nothing recorded yet.</p>}
         {entries.map((e) => (
           <div key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5 text-sm">

@@ -21,7 +21,7 @@ export function DueDateInput({ value, late, label, onChange }: { value: string |
   const [editing, setEditing] = useState(false);
   if (!value && !editing)
     return (
-      <button className="rounded-md px-1 py-0.5 text-xs text-fg-muted hover:bg-surface-sunken hover:text-fg" onClick={() => setEditing(true)}>
+      <button className="btn-quiet btn-sm -mx-2 whitespace-nowrap" onClick={() => setEditing(true)}>
         Set date
       </button>
     );
@@ -37,7 +37,7 @@ export function DueDateInput({ value, late, label, onChange }: { value: string |
         onChange(e.target.value || null);
         setEditing(false);
       }}
-      className={`w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-mono text-xs hover:border-edge focus:border-accent-teal focus:outline-none ${late ? "text-status-warn" : "text-fg-secondary"}`}
+      className={`w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 tabular text-xs hover:border-edge focus:border-accent-teal focus:outline-none ${late ? "text-status-warn" : "text-fg-secondary"}`}
     />
   );
 }

@@ -23,8 +23,8 @@ export default function Import() {
   const files = useRef<HTMLInputElement>(null);
   const drafts = useQuery({ queryKey: [base, "imports"], queryFn: () => api<{ id: number; importer: string; parts: number; createdAt: string }[]>(`${base}/imports`), enabled: canEdit && !falcon });
 
-  if (info && falcon) return <p className="text-sm text-muted">The v1 build imports from its Print Order.md on the server.</p>;
-  if (info && !canEdit) return <p className="text-sm text-muted">Only the project's editors can import.</p>;
+  if (info && falcon) return <p className="text-sm text-fg-muted">The v1 build imports from its Print Order.md on the server.</p>;
+  if (info && !canEdit) return <p className="text-sm text-fg-muted">Only the project's editors can import.</p>;
 
   const add = (picked: PickedFile[]) => {
     if (!picked.length) return toast({ text: "No .stl, .zip, .3mf or .csv files in that", tone: "bad" });
@@ -71,10 +71,10 @@ export default function Import() {
     add(await filesFromDrop(e.dataTransfer));
   };
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="max-w-3xl space-y-4">
       <ImportSteps step={1} />
-      <h1 className="text-[28px] font-semibold leading-tight">Import parts</h1>
-      <p className="text-sm text-muted">
+      <h2 className="title-tab">Import parts</h2>
+      <p className="text-sm text-fg-muted">
         Drop a folder of STLs, a zip, or a 3MF project. <code>wall_x12.stl</code> means 12 of <code>wall</code>; subfolders become sections; a CSV with
         columns like <code>file, qty, name, section, filament, preset</code> overrides any of that.
       </p>
@@ -82,7 +82,7 @@ export default function Import() {
         <div className="card space-y-1 p-3 text-sm">
           <div className="label">Waiting for review</div>
           {drafts.data!.map((d) => (
-            <Link key={d.id} to={to(`/import/${d.id}`)} className="block text-teal">
+            <Link key={d.id} to={to(`/import/${d.id}`)} className="block text-accent-teal">
               Import #{d.id}: {d.parts} parts ({d.importer}) →
             </Link>
           ))}
@@ -95,7 +95,7 @@ export default function Import() {
         }}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
-        className={`card flex flex-col items-center gap-3 border-2 border-dashed p-8 text-center ${over ? "border-ginger bg-ginger/5" : ""}`}
+        className={`card flex flex-col items-center gap-3 border-2 border-dashed p-8 text-center ${over ? "border-accent-teal bg-accent-teal/5" : ""}`}
       >
         <div className="text-base font-semibold">Drop a folder or files here</div>
         <div className="flex flex-wrap justify-center gap-2">
@@ -108,7 +108,7 @@ export default function Import() {
         </div>
         <input ref={folder} type="file" className="hidden" multiple {...({ webkitdirectory: "" } as object)} onChange={(e) => e.target.files && add(filesFromInput(e.target.files))} />
         <input ref={files} type="file" className="hidden" multiple accept=".stl,.3mf,.zip,.csv" onChange={(e) => e.target.files && add(filesFromInput(e.target.files))} />
-        <p className="text-xs text-muted">If the page reloads mid-upload, pick the same files again: each carries on where it stopped.</p>
+        <p className="text-xs text-fg-muted">If the page reloads mid-upload, pick the same files again: each carries on where it stopped.</p>
       </div>
       {rows.length > 0 && (
         <section className="card space-y-3 p-4">
@@ -121,11 +121,11 @@ export default function Import() {
             </button>
           </div>
           <Bar value={sent} of={total} />
-          <ul className="max-h-80 divide-y divide-line overflow-y-auto text-sm">
+          <ul className="max-h-80 divide-y divide-edge overflow-y-auto text-sm">
             {rows.map((r) => (
               <li key={r.path} className="flex items-center justify-between gap-2 py-1.5">
                 <span className="min-w-0 truncate font-mono text-xs">{r.path}</span>
-                <span className={`shrink-0 text-xs ${r.state === "failed" ? "text-bad" : "text-muted"}`} title={r.error}>
+                <span className={`shrink-0 text-xs ${r.state === "failed" ? "text-status-bad" : "text-fg-muted"}`} title={r.error}>
                   {r.state === "sending" ? `${Math.round((100 * r.sent) / Math.max(1, r.file.size))}%` : r.state === "same" ? "already here" : r.state === "failed" ? `failed: ${r.error}` : r.state}
                 </span>
               </li>

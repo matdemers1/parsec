@@ -6,6 +6,7 @@ import type { RawArchive } from "./history.ts";
 import { reachablePrinters } from "./sharing.ts";
 import { familyPrefix, printErrorIssue } from "./telemetry.ts";
 import { BRAND } from "../brand.ts";
+import { hours, plateNo } from "../shared/format.ts";
 
 /**
  * The Stats page (PARSEC-P-20): every job on the printers you can see (watched live, rebuilt from their cards), Parsec's
@@ -95,7 +96,7 @@ export async function powerRate(sql: Sql, userId: string) {
 }
 
 const dur = (j: StatsJob) => (j.endedAt ? (Date.parse(j.endedAt) - Date.parse(j.startedAt)) / 1000 : null);
-const hrs = (s: number) => `${(s / 3600).toFixed(1)} h`;
+const hrs = (s: number) => hours(s / 3600);
 const pct = (a: number, b: number) => `${Math.round(((a - b) / b) * 100)}%`;
 
 /**
@@ -103,7 +104,7 @@ const pct = (a: number, b: number) => `${Math.round(((a - b) / b) * 100)}%`;
  * worth a look rather than wrong. Watched-era checks only count from when the watcher first saw that printer.
  */
 /** A gap in words: "40 min", "3.5 h", "31 days". */
-export const span = (ms: number) => (ms < 90 * 60_000 ? `${Math.round(ms / 60_000)} min` : ms < 48 * 3600_000 ? `${(ms / 3600_000).toFixed(1)} h` : `${Math.round(ms / 86400_000)} days`);
+export const span = (ms: number) => hours(ms / 3600_000);
 const utc = (iso: string) => `${new Date(iso).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 export function buildChecks(input: {
@@ -131,7 +132,7 @@ export function buildChecks(input: {
       out.push({
         kind: "done-without-job",
         severity: "warn",
-        title: `${p.project} #${p.seq} marked done, but ${name(p.printerId)} never reported finishing it`,
+        title: `${p.project} ${plateNo(p.seq)} marked done, but ${name(p.printerId)} never reported finishing it`,
         detail: jobs.length ? `The printer's jobs for it ended ${jobs.map((j) => j.result ?? "without an end").join(", ")}.` : "No job on the printer matched its file name: printed from another file, on another printer, or checked off by hand.",
         at: p.doneAt,
         printerId: p.printerId,
@@ -145,17 +146,17 @@ export function buildChecks(input: {
     const d = dur(j);
     const plate = j.plate;
     if (plate && j.result === "finished" && plate.status !== "done" && !(byPlate.get(plate.id) ?? []).some((o) => o.startedAt > j.startedAt))
-      out.push({ kind: "finished-not-done", severity: "warn", title: `${name(j.printerId)} finished ${plate.project} #${plate.seq}, but ${BRAND.name} still has it ${plate.status}`, detail: `Job ended ${j.endedAt}.`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
+      out.push({ kind: "finished-not-done", severity: "warn", title: `${name(j.printerId)} finished ${plate.project} ${plateNo(plate.seq)}, but ${BRAND.name} still has it ${plate.status}`, detail: `Job ended ${j.endedAt}.`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
     if (plate && (j.result === "failed" || j.result === "stopped") && plate.status === "done" && !(byPlate.get(plate.id) ?? []).some((o) => o.result === "finished"))
-      out.push({ kind: "failed-but-done", severity: "info", title: `${plate.project} #${plate.seq} is done, but its only job on ${name(j.printerId)} ${j.result}`, detail: `Stopped near the end and kept, or printed again without ${BRAND.name} seeing it.`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
+      out.push({ kind: "failed-but-done", severity: "info", title: `${plate.project} ${plateNo(plate.seq)} is done, but its only job on ${name(j.printerId)} ${j.result}`, detail: `Stopped near the end and kept, or printed again without ${BRAND.name} seeing it.`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
     if (plate && j.result === "finished" && plate.doneAt && j.endedAt && Math.abs(Date.parse(plate.doneAt) - Date.parse(j.endedAt)) > 45 * 60_000)
-      out.push({ kind: "time-mismatch", severity: "info", title: `${plate.project} #${plate.seq}: marked done ${span(Math.abs(Date.parse(plate.doneAt) - Date.parse(j.endedAt)))} ${Date.parse(plate.doneAt) > Date.parse(j.endedAt) ? "after" : "before"} the printer finished`, detail: `Printer finished ${utc(j.endedAt)}; marked done in ${BRAND.name} ${utc(plate.doneAt)}.`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
+      out.push({ kind: "time-mismatch", severity: "info", title: `${plate.project} ${plateNo(plate.seq)}: marked done ${span(Math.abs(Date.parse(plate.doneAt) - Date.parse(j.endedAt)))} ${Date.parse(plate.doneAt) > Date.parse(j.endedAt) ? "after" : "before"} the printer finished`, detail: `Printer finished ${utc(j.endedAt)}; marked done in ${BRAND.name} ${utc(plate.doneAt)}.`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
     if (plate && j.result === "finished" && d && plate.planSeconds > 0 && (d / plate.planSeconds > 2 || d / plate.planSeconds < 0.5))
-      out.push({ kind: "plan-off", severity: "info", title: `${plate.project} #${plate.seq} took ${hrs(d)}; ${BRAND.name} planned ${hrs(plate.planSeconds)}`, detail: `${pct(d, plate.planSeconds)} off the plan.${j.estSeconds ? ` The slicer said ${hrs(j.estSeconds)}.` : ""}`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
+      out.push({ kind: "plan-off", severity: "info", title: `${plate.project} ${plateNo(plate.seq)} took ${hrs(d)}; ${BRAND.name} planned ${hrs(plate.planSeconds)}`, detail: `${pct(d, plate.planSeconds)} off the plan.${j.estSeconds ? ` The slicer said ${hrs(j.estSeconds)}.` : ""}`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
     if (plate && j.estGrams && plate.planGrams > 0 && Math.abs(j.estGrams - plate.planGrams) / plate.planGrams > 0.15)
-      out.push({ kind: "grams-off", severity: "info", title: `${plate.project} #${plate.seq}: the print file weighs ${Math.round(j.estGrams)} g; ${BRAND.name} planned ${Math.round(plate.planGrams)} g`, detail: `${pct(j.estGrams, plate.planGrams)} off. Spools were charged ${plate.charged === null ? "nothing" : `${Math.round(plate.charged)} g`}.`, at: j.startedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
+      out.push({ kind: "grams-off", severity: "info", title: `${plate.project} ${plateNo(plate.seq)}: the print file weighs ${Math.round(j.estGrams)} g; ${BRAND.name} planned ${Math.round(plate.planGrams)} g`, detail: `${pct(j.estGrams, plate.planGrams)} off. Spools were charged ${plate.charged === null ? "nothing" : `${Math.round(plate.charged)} g`}.`, at: j.startedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
     if (plate && plate.status === "done" && plate.charged !== null && j.estGrams && j.result === "finished" && Math.abs(plate.charged - j.estGrams) / j.estGrams > 0.15)
-      out.push({ kind: "charge-off", severity: "info", title: `${plate.project} #${plate.seq}: spools were charged ${Math.round(plate.charged)} g for a ${Math.round(j.estGrams)} g print`, detail: `Charges use ${BRAND.name}'s plan; the print file is what the slicer actually made.`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
+      out.push({ kind: "charge-off", severity: "info", title: `${plate.project} ${plateNo(plate.seq)}: spools were charged ${Math.round(plate.charged)} g for a ${Math.round(j.estGrams)} g print`, detail: `Charges use ${BRAND.name}'s plan; the print file is what the slicer actually made.`, at: j.endedAt, printerId: j.printerId, jobId: j.id, plateId: plate.id, href: plateHref(plate.slug, plate.id) });
     // AMS: the drop in each spool's % during the job, times its weight, against the print file.
     const trays = j.summary.trays;
     if (j.result === "finished" && j.estGrams && j.estGrams > 80 && trays) {
@@ -190,7 +191,7 @@ export function buildChecks(input: {
     out.push({
       kind: "hour-counter",
       severity: off > Math.max(2, counted * 0.15) ? "warn" : "info",
-      title: `${p.name}'s own counter went up ${counted} h; ${BRAND.name}'s jobs account for ${seen.toFixed(1)} h`,
+      title: `${p.name}'s own counter went up ${hours(counted)}; ${BRAND.name}'s jobs account for ${hours(seen)}`,
       detail: off > Math.max(2, counted * 0.15) ? `More than the counter's rounding: jobs ${BRAND.name} didn't see, or time the printer counts differently (heating, calibration).` : "Within the counter's whole-hour rounding.",
       at: cs[cs.length - 1].at,
       printerId: p.id,

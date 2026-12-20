@@ -136,8 +136,21 @@ no entry.
   (`dist/worker.js`). `src/net/trustedProxy.ts` who may set the visitor's address. `src/domain/reconcile.ts`
   `parsec files reconcile`, for after a restore.
 - `web/src/{pages,components,lib}` the SPA; `web/public/` static files (`sw.js`, `theme-init.js`).
-  Shared pieces live in `components/ui.tsx` and `bits.tsx`: a query that can fail shows `LoadError` (never an endless
-  `Spinner`, or an empty state for a failure), and tabs that are links use `LinkTabs`. UI findings: `docs/ui-audit/`.
+  Use the shared pieces rather than drawing your own:
+  - `components/bits.tsx`: `if (!q.data) return <Loading q={q} what="the plates" />` covers loading and failure (add
+    `inline` in a panel; `q` can be a list); `Empty` (title, one sentence, one action) when there's nothing yet.
+  - `components/dialog.tsx`: `Dialog`, `useAsk()` for `confirm` and `prompt` (lint bans the browser's own), `Menu` for a
+    row's extra actions, `Switch` for what takes effect at once, `Check` for a choice that waits for Save, `Field`.
+    Prefer an Undo toast to a question when the action can be undone.
+  - `components/ui.tsx`: `PageHead`, `Panel`, `DataTable` (cards on a phone; `fit` for a few narrow columns), `LinkTabs`
+    and `Tabs` to move between views, `Segmented` for a choice.
+  - `src/shared/format.ts` (also through `web/src/lib/format.ts`): `hours()` for every duration and `plateNo()` for every
+    plate number, server text included.
+  - `web/src/index.css`: `.btn-primary/-ghost/-bad/-quiet`, `.btn-danger` (the last step of a question), `.btn-sm`,
+    `.icon-btn`, `.input`, `.label`, `.title`/`.title-tab`, `.filament-edge` on anything painted in a filament's colour.
+    Numbers are `tabular`; `font-mono` is for codes, file names and things to copy. Pages are full width, or `max-w-3xl`
+    for reading and forms.
+  UI findings: `docs/ui-audit/`.
 - `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
 - `seed/` printer library, flattened Bambu profiles and 3MF templates, slice data, booklet steps. **Generated**:
   `seed/printer-library.json` and `seed/profiles/` come from `tools/profiles/flatten.py` and
@@ -159,7 +172,7 @@ no entry.
 - Validate request bodies with zod. Log through `src/obs/log.ts` (console is bridged to structured JSON).
 - Comments cite Foreman IDs for why code exists: `PARSEC-T-21.2`, `PARSEC-REQ-023`, `PARSEC-P-18`.
 - Web: TanStack Query for data, react-router 7. In new code use the design tokens (`surface-*`, `edge`, `fg-*`,
-  `accent-*`, `status-*` in `web/tailwind.config.js`, values in `web/src/index.css`), not the older aliases. Every
+  `accent-*`, `status-*` in `web/tailwind.config.js`, values in `web/src/index.css`); the older aliases are gone. Every
   screen must work in dark and light; dark is the default; greys stay neutral.
 - Tests: integration tests run against real Postgres (they recreate the schema) and call the app with
   `createApp(...).request()`; MQTT brokers are faked with `aedes` (plus a local TLS server in `test/cloud.test.ts`). No STL files needed:
@@ -243,8 +256,11 @@ no entry.
 
 ## Gotchas
 
-- **Hiding a button:** `.btn*` sets `display` after Tailwind's utilities, so a bare `hidden` on one does nothing. Hide a
-  wrapper (`hidden sm:contents`) instead; responsive variants like `sm:hidden` do work.
+- **Shared classes and utilities:** `.btn*`, `.input` and the rest sit in Tailwind's components layer, so a utility on the
+  element wins (`btn-ghost hidden` hides). Vite keeps the Tailwind config it started with: restart it after adding a
+  colour, or the new class quietly does nothing.
+- **Events cross portals:** React sends a click inside a portal to the parent in the tree, not on the page. `Dialog`
+  stops them, so a dialog opened from a clickable row doesn't click the row.
 - **Filament: `short` vs `low`** (`domain/shelf.ts`): `short` holds plates back in dispatch, and only for filaments with
   spools logged. `low` is the warning people see, and counts unlogged as none. Don't merge them: every queue would stop
   for anyone who doesn't log spools.

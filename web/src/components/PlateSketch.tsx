@@ -11,17 +11,17 @@ export function PlateSketch({ bed, exclude = [], layout, footprints, scale, hex,
     <svg viewBox={`0 0 ${bed.x} ${bed.y}`} className="w-full rounded-lg border border-edge bg-surface-sunken" role="img" aria-label={title}>
       <defs>
         <pattern id="sketch-grid" width="25" height="25" patternUnits="userSpaceOnUse">
-          <path d="M 25 0 L 0 0 0 25" fill="none" stroke="rgb(var(--line))" strokeWidth="0.6" />
+          <path d="M 25 0 L 0 0 0 25" fill="none" stroke="rgb(var(--border-default))" strokeWidth="0.6" />
         </pattern>
       </defs>
       <rect width={bed.x} height={bed.y} fill="url(#sketch-grid)" />
       {/* Bambu's origin is front-left with Y going back; SVG's is top-left. */}
       <g transform={`translate(0 ${bed.y}) scale(1 -1)`}>
         {exclude.map((e, i) => (
-          <rect key={`x${i}`} x={e.x} y={e.y} width={e.w} height={e.h} fill="rgb(var(--line))" opacity={0.6} />
+          <rect key={`x${i}`} x={e.x} y={e.y} width={e.w} height={e.h} fill="rgb(var(--border-default))" opacity={0.6} />
         ))}
         {outlines.map((o, i) => (
-          <path key={i} d={path(o)} fill={hex} fillOpacity={0.92} stroke="rgb(var(--bg))" strokeWidth={0.8} />
+          <path key={i} d={path(o)} fill={hex} fillOpacity={0.92} stroke="rgb(var(--surface-canvas))" strokeWidth={0.8} />
         ))}
       </g>
     </svg>

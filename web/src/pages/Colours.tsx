@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FilamentTag, Spinner, Swatch } from "../components/bits.tsx";
+import { FilamentTag, Loading, Swatch } from "../components/bits.tsx";
 import { api, type ColourReport } from "../lib/api.ts";
 import { int, kg } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
@@ -22,16 +22,16 @@ export default function Colours() {
     mutationFn: () => api(`${base}/colours/confirm`, { method: "POST" }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: [base, "colours"] }),
   });
-  if (info && !falcon) return <p className="text-sm text-muted">This project picks filament per part, not by LEGO colour.</p>;
-  if (!q.data) return <Spinner />;
+  if (info && !falcon) return <p className="text-sm text-fg-muted">This project picks filament per part, not by LEGO colour.</p>;
+  if (!q.data) return <Loading q={q} what="the colours" />;
   const r = q.data;
   const fil = new Map(r.filaments.map((f) => [f.code, f]));
   const totalSpools = r.used.reduce((a, u) => a + u.spools, 0);
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-[28px] font-semibold leading-tight">Colours</h1>
-        <p className="mt-1 max-w-2xl text-sm text-muted">
+        <h2 className="title-tab">Colours</h2>
+        <p className="mt-1 max-w-3xl text-sm text-fg-muted">
           Every LEGO colour maps to one Bambu PLA Basic filament, nearest by CIEDE2000. Colours under 0.3 kg join a filament that's already being bought. Plates and stock use this mapping.
         </p>
       </div>
@@ -40,34 +40,34 @@ export default function Colours() {
           <h2 className="text-base font-semibold">
             {r.used.length} filaments · {totalSpools} × 1 kg spools
           </h2>
-          <span className="text-xs text-muted">kg as planned, spools with 15% spare</span>
+          <span className="text-xs text-fg-muted">kg as planned, spools with 15% spare</span>
         </div>
         <ul className="mt-3 grid gap-2 sm:grid-cols-2">
           {r.used.map((u) => {
             const f = fil.get(u.code);
             return (
-              <li key={u.code} className="flex items-center justify-between gap-2 rounded-xl bg-bg2 px-3 py-2">
+              <li key={u.code} className="flex items-center justify-between gap-2 rounded-xl bg-surface-sunken px-3 py-2">
                 <div className="min-w-0">
                   {f && <FilamentTag name={f.name} hex={f.hex} />}
-                  <div className="mt-1 truncate text-xs text-muted">{u.colours.join(", ")}</div>
+                  <div className="mt-1 truncate text-xs text-fg-muted">{u.colours.join(", ")}</div>
                 </div>
                 <div className="text-right text-sm tabular">
                   <b>{kg(u.kg * 1000)}</b>
-                  <div className="text-xs text-muted">{u.spools} spools · #{u.code}</div>
+                  <div className="text-xs text-fg-muted">{u.spools} spools · #{u.code}</div>
                 </div>
               </li>
             );
           })}
         </ul>
       </section>
-      <section className="card divide-y divide-line">
+      <section className="card divide-y divide-edge">
         {r.mapping.map((m) => (
           <div key={m.lego} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Swatch hex={m.legoHex} label={m.lego} size="h-6 w-6" />
               <div className="min-w-0">
                 <div className="truncate font-medium">{m.lego}</div>
-                <div className="text-xs text-muted tabular">
+                <div className="text-xs text-fg-muted tabular">
                   {int(m.pieces)} pcs · {kg(m.kg * 1000)}
                   {m.code !== m.autoCode && " · changed by owner"}
                 </div>
@@ -92,10 +92,10 @@ export default function Colours() {
           <button className="btn-primary" disabled={r.confirmed || confirm.isPending} onClick={() => confirm.mutate()}>
             {r.confirmed ? "Mapping confirmed" : "Confirm this mapping"}
           </button>
-          {!r.confirmed && <span className="text-sm text-muted">Plates already use it; confirming just marks it reviewed.</span>}
+          {!r.confirmed && <span className="text-sm text-fg-muted">Plates already use it; confirming just marks it reviewed.</span>}
         </div>
       )}
-      <p className="text-xs text-muted">Palette source: Bambu Studio's PLA Basic colour list (product codes shown), single-colour spools only.</p>
+      <p className="text-xs text-fg-muted">Palette source: Bambu Studio's PLA Basic colour list (product codes shown), single-colour spools only.</p>
     </div>
   );
 }

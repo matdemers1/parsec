@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Empty, Spinner, Swatch } from "../components/bits.tsx";
+import { Empty, Loading, Swatch } from "../components/bits.tsx";
 import { PlateSendPanel } from "../components/printerJobs.tsx";
-import { PageHead } from "../components/ui.tsx";
+import { PageHead, Tabs } from "../components/ui.tsx";
 import { api, type AmsSpool, type CommonItem, type CommonPlate, type CommonView, type Material } from "../lib/api.ts";
 import { usePrintersLive } from "../lib/printers.ts";
 import { useSession } from "../lib/session.tsx";
@@ -11,6 +11,8 @@ import { useToast } from "../lib/toast.tsx";
 import { LibraryTabs } from "../components/Layout.tsx";
 import { materialLabel } from "../lib/materials.ts";
 import { BRAND } from "../lib/brand.ts";
+import { hours, plateNo } from "../lib/format.ts";
+import { Menu, MenuItem, useAsk } from "../components/dialog.tsx";
 
 /**
  * Common prints (PARSEC-T-14.3, 8 Dec 2026): the simple models you print over and over, uploaded once and printed next
@@ -31,7 +33,6 @@ const readAway = (): string[] => {
   }
 };
 const grams = (g: number) => `~${Math.round(g)} g`;
-const hours = (h: number) => (h < 1 ? `${Math.max(1, Math.round(h * 60))} min` : `${h.toFixed(1)} h`);
 const SHORT: Record<string, string> = { "pla-basic": "PLA", "petg-hf": "PETG HF" };
 const materialShort = (m: Material) => SHORT[m] ?? materialLabel(m);
 
@@ -73,7 +74,7 @@ export default function Common() {
   const [params, setParams] = useSearchParams();
   const [away, setAway] = useState<string[]>(readAway);
   if (!signedIn) return <Empty>Sign in to see your common prints.</Empty>;
-  if (!q.data) return <Spinner />;
+  if (!q.data) return <Loading q={q} what="your common prints" />;
   const d = q.data;
   const low = d.spools.filter((s) => s.low && !away.includes(spoolKey(s)));
   const tab: Tab = params.get("tab") === "runout" || params.get("tab") === "prints" ? (params.get("tab") as Tab) : low.length ? "runout" : "prints";
@@ -87,20 +88,15 @@ export default function Common() {
       <LibraryTabs />
       <PageHead title="Common prints" sub="The simple prints you make over and over. Upload them once; print one next on any printer, in any filament, and send it from here." />
       {d.plates.length > 0 && <OnPrinters plates={d.plates} />}
-      <div className="flex gap-1 border-b border-edge" role="tablist">
-        {(["prints", "runout"] as const).map((t) => (
-          <button
-            key={t}
-            role="tab"
-            aria-selected={tab === t}
-            className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-semibold ${tab === t ? "border-accent-teal text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}
-            onClick={() => setParams({ tab: t })}
-          >
-            {t === "prints" ? `Prints (${d.items.length})` : "Run-out"}
-            {t === "runout" && low.length > 0 && <span className="rounded-md bg-status-warn/15 px-1.5 py-0.5 text-xs text-status-warn">{low.length} low</span>}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="Common prints sections"
+        value={tab}
+        onChange={(t) => setParams({ tab: t })}
+        tabs={[
+          { id: "prints", label: `Prints (${d.items.length})` },
+          { id: "runout", label: low.length ? `Run-out (${low.length} low)` : "Run-out" },
+        ]}
+      />
       {tab === "prints" ? <Prints d={d} /> : <Runout d={d} away={away} onAway={putAway} />}
     </div>
   );
@@ -120,7 +116,7 @@ function OnPrinters({ plates }: { plates: CommonPlate[] }) {
             <Swatch hex={p.hex} size="h-6 w-6" />
             <div className="min-w-0 flex-1 basis-56 text-sm">
               <Link className="font-medium hover:underline" to={`/p/${p.slug}/plates/${p.id}`}>
-                {p.names.join(", ") || `Plate #${p.seq}`}
+                {p.names.join(", ") || `Plate ${plateNo(p.seq)}`}
               </Link>
               <div className="text-xs text-fg-muted">
                 {p.printer} · {p.filament} · {grams(p.grams)}, {hours(p.hours)}
@@ -131,7 +127,7 @@ function OnPrinters({ plates }: { plates: CommonPlate[] }) {
             ) : (
               <>
                 <PlateSendPanel compact plate={{ id: p.id, slug: p.slug, seq: p.seq, project: p.project, filament: p.filament, hex: p.hex, pieces: p.pieces, hours: p.hours }} printer={{ id: p.printerId, code: p.printerCode, name: p.printer }} />
-                <button className="btn-ghost min-h-[32px] px-3 text-xs" disabled={a.cancel.isPending} onClick={() => a.cancel.mutate(p.id)}>
+                <button className="btn-ghost btn-sm" disabled={a.cancel.isPending} onClick={() => a.cancel.mutate(p.id)}>
                   Take off
                 </button>
               </>
@@ -156,7 +152,7 @@ function Prints({ d }: { d: CommonView }) {
         </button>
       </div>
       {d.items.length === 0 ? (
-        <Empty>No common prints yet. Add a .3mf, .stl or .zip of something you print again and again, like a storage bin.</Empty>
+        <Empty title="No common prints yet" action={<button className="btn-primary" disabled={a.add.isPending} onClick={() => file.current?.click()}>Add a print</button>}>A .3mf, .stl or .zip of something you print again and again, like a storage bin.</Empty>
       ) : (
         <ul className="grid gap-4 md:grid-cols-2">
           {d.items.map((i) => (
@@ -175,6 +171,7 @@ function estLine(i: CommonItem, m: Material) {
 }
 
 function PrintCard({ item, spools }: { item: CommonItem; spools: AmsSpool[] }) {
+  const { confirm, prompt } = useAsk();
   const a = useCommonActions();
   const more = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -188,41 +185,40 @@ function PrintCard({ item, spools }: { item: CommonItem; spools: AmsSpool[] }) {
           </div>
         </div>
         <a
-          className="btn-ghost min-h-[28px] px-2 text-xs"
+          className="btn-ghost btn-sm"
           href={`/api/common/items/${item.id}/download`}
           download
           title={item.files.length > 1 ? `Download all ${item.files.length} files as a zip` : `Download ${item.files[0] ?? "the file"}`}
         >
           Download
         </a>
-        <details className="relative">
-          <summary className="btn-ghost min-h-[28px] cursor-pointer list-none px-2 text-xs">More</summary>
-          <div className="absolute right-0 z-10 mt-1 w-40 space-y-1 rounded-lg border border-edge bg-surface-raised p-1 shadow-lg">
-            <button className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-surface-sunken" onClick={() => more.current?.click()}>
-              Add a file
-            </button>
-            <button
-              className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-surface-sunken"
-              onClick={() => {
-                const t = prompt("Name", item.title);
-                if (t && t.trim()) a.rename.mutate({ id: item.id, title: t });
-              }}
-            >
-              Rename
-            </button>
-            <button className="w-full rounded px-2 py-1.5 text-left text-sm text-status-bad hover:bg-surface-sunken" onClick={() => confirm(`Take ${item.title} off the list?`) && a.remove.mutate(item.id)}>
-              Remove
-            </button>
-          </div>
-        </details>
+        <Menu label={`More for ${item.title}`}>
+          <MenuItem onClick={() => more.current?.click()}>Add a file</MenuItem>
+          <MenuItem
+            onClick={async () => {
+              const t = await prompt({ title: `Rename ${item.title}`, label: "Name", value: item.title, action: "Rename", check: (v) => !v && "Give it a name" });
+              if (t) a.rename.mutate({ id: item.id, title: t });
+            }}
+          >
+            Rename
+          </MenuItem>
+          <MenuItem
+            bad
+            onClick={async () =>
+              (await confirm({ title: `Take ${item.title} off the list?`, body: "Its files are deleted. Plates already in the queue stay.", action: "Remove", bad: true })) && a.remove.mutate(item.id)
+            }
+          >
+            Remove
+          </MenuItem>
+        </Menu>
         <input ref={more} type="file" accept=".3mf,.stl,.zip" className="hidden" onChange={(e) => (e.target.files?.[0] && a.addFile.mutate({ id: item.id, f: e.target.files[0] }), (e.target.value = ""))} />
       </div>
-      <div className="space-y-0.5 font-mono text-xs text-fg-secondary">
+      <div className="space-y-0.5 tabular text-xs text-fg-secondary">
         {(["pla-basic", "petg-hf"] as const).map((m) => estLine(item, m) && <div key={m}>{estLine(item, m)}</div>)}
       </div>
       {a.addFile.isPending && <p className="text-xs text-fg-muted">Adding the file…</p>}
       {open ? <PrintForm item={item} spools={spools} onDone={() => setOpen(false)} /> : (
-        <button className="btn-primary min-h-[32px] px-3 text-xs" onClick={() => setOpen(true)}>
+        <button className="btn-primary btn-sm" onClick={() => setOpen(true)}>
           Print
         </button>
       )}
@@ -245,19 +241,19 @@ function PrintForm({ item, spools, onDone }: { item: CommonItem; spools: AmsSpoo
   const [count, setCount] = useState(1);
   const material = loaded.find((s) => s.filamentCode === filament)?.material ?? fil.data?.find((f) => f.code === filament)?.material ?? "pla-basic";
   const e = item.est[material];
-  if (!live.data || !fil.data) return <Spinner />;
+  if (!live.data || !fil.data) return <Loading inline q={[live, fil]} what="the printers" />;
   if (!printers.length) return <p className="text-sm text-fg-muted">It doesn't fit any of your printers.</p>;
   return (
     <div className="space-y-2 rounded-lg border border-edge bg-surface-sunken p-3">
       <div className="flex flex-wrap gap-2">
-        <select className="input min-w-0 flex-1 basis-28 py-1 text-sm" aria-label="Printer" value={pid ?? ""} onChange={(ev) => (setPrinterId(Number(ev.target.value)), setCode(null))}>
+        <select className="input input-sm min-w-0 flex-1 basis-28" aria-label="Printer" value={pid ?? ""} onChange={(ev) => (setPrinterId(Number(ev.target.value)), setCode(null))}>
           {printers.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
           ))}
         </select>
-        <select className="input min-w-0 flex-[2] basis-44 py-1 text-sm" aria-label="Filament" value={filament} onChange={(ev) => setCode(ev.target.value)}>
+        <select className="input input-sm min-w-0 flex-[2] basis-44" aria-label="Filament" value={filament} onChange={(ev) => setCode(ev.target.value)}>
           {loaded.length > 0 && (
             <optgroup label="In the AMS">
               {loaded.map((s) => (
@@ -280,7 +276,7 @@ function PrintForm({ item, spools, onDone }: { item: CommonItem; spools: AmsSpoo
             </optgroup>
           ))}
         </select>
-        <select className="input py-1 text-sm" aria-label="How many" value={count} onChange={(ev) => setCount(Number(ev.target.value))}>
+        <select className="input input-sm" aria-label="How many" value={count} onChange={(ev) => setCount(Number(ev.target.value))}>
           {[1, 2, 3, 4, 5, 6].map((k) => (
             <option key={k} value={k}>
               × {k}
@@ -290,11 +286,11 @@ function PrintForm({ item, spools, onDone }: { item: CommonItem; spools: AmsSpoo
       </div>
       {e && <p className="text-xs text-fg-muted">{`${grams(e.grams * count)}, ${hours(e.hours * count)}. Goes next in the printer's queue.`}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <button className="btn-ghost min-h-[32px] px-3 text-xs" onClick={onDone}>
+        <button className="btn-ghost btn-sm" onClick={onDone}>
           Cancel
         </button>
         <button
-          className="btn-primary min-h-[32px] px-3 text-xs"
+          className="btn-primary btn-sm"
           disabled={a.print.isPending || !pid || !filament}
           onClick={() => a.print.mutate({ itemId: item.id, printerId: pid!, filamentCode: filament, count }, { onSuccess: onDone })}
         >
@@ -318,7 +314,7 @@ function Runout({ d, away, onAway }: { d: CommonView; away: string[]; onAway: (s
   const queuedFor = new Set(d.plates.map((p) => `${p.printerId}:${p.filamentCode}`));
   const printers = [...new Map(d.spools.map((s) => [s.printerId, s.printer])).entries()];
   if (!printers.length)
-    return <Empty>No AMS spools to read. {BRAND.name} sees them on printers with live status on (Printers → a printer → LAN settings).</Empty>;
+    return <Empty title="No AMS spools to read" action={<Link className="btn-primary" to="/printers#manage">Set up live status</Link>}>{BRAND.name} sees the spools in printers whose live status is on.</Empty>;
   return (
     <div className="space-y-4">
       <p className="text-sm text-fg-muted">
@@ -347,7 +343,7 @@ function Runout({ d, away, onAway }: { d: CommonView; away: string[]; onAway: (s
                     <span className="min-w-0 flex-1 text-sm">
                       {s.filament} <span className="text-fg-muted">· {s.where}</span>
                     </span>
-                    <span className="font-mono text-xs text-fg-secondary">
+                    <span className="tabular text-xs text-fg-secondary">
                       {s.percent === null ? "no tag" : `${grams(s.grams!)} (${s.percent} %)`}
                       {s.low && " · put away"}
                     </span>
@@ -377,7 +373,7 @@ function LowRow({ s, items, queued, busy, onPrint, onAway }: { s: AmsSpool; item
             <span className="text-sm font-semibold">
               {s.filament} <span className="font-normal text-fg-muted">· {s.where}</span>
             </span>
-            <span className="font-mono text-xs text-status-warn">
+            <span className="tabular text-xs text-status-warn">
               {grams(s.grams ?? 0)} left ({s.percent} %)
             </span>
           </div>
@@ -390,7 +386,7 @@ function LowRow({ s, items, queued, busy, onPrint, onAway }: { s: AmsSpool; item
         <div className="flex flex-wrap items-center gap-2 pl-10">
           <span className="text-sm">Finish it on</span>
           {fits.length > 1 ? (
-            <select className="input min-w-0 py-1 text-sm" value={chosen.i.id} onChange={(e) => setPick(Number(e.target.value))} aria-label="Print to finish it on">
+            <select className="input input-sm min-w-0" value={chosen.i.id} onChange={(e) => setPick(Number(e.target.value))} aria-label="Print to finish it on">
               {fits.map((f) => (
                 <option key={f.i.id} value={f.i.id}>
                   {f.i.title} ({grams(f.e.grams)})
@@ -401,7 +397,7 @@ function LowRow({ s, items, queued, busy, onPrint, onAway }: { s: AmsSpool; item
             <span className="text-sm font-medium">{chosen.i.title}</span>
           )}
           {most > 1 && (
-            <select className="input py-1 text-sm" value={n} onChange={(e) => setCount(Number(e.target.value))} aria-label="How many">
+            <select className="input input-sm" value={n} onChange={(e) => setCount(Number(e.target.value))} aria-label="How many">
               {Array.from({ length: most }, (_, k) => k + 1).map((k) => (
                 <option key={k} value={k}>
                   × {k}
@@ -413,17 +409,17 @@ function LowRow({ s, items, queued, busy, onPrint, onAway }: { s: AmsSpool; item
             {grams(chosen.e.grams * n)}, {hours(chosen.e.hours * n)}
           </span>
           <span className="flex-1" />
-          <button className="btn-primary min-h-[32px] px-3 text-xs" disabled={busy} onClick={() => onPrint(chosen.i.id, n)}>
+          <button className="btn-primary btn-sm" disabled={busy} onClick={() => onPrint(chosen.i.id, n)}>
             Print it first
           </button>
-          <button className="btn-ghost min-h-[32px] px-3 text-xs" onClick={onAway}>
+          <button className="btn-ghost btn-sm" onClick={onAway}>
             Put it away
           </button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2 pl-10">
           <span className="min-w-0 flex-1 text-sm text-fg-muted">{items.length ? `None of your common prints is small enough for ${grams(s.grams ?? 0)}.` : "Add common prints to finish spools like this one."}</span>
-          <button className="btn-ghost min-h-[32px] px-3 text-xs" onClick={onAway}>
+          <button className="btn-ghost btn-sm" onClick={onAway}>
             Put it away
           </button>
         </div>

@@ -6,6 +6,7 @@ import { useToast } from "../lib/toast.tsx";
 import { Num } from "./Gridfinity.tsx";
 import { mb, type LibFile, type LibraryData } from "./Library.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { Check, useAsk } from "../components/dialog.tsx";
 
 /**
  * Gridfinity add-ons (PARSEC-T-11.6): trays and inserts someone else designed, uploaded beside the generated bins.
@@ -73,38 +74,38 @@ export function Addons({ lib }: { lib: LibraryData }) {
     <section className="card space-y-3 p-4">
       <div>
         <h2 className="text-base font-semibold">Add-ons</h2>
-        <p className="text-xs text-muted">
+        <p className="text-xs text-fg-muted">
           Trays and inserts other people designed for Gridfinity. Upload the .3mf or .stl (or a .zip of them): {BRAND.name} finds the feet under each one to work out how many cells it covers, and the grid planner can then place it like a bin.
         </p>
       </div>
       {lib.mine && (
         <div className="flex flex-wrap items-center gap-2">
           <input ref={input} type="file" accept=".stl,.3mf,.zip" multiple className="hidden" onChange={(e) => void send(e.target.files)} />
-          <button className="btn-primary py-1" disabled={!!busy} onClick={() => input.current?.click()}>
+          <button className="btn-primary btn-sm" disabled={!!busy} onClick={() => input.current?.click()}>
             {busy ?? "Upload add-ons"}
           </button>
-          <input className="input min-w-0 flex-1 py-1 text-sm" value={source} onChange={(e) => setSource(e.target.value)} placeholder="Where it's from (optional): a link or the designer" aria-label="Where it's from" maxLength={300} />
+          <input className="input input-sm min-w-0 flex-1" value={source} onChange={(e) => setSource(e.target.value)} placeholder="Where it's from (optional): a link or the designer" aria-label="Where it's from" maxLength={300} />
         </div>
       )}
       {last && (
-        <div className="space-y-1 rounded-xl border border-ginger/50 bg-ginger/5 p-2 text-sm">
+        <div className="space-y-1 rounded-xl border border-accent-teal/50 bg-accent-teal/5 p-2 text-sm">
           {last.files.map((f) => (
             <p key={f.id}>
-              <b>{f.title}</b>: {f.shape.w ? `${f.shape.w}×${f.shape.d} cells` : "no footprint"}, {f.shape.height.toFixed(1)} mm tall. <span className="text-muted">{f.shape.how}.</span>
+              <b>{f.title}</b>: {f.shape.w ? `${f.shape.w}×${f.shape.d} cells` : "no footprint"}, {f.shape.height.toFixed(1)} mm tall. <span className="text-fg-muted">{f.shape.how}.</span>
               {!f.shape.w && " Give it one below if it does sit on the grid."}
             </p>
           ))}
           {last.notes.map((n) => (
-            <p key={n} className="text-bad">
+            <p key={n} className="text-status-bad">
               {n}
             </p>
           ))}
         </div>
       )}
       {addons.length === 0 ? (
-        <p className="text-sm text-muted">None yet.</p>
+        <p className="text-sm text-fg-muted">None yet.</p>
       ) : (
-        <ul className="divide-y divide-line rounded-xl border border-line">
+        <ul className="divide-y divide-edge rounded-xl border border-edge">
           {addons.map((f) => (
             <AddonRow key={f.id} lib={lib} f={f} editing={editing === f.id} edit={(on) => setEditing(on ? f.id : null)} onView={() => setView(f)} />
           ))}
@@ -116,6 +117,7 @@ export function Addons({ lib }: { lib: LibraryData }) {
 }
 
 function AddonRow({ lib, f, editing, edit, onView }: { lib: LibraryData; f: LibFile; editing: boolean; edit: (on: boolean) => void; onView: () => void }) {
+  const { confirm } = useAsk();
   const qc = useQueryClient();
   const toast = useToast();
   const cells = addonCells(f);
@@ -137,33 +139,30 @@ function AddonRow({ lib, f, editing, edit, onView }: { lib: LibraryData; f: LibF
   return (
     <li className="space-y-2 px-3 py-2 text-sm">
       <div className="flex flex-wrap items-center gap-3">
-        <button onClick={onView} className="shrink-0 rounded-lg hover:ring-2 hover:ring-ginger/40" aria-label={`See ${f.title} in 3D`}>
-          <img src={`/api/libraries/${lib.slug}/files/${f.id}/thumb.png`} alt="" width={56} height={56} className="rounded-lg bg-bg2" />
+        <button onClick={onView} className="shrink-0 rounded-lg hover:ring-2 hover:ring-accent-teal/40" aria-label={`See ${f.title} in 3D`}>
+          <img src={`/api/libraries/${lib.slug}/files/${f.id}/thumb.png`} alt="" width={56} height={56} className="rounded-lg bg-surface-sunken" />
         </button>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-40">
           <div className="font-semibold">{f.title}</div>
-          <div className="text-xs text-muted tabular">
-            {cells ? `${cells[0]}×${cells[1]} cells` : <span className="text-bad">no footprint: the planner can't place it</span>} · {h.toFixed(1)} mm tall ({(h / 7).toFixed(1)} units) · {mb(f.bytes)}
+          <div className="text-xs text-fg-muted tabular">
+            {cells ? `${cells[0]}×${cells[1]} cells` : <span className="text-status-bad">no footprint: the planner can't place it</span>} · {h.toFixed(1)} mm tall ({(h / 7).toFixed(1)} units) · {mb(f.bytes)}
           </div>
-          {f.source && <div className="truncate text-xs text-muted">{f.source}</div>}
+          {f.source && <div className="truncate text-xs text-fg-muted">{f.source}</div>}
         </div>
-        <a className="btn-ghost min-h-[36px] py-1" href={`/api/libraries/${lib.slug}/files/${f.id}/raw`} download>
+        <a className="btn-ghost btn-sm" href={`/api/libraries/${lib.slug}/files/${f.id}/raw`} download>
           Download
         </a>
         {lib.mine && !editing && (
-          <button className="btn-ghost min-h-[36px] py-1" onClick={() => (setTitle(f.title), setGrid(cells), setSource(f.source ?? ""), edit(true))}>
+          <button className="btn-ghost btn-sm" onClick={() => (setTitle(f.title), setGrid(cells), setSource(f.source ?? ""), edit(true))}>
             Edit
           </button>
         )}
       </div>
       {editing && (
-        <div className="space-y-2 rounded-xl border border-line bg-bg2 p-2">
-          <input className="input py-1 font-semibold" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Name" maxLength={80} />
+        <div className="space-y-2 rounded-xl border border-edge bg-surface-sunken p-2">
+          <input className="input input-sm font-semibold" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Name" maxLength={80} />
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="h-4 w-4" checked={!!grid} onChange={(e) => setGrid(e.target.checked ? (cells ?? [Math.max(1, Math.round(((f.size?.[0] ?? 42) + 0.5) / 42)), Math.max(1, Math.round(((f.size?.[1] ?? 42) + 0.5) / 42))]) : null)} />
-              Sits on the grid
-            </label>
+            <Check checked={!!grid} onChange={(on) => setGrid(on ? (cells ?? [Math.max(1, Math.round(((f.size?.[0] ?? 42) + 0.5) / 42)), Math.max(1, Math.round(((f.size?.[1] ?? 42) + 0.5) / 42))]) : null)} label="Sits on the grid" />
             {grid && (
               <>
                 <Num label="Across" value={grid[0]} onChange={(w) => setGrid([w, grid[1]])} min={1} max={12} suffix="cells" />
@@ -171,16 +170,16 @@ function AddonRow({ lib, f, editing, edit, onView }: { lib: LibraryData; f: LibF
               </>
             )}
           </div>
-          <input className="input py-1 text-sm" value={source} onChange={(e) => setSource(e.target.value)} placeholder="Where it's from" aria-label="Where it's from" maxLength={500} />
+          <input className="input input-sm" value={source} onChange={(e) => setSource(e.target.value)} placeholder="Where it's from" aria-label="Where it's from" maxLength={500} />
           <div className="flex flex-wrap gap-2">
-            <button className="btn-primary py-1" disabled={save.isPending || !title.trim()} onClick={() => save.mutate()}>
+            <button className="btn-primary btn-sm" disabled={save.isPending || !title.trim()} onClick={() => save.mutate()}>
               {save.isPending ? "Saving…" : "Save"}
             </button>
-            <button className="btn-ghost py-1" onClick={() => edit(false)}>
+            <button className="btn-ghost btn-sm" onClick={() => edit(false)}>
               Cancel
             </button>
             <span className="flex-1" />
-            <button className="btn-ghost py-1 text-bad" disabled={remove.isPending} onClick={() => confirm(`Take ${f.title} out of the library?`) && remove.mutate()}>
+            <button className="btn-ghost btn-sm text-status-bad" disabled={remove.isPending} onClick={async () => (await confirm({ title: `Take ${f.title} out of the library?`, body: "Kits can't use it any more. Pieces already in a project stay.", action: "Remove", bad: true })) && remove.mutate()}>
               Remove
             </button>
           </div>

@@ -1,17 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { LoadError, PartThumb, Spinner } from "../components/bits.tsx";
+import { Loading, PartThumb } from "../components/bits.tsx";
 import { CheckInCard } from "../components/CheckIn.tsx";
 import { ModelView } from "../components/ModelView.tsx";
 import { PlateEditor } from "../components/PlateEditor.tsx";
-import { Switch } from "../components/printerControls.tsx";
 import { PlateSendPanel } from "../components/printerJobs.tsx";
 import { PlateActions, PlatePrinting, PlateSummary } from "../components/plates.tsx";
 import { api, ApiError, type Plate, type PlateLive, type Queue, type ReplanResult } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
+import { Switch } from "../components/dialog.tsx";
+import { Segmented } from "../components/ui.tsx";
 
 export default function PlatePage() {
   const { id } = useParams();
@@ -56,21 +57,21 @@ export default function PlatePage() {
         </Link>
       </div>
     );
-  if (!q.data) return q.isError ? <LoadError what="this plate" error={q.error} retry={() => void q.refetch()} /> : <Spinner />;
+  if (!q.data) return <Loading q={q} what="this plate" />;
   const p = q.data;
   // The freighter's parts are known by their element number; everyone else's by name.
   const nameOf = (i: Plate["items"][number]) => (falcon ? i.elem : i.name || i.elem);
   const moveTo = (queues.data?.printers ?? []).filter((x) => x.id !== p.printerId && !x.paused).map((x) => ({ id: x.id, name: x.name }));
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
-      <Link to={to("/queues")} className="text-sm text-teal">
+    <div className="max-w-3xl space-y-4">
+      <Link to={to("/queues")} className="text-sm text-accent-teal">
         ← Plates
       </Link>
       <div className="card space-y-3 p-4">
         <PlateSummary plate={p} compact />
         {canEdit && p.checkIn && <CheckInCard key={`${p.id}-${p.checkIn}`} plate={p} openFailed={params.get("failed") === "1"} />}
         {p.status === "printing" && <PlatePrinting printerName={p.printerName} live={p.live ?? null} />}
-        <div className="text-xs text-muted">
+        <div className="text-xs text-fg-muted">
           {p.printerName} · {p.status}
           {p.startedAt && ` · started ${date(p.startedAt)}`}
           {p.doneAt && ` · done ${date(p.doneAt)}`}
@@ -83,17 +84,19 @@ export default function PlatePage() {
         )}
         <PlateActions plate={p} big moveTo={moveTo} />
         {canEdit && p.status === "queued" && (
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="h-5 w-5 accent-[rgb(var(--teal))]" checked={p.pinned} disabled={pin.isPending} onChange={(e) => pin.mutate(e.target.checked)} />
-            Pinned: re-planning leaves this plate as it is
-          </label>
+          <div className="flex items-center gap-3 text-sm">
+            <Switch on={p.pinned} disabled={pin.isPending} onChange={(on) => pin.mutate(on)} label="Pinned" />
+            <span>
+              Pinned <span className="text-fg-muted">· re-planning leaves this plate as it is</span>
+            </span>
+          </div>
         )}
       </div>
       {p.bed && <PlateView plate={p} />}
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h2 className="text-sm font-semibold">Pieces on this plate</h2>
         {canEdit && p.status === "queued" && (
-          <p className="text-xs text-muted">Supports are off unless you turn them on. Turned on, Bambu adds tree supports wherever that part overhangs.</p>
+          <p className="text-xs text-fg-muted">Supports are off unless you turn them on. Turned on, Bambu adds tree supports wherever that part overhangs.</p>
         )}
       </div>
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -101,15 +104,15 @@ export default function PlatePage() {
           <li key={i.elem} className="card flex items-center gap-3 p-2">
             <PartThumb elem={i.elem} name={nameOf(i)} size={56} />
             <div className="min-w-0 text-sm">
-              <Link to={to(`/parts?q=${encodeURIComponent(i.elem)}`)} className={`font-semibold hover:text-ginger ${falcon ? "font-mono" : "break-words"}`}>
+              <Link to={to(`/parts?q=${encodeURIComponent(i.elem)}`)} className={`font-semibold hover:text-accent-teal ${falcon ? "font-mono" : "break-words"}`}>
                 {nameOf(i)}
               </Link>
-              <div className="text-xs text-muted">
+              <div className="text-xs text-fg-muted">
                 ×{i.count}
                 {i.supports && !(canEdit && p.status === "queued") && " · supports"}
               </div>
               {canEdit && p.status === "queued" && (
-                <label className="mt-1 flex items-center gap-2 text-xs text-muted">
+                <label className="mt-1 flex items-center gap-2 text-xs text-fg-muted">
                   <Switch
                     on={(supports.isPending && supports.variables?.elem === i.elem ? supports.variables.on : i.supports) ?? false}
                     disabled={supports.isPending}
@@ -121,7 +124,7 @@ export default function PlatePage() {
               )}
               {canEdit && p.status !== "queued" && (
                 <select
-                  className={`mt-1 rounded border border-line bg-bg px-1 text-xs ${i.reprint ? "text-ginger" : "text-muted"}`}
+                  className={`mt-1 rounded border border-edge bg-surface-canvas px-1 text-xs ${i.reprint ? "text-accent-teal" : "text-fg-muted"}`}
                   aria-label={`Reprint ${nameOf(i)}`}
                   value={i.reprint ?? 0}
                   disabled={reprint.isPending}
@@ -163,20 +166,9 @@ function PlateView({ plate: p }: { plate: Plate }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label="Plate view" className="inline-flex rounded-xl border border-line bg-bg2 p-0.5 text-sm">
-          {(
-            [
-              ["3d", "3D"],
-              ["layout", "Layout"],
-            ] as const
-          ).map(([k, label]) => (
-            <button key={k} role="tab" aria-selected={view === k} className={`rounded-lg px-3 py-1 ${view === k ? "bg-card font-medium shadow-sm" : "text-muted hover:text-ink"}`} onClick={() => setView(k)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <Segmented label="Plate view" value={view} onChange={setView} options={[{ id: "3d", label: "3D" }, { id: "layout", label: "Layout" }]} />
         {view === "3d" && (
-          <span className="text-xs text-muted">
+          <span className="text-xs text-fg-muted">
             Drag to turn · scroll or pinch to zoom · double-click to reset{tower ? " · amber: the prime tower's corner" : ""}
           </span>
         )}

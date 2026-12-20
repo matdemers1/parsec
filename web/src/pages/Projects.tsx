@@ -4,9 +4,9 @@ import { CSS } from "@dnd-kit/utilities";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type DragEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { Bar, Spinner } from "../components/bits.tsx";
+import { Bar, Loading } from "../components/bits.tsx";
 import { Icon, useProjects } from "../components/Layout.tsx";
-import { dayMonth, PageHead, Panel, ProjectDot, StatusPill } from "../components/ui.tsx";
+import { dayMonth, PageHead, Panel, ProjectDot, StatusPill, Tabs } from "../components/ui.tsx";
 import { api, type SetupProject, type WorkspaceProject } from "../lib/api.ts";
 import { holdFiles } from "../lib/newProject.ts";
 import { filesFromDrop } from "../lib/upload.ts";
@@ -17,6 +17,7 @@ import { useToast } from "../lib/toast.tsx";
 import { useWorkspace } from "../lib/workspace.ts";
 import { DueDateInput, usePatchProject } from "../components/projectFields.tsx";
 import { materialLabel } from "../lib/materials.ts";
+import { useAsk } from "../components/dialog.tsx";
 
 /**
  * Every project in one ranked list (PARSEC-T-16.4): the order is the priority, so drag a project up to print it sooner
@@ -49,7 +50,7 @@ function Row({ p, n, owner }: { p: WorkspaceProject; n: number; owner: boolean }
       <button className={`text-fg-muted ${owner ? "cursor-grab touch-none hover:text-fg" : "invisible"}`} aria-label={`Move ${p.name}`} {...attributes} {...listeners}>
         <Icon name="grip" className="h-4 w-4" />
       </button>
-      <span className="text-right font-mono text-sm text-fg-muted" aria-label={`Number ${n}`}>
+      <span className="text-right tabular text-sm text-fg-muted" aria-label={`Number ${n}`}>
         {n}
       </span>
       <Link to={`/p/${p.slug}`} className="col-span-2 min-w-0 hover:underline md:col-span-1">
@@ -66,17 +67,17 @@ function Row({ p, n, owner }: { p: WorkspaceProject; n: number; owner: boolean }
       </div>
       <div className="col-span-3 col-start-3 row-start-3 flex items-center gap-2 md:col-span-1 md:col-start-auto md:row-start-auto">
         <Bar value={pc} of={100} colour={projectColour(p.id)} className="h-1.5" />
-        <span className="w-12 shrink-0 text-right font-mono text-xs text-fg-secondary">{p.progress.of ? `${pc.toFixed(pc > 0 && pc < 10 ? 1 : 0)}%` : "—"}</span>
+        <span className="w-12 shrink-0 text-right tabular text-xs text-fg-secondary">{p.progress.of ? `${pc.toFixed(pc > 0 && pc < 10 ? 1 : 0)}%` : "—"}</span>
       </div>
       <div className="col-span-3 col-start-3 row-start-4 flex items-center gap-2 md:col-span-1 md:col-start-auto md:row-start-auto md:block">
         <span className="text-xs text-fg-muted md:hidden">Due</span>
         {owner ? (
           <DueDate p={p} onChange={(v) => patch.mutate({ slug: p.slug, body: { dueDate: v } })} />
         ) : (
-          <span className="font-mono text-xs text-fg-secondary">{p.dueDate ? dayMonth(p.dueDate) : "—"}</span>
+          <span className="tabular text-xs text-fg-secondary">{p.dueDate ? dayMonth(p.dueDate) : "—"}</span>
         )}
       </div>
-      <div className="col-span-2 col-start-4 row-start-2 justify-self-end font-mono text-xs text-fg-secondary md:col-span-1 md:col-start-auto md:row-start-auto md:justify-self-auto">
+      <div className="col-span-2 col-start-4 row-start-2 justify-self-end tabular text-xs text-fg-secondary md:col-span-1 md:col-start-auto md:row-start-auto md:justify-self-auto">
         {p.eta && <span className="font-sans text-fg-muted md:hidden">Finish </span>}
         {p.eta ? dayMonth(p.eta) : <span className="hidden md:inline">—</span>}
       </div>
@@ -161,7 +162,7 @@ function DoneList({ projects }: { projects: WorkspaceProject[] }) {
             </Link>
             <span className="text-xs text-fg-muted">{int(p.progress.of)} pieces printed</span>
             {p.role === "owner" && (
-              <button className="btn-ghost min-h-[30px] px-3 text-xs" title="Archive: put it away, keeping its files and history" onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
+              <button className="btn-ghost btn-sm" title="Archive: put it away, keeping its files and history" onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
                 <Icon name="archive" className="h-3.5 w-3.5" />
                 Archive
               </button>
@@ -193,7 +194,7 @@ function ArchivedList() {
                 {int(p.pieces)} pieces · archived {dayMonth(p.archivedAt!)}
               </span>
               {p.role === "owner" && (
-                <button className="btn-ghost min-h-[30px] px-3 text-xs" onClick={() => patch.mutate({ slug: p.slug, body: { archived: false } })}>
+                <button className="btn-ghost btn-sm" onClick={() => patch.mutate({ slug: p.slug, body: { archived: false } })}>
                   <Icon name="restore" className="h-3.5 w-3.5" />
                   Restore
                 </button>
@@ -208,6 +209,7 @@ function ArchivedList() {
 
 /** Projects still in the guided New project flow (PARSEC-T-6.7): carry on, or throw away. */
 function BeingSetUp() {
+  const { confirm } = useAsk();
   const qc = useQueryClient();
   const toast = useToast();
   const list = useQuery({ queryKey: ["projects-setup"], queryFn: () => api<SetupProject[]>("/api/projects/setup") });
@@ -224,10 +226,10 @@ function BeingSetUp() {
           <li key={p.id} className="flex items-center gap-3 px-5 py-3 text-sm">
             <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
             <span className="text-xs text-fg-muted">{p.imports ? "file read" : "no file yet"} · started {dayMonth(p.createdAt)}</span>
-            <Link className="btn-ghost min-h-[30px] px-3 text-xs" to={`/p/${p.slug}/setup`}>
+            <Link className="btn-ghost btn-sm" to={`/p/${p.slug}/setup`}>
               Continue
             </Link>
-            <button className="grid h-7 w-7 place-items-center rounded-md text-fg-muted hover:bg-surface-sunken hover:text-fg" aria-label={`Cancel ${p.name}`} title="Cancel: delete it and its upload" onClick={() => confirm(`Cancel ${p.name}? It and its upload are deleted.`) && drop.mutate(p.slug)}>
+            <button className="icon-btn" aria-label={`Cancel ${p.name}`} title="Cancel: delete it and its upload" onClick={async () => (await confirm({ title: `Cancel ${p.name}?`, body: "The project and its upload are deleted. This can't be undone.", action: "Delete project", cancel: "Keep it", bad: true })) && drop.mutate(p.slug)}>
               <Icon name="close" className="h-4 w-4" />
             </button>
           </li>
@@ -249,7 +251,7 @@ export default function Projects() {
   const canCreate = !!session?.canCreateProjects;
   // Old links (?new=1) open the guided flow.
   if (params.has("new")) return <Navigate to="/projects/new" replace />;
-  if (!ws.data || !all.data) return <Spinner />;
+  if (!ws.data || !all.data) return <Loading q={[ws, all]} what="your projects" />;
   const mine = ws.data.projects;
   // Done projects (every piece printed) sit in their own section under the ranked list.
   const owned = mine.filter((p) => p.role === "owner" && p.status !== "done");
@@ -302,14 +304,7 @@ export default function Projects() {
         )}
       </PageHead>
       {canCreate && <BeingSetUp />}
-      <div className="flex gap-1.5" role="tablist">
-        {tabs.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm font-medium ${tab === t.id ? "border-edge bg-surface-raised text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}>
-            {t.label}
-            <span className="font-mono text-xs text-fg-muted">{t.n}</span>
-          </button>
-        ))}
-      </div>
+      <Tabs label="Which projects" value={tab} onChange={setTab} tabs={tabs.map((t) => ({ id: t.id, label: `${t.label} (${t.n})` }))} />
       <div className="min-w-0 space-y-5">
         {tab === "active" ? (
           <>

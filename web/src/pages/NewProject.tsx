@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import type { ProjectInfo } from "../lib/api.ts";
-import { Bar, Spinner } from "../components/bits.tsx";
+import { Bar, Loading, Spinner } from "../components/bits.tsx";
 import { Icon } from "../components/Layout.tsx";
 import { PlateSketch } from "../components/PlateSketch.tsx";
 import { PageHead, Panel, Segmented } from "../components/ui.tsx";
@@ -39,6 +39,7 @@ import {
   type PickedFile,
 } from "../lib/upload.ts";
 import { BRAND } from "../lib/brand.ts";
+import { useAsk } from "../components/dialog.tsx";
 
 /**
  * The guided New project flow (PARSEC-T-6.7), made for a Bambu Studio 3MF with many pieces in it:
@@ -141,7 +142,7 @@ export function NewProjectStart() {
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="max-w-3xl space-y-5">
       <Steps at="Name" reached={0} />
       <PageHead
         title="New project"
@@ -243,7 +244,7 @@ export function NewProjectStart() {
               <span className={label}>Due date (optional)</span>
               <input
                 type="date"
-                className="input font-mono text-sm"
+                className="input font-mono"
                 value={due}
                 onChange={(e) => setDue(e.target.value)}
               />
@@ -306,6 +307,7 @@ interface Draft {
 
 /** /p/<slug>/setup: the file, plates and materials steps of a project still being set up. */
 export default function ProjectSetup() {
+  const { confirm } = useAsk();
   const { base, info, isOwner, missing } = useProject();
   const nav = useNavigate();
   const qc = useQueryClient();
@@ -351,24 +353,22 @@ export default function ProjectSetup() {
         Only the owner can finish setting up {info.name}.
       </p>
     );
-  if (!drafts.data) return <Spinner />;
+  if (!drafts.data) return <Loading q={drafts} what="the upload" />;
 
   const reached = importId ? 3 : 1;
   const cancelButton = (
     <button
       className="btn-ghost"
       disabled={cancel.isPending}
-      onClick={() =>
-        confirm(
-          `Cancel ${info.name}? The project and its upload are deleted.`,
-        ) && cancel.mutate()
+      onClick={async () =>
+        (await confirm({ title: `Cancel ${info.name}?`, body: "The project and its upload are deleted. This can't be undone.", action: "Delete project", cancel: "Keep it", bad: true })) && cancel.mutate()
       }
     >
       Cancel project
     </button>
   );
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="space-y-5">
       <Steps at={step} reached={reached} onPick={go} />
       <PageHead
         title={info.name}
@@ -521,7 +521,7 @@ function FileStep({
                 ? `Uploading ${rows.length === 1 ? rows[0].path : `${rows.length} files`}…`
                 : "Reading the pieces, their colours and plates…"}
             </span>
-            <span className="font-mono text-xs text-fg-muted">
+            <span className="tabular text-xs text-fg-muted">
               {phase === "upload"
                 ? `${(sent / 2 ** 20).toFixed(1)} / ${(total / 2 ** 20).toFixed(1)} MB`
                 : "a big 3MF takes up to a minute"}
@@ -582,7 +582,7 @@ function FileStep({
       </div>
       <p className="text-center text-sm text-fg-muted">
         {replacing ? (
-          <button className="text-accent-teal" onClick={onRead}>
+          <button className="btn-quiet btn-sm" onClick={onRead}>
             Keep the file you already read
           </button>
         ) : (
@@ -645,7 +645,7 @@ function Totals({ plan, extra }: { plan: ImportPlan; extra?: ReactNode }) {
         [
           "Filament",
           kg(grams),
-          `${new Set(plan.plates.map((p) => p.filament.code)).size} colours`,
+          ((n) => `${n} ${n === 1 ? "colour" : "colours"}`)(new Set(plan.plates.map((p) => p.filament.code)).size),
         ],
         [
           "Printing",
@@ -683,11 +683,7 @@ function PlatesStep({
 }) {
   const draft = useDraft(base, importId);
   const plan = usePlan(base, importId);
-  if (plan.error)
-    return (
-      <p className="text-sm text-status-bad">{(plan.error as Error).message}</p>
-    );
-  if (!plan.data || !draft.data) return <Spinner />;
+  if (!plan.data || !draft.data) return <Loading q={[plan, draft]} what="the plates" />;
   const p = plan.data;
   const d = draft.data;
   const sections = [...new Set(d.parts.map((x) => x.section))];
@@ -732,7 +728,7 @@ function PlatesStep({
               key={pr.id}
               title={`${pr.name} · ${plates.length} plate${plates.length === 1 ? "" : "s"}`}
               right={
-                <span className="font-mono text-xs text-fg-muted">
+                <span className="tabular text-xs text-fg-muted">
                   {hours(plates.reduce((a, x) => a + x.hours, 0))}
                 </span>
               }
@@ -753,7 +749,7 @@ function PlatesStep({
                       title={`${pr.name} plate ${i + 1}, ${pl.filament.name}`}
                     />
                     <div className="flex items-center gap-2 text-sm">
-                      <span className="font-mono text-xs text-fg-muted">
+                      <span className="tabular text-xs text-fg-muted">
                         #{i + 1}
                       </span>
                       {(pl.filaments ?? [pl.filament]).map((f, k) => (
@@ -768,7 +764,7 @@ function PlatesStep({
                           .map((f) => f.name)
                           .join(" + ")}
                       </span>
-                      <span className="font-mono text-xs text-fg-muted">
+                      <span className="tabular text-xs text-fg-muted">
                         {pl.pieces} pc · {hours(pl.hours)}
                       </span>
                     </div>
@@ -877,7 +873,7 @@ function FilamentPick({
         style={{ background: f?.hex ?? "transparent" }}
       />
       <select
-        className="input min-w-0 py-1 text-sm"
+        className="input input-sm min-w-0"
         aria-label={aria}
         value={value ?? ""}
         onChange={(e) => onChange(e.target.value)}
@@ -959,7 +955,7 @@ function MaterialsStep({
     );
   }, [draft.data]);
   const materials = useMaterials();
-  if (!draft.data || !filaments.data) return <Spinner />;
+  if (!draft.data || !filaments.data) return <Loading q={[draft, filaments]} what="the colours" />;
   const fil = filaments.data;
   const name = (code: string | null) =>
     fil.find((f) => f.code === code)?.name ?? "—";
@@ -993,7 +989,7 @@ function MaterialsStep({
                       style={{
                         background:
                           colour ||
-                          "repeating-linear-gradient(45deg, transparent 0 4px, rgb(var(--line)) 4px 6px)",
+                          "repeating-linear-gradient(45deg, transparent 0 4px, rgb(var(--border-default)) 4px 6px)",
                       }}
                       title={colour || "No colour in the file"}
                     />
@@ -1026,7 +1022,7 @@ function MaterialsStep({
                       />
                     </div>
                     <button
-                      className="btn-ghost min-h-[30px] px-2 text-xs"
+                      className="btn-ghost btn-sm"
                       aria-expanded={isOpen}
                       onClick={() => setOpen(isOpen ? null : colour)}
                     >
@@ -1042,7 +1038,7 @@ function MaterialsStep({
                         >
                           <span className="min-w-[10rem] flex-1 truncate">
                             {p.qty > 1 && (
-                              <span className="font-mono text-xs text-fg-muted">
+                              <span className="tabular text-xs text-fg-muted">
                                 {p.qty}×{" "}
                               </span>
                             )}
@@ -1078,17 +1074,17 @@ function MaterialsStep({
             <div className="space-y-3 p-4 text-sm">
               <div className="flex justify-between">
                 <span className="text-fg-muted">Plates</span>
-                <span className="font-mono">{plan.data.plates.length}</span>
+                <span className="tabular">{plan.data.plates.length}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-fg-muted">Filament</span>
-                <span className="font-mono">
+                <span className="tabular">
                   {kg(plan.data.plates.reduce((a, p) => a + p.grams, 0))}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-fg-muted">Printing</span>
-                <span className="font-mono">
+                <span className="tabular">
                   {hours(plan.data.plates.reduce((a, p) => a + p.hours, 0))}
                 </span>
               </div>
@@ -1110,7 +1106,7 @@ function MaterialsStep({
                       <span className="min-w-0 flex-1 truncate">
                         {name(f.code)}
                       </span>
-                      <span className="font-mono text-xs text-fg-muted">
+                      <span className="tabular text-xs text-fg-muted">
                         {mine.length} pl ·{" "}
                         {kg(mine.reduce((a, p) => a + p.grams, 0))}
                       </span>

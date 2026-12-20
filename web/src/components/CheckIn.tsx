@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Overview, type Plate, type ReplanResult } from "../lib/api.ts";
-import { hours, kg, plateName } from "../lib/format.ts";
+import { hours, kg, plateName, plateNo } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { PartThumb } from "./bits.tsx";
@@ -56,7 +56,7 @@ export function CheckInCard({ plate: p, openFailed = false }: { plate: Plate; op
           <span className={again ? "text-accent-ginger" : "text-status-good"}>●</span>{" "}
           {again ? `Checked in: ${pieces(again)} printing again.` : "Checked in: every piece came out fine."}
         </span>
-        <button className="text-xs text-accent-teal hover:underline" onClick={() => setPicking(true)}>
+        <button className="btn-quiet btn-sm" onClick={() => setPicking(true)}>
           {again ? "Change" : "Some failed after all?"}
         </button>
       </div>
@@ -128,7 +128,7 @@ function Stepper({ value, max, label, onChange }: { value: number; max: number; 
   const set = (v: number) => onChange(Math.max(0, Math.min(max, Math.round(v) || 0)));
   return (
     <div className="flex items-center gap-1">
-      <button type="button" className="btn-ghost h-8 w-8 p-0" aria-label={`One fewer ${label}`} disabled={value <= 0} onClick={() => set(value - 1)}>
+      <button type="button" className="icon-btn" aria-label={`One fewer ${label}`} disabled={value <= 0} onClick={() => set(value - 1)}>
         −
       </button>
       <input
@@ -140,10 +140,10 @@ function Stepper({ value, max, label, onChange }: { value: number; max: number; 
         value={value}
         onChange={(e) => set(Number(e.target.value))}
       />
-      <button type="button" className="btn-ghost h-8 w-8 p-0" aria-label={`One more ${label}`} disabled={value >= max} onClick={() => set(value + 1)}>
+      <button type="button" className="icon-btn" aria-label={`One more ${label}`} disabled={value >= max} onClick={() => set(value + 1)}>
         +
       </button>
-      <button type="button" className="btn-ghost h-8 px-2 text-xs" disabled={value === max} onClick={() => set(max)}>
+      <button type="button" className="btn-ghost btn-sm" disabled={value === max} onClick={() => set(max)}>
         All
       </button>
     </div>
@@ -158,13 +158,13 @@ export function CheckInPrompt({ plate: p }: { plate: Plate }) {
   return (
     <div className="space-y-2 rounded-xl border border-status-good/40 bg-status-good/10 p-2 text-sm">
       <div>
-        🎉 Plate #{String(p.seq).padStart(4, "0")} is off the bed. How did it come out?
+        🎉 Plate {plateNo(p.seq)} is off the bed. How did it come out?
       </div>
       <div className="flex gap-2">
-        <button className="btn-good flex-1 py-1" disabled={send.isPending} onClick={() => send.mutate({ outcome: "good" })}>
+        <button className="btn-good btn-sm flex-1" disabled={send.isPending} onClick={() => send.mutate({ outcome: "good" })}>
           All good
         </button>
-        <Link className="btn-bad flex-1 py-1 text-center" to={to(`/plates/${p.id}?failed=1`)}>
+        <Link className="btn-bad btn-sm flex-1 text-center" to={to(`/plates/${p.id}?failed=1`)}>
           Some failed
         </Link>
       </div>

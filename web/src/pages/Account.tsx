@@ -7,7 +7,7 @@ import { Relays } from "../components/Relays.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bar, Spinner } from "../components/bits.tsx";
+import { Bar, Loading, Spinner } from "../components/bits.tsx";
 import { api, PLAN_BLURBS, type AccountPlan, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
@@ -15,6 +15,7 @@ import { PageHead, Pill } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
 import { BRAND, supportLine } from "../lib/brand.ts";
+import { Check, useAsk } from "../components/dialog.tsx";
 
 /**
  * Settings: you, across projects (PARSEC-REQ-020, PARSEC-REQ-021): how you sign in, how Parsec looks, your storage,
@@ -23,7 +24,7 @@ import { BRAND, supportLine } from "../lib/brand.ts";
 export default function Account() {
   const { session, signedIn, loading, can, caps } = useSession();
   if (loading) return <Spinner />;
-  if (!signedIn || !session) return <p className="text-sm text-muted">Sign in to see your settings.</p>;
+  if (!signedIn || !session) return <p className="text-sm text-fg-muted">Sign in to see your settings.</p>;
   const sections: [string, string][] = [
     ["security", "Sign-in & security"],
     ["appearance", "Appearance"],
@@ -56,7 +57,7 @@ export default function Account() {
           <section id="printers" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold">Printers</h2>
-              <p className="text-sm text-muted">Add, rename and remove printers{caps.lan || caps.bambuCloud || caps.relay ? ", and set up live status," : ""} on the Printers page.</p>
+              <p className="text-sm text-fg-muted">Add, rename and remove printers{caps.lan || caps.bambuCloud || caps.relay ? ", and set up live status," : ""} on the Printers page.</p>
             </div>
             <Link className="btn-ghost" to="/printers">
               Open Printers
@@ -73,7 +74,7 @@ export default function Account() {
             <section id="admin" className="card scroll-mt-20 flex flex-wrap items-center gap-3 p-4">
               <div className="min-w-0 flex-1">
                 <h2 className="text-base font-semibold">Admin</h2>
-                <p className="text-sm text-muted">People, roles, sign-up requests, invite links and the audit log are in the admin panel.</p>
+                <p className="text-sm text-fg-muted">People, roles, sign-up requests, invite links and the audit log are in the admin panel.</p>
               </div>
               <Link className="btn-ghost" to="/admin">
                 Open Admin
@@ -115,11 +116,11 @@ function Appearance() {
               )}
             </span>
             <span className="block text-sm font-medium">{o.label}</span>
-            {o.sub && <span className="block text-xs text-muted">{o.sub}</span>}
+            {o.sub && <span className="block text-xs text-fg-muted">{o.sub}</span>}
           </button>
         ))}
       </div>
-      <p className="text-xs text-muted">Saved in this browser.</p>
+      <p className="text-xs text-fg-muted">Saved in this browser.</p>
     </section>
   );
 }
@@ -144,13 +145,13 @@ function Security() {
       <h2 className="text-base font-semibold">Sign-in</h2>
       {s.role && (
         <p className="text-sm">
-          Your role: <b>{ROLE_NAMES[s.role]}</b> <span className="text-muted">· {ROLE_BLURBS[s.role]}</span>
+          Your role: <b>{ROLE_NAMES[s.role]}</b> <span className="text-fg-muted">· {ROLE_BLURBS[s.role]}</span>
         </p>
       )}
       {s.hasPassword && (
         <>
           <div className="text-sm">
-            Authenticator (TOTP): <b className={s.totpEnrolled ? "text-good" : "text-warn"}>{s.totpEnrolled ? "on" : "off"}</b>
+            Authenticator (TOTP): <b className={s.totpEnrolled ? "text-status-good" : "text-status-warn"}>{s.totpEnrolled ? "on" : "off"}</b>
           </div>
           {!enrol ? (
             <button className="btn-ghost" onClick={async () => setEnrol(await api("/api/auth/totp/enrol", { method: "POST" }))}>
@@ -172,7 +173,7 @@ function Security() {
               }}
             >
               <img src={enrol.qr} alt="QR code for your authenticator app" className="rounded-xl bg-white p-2" width={220} height={220} />
-              <p className="break-all font-mono text-xs text-muted">{enrol.secret}</p>
+              <p className="break-all font-mono text-xs text-fg-muted">{enrol.secret}</p>
               <input className="input max-w-[12rem] font-mono" inputMode="numeric" placeholder="6-digit code" value={code} onChange={(e) => setCode(e.target.value)} />
               <button className="btn-primary">Turn on</button>
             </form>
@@ -185,13 +186,13 @@ function Security() {
       <div className="text-sm">
         Sign in with D3 Auth:{" "}
         {s.d3AuthLinked ? (
-          <b className="text-good">linked</b>
+          <b className="text-status-good">linked</b>
         ) : s.oidcAvailable ? (
-          <a className="font-semibold text-teal" href="/auth/oidc/start?link=1">
+          <a className="font-semibold text-accent-teal" href="/auth/oidc/start?link=1">
             Link my D3 Auth account
           </a>
         ) : (
-          <span className="text-muted">not set up yet (the client has to be registered in the D3 Auth console)</span>
+          <span className="text-fg-muted">not set up yet (the client has to be registered in the D3 Auth console)</span>
         )}
       </div>
       )}
@@ -256,6 +257,7 @@ const ADD_WAYS = [
 const HOSTED_ADD = `Pick its model, then set its nozzle and what's in its AMS on its page. ${BRAND.name} plans and slices for it.`;
 
 export function PrinterManager() {
+  const { confirm, prompt } = useAsk();
   const qc = useQueryClient();
   const toast = useToast();
   const mine = useQuery({ queryKey: ["printers"], queryFn: () => api<MyPrinter[]>("/api/printers") });
@@ -286,37 +288,37 @@ export function PrinterManager() {
     <section className="card space-y-3 p-4">
       <h2 className="text-base font-semibold">Manage printers</h2>
       {!mine.data ? (
-        <Spinner />
+        <Loading inline q={mine} what="your printers" />
       ) : own.length === 0 ? (
-        <p className="text-sm text-muted">None of your own yet.</p>
+        <p className="text-sm text-fg-muted">None of your own yet.</p>
       ) : (
         <ul className="space-y-2">
           {own.map((p) => (
-            <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-bg2 px-3 py-2 text-sm">
-              <span className="min-w-0 flex-1">
-                <b>{p.name}</b> <span className="font-mono text-xs text-muted">{p.code.toUpperCase()}</span>{" "}
+            <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-sunken px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 basis-full sm:basis-56">
+                <b>{p.name}</b> <span className="font-mono text-xs text-fg-muted">{p.code.toUpperCase()}</span>{" "}
                 <Pill tone={p.connection === "none" ? "muted" : "teal"}>{CONNECTION_NAME[p.connection]}</Pill>
-                <span className="block text-xs text-muted tabular">
+                <span className="block text-xs text-fg-muted tabular">
                   {p.bed.x}×{p.bed.y}×{p.bed.z} mm{p.projects.length > 0 && ` · ${p.projects.join(", ")}`}
                 </span>
               </span>
               <button
-                className="text-xs text-teal"
-                onClick={() => {
-                  const name = prompt("Name this printer", p.name);
-                  if (name?.trim()) rename.mutate({ id: p.id, name });
+                className="btn-quiet btn-sm"
+                onClick={async () => {
+                  const name = await prompt({ title: `Rename ${p.name}`, label: "Name", value: p.name, action: "Rename", check: (v) => !v && "Give it a name" });
+                  if (name) rename.mutate({ id: p.id, name });
                 }}
               >
                 Rename
               </button>
-              <button className="text-xs text-teal" onClick={() => setWatching(watching === p.id ? null : p.id)} aria-expanded={watching === p.id}>
+              <button className="btn-quiet btn-sm" onClick={() => setWatching(watching === p.id ? null : p.id)} aria-expanded={watching === p.id}>
                 Connection
               </button>
-              <button className="text-xs text-teal" onClick={() => setSharing(sharing === p.id ? null : p.id)} aria-expanded={sharing === p.id}>
+              <button className="btn-quiet btn-sm" onClick={() => setSharing(sharing === p.id ? null : p.id)} aria-expanded={sharing === p.id}>
                 {p.shares ? `Shared with ${p.shares}` : "Share"}
               </button>
               {p.projects.length === 0 && (
-                <button className="text-xs text-bad" onClick={() => confirm(`Remove ${p.name}?`) && remove.mutate(p.id)}>
+                <button className="btn-quiet btn-sm text-status-bad" onClick={async () => (await confirm({ title: `Remove ${p.name}?`, body: `${BRAND.name} stops watching it and forgets its connection. Add it again any time.`, action: "Remove printer", bad: true })) && remove.mutate(p.id)}>
                   Remove
                 </button>
               )}
@@ -331,10 +333,10 @@ export function PrinterManager() {
           <div className="label">Shared with you</div>
           <ul className="space-y-2">
             {shared.map((p) => (
-              <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-bg2 px-3 py-2 text-sm">
+              <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-sunken px-3 py-2 text-sm">
                 <span className="min-w-0 flex-1">
-                  <b>{p.name}</b> <span className="text-xs text-muted">{p.owner}'s</span>
-                  <span className="block text-xs text-muted">
+                  <b>{p.name}</b> <span className="text-xs text-fg-muted">{p.owner}'s</span>
+                  <span className="block text-xs text-fg-muted">
                     {ACCESS_INFO[p.access].name}: {YOUR_ACCESS[p.access]}
                     {p.projects.length > 0 && ` · ${p.projects.join(", ")}`}
                   </span>
@@ -344,14 +346,14 @@ export function PrinterManager() {
           </ul>
         </div>
       )}
-      <div className="space-y-3 border-t border-line pt-3">
+      <div className="space-y-3 border-t border-edge pt-3">
         <div className="text-sm font-semibold">Add a printer</div>
         {caps.bambuCloud ? (
           <div role="radiogroup" aria-label="How to add it" className="flex flex-col gap-2 sm:flex-row">
             {ADD_WAYS.map(([k, label, sub]) => (
               <button key={k} role="radio" aria-checked={how === k} className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm ${how === k ? "border-accent-teal bg-accent-teal/10" : "border-edge hover:border-edge-strong"}`} onClick={() => setHow(k)}>
                 <div className="font-medium">{label}</div>
-                <div className="text-xs text-muted">{sub}</div>
+                <div className="text-xs text-fg-muted">{sub}</div>
               </button>
             ))}
           </div>
@@ -379,7 +381,7 @@ export function PrinterManager() {
         </div>
       )}
       {how === "model" && chosen && (
-        <p className="text-xs text-muted">
+        <p className="text-xs text-fg-muted">
           Presets: {chosen.presets.strength} / {chosen.presets.standard}, {chosen.presets.filament}
           {chosen.extruders > 1 && `. Two nozzles: ${BRAND.name} plans one filament per plate, and Bambu Studio may ask how many nozzles are fitted when you open a plate's 3MF.`}
         </p>
@@ -403,7 +405,7 @@ function Storage() {
         </span>
       </div>
       <Bar value={q.data.used} of={q.data.quota} />
-      <p className="text-xs text-muted">STL uploads count against this; renders and 3MFs {BRAND.name} makes don't.</p>
+      <p className="text-xs text-fg-muted">STL uploads count against this; renders and 3MFs {BRAND.name} makes don't.</p>
     </section>
   );
 }
@@ -425,9 +427,9 @@ function CopyField({ value, label }: { value: string; label: string }) {
   const [done, setDone] = useState(false);
   return (
     <div className="flex gap-2">
-      <input className="input min-w-0 flex-1 py-1 font-mono text-xs" readOnly value={value} aria-label={label} onFocus={(e) => e.target.select()} />
+      <input className="input input-sm min-w-0 flex-1 font-mono text-xs" readOnly value={value} aria-label={label} onFocus={(e) => e.target.select()} />
       <button
-        className="btn-ghost min-h-[36px] shrink-0 py-1 text-sm"
+        className="btn-ghost btn-sm shrink-0"
         onClick={() =>
           navigator.clipboard.writeText(value).then(
             () => (setDone(true), setTimeout(() => setDone(false), 1500)),
@@ -474,29 +476,29 @@ function ApiAccess() {
     <section id="api" className="card scroll-mt-20 space-y-3 p-4">
       <div>
         <h2 className="text-base font-semibold">API and Claude</h2>
-        <p className="text-sm text-muted">
+        <p className="text-sm text-fg-muted">
           A token lets a script, or Claude through {BRAND.name}'s MCP endpoint, work in your projects as you: upload and import models, review and commit them, and read queues, time and filament. It can't change your password, make tokens, invite people or see printer access codes.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <input className="input min-w-0 flex-1 py-1" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} aria-label="Token name" placeholder="What it's for" />
-        <select className="input !w-auto py-1" value={scope} onChange={(e) => setScope(e.target.value as "write" | "read")} aria-label="What it can do">
+        <input className="input input-sm min-w-0 flex-1" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} aria-label="Token name" placeholder="What it's for" />
+        <select className="input input-sm w-auto" value={scope} onChange={(e) => setScope(e.target.value as "write" | "read")} aria-label="What it can do">
           <option value="write">Read and change</option>
           <option value="read">Read only</option>
         </select>
-        <select className="input !w-auto py-1" value={days ?? ""} onChange={(e) => setDays(e.target.value ? Number(e.target.value) : null)} aria-label="Expires">
+        <select className="input input-sm w-auto" value={days ?? ""} onChange={(e) => setDays(e.target.value ? Number(e.target.value) : null)} aria-label="Expires">
           <option value="">Never expires</option>
           <option value="30">30 days</option>
           <option value="90">90 days</option>
           <option value="365">A year</option>
         </select>
-        <button className="btn-primary min-h-[36px] py-1" disabled={!allowed || !name.trim() || make.isPending} onClick={() => make.mutate()}>
+        <button className="btn-primary btn-sm" disabled={!allowed || !name.trim() || make.isPending} onClick={() => make.mutate()}>
           Make token
         </button>
       </div>
-      {!allowed && <p className="text-xs text-muted">Your role can't make tokens. Ask an admin if you need one.</p>}
+      {!allowed && <p className="text-xs text-fg-muted">Your role can't make tokens. Ask an admin if you need one.</p>}
       {fresh && (
-        <div className="space-y-2 rounded-xl border border-warn/50 bg-warn/5 p-3 text-sm">
+        <div className="space-y-2 rounded-xl border border-status-warn/50 bg-status-warn/5 p-3 text-sm">
           <p>
             <b>{fresh.name}</b>: copy it now. {BRAND.name} keeps only a fingerprint, so it can't show it again.
           </p>
@@ -505,24 +507,24 @@ function ApiAccess() {
       )}
       <div className="space-y-1 text-sm">
         <p className="font-semibold">Connect Claude Code</p>
-        <p className="text-xs text-muted">Run this once in a terminal{fresh ? "" : " (with your token in $PARSEC_TOKEN)"}. Then ask Claude to add a model to a project; it uploads the file you downloaded and shows you the plan before anything is queued.</p>
+        <p className="text-xs text-fg-muted">Run this once in a terminal{fresh ? "" : " (with your token in $PARSEC_TOKEN)"}. Then ask Claude to add a model to a project; it uploads the file you downloaded and shows you the plan before anything is queued.</p>
         <CopyField value={mcp} label="Claude Code setup command" />
-        <p className="text-xs text-muted">
+        <p className="text-xs text-fg-muted">
           Scripts: send <code className="font-mono">Authorization: Bearer …</code> to any <code className="font-mono">/api</code> route. The reference is in the repo at docs/API.md.
         </p>
       </div>
       {tokens.data && tokens.data.length > 0 && (
-        <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+        <ul className="divide-y divide-edge rounded-xl border border-edge text-sm">
           {tokens.data.map((t) => (
             <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
               <span className="font-semibold">{t.name}</span>
-              <span className="font-mono text-xs text-muted">{t.prefix}…</span>
+              <span className="font-mono text-xs text-fg-muted">{t.prefix}…</span>
               <span className="chip">{t.scope === "write" ? "Read and change" : "Read only"}</span>
-              <span className="text-xs text-muted">
+              <span className="text-xs text-fg-muted">
                 {t.lastUsedAt ? `used ${day(t.lastUsedAt)}` : "never used"}
                 {t.expiresAt && ` · expires ${day(t.expiresAt)}`}
               </span>
-              <button className="btn-ghost ml-auto min-h-[32px] py-0.5 text-sm text-bad" disabled={revoke.isPending} onClick={() => revoke.mutate(t.id)}>
+              <button className="btn-ghost btn-sm ml-auto text-status-bad" disabled={revoke.isPending} onClick={() => revoke.mutate(t.id)}>
                 Revoke
               </button>
             </li>
@@ -546,10 +548,10 @@ export function AdminInvite() {
   return (
     <section id="invites" className="card scroll-mt-20 space-y-3 p-4">
       <h2 className="text-base font-semibold">Invite someone as a Maker</h2>
-      <p className="text-sm text-muted">The link skips the request queue: they're in as soon as they sign up, able to start projects and add printers.</p>
-      <p className="text-sm text-muted">
+      <p className="text-sm text-fg-muted">The link skips the request queue: they're in as soon as they sign up, able to start projects and add printers.</p>
+      <p className="text-sm text-fg-muted">
         To share one project, make the link from that project's{" "}
-        <Link className="text-teal" to="/projects">
+        <Link className="text-accent-teal" to="/projects">
           Settings
         </Link>{" "}
         instead.
@@ -563,7 +565,7 @@ export function AdminInvite() {
       {link && (
         <>
           <input className="input w-full font-mono text-xs" readOnly value={link} onFocus={(e) => e.target.select()} />
-          <p className="text-xs text-warn">Shown once, works once, for 14 days.</p>
+          <p className="text-xs text-status-warn">Shown once, works once, for 14 days.</p>
         </>
       )}
     </section>
@@ -580,6 +582,7 @@ interface Lan {
  * finish themselves and a failed print asks you. The access code is sealed on the server and never shown again.
  */
 function LanSettings({ printerId, name }: { printerId: number; name: string }) {
+  const { confirm } = useAsk();
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ["printer-lan", printerId], queryFn: () => api<Lan>(`/api/printers/${printerId}/lan`), refetchInterval: 5000 });
@@ -606,11 +609,11 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
     },
     onError,
   });
-  if (!q.data || !form) return <Spinner />;
+  if (!q.data || !form) return <Loading inline q={q} what="the LAN settings" />;
   const st = q.data.status;
   return (
-    <div className="w-full space-y-3 border-t border-line pt-3">
-      <p className="text-xs text-muted">
+    <div className="w-full space-y-3 border-t border-edge pt-3">
+      <p className="text-xs text-fg-muted">
         On the printer, turn on <b>LAN Only mode</b> and then <b>Developer Mode</b> (Settings → WLAN/Network on the X1C; under the access code on newer
         models). That's what lets {BRAND.name} read its status; it also disconnects the printer from Bambu Cloud and the Handy app, so you send prints from
         Bambu Studio or {BRAND.name} on your network. {BRAND.name} sends commands only when you, or someone you shared it with at Control, press a button.
@@ -618,26 +621,26 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
       {q.data.lan && (
         <p className="text-xs">
           {st?.connected ? (
-            <span className="text-good">● Connected{st.state ? `: ${st.state.toLowerCase()}${st.percent !== null && st.state === "RUNNING" ? ` ${st.percent}%` : ""}` : ""}</span>
+            <span className="text-status-good">● Connected{st.state ? `: ${st.state.toLowerCase()}${st.percent !== null && st.state === "RUNNING" ? ` ${st.percent}%` : ""}` : ""}</span>
           ) : (
-            <span className={st?.error ? "text-bad" : "text-muted"}>○ Not connected{st?.error ? `: ${st.error}` : q.data.lan.enabled ? " yet" : " (turned off)"}</span>
+            <span className={st?.error ? "text-status-bad" : "text-fg-muted"}>○ Not connected{st?.error ? `: ${st.error}` : q.data.lan.enabled ? " yet" : " (turned off)"}</span>
           )}
-          {q.data.lan.pinned && <span className="text-muted"> · certificate pinned</span>}
+          {q.data.lan.pinned && <span className="text-fg-muted"> · certificate pinned</span>}
         </p>
       )}
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="space-y-1">
           <span className="label">IP address</span>
-          <input className="input py-1" placeholder="192.168.1.40" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} autoComplete="off" />
+          <input className="input input-sm" placeholder="192.168.1.40" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} autoComplete="off" />
         </label>
         <label className="space-y-1">
           <span className="label">Serial number</span>
-          <input className="input py-1 font-mono" placeholder="blank: read from printer" title={`Leave it blank and ${BRAND.name} reads it from the printer when you save`} value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} autoComplete="off" spellCheck={false} />
+          <input className="input input-sm font-mono" placeholder="blank: read from printer" title={`Leave it blank and ${BRAND.name} reads it from the printer when you save`} value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} autoComplete="off" spellCheck={false} />
         </label>
         <label className="space-y-1">
           <span className="label">Access code</span>
           <input
-            className="input py-1 font-mono"
+            className="input input-sm font-mono"
             type="password"
             placeholder={q.data.lan ? "saved (type to replace)" : "8 characters"}
             value={form.accessCode}
@@ -648,17 +651,14 @@ function LanSettings({ printerId, name }: { printerId: number; name: string }) {
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2">
-          <input type="checkbox" className="h-4 w-4" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
-          Watch it over the LAN
-        </label>
+        <Check checked={form.enabled} onChange={(enabled) => setForm({ ...form, enabled })} label="Watch it over the LAN" />
         <span className="flex-1" />
         {q.data.lan && (
-          <button className="text-xs text-bad" onClick={() => confirm(`Forget ${name}'s LAN settings and access code?`) && forget.mutate()}>
+          <button className="btn-quiet btn-sm text-status-bad" onClick={async () => (await confirm({ title: `Forget ${name}'s LAN settings?`, body: "Its address and access code are deleted, and it goes back to showing the plan. You'd type the code in again to reconnect.", action: "Forget", bad: true })) && forget.mutate()}>
             Forget
           </button>
         )}
-        <button className="btn-primary py-1" disabled={save.isPending || !form.host.trim() || (!q.data.lan && !form.accessCode.trim())} onClick={() => save.mutate()}>
+        <button className="btn-primary btn-sm" disabled={save.isPending || !form.host.trim() || (!q.data.lan && !form.accessCode.trim())} onClick={() => save.mutate()}>
           {save.isPending && !form.serial.trim() ? "Reading serial…" : "Save"}
         </button>
       </div>

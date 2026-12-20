@@ -3,22 +3,22 @@ import { Link } from "react-router-dom";
 import { inkOn } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 
-export function Bar({ value, of, colour = "rgb(var(--ginger))", className = "h-2" }: { value: number; of: number; colour?: string; className?: string }) {
+export function Bar({ value, of, colour = "rgb(var(--accent-teal))", className = "h-2" }: { value: number; of: number; colour?: string; className?: string }) {
   const w = of > 0 ? Math.min(100, (100 * value) / of) : 0;
   return (
-    <div className={`w-full overflow-hidden rounded-full bg-bg2 ${className}`} role="progressbar" aria-valuenow={value} aria-valuemax={of}>
-      <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${w}%`, background: colour, minWidth: value > 0 ? 3 : 0 }} />
+    <div className={`w-full overflow-hidden rounded-full bg-surface-sunken ${className}`} role="progressbar" aria-valuenow={value} aria-valuemax={of}>
+      <div className="h-full rounded-full transition-[width] duration-700 filament-edge" style={{ width: `${w}%`, background: colour, minWidth: value > 0 ? 3 : 0 }} />
     </div>
   );
 }
 
 export function Swatch({ hex, label, size = "h-4 w-4" }: { hex: string; label?: string; size?: string }) {
-  return <span className={`inline-block shrink-0 rounded-full border border-black/20 ${size}`} style={{ background: hex }} title={label} aria-label={label} />;
+  return <span className={`inline-block shrink-0 rounded-full filament-edge ${size}`} style={{ background: hex }} title={label} aria-label={label} />;
 }
 
 export function FilamentTag({ name, hex }: { name: string; hex: string }) {
   return (
-    <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold" style={{ background: hex, color: inkOn(hex) }}>
+    <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold filament-edge" style={{ background: hex, color: inkOn(hex) }}>
       {name}
     </span>
   );
@@ -41,7 +41,7 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
     <div className="card p-4">
       <div className="label">{label}</div>
       <div className="mt-1 text-2xl font-semibold tabular">{value}</div>
-      {sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}
+      {sub && <div className="mt-0.5 text-xs text-fg-muted">{sub}</div>}
     </div>
   );
 }
@@ -49,21 +49,30 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 /** `v` changes the URL when the render would change (a generic part's orientation or filament). */
 export function PartThumb({ elem, name, size = 56, className = "", v = "" }: { elem: string; name?: string; size?: number; className?: string; v?: string }) {
   const { base } = useProject();
-  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={name ?? `Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-bg2 object-contain ${className}`} style={{ width: size, height: size }} />;
+  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={name ?? `Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-surface-viewer object-contain ${className}`} style={{ width: size, height: size }} />;
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <div className="card p-6 text-center text-sm text-muted">{children}</div>;
+/** Nothing here yet: what this would hold, and the one thing to do about it. */
+export function Empty({ title, children, action }: { title?: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="card flex flex-col items-center gap-3 px-6 py-10 text-center text-sm">
+      <div className="max-w-md space-y-1">
+        {title && <p className="text-base font-semibold">{title}</p>}
+        {children && <div className="text-fg-muted">{children}</div>}
+      </div>
+      {action}
+    </div>
+  );
 }
 
 /** Something didn't load: say so and offer another go, so a failure never looks like "still loading" or "nothing here". */
-export function LoadError({ what, error, retry }: { what: string; error: unknown; retry: () => void }) {
+export function LoadError({ what, error, retry, inline }: { what: string; error: unknown; retry: () => void; inline?: boolean }) {
   return (
-    <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm" role="alert">
-      <p className="text-fg-secondary">
-        Couldn't load {what}
-        {error instanceof Error && error.message ? `: ${error.message}` : "."}
-      </p>
+    <div className={`flex flex-col items-center gap-3 px-6 py-10 text-center text-sm ${inline ? "" : "card"}`} role="alert">
+      <div className="max-w-md space-y-1">
+        <p className="text-base font-semibold">Couldn't load {what}</p>
+        {error instanceof Error && error.message && <p className="text-fg-muted first-letter:uppercase">{error.message}</p>}
+      </div>
       <button className="btn-ghost" onClick={retry}>
         Try again
       </button>
@@ -71,8 +80,33 @@ export function LoadError({ what, error, retry }: { what: string; error: unknown
   );
 }
 
-export function Spinner() {
-  return <div className="py-16 text-center text-sm text-muted">Loading…</div>;
+/** Still loading: the page's shape in grey, after a moment, so a quick answer doesn't flash. `inline` for a panel. */
+export function Spinner({ inline }: { inline?: boolean }) {
+  const bar = (w: string, h = "h-4") => <div className={`${h} ${w} rounded-md bg-surface-control`} />;
+  return (
+    <div role="status" className={`wait space-y-3 ${inline ? "p-5" : "py-2"}`}>
+      <span className="sr-only">Loading…</span>
+      {!inline && bar("w-48", "h-7")}
+      {bar(inline ? "w-2/3" : "w-full", inline ? "h-4" : "h-28")}
+      {bar(inline ? "w-1/2" : "w-full", inline ? "h-4" : "h-28")}
+    </div>
+  );
+}
+
+interface Loadable {
+  data: unknown;
+  isError: boolean;
+  error: unknown;
+  refetch: () => unknown;
+}
+
+/**
+ * What a page shows until its data is there: `if (!q.data) return <Loading q={q} what="the schedule" />`. While it
+ * loads, the skeleton; if it failed, why, with another go. Pass every query the page waits on.
+ */
+export function Loading({ q, what, inline }: { q: Loadable | Loadable[]; what: string; inline?: boolean }) {
+  const failed = [q].flat().filter((x) => x.isError && x.data === undefined);
+  return failed.length ? <LoadError inline={inline} what={what} error={failed[0].error} retry={() => failed.forEach((x) => void x.refetch())} /> : <Spinner inline={inline} />;
 }
 
 /**

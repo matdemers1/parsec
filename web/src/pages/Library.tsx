@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Empty, Spinner } from "../components/bits.tsx";
+import { Empty, Loading } from "../components/bits.tsx";
 import { ModelDialog } from "../components/ModelView.tsx";
 import { api } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
@@ -10,6 +10,7 @@ import { MakeGridfinity } from "./Gridfinity.tsx";
 import { KitsTab } from "./Kits.tsx";
 import { useSession } from "../lib/session.tsx";
 import { LibraryTabs } from "../components/Layout.tsx";
+import { Tabs } from "../components/ui.tsx";
 
 /**
  * The model library (PARSEC-REQ-030, PARSEC-T-10.2): every file of a purchased archive, read into its place in the
@@ -96,18 +97,18 @@ const PAGE = 60;
 
 export function LibraryIndex() {
   const q = useQuery({ queryKey: ["libraries"], queryFn: () => api<LibrarySummary[]>("/api/libraries") });
-  if (!q.data) return <Spinner />;
+  if (!q.data) return <Loading q={q} what="the libraries" />;
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="max-w-3xl space-y-4">
       <LibraryTabs />
-      <h1 className="text-[28px] font-semibold leading-tight">Library</h1>
-      {q.data.length === 0 && <Empty>No model libraries yet. A library is a purchased archive the admin adds on the server.</Empty>}
+      <h1 className="title">Library</h1>
+      {q.data.length === 0 && <Empty title="No model libraries yet">A library is a model archive you bought, which an admin adds on the server.</Empty>}
       <ul className="grid gap-3 sm:grid-cols-2">
         {q.data.map((l) => (
           <li key={l.slug}>
-            <Link to={`/library/${l.slug}`} className="card block space-y-1 p-4 hover:border-ginger/60">
+            <Link to={`/library/${l.slug}`} className="card block space-y-1 p-4 hover:border-accent-teal/60">
               <div className="text-base font-semibold">{l.name}</div>
-              <div className="text-xs text-muted tabular">
+              <div className="text-xs text-fg-muted tabular">
                 {int(l.files)} files · {mb(l.bytes)} · {l.mine ? "yours" : "shared with you through a project"}
               </div>
             </Link>
@@ -155,7 +156,7 @@ export default function Library() {
       (!printer || (f.size && fits(f.size, d!.printers.find((p) => p.id === printer)!.bed))) &&
       words.every((w) => `${f.title} ${f.path} ${f.variant ?? ""}`.toLowerCase().includes(w)),
   );
-  if (!d) return q.error ? <Empty>{(q.error as Error).message}</Empty> : <Spinner />;
+  if (!d) return <Loading q={q} what="this library" />;
   const pickedFiles = d.files.filter((f) => picked.has(f.id));
   const toggle = (id: number) =>
     setPicked((s) => {
@@ -166,7 +167,7 @@ export default function Library() {
     });
   const reset = (f: () => void) => () => (f(), setShown(PAGE));
   const chip = (on: boolean, label: string, onClick: () => void) => (
-    <button key={label} className={`chip min-h-[30px] ${on ? "border-ginger bg-ginger/15 text-ink" : ""}`} onClick={onClick} aria-pressed={on}>
+    <button key={label} className="chip" onClick={onClick} aria-pressed={on}>
       {label}
     </button>
   );
@@ -176,24 +177,23 @@ export default function Library() {
     <div className="space-y-4 pb-24">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <Link to="/library" className="text-sm text-teal">
+          <Link to="/library" className="text-sm text-accent-teal">
             ← Library
           </Link>
-          <h1 className="text-[28px] font-semibold leading-tight">{d.name}</h1>
-          <p className="text-sm text-muted tabular">
+          <h1 className="title">{d.name}</h1>
+          <p className="text-sm text-fg-muted tabular">
             {int(models.length)} models · {mb(d.files.reduce((a, f) => a + f.bytes, 0))}
             {!d.mine && " · shared with you through a project; please keep the files to yourself"}
           </p>
         </div>
       </div>
 
-      <div className="flex gap-1 border-b border-line" role="tablist">
-        {(d.generated ? (["files", "plan", "kits"] as const) : (["files", "kits"] as const)).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === t ? "border-ginger text-ink" : "border-transparent text-muted"}`} onClick={() => setParams(t === "files" ? {} : { tab: t })}>
-            {t === "files" ? "Files" : t === "plan" ? "Grid planner" : d.generated && !hosted ? "VAULT kits" : "Kits"}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="Library sections"
+        value={tab}
+        onChange={(t) => setParams(t === "files" ? {} : { tab: t })}
+        tabs={[{ id: "files", label: "Files" }, ...(d.generated ? [{ id: "plan" as const, label: "Grid planner" }] : []), { id: "kits", label: d.generated && !hosted ? "VAULT kits" : "Kits" }]}
+      />
       {tab === "kits" && <KitsTab lib={d} />}
       {tab === "plan" && d.generated && <KitsTab lib={d} planner />}
       {tab === "files" && docs.length > 0 && (
@@ -202,10 +202,10 @@ export default function Library() {
           <ul className="mt-2 grid gap-1 sm:grid-cols-2">
             {docs.map((f) => (
               <li key={f.id}>
-                <a className="text-teal" href={`/api/libraries/${d.slug}/files/${f.id}/raw`} target="_blank" rel="noreferrer">
+                <a className="text-accent-teal" href={`/api/libraries/${d.slug}/files/${f.id}/raw`} target="_blank" rel="noreferrer">
                   {f.title}
                 </a>{" "}
-                <span className="text-xs text-muted">{mb(f.bytes)}</span>
+                <span className="text-xs text-fg-muted">{mb(f.bytes)}</span>
               </li>
             ))}
           </ul>
@@ -235,7 +235,7 @@ export default function Library() {
           {heights.map((h) => chip(height === h, h, reset(() => setHeight(height === h ? null : h))))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select className="input !w-auto py-1" value={part} onChange={(e) => (setPart(e.target.value), setShown(PAGE))} aria-label="Part">
+          <select className="input input-sm w-auto" value={part} onChange={(e) => (setPart(e.target.value), setShown(PAGE))} aria-label="Part">
             <option value="">Every part</option>
             {parts.map((p) => (
               <option key={p} value={p}>
@@ -243,7 +243,7 @@ export default function Library() {
               </option>
             ))}
           </select>
-          <select className="input !w-auto py-1" value={printer ?? ""} onChange={(e) => (setPrinter(e.target.value ? Number(e.target.value) : null), setShown(PAGE))} aria-label="Fits printer">
+          <select className="input input-sm w-auto" value={printer ?? ""} onChange={(e) => (setPrinter(e.target.value ? Number(e.target.value) : null), setShown(PAGE))} aria-label="Fits printer">
             <option value="">Any printer</option>
             {d.printers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -251,14 +251,14 @@ export default function Library() {
               </option>
             ))}
           </select>
-          <input className="input min-w-0 flex-1 py-1" placeholder="Search names, e.g. grid roof" value={text} onChange={(e) => (setText(e.target.value), setShown(PAGE))} />
+          <input className="input input-sm min-w-0 flex-1" placeholder="Search names, e.g. grid roof" value={text} onChange={(e) => (setText(e.target.value), setShown(PAGE))} />
         </div>
       </div>
 
-      <div className="flex items-center justify-between text-sm text-muted">
+      <div className="flex items-center justify-between text-sm text-fg-muted">
         <span>{int(list.length)} files</span>
         {list.length > 0 && (
-          <button className="text-teal" onClick={() => setPicked(new Set([...picked, ...list.map((f) => f.id)]))}>
+          <button className="btn-quiet btn-sm" onClick={() => setPicked(new Set([...picked, ...list.map((f) => f.id)]))}>
             Tick all {list.length}
           </button>
         )}
@@ -273,17 +273,17 @@ export default function Library() {
           Show more ({list.length - shown} left)
         </button>
       )}
-      {list.length === 0 && <Empty>Nothing matches. Try fewer filters.</Empty>}
+      {list.length === 0 && <Empty title="Nothing matches">Try fewer filters.</Empty>}
 
         </>
       )}
       {picked.size > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/95 px-4 py-3 backdrop-blur">
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-edge bg-surface-canvas/95 px-4 py-3 backdrop-blur">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 text-sm">
             <b>{picked.size} ticked</b>
-            <span className="text-muted tabular">{mb(pickedFiles.reduce((a, f) => a + f.bytes, 0))}</span>
+            <span className="text-fg-muted tabular">{mb(pickedFiles.reduce((a, f) => a + f.bytes, 0))}</span>
             <span className="flex-1" />
-            <button className="text-muted" onClick={() => setPicked(new Set())}>
+            <button className="btn-quiet btn-sm" onClick={() => setPicked(new Set())}>
               Clear
             </button>
             <a className="btn-primary" href={zipUrl} download>
@@ -300,12 +300,12 @@ function FileCard({ f, slug, printers, picked, onPick }: { f: LibFile; slug: str
   const takes = f.size ? printers.filter((p) => fits(f.size!, p.bed)) : [];
   const [view, setView] = useState(false);
   return (
-    <li className={`card relative flex flex-col overflow-hidden ${picked ? "border-ginger ring-2 ring-ginger/30" : ""}`}>
-      <button className="absolute right-2 top-2 z-10 rounded-md border border-line bg-card/80 px-1.5 py-0.5 text-[11px] font-semibold text-ink2 hover:border-ginger hover:text-ink" onClick={() => setView(true)} aria-label={`See ${f.title} in 3D`}>
+    <li className={`card relative flex flex-col overflow-hidden ${picked ? "border-accent-teal ring-2 ring-accent-teal/30" : ""}`}>
+      <button className="absolute right-2 top-2 z-10 rounded-md border border-edge bg-surface-raised/80 px-1.5 py-0.5 text-[11px] font-semibold text-fg-secondary hover:border-accent-teal hover:text-fg" onClick={() => setView(true)} aria-label={`See ${f.title} in 3D`}>
         3D
       </button>
       {view && <ModelDialog slug={slug} file={f} onClose={() => setView(false)} />}
-      <button className="relative block bg-bg2" onClick={onPick} aria-pressed={picked} aria-label={`Tick ${f.title}`}>
+      <button className="relative block bg-surface-sunken" onClick={onPick} aria-pressed={picked} aria-label={`Tick ${f.title}`}>
         <img
           src={`/api/libraries/${slug}/files/${f.id}/thumb.png`}
           alt=""
@@ -316,27 +316,27 @@ function FileCard({ f, slug, printers, picked, onPick }: { f: LibFile; slug: str
           // Not rendered yet (a big model, before the index has finished): show the part name instead of a broken image.
           onError={(e) => (e.currentTarget.style.visibility = "hidden")}
         />
-        <span className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md border text-xs ${picked ? "border-ginger bg-ginger text-bg" : "border-line bg-card/80"}`}>{picked ? "✓" : ""}</span>
+        <span className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md border text-xs ${picked ? "border-accent-teal bg-accent-teal text-surface-canvas" : "border-edge bg-surface-raised/80"}`}>{picked ? "✓" : ""}</span>
       </button>
       <div className="flex flex-1 flex-col gap-1 p-2 text-xs">
-        <div className="font-semibold leading-tight text-ink" title={f.path}>
+        <div className="font-semibold leading-tight text-fg" title={f.path}>
           {f.title}
         </div>
-        {f.variant && <div className="text-muted">{f.variant}</div>}
+        {f.variant && <div className="text-fg-muted">{f.variant}</div>}
         {f.size && (
-          <div className="text-muted tabular">
+          <div className="text-fg-muted tabular">
             {f.size.map((v) => Math.round(v)).join(" × ")} mm
           </div>
         )}
         <div className="flex flex-wrap gap-1">
-          {f.supports && <span className="chip border-warn/50 text-warn">supports</span>}
+          {f.supports && <span className="chip border-status-warn/50 text-status-warn">supports</span>}
           {f.tpu && <span className="chip">TPU</span>}
           {f.bodies !== null && f.bodies > 1 && <span className="chip">{f.bodies} pieces</span>}
-          {f.size && (takes.length === 0 ? <span className="chip border-bad/50 text-bad">too big</span> : takes.length < printers.length && <span className="chip">{takes.map((p) => p.code.toUpperCase()).join(", ")} only</span>)}
+          {f.size && (takes.length === 0 ? <span className="chip border-status-bad/50 text-status-bad">too big</span> : takes.length < printers.length && <span className="chip">{takes.map((p) => p.code.toUpperCase()).join(", ")} only</span>)}
         </div>
-        <div className="mt-auto flex items-center justify-between pt-1 text-muted tabular">
+        <div className="mt-auto flex items-center justify-between pt-1 text-fg-muted tabular">
           <span>{mb(f.bytes)}</span>
-          <a className="font-semibold text-teal" href={`/api/libraries/${slug}/files/${f.id}/raw`} download>
+          <a className="font-semibold text-accent-teal" href={`/api/libraries/${slug}/files/${f.id}/raw`} download>
             Download
           </a>
         </div>

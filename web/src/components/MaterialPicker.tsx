@@ -21,7 +21,7 @@ export function MaterialPicker({ value, onChange, disabled, label = "Material" }
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       <select
-        className="input !w-auto max-w-full py-1"
+        className="input input-sm w-auto max-w-full"
         aria-label={label}
         value={value}
         disabled={disabled}

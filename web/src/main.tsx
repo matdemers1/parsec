@@ -5,6 +5,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout, LegacyRedirect, ProjectGate } from "./components/Layout.tsx";
 import { ProjectFrame } from "./components/ProjectFrame.tsx";
 import "./index.css";
+import { AskProvider } from "./components/dialog.tsx";
 import { ToastProvider } from "./lib/toast.tsx";
 import { installDiagnostics } from "./lib/diag.ts";
 import Account from "./pages/Account.tsx";
@@ -73,41 +74,43 @@ createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <BrowserRouter>
-          <Routes>
-            <Route path="/signin" element={<SignIn />} />
-            <Route path="/signup" element={<SignUp />} />
-            <Route path="/invite/:token" element={<Invite />} />
-            <Route path="/reset/:token" element={<ResetPassword />} />
-            <Route path="/s/:token" element={<Share />} />
-            {LEGACY.map((p) => (
-              <Route key={p} path={`/${p}`} element={<LegacyRedirect />} />
-            ))}
-            <Route element={<Layout />}>
-              <Route path="/" element={<WorkspaceHome />} />
-              <Route path="/p/:slug" element={<ProjectFrame />}>
-                {projectPages}
+          <AskProvider>
+            <Routes>
+              <Route path="/signin" element={<SignIn />} />
+              <Route path="/signup" element={<SignUp />} />
+              <Route path="/invite/:token" element={<Invite />} />
+              <Route path="/reset/:token" element={<ResetPassword />} />
+              <Route path="/s/:token" element={<Share />} />
+              {LEGACY.map((p) => (
+                <Route key={p} path={`/${p}`} element={<LegacyRedirect />} />
+              ))}
+              <Route element={<Layout />}>
+                <Route path="/" element={<WorkspaceHome />} />
+                <Route path="/p/:slug" element={<ProjectFrame />}>
+                  {projectPages}
+                </Route>
+                <Route path="/projects" element={<Projects />} />
+                <Route path="/projects/new" element={<NewProjectStart />} />
+                {/* The guided New project flow (PARSEC-T-6.7): beside the project frame, which a draft has no use for. */}
+                <Route path="/p/:slug/setup" element={<ProjectSetup />} />
+                <Route path="/schedule" element={<Schedule />} />
+                <Route path="/printers" element={<Printers />} />
+                <Route path="/stats" element={<Stats />} />
+                <Route path="/printers/:code" element={<PrinterPage />} />
+                <Route path="/dropoffs" element={<DropOffs />} />
+                <Route path="/account" element={<Account />} />
+                <Route path="/changes" element={<Changes />} />
+                <Route path="/admin" element={<Admin />} />
+                <Route path="/admin/:tab" element={<Admin />} />
+                <Route path="/filament" element={<Shelf />} />
+                <Route path="/common" element={<Common />} />
+                <Route path="/library" element={<LibraryIndex />} />
+                <Route path="/library/:slug" element={<Library />} />
+                <Route path="/library/:slug/kits/:id" element={<KitPage />} />
+                <Route path="*" element={<NotFound />} />
               </Route>
-              <Route path="/projects" element={<Projects />} />
-              <Route path="/projects/new" element={<NewProjectStart />} />
-              {/* The guided New project flow (PARSEC-T-6.7): beside the project frame, which a draft has no use for. */}
-              <Route path="/p/:slug/setup" element={<ProjectSetup />} />
-              <Route path="/schedule" element={<Schedule />} />
-              <Route path="/printers" element={<Printers />} />
-              <Route path="/stats" element={<Stats />} />
-              <Route path="/printers/:code" element={<PrinterPage />} />
-              <Route path="/dropoffs" element={<DropOffs />} />
-              <Route path="/account" element={<Account />} />
-              <Route path="/changes" element={<Changes />} />
-              <Route path="/admin" element={<Admin />} />
-              <Route path="/admin/:tab" element={<Admin />} />
-              <Route path="/filament" element={<Shelf />} />
-              <Route path="/common" element={<Common />} />
-              <Route path="/library" element={<LibraryIndex />} />
-              <Route path="/library/:slug" element={<Library />} />
-              <Route path="/library/:slug/kits/:id" element={<KitPage />} />
-              <Route path="*" element={<NotFound />} />
-            </Route>
-          </Routes>
+            </Routes>
+          </AskProvider>
         </BrowserRouter>
       </ToastProvider>
     </QueryClientProvider>

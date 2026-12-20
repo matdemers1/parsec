@@ -46,7 +46,7 @@ export default function ResetPassword() {
             <p className="text-sm text-fg-muted">Checking the link…</p>
           ) : !link ? (
             <div className="space-y-2">
-              <h1 className="text-[28px] font-semibold leading-tight">This link doesn't work</h1>
+              <h1 className="title">This link doesn't work</h1>
               <p className="text-sm text-fg-muted">It's been used, it expired, or a newer one replaced it. Ask an admin for a new one.</p>
               <Link className="btn-ghost w-full" to="/signin">
                 Go to sign in
@@ -55,7 +55,7 @@ export default function ResetPassword() {
           ) : (
             <form onSubmit={submit} className="space-y-4">
               <div>
-                <h1 className="text-[28px] font-semibold leading-tight">Choose a new password</h1>
+                <h1 className="title">Choose a new password</h1>
                 <p className="mt-1 text-sm text-fg-secondary">
                   For <b>{link.email}</b>. {link.madeBy} made this link for you.
                 </p>

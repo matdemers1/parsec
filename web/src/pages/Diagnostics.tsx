@@ -1,8 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Spinner } from "../components/bits.tsx";
-import { Panel, Pill, Segmented, type Tone } from "../components/ui.tsx";
+import { Loading } from "../components/bits.tsx";
+import { DataTable, Panel, Pill, Segmented, type Tone } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { useToast } from "../lib/toast.tsx";
@@ -108,128 +108,85 @@ function Storage() {
   const d = q.data;
   return (
     <Panel title="Storage" right={<span className="text-xs text-fg-muted">{d ? `Database ${size(d.database.bytes)} · ${d.printerDays} printer-days of readings` : ""}</span>}>
-      {q.isLoading && <Spinner />}
+      {!q.data && <Loading inline q={q} what="the storage report" />}
       {d && (
-        <div className="grid gap-4 p-4 lg:grid-cols-2">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="label text-left">
-                <th className="py-1 font-medium">Table</th>
-                <th className="py-1 text-right font-medium">Rows</th>
-                <th className="py-1 text-right font-medium">Size</th>
-                <th className="py-1 text-right font-medium">Per printer-day</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-edge">
-              {d.tables.map((t) => (
-                <tr key={t.name}>
-                  <td className="py-1.5 font-mono text-xs">{t.name}</td>
-                  <td className="py-1.5 text-right tabular">{t.rows.toLocaleString()}</td>
-                  <td className="py-1.5 text-right tabular">{size(t.bytes)}</td>
-                  <td className="py-1.5 text-right tabular">{size(t.perPrinterDay)}</td>
-                </tr>
-              ))}
-              <tr>
-                <td className="py-1.5 font-mono text-xs">WAL (pg_wal)</td>
-                <td />
-                <td className="py-1.5 text-right tabular">{d.walBytes === null ? "can't see" : size(d.walBytes)}</td>
-                <td />
-              </tr>
-            </tbody>
-          </table>
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="label text-left">
-                <th className="py-1 font-medium">Raw archive</th>
-                <th className="py-1 text-right font-medium">Days</th>
-                <th className="py-1 text-right font-medium">Gzipped</th>
-                <th className="py-1 text-right font-medium">Per day</th>
-                <th className="py-1 text-right font-medium" title="Today's file, written as messages arrive and gzipped after midnight UTC">
-                  Today so far
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-edge">
-              {d.raw.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="py-2 text-fg-muted">
-                    Nothing archived yet.
-                  </td>
-                </tr>
-              )}
-              {d.raw.map((r) => (
-                <tr key={r.printerId}>
-                  <td className="py-1.5">Printer {r.printerId}</td>
-                  <td className="py-1.5 text-right tabular">{r.days}</td>
-                  <td className="py-1.5 text-right tabular">{size(r.gzBytes)}</td>
-                  <td className="py-1.5 text-right tabular">{size(r.perDay)}</td>
-                  <td className="py-1.5 text-right tabular">{size(r.todayBytes)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="grid gap-x-4 py-2 lg:grid-cols-2">
+          <DataTable
+            fit
+            label="Tables"
+            rowKey={(t) => t.name}
+            rows={[...d.tables, { name: "WAL (pg_wal)", rows: null, bytes: d.walBytes, perPrinterDay: null }]}
+            columns={[
+              { head: "Table", cell: (t) => t.name, className: "break-all" },
+              { head: "Rows", right: true, cell: (t) => t.rows?.toLocaleString() ?? "" },
+              { head: "Size", right: true, cell: (t) => (t.bytes === null ? "can't see" : size(t.bytes)) },
+              { head: "Per printer-day", right: true, cell: (t) => (t.rows === null ? "" : size(t.perPrinterDay)) },
+            ]}
+          />
+          <DataTable
+            label="Raw archive"
+            rowKey={(r) => r.printerId}
+            rows={d.raw}
+            empty="No raw printer messages archived yet."
+            columns={[
+              { head: "Raw archive", cell: (r) => `Printer ${r.printerId}` },
+              { head: "Days", right: true, cell: (r) => r.days },
+              { head: "Gzipped", right: true, cell: (r) => size(r.gzBytes) },
+              { head: "Per day", right: true, cell: (r) => size(r.perDay) },
+              { head: "Today so far", title: "Today's file, written as messages arrive and gzipped after midnight UTC", right: true, cell: (r) => size(r.todayBytes) },
+            ]}
+          />
         </div>
       )}
     </Panel>
   );
 }
 
+const week = (p: Health) => p.windows.find((w) => w.hours === 168);
+
 function Connections() {
   const q = useQuery({ queryKey: ["admin", "diag", "health"], queryFn: () => api<{ printers: Health[] }>("/api/admin/diag/health"), refetchInterval: 30_000 });
   const printers = q.data?.printers ?? [];
   return (
     <Panel title="Printer connections" right={<span className="text-xs text-fg-muted">From the change log; uptime counts only while {BRAND.name} watched it</span>}>
-      {q.isLoading && <Spinner />}
-      {!q.isLoading && !printers.length && <p className="px-4 py-6 text-sm text-fg-muted">No printers yet.</p>}
-      {printers.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-sm">
-            <thead>
-              <tr className="label text-left">
-                <th className="px-4 py-2 font-medium">Printer</th>
-                <th className="px-2 py-2 font-medium">Connection</th>
-                <th className="px-2 py-2 text-right font-medium">Up, 24 h</th>
-                <th className="px-2 py-2 text-right font-medium">Up, 7 d</th>
-                <th className="px-2 py-2 text-right font-medium" title="Connections that came up and then dropped">
-                  Drops, 7 d
-                </th>
-                <th className="px-2 py-2 text-right font-medium" title="Failed connection attempts (at most one per 10 minutes is kept)">
-                  Errors, 7 d
-                </th>
-                <th className="px-4 py-2 text-right font-medium">Last report</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-edge">
-              {printers.map((p) => {
-                const [day, week] = [p.windows.find((w) => w.hours === 24), p.windows.find((w) => w.hours === 168)];
+      {!q.data && <Loading inline q={q} what="the connections" />}
+      {q.data && (
+        <DataTable
+          label="Printer connections"
+          rowKey={(p) => p.printerId}
+          rows={printers}
+          empty="No printers yet."
+          columns={[
+            {
+              head: "Printer",
+              cell: (p) => (
+                <>
+                  <div className="font-medium">{p.name}</div>
+                  <div className="text-xs font-normal text-fg-muted">{p.ownerEmail}</div>
+                  {p.error && !p.connected && <div className="mt-1 max-w-sm text-xs font-normal text-status-bad">{p.error}</div>}
+                </>
+              ),
+            },
+            {
+              head: "Connection",
+              cell: (p) => {
                 // Connected but nothing heard for 15 minutes: a session that's open but silent, worth a look.
                 const quiet = p.connected && (!p.lastReportAt || Date.now() - Date.parse(p.lastReportAt) > 15 * 60_000);
                 return (
-                  <tr key={p.printerId} className="align-top">
-                    <td className="px-4 py-2.5">
-                      <div className="font-medium">{p.name}</div>
-                      <div className="text-xs text-fg-muted">{p.ownerEmail}</div>
-                      {p.error && !p.connected && <div className="mt-1 max-w-sm text-xs text-status-bad">{p.error}</div>}
-                    </td>
-                    <td className="px-2 py-2.5">
-                      <Pill tone={p.transport === "none" ? "muted" : quiet ? "warn" : p.connected ? "good" : "bad"} dot title={quiet ? "Connected, but no report for over 15 minutes" : undefined}>
-                        {TRANSPORT[p.transport]}
-                        {p.transport !== "none" && (quiet ? " · up, quiet" : p.connected ? " · up" : " · down")}
-                      </Pill>
-                    </td>
-                    <td className="px-2 py-2.5 text-right tabular">{pct(day?.uptime ?? null)}</td>
-                    <td className="px-2 py-2.5 text-right tabular">{pct(week?.uptime ?? null)}</td>
-                    <td className={`px-2 py-2.5 text-right tabular ${week?.drops ? "text-status-warn" : ""}`}>{week?.drops ?? 0}</td>
-                    <td className={`px-2 py-2.5 text-right tabular ${week?.errors ? "text-status-bad" : ""}`}>{week?.errors ?? 0}</td>
-                    <td className="px-4 py-2.5 text-right text-xs text-fg-muted" title={p.lastReportAt ? new Date(p.lastReportAt).toLocaleString() : undefined}>
-                      {p.lastReportAt ? ago(p.lastReportAt) : "never"}
-                    </td>
-                  </tr>
+                  <Pill tone={p.transport === "none" ? "muted" : quiet ? "warn" : p.connected ? "good" : "bad"} dot title={quiet ? "Connected, but no report for over 15 minutes" : undefined}>
+                    {TRANSPORT[p.transport]}
+                    {p.transport !== "none" && (quiet ? " · up, quiet" : p.connected ? " · up" : " · down")}
+                  </Pill>
                 );
-              })}
-            </tbody>
-          </table>
-        </div>
+              },
+            },
+            { head: "Up, 24 h", right: true, cell: (p) => pct(p.windows.find((w) => w.hours === 24)?.uptime ?? null) },
+            { head: "Up, 7 d", right: true, cell: (p) => pct(week(p)?.uptime ?? null) },
+            { head: "Drops, 7 d", title: "Connections that came up and then dropped", right: true, cell: (p) => <span className={week(p)?.drops ? "text-status-warn" : ""}>{week(p)?.drops ?? 0}</span> },
+            { head: "Errors, 7 d", title: "Failed connection attempts (at most one per 10 minutes is kept)", right: true, cell: (p) => <span className={week(p)?.errors ? "text-status-bad" : ""}>{week(p)?.errors ?? 0}</span> },
+            { head: "Last report", right: true, cell: (p) => <span title={p.lastReportAt ? new Date(p.lastReportAt).toLocaleString() : undefined}>{p.lastReportAt ? ago(p.lastReportAt) : "never"}</span> },
+          ]}
+        />
       )}
     </Panel>
   );
@@ -249,8 +206,8 @@ function Reports() {
   };
   return (
     <Panel title="Problem reports" right={<Segmented label="Which reports" options={[{ id: "open", label: "Open" }, { id: "closed", label: "Closed" }]} value={status} onChange={setStatus} />}>
-      {q.isLoading && <Spinner />}
-      {!q.isLoading && !reports.length && <p className="px-4 py-6 text-sm text-fg-muted">{status === "open" ? "Nothing open." : "None closed yet."}</p>}
+      {!q.data && <Loading inline q={q} what="the reports" />}
+      {q.data && !reports.length && <p className="px-4 py-6 text-sm text-fg-muted">{status === "open" ? "Nothing open." : "None closed yet."}</p>}
       <div className="divide-y divide-edge">
         {reports.map((r) => (
           <div key={r.id}>
@@ -283,7 +240,7 @@ function ReportDetail({ id }: { id: number }) {
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  if (q.isLoading || !q.data) return <Spinner />;
+  if (!q.data) return <Loading inline q={q} what="this report" />;
   const r = q.data;
   return (
     <div className="space-y-4 bg-surface-sunken/40 px-4 py-4 text-sm">
@@ -330,7 +287,7 @@ function ReportDetail({ id }: { id: number }) {
       </div>
       <label className="block space-y-1">
         <span className="label">Note (what it was, what fixed it)</span>
-        <textarea className="input min-h-[64px] py-2 text-sm" value={reply ?? r.reply} onChange={(e) => setReply(e.target.value)} />
+        <textarea className="input min-h-[64px] py-2" value={reply ?? r.reply} onChange={(e) => setReply(e.target.value)} />
       </label>
       <div className="flex gap-2">
         {r.status === "open" ? (
@@ -392,7 +349,7 @@ function Events() {
         <input className="input w-44 font-mono" placeholder="Problem ID" value={request} onChange={(e) => setRequest(e.target.value)} aria-label="Problem ID" />
         {user && (
           <button
-            className="btn-ghost text-xs"
+            className="btn-ghost btn-sm"
             onClick={() => {
               const next = new URLSearchParams(params);
               next.delete("user");
@@ -403,8 +360,8 @@ function Events() {
           </button>
         )}
       </div>
-      {q.isLoading && <Spinner />}
-      {!q.isLoading && !events.length && <p className="px-4 py-6 text-sm text-fg-muted">Nothing matches.</p>}
+      {!q.data && <Loading inline q={q} what="the events" />}
+      {q.data && !events.length && <p className="px-4 py-6 text-sm text-fg-muted">Nothing matches.</p>}
       {events.length > 0 && (
         <div className="px-4 py-2">
           <EventList events={events} />

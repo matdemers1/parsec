@@ -49,7 +49,7 @@ export default function SignIn() {
             <span className="text-xl font-semibold tracking-tight">{BRAND.name}</span>
           </div>
           <div>
-            <h1 className="text-[28px] font-semibold leading-tight">Sign in</h1>
+            <h1 className="title">Sign in</h1>
             <p className="mt-1 text-sm text-fg-muted">Your projects, printers and schedule.</p>
           </div>
           {/* A fixed message, not text from the URL, so a crafted link can't put words on the sign-in page. */}

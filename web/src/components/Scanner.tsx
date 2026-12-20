@@ -176,8 +176,8 @@ export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
       {on ? (
         <div className="relative overflow-hidden rounded-xl bg-black">
           <video ref={video} className="aspect-[4/3] w-full object-cover" playsInline muted aria-label="Camera" />
-          <div className="pointer-events-none absolute inset-x-[12%] top-1/2 h-[30%] -translate-y-1/2 rounded-lg border-2 border-ginger/80" />
-          <button className="btn-ghost absolute bottom-2 right-2 bg-bg/80 text-sm" onClick={() => setOn(false)}>
+          <div className="pointer-events-none absolute inset-x-[12%] top-1/2 h-[30%] -translate-y-1/2 rounded-lg border-2 border-accent-teal/80" />
+          <button className="btn-ghost absolute bottom-2 right-2 bg-surface-canvas/80" onClick={() => setOn(false)}>
             Stop camera
           </button>
         </div>
@@ -198,7 +198,7 @@ export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
           </label>
         </div>
       )}
-      {error && <p className="text-sm text-bad">{error}</p>}
+      {error && <p className="text-sm text-status-bad">{error}</p>}
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -207,7 +207,7 @@ export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
         }}
       >
         <input
-          className="input min-w-0 flex-1 text-sm"
+          className="input min-w-0 flex-1"
           placeholder="Or type the number, or scan with a USB scanner"
           aria-label="Barcode"
           inputMode="text"
@@ -215,7 +215,7 @@ export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
         />
-        <button className="btn-ghost text-sm" disabled={!typed.trim()}>
+        <button className="btn-ghost" disabled={!typed.trim()}>
           Look up
         </button>
       </form>

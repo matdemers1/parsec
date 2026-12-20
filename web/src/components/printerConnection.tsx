@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
-import { ago } from "../lib/format.ts";
+import { ago, plateNo } from "../lib/format.ts";
 import { STALE_MS, type PrinterLive } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { useSession } from "../lib/session.tsx";
@@ -11,6 +11,7 @@ import type { SendablePlate } from "./printerJobs.tsx";
 import { Pill, type Tone } from "./ui.tsx";
 import { RelayLine, RelayPicker, type RelayState } from "./Relays.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { Dialog, DialogActions } from "./dialog.tsx";
 
 /**
  * A printer's connection in the screens (PARSEC-T-21.5): which way Parsec watches it, how that's going, and what each
@@ -107,9 +108,9 @@ export function CloudPrintButton({ printer, plate, primary }: { printer: { id: n
   return (
     <>
       <button
-        className={`${primary ? "btn-primary" : "btn-ghost"} min-h-[28px] shrink-0 px-2.5 text-xs`}
+        className={`${primary ? "btn-primary" : "btn-ghost"} btn-sm shrink-0`}
         onClick={() => setOpen(true)}
-        title={`Print #${plate.seq} on ${printer.name} from Bambu Studio or Handy`}
+        title={`Print ${plateNo(plate.seq)} on ${printer.name} from Bambu Studio or Handy`}
       >
         <Icon name="download" className="h-3.5 w-3.5" />
         Print
@@ -130,41 +131,29 @@ export function CloudPrintDialog({ printer, plate, onClose }: { printer: { id: n
   const started = useMutation({
     mutationFn: () => api(`/api/p/${plate.slug}/plates/${plate.id}/start`, { method: "POST" }),
     onSuccess: () => {
-      toast({ text: `${plate.project} #${plate.seq} marked as printing on ${printer.name}`, tone: "good" });
+      toast({ text: `${plate.project} ${plateNo(plate.seq)} marked as printing on ${printer.name}`, tone: "good" });
       void qc.invalidateQueries();
       onClose();
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose]);
   const step = (n: number, body: ReactNode) => (
     <li className="flex gap-3">
-      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-surface-sunken font-mono text-xs text-fg-secondary">{n}</span>
+      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-surface-sunken tabular text-xs text-fg-secondary">{n}</span>
       <div className="min-w-0 flex-1 space-y-1 text-sm">{body}</div>
     </li>
   );
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal
-        aria-label={`Print plate #${plate.seq} on ${printer.name}`}
-        className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-2xl border border-edge-strong bg-surface-raised p-5 shadow-2xl sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold">
-            Print {plate.project} #{String(plate.seq).padStart(4, "0")} on {printer.name}
-          </h2>
-          <p className="flex items-center gap-2 text-sm text-fg-secondary">
-            <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ background: plate.hex }} />
-            {plate.filament} · {plate.pieces} pieces
-          </p>
-        </div>
+    <Dialog
+      title={`Print ${plate.project} ${plateNo(plate.seq)} on ${printer.name}`}
+      sub={
+        <span className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full filament-edge" style={{ background: plate.hex }} />
+          {plate.filament} · {plate.pieces} pieces
+        </span>
+      }
+      onClose={onClose}
+    >
         <p className="rounded-lg bg-surface-sunken px-3 py-2 text-xs text-fg-secondary">
           {printer.name} is watched through Bambu's cloud, where Bambu only lets its own apps start prints. Print it from Bambu Studio or Handy;
           {BRAND.name} spots the job by its file name and starts the plate itself.
@@ -174,7 +163,7 @@ export function CloudPrintDialog({ printer, plate, onClose }: { printer: { id: n
             1,
             <>
               <a
-                className="btn-primary min-h-[32px] px-3 text-xs"
+                className="btn-primary btn-sm"
                 href={`/api/p/${plate.slug}/plates/${plate.id}/3mf`}
                 download
                 onClick={() => setDownloaded(true)}
@@ -205,16 +194,15 @@ export function CloudPrintDialog({ printer, plate, onClose }: { printer: { id: n
         <p className="text-xs text-fg-muted">
           When the printer starts, the plate moves to printing here within a few seconds. If it doesn't (a renamed file, say), mark it yourself.
         </p>
-        <div className="flex flex-wrap justify-end gap-2">
+        <DialogActions>
           <button className="btn-ghost" disabled={started.isPending} onClick={() => started.mutate()}>
             I started it myself
           </button>
           <button className={downloaded ? "btn-primary" : "btn-ghost"} onClick={onClose}>
             Done
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogActions>
+    </Dialog>
   );
 }
 
@@ -451,7 +439,7 @@ function History({ data }: { data: History | undefined }) {
         </ul>
       )}
       {data.events.length > 6 && (
-        <button className="text-xs text-accent-teal" onClick={() => setAll(!all)}>
+        <button className="btn-quiet btn-sm" onClick={() => setAll(!all)}>
           {all ? "Fewer" : `All ${data.events.length}`}
         </button>
       )}

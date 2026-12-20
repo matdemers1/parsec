@@ -52,7 +52,7 @@ export default function SignUp() {
             <p className="text-sm text-fg-muted">Loading…</p>
           ) : session?.authenticated ? (
             <div className="space-y-3">
-              <h1 className="text-[28px] font-semibold leading-tight">You're signed in</h1>
+              <h1 className="title">You're signed in</h1>
               <p className="text-sm text-fg-muted">You already have an account.</p>
               <Link to="/" className="btn-primary w-full">
                 Go to {BRAND.name}
@@ -63,7 +63,7 @@ export default function SignUp() {
               <span className="grid h-12 w-12 place-items-center rounded-xl bg-accent-teal/15 text-accent-teal">
                 <Icon name="check" className="h-6 w-6" />
               </span>
-              <h1 className="text-[28px] font-semibold leading-tight">Request sent</h1>
+              <h1 className="title">Request sent</h1>
               <p className="text-sm text-fg-secondary">
                 An admin has been told. Once they let you in, sign in with <b>{email}</b> and the password you just chose.
               </p>
@@ -74,7 +74,7 @@ export default function SignUp() {
             </div>
           ) : closed ? (
             <div className="space-y-3">
-              <h1 className="text-[28px] font-semibold leading-tight">Accounts are invite only</h1>
+              <h1 className="title">Accounts are invite only</h1>
               <p className="text-sm text-fg-muted">{BRAND.name} isn't taking requests right now. Ask someone who uses it for an invite link.</p>
               <Link to="/signin" className="btn-ghost w-full">
                 Back to sign in
@@ -83,7 +83,7 @@ export default function SignUp() {
           ) : (
             <form onSubmit={submit} className="space-y-4">
               <div>
-                <h1 className="text-[28px] font-semibold leading-tight">Ask for an account</h1>
+                <h1 className="title">Ask for an account</h1>
                 <p className="mt-1 text-sm text-fg-muted">An admin reviews every request. Have an invite link? Open that instead and you're in straight away.</p>
               </div>
               <label className="block space-y-1">

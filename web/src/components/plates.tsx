@@ -2,10 +2,13 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Plate, type PlateLive, type Queue, type ReplanResult } from "../lib/api.ts";
-import { hours, kg, plateName } from "../lib/format.ts";
+import { hours, kg, plateName, plateNo } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { PartThumb, PlateFilaments } from "./bits.tsx";
+import { Dialog, DialogActions, Menu, MenuItem } from "./dialog.tsx";
+import { DataTable } from "./ui.tsx";
+import { Icon } from "./Layout.tsx";
 
 export function usePlateAction() {
   const { base } = useProject();
@@ -50,31 +53,29 @@ function MoveToPrinter({ plate, printers, cls }: { plate: Plate; printers: { id:
     mutationFn: (v: { printerId: number; at: "next" | "last" }) => api<{ printer: string; seq: number }>(`${base}/plates/${plate.id}/printer`, { method: "POST", json: v }),
     onSuccess: (r, v) => {
       void qc.invalidateQueries();
-      toast({ text: `${plateName(plate)} moved to ${r.printer} as #${String(r.seq).padStart(4, "0")}, ${v.at === "next" ? "next in line" : "at the back of the queue"}. It's pinned there.`, tone: "good" });
+      toast({ text: `${plateName(plate)} moved to ${r.printer} as ${plateNo(r.seq)}, ${v.at === "next" ? "next in line" : "at the back of the queue"}. It's pinned there.`, tone: "good" });
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   return (
-    <select
-      className={`btn-ghost ${cls} min-w-0 max-w-[11rem] cursor-pointer`}
-      aria-label={`Move ${plateName(plate)} to another printer`}
-      value=""
-      disabled={move.isPending}
-      onChange={(e) => {
-        const [id, at] = e.target.value.split("|");
-        if (id) move.mutate({ printerId: Number(id), at: at as "next" | "last" });
-      }}
+    <Menu
+      label={`Move ${plateName(plate)} to another printer`}
+      className={`btn-ghost whitespace-nowrap ${cls}`}
+      trigger={
+        <>
+          {move.isPending ? "Moving…" : "Move to"} <Icon name="down" className="h-3.5 w-3.5" />
+        </>
+      }
     >
-      <option value="">{move.isPending ? "Moving…" : "Move to…"}</option>
-      {printers.map((pr) => [
-        <option key={`${pr.id}n`} value={`${pr.id}|next`}>
-          {pr.name}, print next
-        </option>,
-        <option key={`${pr.id}l`} value={`${pr.id}|last`}>
-          {pr.name}, end of queue
-        </option>,
+      {printers.flatMap((pr) => [
+        <MenuItem key={`${pr.id}n`} disabled={move.isPending} hint="Prints next" onClick={() => move.mutate({ printerId: pr.id, at: "next" })}>
+          {pr.name}
+        </MenuItem>,
+        <MenuItem key={`${pr.id}l`} disabled={move.isPending} hint="End of the queue" onClick={() => move.mutate({ printerId: pr.id, at: "last" })}>
+          {pr.name}
+        </MenuItem>,
       ])}
-    </select>
+    </Menu>
   );
 }
 
@@ -83,13 +84,13 @@ export function PlateActions({ plate, big = false, moveTo = [] }: { plate: Plate
   const { canEdit, base } = useProject();
   const act = usePlateAction();
   if (!canEdit) return null;
-  const cls = big ? "flex-1 text-base" : "flex-1 text-sm";
+  const cls = big ? "flex-1" : "btn-sm flex-1";
   return (
     <div className="flex flex-wrap gap-2">
       <a className={`btn-ghost ${cls} whitespace-nowrap`} href={`${base}/plates/${plate.id}/3mf`} download>
         ⤓ 3MF
       </a>
-      {plate.status === "queued" && moveTo.length > 0 && <MoveToPrinter plate={plate} printers={moveTo} cls={big ? "text-base" : "text-sm"} />}
+      {plate.status === "queued" && moveTo.length > 0 && <MoveToPrinter plate={plate} printers={moveTo} cls={big ? "" : "btn-sm"} />}
       {plate.status === "queued" && (
         <button
           className={`btn-ghost ${cls} whitespace-nowrap`}
@@ -119,19 +120,19 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
   return (
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
-        <Link to={to(`/plates/${plate.id}`)} className="font-mono text-sm font-semibold hover:text-ginger">
+        <Link to={to(`/plates/${plate.id}`)} className="tabular text-sm font-semibold hover:text-accent-teal">
           {plateName(plate)}
         </Link>
         <PlateFilaments filament={plate.filament} filaments={plate.filaments} />
         <span className="chip">{plate.preset === "strength" ? "Strength" : "Standard"}</span>
-        {plate.failCount > 0 && <span className="chip border-bad/50 text-bad">retry ×{plate.failCount}</span>}
+        {plate.failCount > 0 && <span className="chip border-status-bad/50 text-status-bad">retry ×{plate.failCount}</span>}
         {plate.pinned && plate.status === "queued" && (
-          <span className="chip border-teal/50 text-teal" title={plate.editedAt ? "Edited by hand; re-planning leaves it as it is" : "Re-planning leaves it as it is"}>
+          <span className="chip border-accent-teal/50 text-accent-teal" title={plate.editedAt ? "Edited by hand; re-planning leaves it as it is" : "Re-planning leaves it as it is"}>
             pinned
           </span>
         )}
       </div>
-      <div className="mt-1 text-xs text-muted tabular">
+      <div className="mt-1 text-xs text-fg-muted tabular">
         {plate.pieces} pcs · {kg(plate.grams)} · {hours(plate.hours)}
         {falcon && ` · needed by p.${plate.minPage}`}
         {plate.step && ` · for ${plate.step.section} › ${plate.step.name}`}
@@ -141,10 +142,10 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
           {plate.items.slice(0, 6).map((i) => (
             <div key={i.elem} className="relative">
               <PartThumb elem={i.elem} size={44} />
-              <span className="absolute -bottom-1 -right-1 rounded-full bg-bg px-1 text-[10px] font-semibold tabular">×{i.count}</span>
+              <span className="absolute -bottom-1 -right-1 rounded-full bg-surface-canvas px-1 text-[10px] font-semibold tabular">×{i.count}</span>
             </div>
           ))}
-          {plate.items.length > 6 && <span className="self-center text-xs text-muted">+{plate.items.length - 6}</span>}
+          {plate.items.length > 6 && <span className="self-center text-xs text-fg-muted">+{plate.items.length - 6}</span>}
         </div>
       )}
     </div>
@@ -159,7 +160,7 @@ export function PlateSummary({ plate, compact = false }: { plate: Plate; compact
  * Pause a printer for this project, or bring it back (PARSEC-T-13.2): its queued plates move to the other printers, and
  * back again when it resumes. For the owner, who sets the project's printers.
  */
-export function PauseButton({ printerId, className = "text-xs text-teal" }: { printerId: number; className?: string }) {
+export function PauseButton({ printerId, className = "text-xs text-accent-teal" }: { printerId: number; className?: string }) {
   const { base, info, isOwner } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
@@ -207,7 +208,7 @@ export function ReplanButton({ className = "btn-ghost" }: { className?: string }
   });
   const delta = (a: number, b: number, f: (v: number) => string) => {
     const d = b - a;
-    return <span className={d > 0.005 ? "text-bad" : d < -0.005 ? "text-good" : "text-muted"}>{Math.abs(d) < 0.005 ? "no change" : `${d > 0 ? "+" : "−"}${f(Math.abs(d))}`}</span>;
+    return <span className={d > 0.005 ? "text-status-bad" : d < -0.005 ? "text-status-good" : "text-fg-muted"}>{Math.abs(d) < 0.005 ? "no change" : `${d > 0 ? "+" : "−"}${f(Math.abs(d))}`}</span>;
   };
   return (
     <>
@@ -215,49 +216,35 @@ export function ReplanButton({ className = "btn-ghost" }: { className?: string }
         {dry.isPending ? "Working it out…" : "Re-plan…"}
       </button>
       {preview && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={() => setPreview(null)}>
-          <div role="dialog" aria-modal className="w-full max-w-md space-y-3 rounded-t-3xl border border-line bg-card p-5 sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-base font-semibold">Re-plan the queue?</h2>
-            <p className="text-sm text-muted">
-              {preview.before.plates} queued plates are replaced. Printing, printed{preview.kept ? ` and ${preview.kept} pinned` : " and pinned"} plates stay as they are.
-            </p>
-            <table className="w-full text-sm tabular">
-              <thead>
-                <tr className="text-left text-xs text-muted">
-                  <th className="font-normal" />
-                  <th className="font-normal">Now</th>
-                  <th className="font-normal">After</th>
-                  <th className="font-normal">Change</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(
-                  [
-                    ["Plates", preview.before.plates, preview.after.plates, (v: number) => String(Math.round(v))],
-                    ["Plastic", preview.before.grams, preview.after.grams, kg],
-                    ["Printer time", preview.before.hours, preview.after.hours, hours],
-                  ] as const
-                ).map(([label, a, b, f]) => (
-                  <tr key={label} className="border-t border-line">
-                    <td className="py-1.5">{label}</td>
-                    <td>{f(a)}</td>
-                    <td>{f(b)}</td>
-                    <td>{delta(a, b, f)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {preview.needsSplit.length > 0 && <p className="text-xs text-muted">{preview.needsSplit.length} part types fit no printer and stay out of the plan.</p>}
-            <div className="flex justify-end gap-2">
-              <button className="btn-ghost" onClick={() => setPreview(null)}>
-                Cancel
-              </button>
-              <button className="btn-primary" disabled={apply.isPending} onClick={() => apply.mutate()}>
-                {apply.isPending ? "Re-planning…" : "Re-plan"}
-              </button>
-            </div>
+        <Dialog title="Re-plan the queue?" sub={`${preview.before.plates} queued plates are replaced. Printing, printed${preview.kept ? ` and ${preview.kept} pinned` : " and pinned"} plates stay as they are.`} width="sm" busy={apply.isPending} onClose={() => setPreview(null)}>
+          <div className="-mx-5">
+            <DataTable
+              fit
+              label="What changes"
+              rowKey={(r) => r.label}
+              rows={[
+                { label: "Plates", a: preview.before.plates, b: preview.after.plates, f: (v: number) => String(Math.round(v)) },
+                { label: "Plastic", a: preview.before.grams, b: preview.after.grams, f: kg },
+                { label: "Printer time", a: preview.before.hours, b: preview.after.hours, f: hours },
+              ]}
+              columns={[
+                { head: "", cell: (r) => r.label },
+                { head: "Now", right: true, cell: (r) => r.f(r.a) },
+                { head: "After", right: true, cell: (r) => r.f(r.b) },
+                { head: "Change", right: true, cell: (r) => delta(r.a, r.b, r.f) },
+              ]}
+            />
           </div>
-        </div>
+          {preview.needsSplit.length > 0 && <p className="text-xs text-fg-muted">{preview.needsSplit.length} part types fit no printer and stay out of the plan.</p>}
+          <DialogActions>
+            <button className="btn-ghost" disabled={apply.isPending} onClick={() => setPreview(null)}>
+              Cancel
+            </button>
+            <button className="btn-primary" disabled={apply.isPending} onClick={() => apply.mutate()}>
+              {apply.isPending ? "Re-planning…" : "Re-plan"}
+            </button>
+          </DialogActions>
+        </Dialog>
       )}
     </>
   );
@@ -272,18 +259,18 @@ export function PlatePrinting({ printerName, live }: { printerName: string; live
   const pct = fresh && live!.percent !== null ? Math.max(0, Math.min(100, live!.percent)) : null;
   const what = fresh && live!.state && live!.state !== "RUNNING" ? STATE[live!.state] ?? live!.state.toLowerCase() : null;
   return (
-    <div className="space-y-1.5 rounded-xl border border-good/40 bg-good/5 px-3 py-2">
+    <div className="space-y-1.5 rounded-xl border border-status-good/40 bg-status-good/5 px-3 py-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        <span className="font-semibold text-good">● Printing</span>
-        <span className="text-muted">on {printerName}</span>
-        {what && <span className="text-xs text-muted">· {what}</span>}
+        <span className="font-semibold text-status-good">● Printing</span>
+        <span className="text-fg-muted">on {printerName}</span>
+        {what && <span className="text-xs text-fg-muted">· {what}</span>}
       </div>
       {pct !== null && (
         <>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg2" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="h-full rounded-full bg-good transition-[width]" style={{ width: `${pct}%` }} />
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-full rounded-full bg-status-good transition-[width]" style={{ width: `${pct}%` }} />
           </div>
-          <div className="flex flex-wrap gap-x-3 text-xs text-muted tabular">
+          <div className="flex flex-wrap gap-x-3 text-xs text-fg-muted tabular">
             <span className="font-medium text-fg">{pct}%</span>
             {live!.layers ? (
               <span>
@@ -320,8 +307,8 @@ export function PrinterLive({ queue }: { queue: Queue }) {
   const plate = l.ask ? queue.printing.find((p) => p.id === l.ask!.plateId) : undefined;
   return (
     <div className="space-y-2 text-xs">
-      <div className="flex flex-wrap items-center gap-2 text-muted tabular">
-        <span className={l.connected && !stale ? "text-good" : ""}>{l.connected && !stale ? "● watching" : "○ not connected"}</span>
+      <div className="flex flex-wrap items-center gap-2 text-fg-muted tabular">
+        <span className={l.connected && !stale ? "text-status-good" : ""}>{l.connected && !stale ? "● watching" : "○ not connected"}</span>
         {l.connected && l.state && <span>{STATE[l.state] ?? l.state.toLowerCase()}</span>}
         {l.connected && l.state === "RUNNING" && l.percent !== null && <span>{l.percent}%</span>}
         {l.connected && l.state === "RUNNING" && l.remainingMin !== null && <span>{hours(l.remainingMin / 60)} left</span>}
@@ -332,21 +319,21 @@ export function PrinterLive({ queue }: { queue: Queue }) {
         ) : null}
       </div>
       {l.connected && l.state === "RUNNING" && l.percent !== null && (
-        <div className="h-1 w-full overflow-hidden rounded-full bg-bg2">
-          <div className="h-full rounded-full bg-good" style={{ width: `${l.percent}%` }} />
+        <div className="h-1 w-full overflow-hidden rounded-full bg-surface-sunken">
+          <div className="h-full rounded-full bg-status-good" style={{ width: `${l.percent}%` }} />
         </div>
       )}
       {l.ask && (
-        <div className="space-y-2 rounded-xl border border-bad/50 bg-bad/10 p-2 text-sm">
+        <div className="space-y-2 rounded-xl border border-status-bad/50 bg-status-bad/10 p-2 text-sm">
           <div>
-            The print of plate #{String(l.ask.seq).padStart(4, "0")} stopped before it finished. Did it fail?
+            The print of plate {plateNo(l.ask.seq)} stopped before it finished. Did it fail?
           </div>
           {canEdit && plate && (
             <div className="flex gap-2">
-              <button className="btn-bad flex-1 py-1" disabled={act.isPending} onClick={() => act.mutate({ plate, action: "failed" })}>
+              <button className="btn-bad btn-sm flex-1" disabled={act.isPending} onClick={() => act.mutate({ plate, action: "failed" })}>
                 Yes, mark failed
               </button>
-              <button className="btn-ghost flex-1 py-1" disabled={dismiss.isPending} onClick={() => dismiss.mutate(plate.id)}>
+              <button className="btn-ghost btn-sm flex-1" disabled={dismiss.isPending} onClick={() => dismiss.mutate(plate.id)}>
                 No, leave it
               </button>
             </div>

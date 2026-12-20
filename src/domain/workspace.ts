@@ -5,6 +5,7 @@ import { listProjects } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
 import { overview } from "./service.ts";
 import { projectStock } from "./shelf.ts";
+import { hours, plateNo } from "../shared/format.ts";
 
 /**
  * The workshop at a glance (PARSEC-T-16.3) and its shared printer queues (PARSEC-T-16.5): every project a user
@@ -264,7 +265,7 @@ function jobs(tl: Timeline[], withinHours: number) {
       if (new Date(at).getTime() > until) break;
       const onBed = first ? t.printing !== null : true;
       const kind = s.materialChange ? "material" : s.swap ? "swap" : onBed ? "clear" : "start";
-      const what = `${s.project} #${s.seq}`;
+      const what = `${s.project} ${plateNo(s.seq)}`;
       const title =
         kind === "material"
           ? `Switch to ${s.material === "petg-hf" ? "PETG HF" : "PLA"}: clean the plate, load ${s.filament}`
@@ -273,7 +274,7 @@ function jobs(tl: Timeline[], withinHours: number) {
             : kind === "clear"
               ? "Clear the bed"
               : `Start ${what}`;
-      out.push({ at, printerId: t.printer.id, printer: name, kind, title, detail: kind === "start" ? `${s.filament}, ${s.hours.toFixed(1)} h` : `Then ${what} in ${s.filament}`, overdue: first && !!t.printing?.overdue, plate: { id: s.id, slug: s.slug } });
+      out.push({ at, printerId: t.printer.id, printer: name, kind, title, detail: kind === "start" ? `${s.filament}, ${hours(s.hours)}` : `Then ${what} in ${s.filament}`, overdue: first && !!t.printing?.overdue, plate: { id: s.id, slug: s.slug } });
       first = false;
     }
   }
@@ -355,19 +356,19 @@ export async function workspace(sql: Sql, userId: string) {
     const l = t.live;
     if (l?.prompt === "failed" && l.prompt_plate_id) {
       const [pl] = await plates(sql, sql`p.id = ${l.prompt_plate_id}`, sql`p.id`);
-      if (pl) attention.push({ id: `ask-${t.printer.id}`, kind: "ask", severity: "bad", title: `${name} stopped early`, detail: `Did ${pl.project} #${pl.seq} fail?`, projectId: pl.projectId, printerId: t.printer.id, action: { label: "Answer", to: `/p/${pl.slug}/plates/${pl.id}` } });
+      if (pl) attention.push({ id: `ask-${t.printer.id}`, kind: "ask", severity: "bad", title: `${name} stopped early`, detail: `Did ${pl.project} ${plateNo(pl.seq)} fail?`, projectId: pl.projectId, printerId: t.printer.id, action: { label: "Answer", to: `/p/${pl.slug}/plates/${pl.id}` } });
     }
     const up = t.slots[0];
     const p = t.printing;
     if (!p && up) {
-      attention.push({ id: `idle-${t.printer.id}`, kind: "idle", severity: "warn", title: `${name} is free`, detail: `Next: ${up.project} #${up.seq} in ${up.filament}`, projectId: up.projectId, printerId: t.printer.id, action: { label: "Start it", to: `/p/${up.slug}/plates/${up.id}` } });
+      attention.push({ id: `idle-${t.printer.id}`, kind: "idle", severity: "warn", title: `${name} is free`, detail: `Next: ${up.project} ${plateNo(up.seq)} in ${up.filament}`, projectId: up.projectId, printerId: t.printer.id, action: { label: "Start it", to: `/p/${up.slug}/plates/${up.id}` } });
     } else if (p?.overdue) {
       attention.push({
         id: `overdue-${t.printer.id}`,
         kind: "finishing",
         severity: "warn",
         title: `${name} should be done`,
-        detail: `${p.project} #${p.seq} was due off the bed${up ? `; next is ${up.project} #${up.seq}` : ""}. Mark it done or failed`,
+        detail: `${p.project} ${plateNo(p.seq)} was due off the bed${up ? `; next is ${up.project} ${plateNo(up.seq)}` : ""}. Mark it done or failed`,
         at: p.finishAt ?? undefined,
         projectId: p.projectId,
         printerId: t.printer.id,
@@ -379,7 +380,7 @@ export async function workspace(sql: Sql, userId: string) {
         kind: "finishing",
         severity: "info",
         title: `${name} frees up`,
-        detail: up ? `Next: ${up.project} #${up.seq}${up.materialChange ? `; switch to ${up.material === "petg-hf" ? "PETG HF" : "PLA"} and load ${up.filament}` : up.swap ? `; swap ${p.filament} for ${up.filament}` : ` in ${up.filament}`}` : "Nothing queued after this plate",
+        detail: up ? `Next: ${up.project} ${plateNo(up.seq)}${up.materialChange ? `; switch to ${up.material === "petg-hf" ? "PETG HF" : "PLA"} and load ${up.filament}` : up.swap ? `; swap ${p.filament} for ${up.filament}` : ` in ${up.filament}`}` : "Nothing queued after this plate",
         at: p.finishAt,
         projectId: p.projectId,
         printerId: t.printer.id,
@@ -401,7 +402,7 @@ export async function workspace(sql: Sql, userId: string) {
       id: `checkin-${u.id}`,
       kind: "checkin",
       severity: "info",
-      title: `${u.printer} finished ${u.project} #${u.seq}`,
+      title: `${u.printer} finished ${u.project} ${plateNo(u.seq)}`,
       detail: `How did ${u.pieces === 1 ? "it" : `the ${u.pieces} pieces`} come out?`,
       projectId: u.project_id,
       printerId: u.printer_id,

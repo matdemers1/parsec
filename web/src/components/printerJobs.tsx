@@ -2,14 +2,14 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
-import { hours } from "../lib/format.ts";
+import { hours, plateNo } from "../lib/format.ts";
 import { gramsLeft, gramsText, printerRef, usePrintersLive, type AmsTray, type PrinterLive, type Telemetry } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
-import { Switch } from "./printerControls.tsx";
 import { CloudPrintDialog } from "./printerConnection.tsx";
 import { clock, dayMonth, Panel, Pill, type Tone } from "./ui.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { Check, Dialog, DialogActions, Switch } from "./dialog.tsx";
 
 /**
  * Sending a plate to its printer, the printer's job history and its timelapses (PARSEC-T-17.5).
@@ -80,15 +80,10 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
   const status = send.data?.status;
   useEffect(() => {
     if (status === "sent") {
-      toast({ text: `${plate.project} #${plate.seq} is on ${printer.name}.`, tone: "good" });
+      toast({ text: `${plate.project} ${plateNo(plate.seq)} is on ${printer.name}.`, tone: "good" });
       void qc.invalidateQueries();
     }
   }, [status, plate, printer.name, qc, toast]);
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose, busy]);
   const idle = !["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
   const card = cardProblem(t.storage, printer.name);
   const chosen = picks.map((i) => loaded[i]);
@@ -106,13 +101,9 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
   };
   const step = SEND_STEPS.findIndex(([s]) => s === status);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-4" onClick={() => !busy && onClose()}>
-      <div role="dialog" aria-modal aria-label={`Send plate #${plate.seq} to ${printer.name}`} className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-2xl border border-edge-strong bg-surface-raised p-5 shadow-2xl sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-lg font-semibold">
-          Send #{String(plate.seq).padStart(4, "0")} to {printer.name}
-        </h2>
+    <Dialog title={`Send ${plateNo(plate.seq)} to ${printer.name}`} busy={busy && sendId === null} onClose={onClose}>
         <div className="flex items-center gap-3 rounded-lg bg-surface-sunken px-3 py-2.5 text-sm">
-          <span className="h-4 w-4 shrink-0 rounded-full border border-fg/25" style={{ background: plate.hex }} />
+          <span className="h-4 w-4 shrink-0 rounded-full filament-edge" style={{ background: plate.hex }} />
           <div className="min-w-0">
             <div className="truncate font-medium">{plate.project}</div>
             <div className="text-xs text-fg-muted">
@@ -123,11 +114,8 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
         {sendId === null ? (
           <>
             <div className="space-y-2">
-              <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">Before it starts</div>
-              <label className="flex items-start gap-3 text-sm">
-                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--accent-teal))]" checked={bedClear} onChange={(e) => setBedClear(e.target.checked)} />
-                <span>The bed is clear and the plate is in place</span>
-              </label>
+              <div className="label">Before it starts</div>
+              <Check checked={bedClear} onChange={setBedClear} label="The bed is clear and the plate is in place" />
               {plate.supports && (
                 <div className="flex items-center gap-2 text-sm text-fg-secondary">
                   <Icon name="check" className="h-4 w-4" />
@@ -146,7 +134,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
               </div>
             </div>
             <div className="space-y-2">
-              <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">{want.length > 1 ? `Filaments (${want.length})` : "Filament"}</div>
+              <div className="label">{want.length > 1 ? `Filaments (${want.length})` : "Filament"}</div>
               {loaded.length === 0 ? (
                 <p className="text-sm text-status-bad">Nothing is loaded on {printer.name}.</p>
               ) : (
@@ -154,14 +142,14 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
                   <div key={k} className="space-y-1">
                     {want.length > 1 && (
                       <div className="flex items-center gap-2 text-xs text-fg-secondary">
-                        <span className="h-3 w-3 rounded-full border border-fg/25" style={{ background: w.hex }} /> {k + 1}. {w.name}
+                        <span className="h-3 w-3 rounded-full filament-edge" style={{ background: w.hex }} /> {k + 1}. {w.name}
                       </div>
                     )}
                     <select
                       value={picks[k]}
                       onChange={(e) => setPicks(picks.map((x, j) => (j === k ? Number(e.target.value) : x)))}
                       aria-label={want.length > 1 ? `Which spool prints ${w.name}` : "Which spool prints it"}
-                      className="w-full rounded-lg border border-edge bg-surface-sunken px-3 py-2 text-sm focus:border-accent-teal focus:outline-none"
+                      className="input"
                     >
                       {picks[k] === -1 && <option value={-1}>Pick a spool…</option>}
                       {loaded.map((l, i) =>
@@ -175,8 +163,8 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
                     </select>
                     {chosen[k]?.t.colour && (
                       <div className="flex items-center gap-2 text-xs text-fg-muted">
-                        <span className="h-3 w-3 rounded-full border border-fg/25" style={{ background: chosen[k].t.colour! }} /> loaded · plate wants
-                        <span className="h-3 w-3 rounded-full border border-fg/25" style={{ background: w.hex }} /> {w.name}
+                        <span className="h-3 w-3 rounded-full filament-edge" style={{ background: chosen[k].t.colour! }} /> loaded · plate wants
+                        <span className="h-3 w-3 rounded-full filament-edge" style={{ background: w.hex }} /> {w.name}
                       </div>
                     )}
                   </div>
@@ -185,7 +173,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
               {want.length > 1 && new Set(picks).size !== picks.length && <p className="text-xs text-status-bad">Each filament needs its own spool.</p>}
             </div>
             <div className="space-y-2.5">
-              <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">Options</div>
+              <div className="label">Options</div>
               {(
                 [
                   ["Bed levelling", bedLeveling, setBedLeveling, null],
@@ -203,8 +191,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
               ))}
             </div>
             {error && <p className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">{error}</p>}
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <span className="mr-auto text-xs text-fg-muted">{BRAND.name} slices it, puts it on the printer over the LAN, then starts it.</span>
+            <DialogActions note={`${BRAND.name} slices it, puts it on the printer over the LAN, then starts it.`}>
               <button className="btn-ghost" onClick={onClose}>
                 Cancel
               </button>
@@ -212,7 +199,7 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
                 <Icon name="play" className="h-4 w-4" />
                 Send and start
               </button>
-            </div>
+            </DialogActions>
           </>
         ) : (
           <>
@@ -232,15 +219,14 @@ export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { 
             </ol>
             {status === "failed" && <p className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">Not sent: {send.data?.error}</p>}
             {status === "slicing" && <p className="text-xs text-fg-muted">Slicing can take a few minutes for a full plate. You can close this; it carries on.</p>}
-            <div className="flex justify-end">
+            <DialogActions>
               <button className="btn-ghost" onClick={onClose}>
                 {status === "sent" || status === "failed" ? "Close" : "Close, keep going"}
               </button>
-            </div>
+            </DialogActions>
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -282,12 +268,12 @@ export function RecentJobs({ printers, limit = 8 }: { printers: { id: number; na
             const [label, tone] = j.result ? RESULT[j.result] : ["Printing", "good" as Tone];
             return (
               <li key={`${j.printer}-${j.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-sm">
-                <span className="w-28 shrink-0 font-mono text-xs text-fg-secondary">{when(j.startedAt)}</span>
+                <span className="w-28 shrink-0 tabular text-xs text-fg-secondary">{when(j.startedAt)}</span>
                 {printers.length > 1 && <span className="w-16 shrink-0 truncate font-medium">{j.printer}</span>}
                 <span className="min-w-0 flex-1 truncate">
                   {j.plateId && j.slug ? (
                     <Link to={`/p/${j.slug}/plates/${j.plateId}`} className="hover:underline">
-                      {j.project} #{j.seq}
+                      {j.project} {j.seq !== null && plateNo(j.seq)}
                       {j.filament ? ` · ${j.filament}` : ""}
                     </Link>
                   ) : (
@@ -297,7 +283,7 @@ export function RecentJobs({ printers, limit = 8 }: { printers: { id: number; na
                 <Pill tone={tone} dot>
                   {label}
                 </Pill>
-                <span className="w-16 text-right font-mono text-xs text-fg-muted">{took(j.startedAt, j.endedAt)}</span>
+                <span className="w-16 text-right tabular text-xs text-fg-muted">{took(j.startedAt, j.endedAt)}</span>
               </li>
             );
           })}
@@ -324,7 +310,7 @@ export function Timelapses({ printerId }: { printerId: number }) {
       title="Timelapses"
       right={
         !open && (
-          <button className="btn-ghost min-h-[28px] px-2.5 text-xs" onClick={() => setOpen(true)}>
+          <button className="btn-ghost btn-sm" onClick={() => setOpen(true)}>
             Show
           </button>
         )
@@ -386,7 +372,7 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
   if (mine?.connection === "cloud" && mine.access !== "watch") {
     const busy = BUSY.includes(mine.telemetry?.state ?? "");
     const button = (
-      <button className={compact ? "btn-primary min-h-[32px] px-3 text-xs" : "btn-primary px-4 text-base"} onClick={() => setOpen(true)}>
+      <button className={compact ? "btn-primary btn-sm" : "btn-primary px-4 text-base"} onClick={() => setOpen(true)}>
         <Icon name="download" className={compact ? "h-3.5 w-3.5" : "h-4 w-4"} />
         Print on {printer.name}
       </button>
@@ -435,7 +421,7 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
   if (compact)
     return (
       <>
-        <button className="btn-primary min-h-[32px] px-3 text-xs" disabled={!!why} title={why ?? undefined} onClick={() => setOpen(true)}>
+        <button className="btn-primary btn-sm" disabled={!!why} title={why ?? undefined} onClick={() => setOpen(true)}>
           <Icon name="play" className="h-3.5 w-3.5" />
           Send to {printer.name}
         </button>

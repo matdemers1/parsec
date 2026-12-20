@@ -336,10 +336,10 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold">{editing ? `Laying out “${editing.name}” again` : "Grid planner"}</h2>
-          <p className="text-xs text-muted">Pick a baseplate and a height, then draw bins on the grid: drag across empty cells, drag a size from below, or pick a size and click. Drag a bin to move it.</p>
+          <p className="text-xs text-fg-muted">Pick a baseplate and a height, then draw bins on the grid: drag across empty cells, drag a size from below, or pick a size and click. Drag a bin to move it.</p>
         </div>
         {editing && (
-          <button className="btn-ghost py-1 text-sm" onClick={() => (setParams({ tab: "plan" }), setPlan(BLANK), setName(""))}>
+          <button className="btn-ghost btn-sm" onClick={() => (setParams({ tab: "plan" }), setPlan(BLANK), setName(""))}>
             Start a new plan
           </button>
         )}
@@ -354,7 +354,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
         <Tick label="Finger scoop" on={plan.scoop} set={(scoop) => set({ scoop })} />
         <Tick label="Label tabs" on={plan.tabs} set={(tabs) => set({ tabs })} />
         <Tick label="Stacking lip" on={plan.lip} set={(lip) => set({ lip })} />
-        <select className="input !w-auto py-1" value={plan.holes} onChange={(e) => set({ holes: e.target.value as Holes })} aria-label="Base holes">
+        <select className="input input-sm w-auto" value={plan.holes} onChange={(e) => set({ holes: e.target.value as Holes })} aria-label="Base holes">
           {HOLES.map(([v, l]) => (
             <option key={v} value={v}>
               {l}
@@ -364,7 +364,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
         <Tick label="Baseplate in the kit" on={plan.baseplate} set={(baseplate) => set({ baseplate })} />
         {plan.baseplate && <Tick label="Magnets in the baseplate" on={plan.magnets} set={(magnets) => set({ magnets })} />}
       </div>
-      <p className="text-xs text-muted tabular">
+      <p className="text-xs text-fg-muted tabular">
         {plan.w * 42} × {plan.d * 42} mm baseplate, {plan.w * plan.d} cells. Cells are 42 mm.
       </p>
 
@@ -375,7 +375,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
           return (
             <button
               key={s.join("x")}
-              className={`chip min-h-[30px] touch-none select-none ${on ? "border-ginger bg-ginger/15 text-ink" : ""}`}
+              className="chip touch-none select-none"
               aria-pressed={!!on}
               title={`${s[0]} across × ${s[1]} front to back: drag onto the grid, or click then click cells`}
               onPointerDown={(e) => startPalette(e, { w: s[0], d: s[1] })}
@@ -384,7 +384,7 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
             </button>
           );
         })}
-        {stamp && <span className="text-xs text-muted">Click cells to place {stamp.file ? titles.get(stamp.file) : `${stamp.w}×${stamp.d} bins`}; Esc to stop.</span>}
+        {stamp && <span className="text-xs text-fg-muted">Click cells to place {stamp.file ? titles.get(stamp.file) : `${stamp.w}×${stamp.d} bins`}; Esc to stop.</span>}
       </div>
       {addons.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -394,12 +394,12 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
             return (
               <button
                 key={f.id}
-                className={`chip min-h-[30px] touch-none select-none ${on ? "border-teal bg-teal/15 text-ink" : ""}`}
+                className="chip touch-none select-none"
                 aria-pressed={on}
                 title={`${f.title}, ${w} across × ${d} front to back, ${(f.size?.[2] ?? 0).toFixed(1)} mm tall: drag onto the grid, or click then click cells`}
                 onPointerDown={(e) => startPalette(e, { w, d, file: f.id })}
               >
-                {f.title} <span className="text-muted tabular">{w}×{d}</span>
+                {f.title} <span className="text-fg-muted tabular">{w}×{d}</span>
               </button>
             );
           })}
@@ -407,16 +407,16 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
       )}
 
       <div ref={wrap} className="w-full">
-        <div className="mb-1 text-center text-[11px] uppercase tracking-wide text-muted" style={{ width: plan.w * cs }}>
+        <div className="mb-1 text-center text-[11px] text-fg-muted" style={{ width: plan.w * cs }}>
           Back
         </div>
         <div
           ref={grid}
-          className={`relative touch-none select-none rounded-md border border-line bg-bg2 ${stamp ? "cursor-copy" : "cursor-crosshair"}`}
+          className={`relative touch-none select-none rounded-md border border-edge bg-surface-sunken ${stamp ? "cursor-copy" : "cursor-crosshair"}`}
           style={{
             width: plan.w * cs + 2,
             height: plan.d * cs + 2,
-            backgroundImage: "linear-gradient(to right, rgb(var(--line, 128 128 128) / 0.6) 1px, transparent 1px), linear-gradient(to bottom, rgb(var(--line, 128 128 128) / 0.6) 1px, transparent 1px)",
+            backgroundImage: "linear-gradient(to right, rgb(var(--border-default, 128 128 128) / 0.6) 1px, transparent 1px), linear-gradient(to bottom, rgb(var(--border-default, 128 128 128) / 0.6) 1px, transparent 1px)",
             backgroundSize: `${cs}px ${cs}px`,
             backgroundPosition: "1px 1px",
           }}
@@ -434,18 +434,18 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
           })}
           {ghost && (
             <div
-              className={`pointer-events-none absolute rounded-md border-2 border-dashed ${ghost.ok ? "border-ginger bg-ginger/20" : "border-bad bg-bad/15"}`}
+              className={`pointer-events-none absolute rounded-md border-2 border-dashed ${ghost.ok ? "border-accent-teal bg-accent-teal/20" : "border-status-bad bg-status-bad/15"}`}
               style={{ left: ghost.x * cs + 2, top: ghost.y * cs + 2, width: ghost.w * cs - 3, height: ghost.d * cs - 3 }}
             />
           )}
         </div>
-        <div className="mt-1 text-center text-[11px] uppercase tracking-wide text-muted" style={{ width: plan.w * cs }}>
+        <div className="mt-1 text-center text-[11px] text-fg-muted" style={{ width: plan.w * cs }}>
           Front
         </div>
       </div>
 
       {sel && selected !== null ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-ginger/50 bg-ginger/5 p-2 text-sm">
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent-teal/50 bg-accent-teal/5 p-2 text-sm">
           <b className="tabular">
             {sel.file ? `${titles.get(sel.file) ?? "Add-on"}, ${sel.w}×${sel.d}` : `${sel.w}×${sel.d} bin`}
           </b>
@@ -455,15 +455,15 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
               <Num label="front to back" value={sel.divy ?? 1} onChange={(divy) => setSel({ divy })} min={0} max={12} />
             </>
           )}
-          <button className="btn-ghost py-1" disabled={!turned || !fits(plan, turned, selected)} onClick={() => turned && setSel(turned)} title="Turn it a quarter turn where it stands">
+          <button className="btn-ghost btn-sm" disabled={!turned || !fits(plan, turned, selected)} onClick={() => turned && setSel(turned)} title="Turn it a quarter turn where it stands">
             Turn
           </button>
-          <button className="btn-ghost py-1 text-bad" onClick={() => remove(selected)}>
+          <button className="btn-ghost btn-sm text-status-bad" onClick={() => remove(selected)}>
             Remove
           </button>
         </div>
       ) : (
-        <p className="text-xs text-muted">Click a bin to give it compartments, turn it or take it off (Delete works too). Add-ons from the Files tab go on like bins.</p>
+        <p className="text-xs text-fg-muted">Click a bin to give it compartments, turn it or take it off (Delete works too). Add-ons from the Files tab go on like bins.</p>
       )}
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -474,20 +474,20 @@ export function GridPlanner({ lib }: { lib: LibraryData }) {
           {plan.w * plan.d - covered} empty cell{plan.w * plan.d - covered === 1 ? "" : "s"}
         </span>
         <span className="flex-1" />
-        <button className="btn-ghost py-1" disabled={covered === plan.w * plan.d} onClick={fillGaps}>
+        <button className="btn-ghost btn-sm" disabled={covered === plan.w * plan.d} onClick={fillGaps}>
           Fill the gaps with 1×1
         </button>
-        <button className="btn-ghost py-1" disabled={plan.bins.length === 0} onClick={() => (setBins(() => []), setSelected(null))}>
+        <button className="btn-ghost btn-sm" disabled={plan.bins.length === 0} onClick={() => (setBins(() => []), setSelected(null))}>
           Clear
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        <input className="input min-w-0 flex-1 py-1 font-semibold" value={name} onChange={(e) => setName(e.target.value)} placeholder="Kit name" aria-label="Kit name" maxLength={120} />
-        <button className="btn-ghost py-1" disabled={plan.bins.length === 0 || make.isPending} onClick={() => make.mutate()}>
+      <div className="flex flex-wrap items-center gap-2 border-t border-edge pt-3">
+        <input className="input input-sm min-w-0 flex-1 font-semibold" value={name} onChange={(e) => setName(e.target.value)} placeholder="Kit name" aria-label="Kit name" maxLength={120} />
+        <button className="btn-ghost btn-sm" disabled={plan.bins.length === 0 || make.isPending} onClick={() => make.mutate()}>
           {make.isPending ? "Making the files…" : "List the files"}
         </button>
-        <button className="btn-primary py-1" disabled={plan.bins.length === 0 || save.isPending} onClick={() => save.mutate()}>
+        <button className="btn-primary btn-sm" disabled={plan.bins.length === 0 || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? "Saving…" : editing ? "Save the kit" : "Save and add to a project"}
         </button>
       </div>
@@ -508,26 +508,26 @@ function BinBox({ b, cs, tabs, selected, faded, title }: { b: PlanBin; cs: numbe
     return (
       <div
         data-bin
-        className={`absolute overflow-hidden rounded-md border-2 ${selected ? "border-teal bg-teal/30" : "border-teal/60 bg-teal/15"} ${faded ? "opacity-40" : ""}`}
+        className={`absolute overflow-hidden rounded-md border-2 ${selected ? "border-accent-teal bg-accent-teal/30" : "border-accent-teal/60 bg-accent-teal/15"} ${faded ? "opacity-40" : ""}`}
         style={{ left: b.x * cs + 2, top: b.y * cs + 2, width: w, height: h }}
         title={title}
       >
-        {cs * Math.min(b.w, b.d) >= 28 && <div className="pointer-events-none absolute inset-0 grid place-items-center p-1 text-center text-xs font-semibold leading-tight text-ink/80">{title ?? "Add-on"}</div>}
+        {cs * Math.min(b.w, b.d) >= 28 && <div className="pointer-events-none absolute inset-0 grid place-items-center p-1 text-center text-xs font-semibold leading-tight text-fg/80">{title ?? "Add-on"}</div>}
       </div>
     );
   return (
     <div
       data-bin
-      className={`absolute overflow-hidden rounded-md border-2 ${selected ? "border-ginger bg-ginger/30" : "border-ginger/60 bg-ginger/15"} ${faded ? "opacity-40" : ""}`}
+      className={`absolute overflow-hidden rounded-md border-2 ${selected ? "border-accent-teal bg-accent-teal/30" : "border-accent-teal/60 bg-accent-teal/15"} ${faded ? "opacity-40" : ""}`}
       style={{ left: b.x * cs + 2, top: b.y * cs + 2, width: w, height: h }}
     >
-      {tabs && dx > 0 && dy > 0 && <div className="absolute inset-x-1 top-0.5 h-1 rounded-full bg-ginger/50" />}
+      {tabs && dx > 0 && dy > 0 && <div className="absolute inset-x-1 top-0.5 h-1 rounded-full bg-accent-teal/50" />}
       {dx > 1 &&
-        Array.from({ length: dx - 1 }, (_, i) => <div key={`x${i}`} className="absolute inset-y-1 border-l border-ginger/60" style={{ left: ((i + 1) * w) / dx }} />)}
+        Array.from({ length: dx - 1 }, (_, i) => <div key={`x${i}`} className="absolute inset-y-1 border-l border-accent-teal/60" style={{ left: ((i + 1) * w) / dx }} />)}
       {dy > 1 &&
-        Array.from({ length: dy - 1 }, (_, i) => <div key={`y${i}`} className="absolute inset-x-1 border-t border-ginger/60" style={{ top: ((i + 1) * h) / dy }} />)}
+        Array.from({ length: dy - 1 }, (_, i) => <div key={`y${i}`} className="absolute inset-x-1 border-t border-accent-teal/60" style={{ top: ((i + 1) * h) / dy }} />)}
       {cs * Math.min(b.w, b.d) >= 28 && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center text-xs font-semibold text-ink/80 tabular">
+        <div className="pointer-events-none absolute inset-0 grid place-items-center text-xs font-semibold text-fg/80 tabular">
           {b.w}×{b.d}
           {dx === 0 || dy === 0 ? " solid" : ""}
         </div>
@@ -542,11 +542,11 @@ export function PlanMap({ plan, max = 360, titles }: { plan: GridPlan; max?: num
   return (
     <div className="inline-block">
       <div
-        className="relative rounded-md border border-line bg-bg2"
+        className="relative rounded-md border border-edge bg-surface-sunken"
         style={{
           width: plan.w * cs + 2,
           height: plan.d * cs + 2,
-          backgroundImage: "linear-gradient(to right, rgb(var(--line, 128 128 128) / 0.6) 1px, transparent 1px), linear-gradient(to bottom, rgb(var(--line, 128 128 128) / 0.6) 1px, transparent 1px)",
+          backgroundImage: "linear-gradient(to right, rgb(var(--border-default, 128 128 128) / 0.6) 1px, transparent 1px), linear-gradient(to bottom, rgb(var(--border-default, 128 128 128) / 0.6) 1px, transparent 1px)",
           backgroundSize: `${cs}px ${cs}px`,
           backgroundPosition: "1px 1px",
         }}
@@ -557,7 +557,7 @@ export function PlanMap({ plan, max = 360, titles }: { plan: GridPlan; max?: num
           <BinBox key={i} b={b} cs={cs} tabs={plan.tabs ?? true} selected={false} title={b.file ? titles?.get(b.file) : undefined} />
         ))}
       </div>
-      <div className="mt-1 text-center text-[11px] uppercase tracking-wide text-muted">Front</div>
+      <div className="mt-1 text-center text-[11px] text-fg-muted">Front</div>
     </div>
   );
 }

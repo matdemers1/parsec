@@ -19,11 +19,12 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
-import { Bar, Empty, PartThumb, Spinner } from "../components/bits.tsx";
+import { Bar, Empty, Loading, PartThumb } from "../components/bits.tsx";
 import { api, ApiError, type Board as BoardData, type BoardPart, type BoardStep, type StageSummary } from "../lib/api.ts";
 import { int } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
+import { Dialog, useAsk } from "../components/dialog.tsx";
 
 /**
  * The steps board (PARSEC-T-7.2): sections and steps in build order, each step holding some of a part's pieces.
@@ -40,6 +41,7 @@ const chipKey = (c: Chip) => `${c.step ?? "u"}:${c.elem}`;
 const num = (id: string) => Number(id.split(":")[1]);
 
 export default function Board() {
+  const { confirm } = useAsk();
   const { base, canEdit, isOwner, info } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
@@ -94,7 +96,7 @@ export default function Board() {
   const steps = useMemo(() => new Map(d?.sections.flatMap((s) => s.steps.map((x) => [x.id, x] as const)) ?? []), [d]);
   const sections = useMemo(() => new Map(d?.sections.map((s) => [s.id, s]) ?? []), [d]);
   const parts = useMemo(() => new Map(d?.parts.map((p) => [p.elem, p]) ?? []), [d]);
-  if (!d || !info) return <Spinner />;
+  if (!d || !info) return <Loading q={q} what="the steps" />;
   const arr = layout ?? server;
   const edit = canEdit && d.editable;
 
@@ -170,12 +172,12 @@ export default function Board() {
       return n;
     });
   // An unassigned part tapped offers to take those pieces out of the project (a group's leftovers, say).
-  const dropUnassigned = (c: Chip) => {
+  const dropUnassigned = async (c: Chip) => {
     const n = d!.unassigned.find((u) => u.elem === c.elem)?.qty ?? 0;
-    if (edit && n > 0 && confirm(`Remove the ${n} unassigned ${parts.get(c.elem)?.name ?? c.elem} from this project? Pieces already printing or printed stay.`))
+    if (edit && n > 0 && (await confirm({ title: `Remove the ${n} unassigned ${parts.get(c.elem)?.name ?? c.elem}?`, body: "They come out of this project and the queue. Pieces already printing or printed stay.", action: "Remove", bad: true })))
       call.mutate({ path: `/board/unassigned/${encodeURIComponent(c.elem)}`, method: "DELETE" });
   };
-  const tap = (c: Chip) => (selecting ? toggle(c) : c.step !== null ? setSheet(c) : dropUnassigned(c));
+  const tap = (c: Chip) => (selecting ? toggle(c) : c.step !== null ? setSheet(c) : void dropUnassigned(c));
 
   const chipFor = (c: Chip, p?: BoardPart, qty?: number) => (
     <PartChip key={chipKey(c)} chip={c} part={parts.get(c.elem)!} qty={qty ?? p?.qty ?? 0} reached={p?.reached} stages={d.stages} draggable={edit} selected={selected.has(chipKey(c))} onTap={() => tap(c)} />
@@ -186,8 +188,8 @@ export default function Board() {
     <div className="space-y-4 pb-24">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="text-[28px] font-semibold leading-tight">Steps</h1>
-          <p className="text-sm text-muted">
+          <h2 className="title-tab">Steps</h2>
+          <p className="text-sm text-fg-muted">
             {d.editable
               ? edit
                 ? "Build order: the queue prints for the first steps first. Drag the grips to reorder; long-press a part to move it."
@@ -210,7 +212,7 @@ export default function Board() {
         {(d.unassigned.length > 0 || dragging?.startsWith("chip:")) && (
           <Tray id="drop:u" title={`Unassigned · ${int(d.unassigned.reduce((a, u) => a + u.qty, 0))} pieces`} hint={edit ? "Printed after every step · tap one to remove it" : "Printed after every step"}>
             {d.unassigned.map((u) => chipFor({ step: null, elem: u.elem }, undefined, u.qty))}
-            {d.unassigned.length === 0 && <span className="text-xs text-muted">Drop here to take parts out of a step</span>}
+            {d.unassigned.length === 0 && <span className="text-xs text-fg-muted">Drop here to take parts out of a step</span>}
           </Tray>
         )}
         <SortableContext items={arr.map((s) => `sec:${s.id}`)} strategy={verticalListSortingStrategy}>
@@ -219,7 +221,7 @@ export default function Board() {
             if (!s) return null;
             return (
               <SectionCard key={s.id} id={s.id} name={s.name} index={si} edit={edit} onRename={(name) => call.mutate({ path: `/board/sections/${s.id}`, method: "PATCH", json: { name } })}
-                onRemove={() => confirm(`Remove ${s.name}? Its parts go back to Unassigned.`) && call.mutate({ path: `/board/sections/${s.id}`, method: "DELETE" })}
+                onRemove={async () => (await confirm({ title: `Remove ${s.name}?`, body: "Its steps go too, and their parts go back to Unassigned.", action: "Remove section", bad: true })) && call.mutate({ path: `/board/sections/${s.id}`, method: "DELETE" })}
                 onAddStep={() => call.mutate({ path: `/board/sections/${s.id}/steps`, method: "POST", json: {} })}>
                 <SortableContext items={sa.steps.map((id) => `step:${id}`)} strategy={verticalListSortingStrategy}>
                   <StepList sectionId={s.id}>
@@ -229,7 +231,7 @@ export default function Board() {
                       return (
                         <StepCard key={id} step={st} stages={d.stages} edit={edit} canMark={canEdit}
                           onRename={(name) => call.mutate({ path: `/board/steps/${id}`, method: "PATCH", json: { name } })}
-                          onRemove={() => confirm(`Remove ${st.name}? Its parts go back to Unassigned.`) && call.mutate({ path: `/board/steps/${id}`, method: "DELETE" })}>
+                          onRemove={async () => (await confirm({ title: `Remove ${st.name}?`, body: "Its parts go back to Unassigned.", action: "Remove step", bad: true })) && call.mutate({ path: `/board/steps/${id}`, method: "DELETE" })}>
                           {st.parts.map((p) => chipFor({ step: id, elem: p.elem }, p))}
                         </StepCard>
                       );
@@ -243,7 +245,7 @@ export default function Board() {
         <DragOverlay>{activeChip && <ChipBody part={parts.get(activeChip[2])!} qty={0} lifted />}</DragOverlay>
       </DndContext>
 
-      {d.sections.length === 0 && <Empty>No sections yet. Import parts, or add a section below and drag parts into it.</Empty>}
+      {d.sections.length === 0 && <Empty title="No sections yet">Import parts, or add a section below and drag parts into it.</Empty>}
       {edit && (
         <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), newSection.trim() && call.mutate({ path: "/board/sections", method: "POST", json: { name: newSection.trim() } }), setNewSection(""))}>
           <input className="input" placeholder="New section, e.g. Trench segment 3" value={newSection} onChange={(e) => setNewSection(e.target.value)} maxLength={80} />
@@ -271,11 +273,11 @@ function StageSummaryBar({ stages, pieces, steps, falcon }: { stages: StageSumma
           <div key={s.id}>
             <div className="flex justify-between gap-2 text-sm">
               <span className="font-semibold">{s.name}</span>
-              <span className="text-muted tabular">
+              <span className="text-fg-muted tabular">
                 {int(v)}/{int(of)} {bySteps ? "steps" : "pieces"}
               </span>
             </div>
-            <Bar value={v} of={of} className="mt-1 h-1.5" colour={s.kind === "print" ? "rgb(var(--teal))" : undefined} />
+            <Bar value={v} of={of} className="mt-1 h-1.5" colour={s.kind === "print" ? "rgb(var(--accent-teal))" : undefined} />
           </div>
         );
       })}
@@ -285,6 +287,7 @@ function StageSummaryBar({ stages, pieces, steps, falcon }: { stages: StageSumma
 
 /** The pipeline after Printed (PARSEC-T-7.4): rename, reorder, add, remove. */
 function StageEditor({ stages }: { stages: StageSummary[] }) {
+  const { confirm } = useAsk();
   const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
@@ -300,31 +303,31 @@ function StageEditor({ stages }: { stages: StageSummary[] }) {
   });
   if (!rows)
     return (
-      <button className="text-sm font-semibold text-teal" onClick={() => setRows(stages.map((s) => ({ id: s.id, name: s.name })))}>
+      <button className="btn-quiet -ml-4" onClick={() => setRows(stages.map((s) => ({ id: s.id, name: s.name })))}>
         Edit stages ({stages.map((s) => s.name).join(" → ")})
       </button>
     );
   // Whichever way a stage went (× or the preset), its counts go with it: say so before saving.
   const dropped = stages.filter((s) => !rows.some((r) => r.id === s.id));
-  const submit = () => (dropped.length === 0 || confirm(`Remove ${dropped.map((s) => s.name).join(", ")}? Pieces counted there lose those counts.`)) && save.mutate(rows.map((r) => ({ ...r, name: r.name.trim() })));
+  const submit = async () => (dropped.length === 0 || (await confirm({ title: `Remove ${dropped.map((s) => s.name).join(", ")}?`, body: "Pieces counted there lose those counts.", action: "Save stages", bad: true }))) && save.mutate(rows.map((r) => ({ ...r, name: r.name.trim() })));
   const swap = (i: number, j: number) => setRows((r) => (j < 1 || j >= r!.length ? r : arrayMove(r!, i, j)));
   return (
     <div className="card space-y-2 p-4">
       <div className="label">Stages, in order</div>
       {rows.map((r, i) => (
         <div key={r.id ?? `new${i}`} className="flex items-center gap-2">
-          <input className="input py-1" value={r.name} aria-label={`Stage ${i + 1}`} maxLength={80} onChange={(e) => setRows(rows.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
+          <input className="input input-sm" value={r.name} aria-label={`Stage ${i + 1}`} maxLength={80} onChange={(e) => setRows(rows.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
           {i === 0 ? (
-            <span className="w-28 shrink-0 text-xs text-muted">from finished plates</span>
+            <span className="w-28 shrink-0 text-xs text-fg-muted">from finished plates</span>
           ) : (
             <div className="flex w-28 shrink-0 gap-1">
-              <button className="btn-ghost px-2" aria-label="Move up" disabled={i === 1} onClick={() => swap(i, i - 1)}>
+              <button className="btn-ghost" aria-label="Move up" disabled={i === 1} onClick={() => swap(i, i - 1)}>
                 ↑
               </button>
-              <button className="btn-ghost px-2" aria-label="Move down" disabled={i === rows.length - 1} onClick={() => swap(i, i + 1)}>
+              <button className="btn-ghost" aria-label="Move down" disabled={i === rows.length - 1} onClick={() => swap(i, i + 1)}>
                 ↓
               </button>
-              <button className="btn-bad px-2" aria-label="Remove" onClick={() => setRows(rows.filter((_, k) => k !== i))}>
+              <button className="btn-bad" aria-label="Remove" onClick={() => setRows(rows.filter((_, k) => k !== i))}>
                 ×
               </button>
             </div>
@@ -352,7 +355,7 @@ function StageEditor({ stages }: { stages: StageSummary[] }) {
 
 function Grip(props: Record<string, unknown>) {
   return (
-    <button {...props} className="flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-muted hover:bg-bg2 active:cursor-grabbing" aria-label="Drag to reorder">
+    <button {...props} className="flex h-9 w-7 shrink-0 cursor-grab touch-none items-center justify-center rounded-lg text-fg-muted hover:bg-surface-sunken active:cursor-grabbing" aria-label="Drag to reorder">
       <svg viewBox="0 0 10 16" className="h-4 w-2.5" fill="currentColor" aria-hidden>
         {[2, 8].flatMap((x) => [2, 8, 14].map((y) => <circle key={`${x}${y}`} cx={x} cy={y} r="1.5" />))}
       </svg>
@@ -365,7 +368,7 @@ function Name({ value, edit, onSave, className }: { value: string; edit: boolean
   return (
     <input
       key={value}
-      className={`min-w-0 flex-1 truncate rounded-lg bg-transparent px-1 py-1 hover:bg-bg2 focus:bg-bg2 focus:outline-none ${className}`}
+      className={`min-w-0 flex-1 truncate rounded-lg bg-transparent px-1 py-1 hover:bg-surface-sunken focus:bg-surface-sunken focus:outline-none ${className}`}
       defaultValue={value}
       maxLength={80}
       aria-label="Name"
@@ -384,14 +387,14 @@ function SectionCard(props: { id: number; name: string; index: number; edit: boo
         <span className="label shrink-0 pr-1 tabular">{props.index + 1}</span>
         <Name value={props.name} edit={props.edit} onSave={props.onRename} className="text-base font-semibold" />
         {props.edit && (
-          <button className="shrink-0 px-2 text-xs text-bad" onClick={props.onRemove}>
+          <button className="shrink-0 px-2 text-xs text-status-bad" onClick={props.onRemove}>
             Remove
           </button>
         )}
       </div>
       <div className="mt-2">{props.children}</div>
       {props.edit && (
-        <button className="mt-2 text-sm font-semibold text-teal" onClick={props.onAddStep}>
+        <button className="mt-2 text-sm font-semibold text-accent-teal" onClick={props.onAddStep}>
           + Step
         </button>
       )}
@@ -414,18 +417,18 @@ function StepCard(props: { step: BoardStep; stages: StageSummary[]; edit: boolea
   // Highlight when a part is dragged over (a sortable is a drop target too).
   const over = s.isOver && String(s.active?.id).startsWith("chip:");
   return (
-    <li ref={s.setNodeRef} style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition }} className={`rounded-xl border bg-bg2/60 p-2 ${over ? "border-ginger bg-ginger/10" : "border-line"} ${s.isDragging ? "z-10 opacity-80 shadow-lg" : ""}`}>
+    <li ref={s.setNodeRef} style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition }} className={`rounded-xl border bg-surface-sunken/60 p-2 ${over ? "border-accent-teal bg-accent-teal/10" : "border-edge"} ${s.isDragging ? "z-10 opacity-80 shadow-lg" : ""}`}>
       <div className="flex items-center gap-1">
         {props.edit && <Grip {...s.attributes} {...s.listeners} />}
         <Name value={step.name} edit={props.edit} onSave={props.onRename} className="text-sm font-semibold" />
         {props.edit && (
-          <button className="ml-auto shrink-0 px-2 text-xs text-muted hover:text-bad" onClick={props.onRemove} aria-label={`Remove ${step.name}`}>
+          <button className="icon-btn ml-auto" onClick={props.onRemove} aria-label={`Remove ${step.name}`}>
             ×
           </button>
         )}
       </div>
       <div className="mt-1 flex flex-wrap gap-1.5">{props.children}</div>
-      {step.parts.length === 0 && <div className="px-1 py-2 text-xs text-muted">{props.edit ? "No parts: drag some here" : "No parts"}</div>}
+      {step.parts.length === 0 && <div className="px-1 py-2 text-xs text-fg-muted">{props.edit ? "No parts: drag some here" : "No parts"}</div>}
       <StagePills step={step} stages={props.stages} canMark={props.canMark} />
     </li>
   );
@@ -433,6 +436,7 @@ function StepCard(props: { step: BoardStep; stages: StageSummary[]; edit: boolea
 
 /** Where a step has got to. Tapping a hand-counted stage marks the whole step there (or takes it back off). */
 function StagePills({ step, stages, canMark }: { step: BoardStep; stages: StageSummary[]; canMark: boolean }) {
+  const { confirm } = useAsk();
   const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
@@ -441,7 +445,7 @@ function StagePills({ step, stages, canMark }: { step: BoardStep; stages: StageS
       try {
         await api(`${base}/board/steps/${step.id}/mark`, { method: "POST", json: { stageId: stage.id, on } });
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409 && confirm(`${e.message}. Mark it ${stage.name} anyway?`))
+        if (e instanceof ApiError && e.status === 409 && (await confirm({ title: `Mark ${step.name} ${stage.name} anyway?`, body: `${e.message}.`, action: `Mark it ${stage.name}` })))
           await api(`${base}/board/steps/${step.id}/mark`, { method: "POST", json: { stageId: stage.id, on, confirm: true } });
         else throw e;
       }
@@ -457,11 +461,11 @@ function StagePills({ step, stages, canMark }: { step: BoardStep; stages: StageS
         const sum = step.parts.reduce((a, p) => a + p.reached[i], 0);
         const of = step.parts.reduce((a, p) => a + p.qty, 0);
         const label = `${st.name}${of > 0 && !done ? ` ${sum}/${of}` : ""}`;
-        const cls = `chip ${done ? "border-good/50 bg-good/10 text-good" : sum > 0 ? "border-ginger/50 text-ginger" : ""}`;
+        const cls = `chip ${done ? "border-status-good/50 bg-status-good/10 text-status-good" : sum > 0 ? "border-accent-teal/50 text-accent-teal" : ""}`;
         if (st.kind === "print" || !canMark) return <span key={st.id} className={cls}>{done ? "✓ " : ""}{label}</span>;
         return (
-          <button key={st.id} className={`${cls} min-h-[28px]`} disabled={mark.isPending}
-            onClick={() => (done ? confirm(`Take ${step.name} back off ${st.name}? Its counts from ${st.name} on are cleared.`) && mark.mutate({ stage: st, on: false }) : mark.mutate({ stage: st, on: true }))}>
+          <button key={st.id} className={cls} disabled={mark.isPending}
+            onClick={async () => (done ? (await confirm({ title: `Take ${step.name} back off ${st.name}?`, body: `Its counts from ${st.name} on are cleared.`, action: "Take it back", bad: true })) && mark.mutate({ stage: st, on: false }) : mark.mutate({ stage: st, on: true }))}>
             {done ? "✓ " : ""}
             {label}
           </button>
@@ -474,10 +478,10 @@ function StagePills({ step, stages, canMark }: { step: BoardStep; stages: StageS
 function Tray({ id, title, hint, children }: { id: string; title: string; hint: string; children: ReactNode }) {
   const drop = useDroppable({ id });
   return (
-    <section ref={drop.setNodeRef} className={`card border-dashed p-3 ${drop.isOver ? "border-ginger bg-ginger/10" : ""}`}>
+    <section ref={drop.setNodeRef} className={`card border-dashed p-3 ${drop.isOver ? "border-accent-teal bg-accent-teal/10" : ""}`}>
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="font-display font-bold">{title}</h2>
-        <span className="text-xs text-muted">{hint}</span>
+        <h2 className="font-bold">{title}</h2>
+        <span className="text-xs text-fg-muted">{hint}</span>
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">{children}</div>
     </section>
@@ -487,11 +491,11 @@ function Tray({ id, title, hint, children }: { id: string; title: string; hint: 
 function ChipBody({ part, qty, reached, stages, selected, lifted }: { part: BoardData["parts"][number]; qty: number; reached?: number[]; stages?: StageSummary[]; selected?: boolean; lifted?: boolean }) {
   const last = reached && stages && stages.length > 1 ? reached[reached.length - 1] : null;
   return (
-    <span className={`flex max-w-[15rem] items-center gap-1.5 rounded-xl border bg-card py-1 pl-1 pr-2 text-left text-xs ${selected ? "border-ginger ring-2 ring-ginger/40" : "border-line"} ${lifted ? "shadow-2xl" : ""}`}>
+    <span className={`flex max-w-[15rem] items-center gap-1.5 rounded-xl border bg-surface-raised py-1 pl-1 pr-2 text-left text-xs ${selected ? "border-accent-teal ring-2 ring-accent-teal/40" : "border-edge"} ${lifted ? "shadow-2xl" : ""}`}>
       <PartThumb elem={part.elem} size={32} v={part.hex} />
       <span className="min-w-0">
         <span className="block truncate font-semibold">{part.name}</span>
-        <span className="block text-muted tabular">
+        <span className="block text-fg-muted tabular">
           {qty > 0 && `×${qty}`}
           {reached && qty > 0 && ` · ${reached[0]} printed`}
           {last !== null && last > 0 && ` · ${last} ${stages![stages!.length - 1].name.toLowerCase()}`}
@@ -514,7 +518,7 @@ function PartChip({ chip, part, qty, reached, stages, draggable, selected, onTap
 function StepPicker({ board, arr, value, onChange, label }: { board: BoardData; arr: Arrangement; value: string; onChange: (v: string) => void; label: string }) {
   const steps = new Map(board.sections.flatMap((s) => s.steps.map((x) => [x.id, x] as const)));
   return (
-    <select className="input !w-auto py-1" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+    <select className="input input-sm w-auto" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
       <option value="">{label}</option>
       <option value="u">Unassigned</option>
       {arr.map((sa) => (
@@ -543,13 +547,13 @@ function SelectionBar({ selected, board, arr, onMove, onClear }: { selected: Chi
     onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
   });
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-bg/95 px-4 py-3 backdrop-blur">
+    <div className="fixed inset-x-0 bottom-0 z-40 border-t border-edge bg-surface-canvas/95 px-4 py-3 backdrop-blur">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 text-sm">
         <b>{selected.length} selected</b>
         <StepPicker board={board} arr={arr} value="" label="Move to…" onChange={(v) => v && onMove(v === "u" ? null : Number(v))} />
         {canEdit && inSteps.length > 0 && board.stages.length > 1 && (
           <>
-            <select className="input !w-auto py-1" value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Stage">
+            <select className="input input-sm w-auto" value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Stage">
               <option value="">Advance to…</option>
               {board.stages.slice(1).map((s) => (
                 <option key={s.id} value={s.id}>
@@ -557,30 +561,14 @@ function SelectionBar({ selected, board, arr, onMove, onClear }: { selected: Chi
                 </option>
               ))}
             </select>
-            <button className="btn-ghost py-1" disabled={!stage || advance.isPending} onClick={() => advance.mutate(Number(stage))}>
+            <button className="btn-ghost btn-sm" disabled={!stage || advance.isPending} onClick={() => advance.mutate(Number(stage))}>
               Advance all
             </button>
           </>
         )}
-        <button className="ml-auto text-muted" onClick={onClear}>
+        <button className="btn-quiet btn-sm ml-auto" onClick={onClear}>
           Clear
         </button>
-      </div>
-    </div>
-  );
-}
-
-function Sheet({ title, onClose, children }: { title: ReactNode; onClose: () => void; children: ReactNode }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={onClose}>
-      <div role="dialog" aria-modal className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-line bg-card p-4 sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-center gap-3">
-          <div className="min-w-0 flex-1">{title}</div>
-          <button className="btn-ghost px-3" onClick={onClose} aria-label="Close">
-            ×
-          </button>
-        </div>
-        {children}
       </div>
     </div>
   );
@@ -590,7 +578,7 @@ function MoveSheet({ ask, part, board, onClose, onMove }: { ask: MoveAsk; part: 
   const [n, setN] = useState(ask.max);
   const target = ask.to === null ? "Unassigned" : board.sections.flatMap((s) => s.steps).find((s) => s.id === ask.to)?.name;
   return (
-    <Sheet title={<h2 className="text-base font-semibold">Move {part.name} to {target}</h2>} onClose={onClose}>
+    <Dialog title={`Move ${part.name} to ${target}`} width="sm" onClose={onClose}>
       <form className="space-y-3" onSubmit={(e) => (e.preventDefault(), n >= 1 && n <= ask.max && onMove(n))}>
         <label className="block text-sm">
           How many of the {ask.max}?
@@ -611,7 +599,7 @@ function MoveSheet({ ask, part, board, onClose, onMove }: { ask: MoveAsk; part: 
           </button>
         </div>
       </form>
-    </Sheet>
+    </Dialog>
   );
 }
 
@@ -629,13 +617,13 @@ function PartSheet({ step, elem, part, stages, canEdit, onClose }: { step: Board
   if (!p) return null;
   const busy = advance.isPending || set.isPending;
   return (
-    <Sheet
+    <Dialog
       title={
         <div className="flex items-center gap-3">
           <PartThumb elem={elem} size={48} v={part.hex} />
           <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold">{part.name}</h2>
-            <div className="text-xs text-muted">
+            <span className="block truncate">{part.name}</span>
+            <div className="text-xs font-normal text-fg-muted">
               {p.qty} in {step.name} · {part.colour}
             </div>
           </div>
@@ -646,7 +634,7 @@ function PartSheet({ step, elem, part, stages, canEdit, onClose }: { step: Board
       {canEdit && stages.length > 1 && (
         <label className="mb-3 flex items-center gap-2 text-sm">
           Advance
-          <input className="input !w-20 py-1 tabular" type="number" min={1} max={p.qty} value={n} onChange={(e) => setN(Math.max(1, Number(e.target.value)))} aria-label="Pieces to advance" />
+          <input className="input input-sm w-20 tabular" type="number" min={1} max={p.qty} value={n} onChange={(e) => setN(Math.max(1, Number(e.target.value)))} aria-label="Pieces to advance" />
           pieces at a time
         </label>
       )}
@@ -657,26 +645,26 @@ function PartSheet({ step, elem, part, stages, canEdit, onClose }: { step: Board
             <li key={s.id}>
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="font-semibold">{s.name}</span>
-                <span className="tabular text-muted">
+                <span className="tabular text-fg-muted">
                   {p.reached[i]} / {p.qty}
                 </span>
               </div>
-              <Bar value={p.reached[i]} of={p.qty} className="mt-1 h-1.5" colour={s.kind === "print" ? "rgb(var(--teal))" : undefined} />
+              <Bar value={p.reached[i]} of={p.qty} className="mt-1 h-1.5" colour={s.kind === "print" ? "rgb(var(--accent-teal))" : undefined} />
               {s.kind === "print" ? (
-                <p className="mt-1 text-xs text-muted">Counted from finished plates.</p>
+                <p className="mt-1 text-xs text-fg-muted">Counted from finished plates.</p>
               ) : (
                 canEdit && (
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    <button className="btn-ghost min-h-[36px] px-3 py-1" disabled={busy || p.reached[i] === 0} onClick={() => set.mutate({ stageId: s.id, n: p.reached[i] - 1 })} aria-label={`One fewer ${s.name}`}>
+                    <button className="btn-ghost btn-sm" disabled={busy || p.reached[i] === 0} onClick={() => set.mutate({ stageId: s.id, n: p.reached[i] - 1 })} aria-label={`One fewer ${s.name}`}>
                       −1
                     </button>
-                    <button className="btn-ghost min-h-[36px] px-3 py-1" disabled={busy || can === 0} onClick={() => advance.mutate({ stageId: s.id, n })}>
+                    <button className="btn-ghost btn-sm" disabled={busy || can === 0} onClick={() => advance.mutate({ stageId: s.id, n })}>
                       +{Math.min(n, Math.max(can, 1))}
                     </button>
-                    <button className="btn-ghost min-h-[36px] px-3 py-1" disabled={busy || can === 0} onClick={() => advance.mutate({ stageId: s.id })}>
+                    <button className="btn-ghost btn-sm" disabled={busy || can === 0} onClick={() => advance.mutate({ stageId: s.id })}>
                       All {can > 0 ? `(+${can})` : ""}
                     </button>
-                    {can === 0 && p.reached[i] < p.qty && <span className="self-center text-xs text-muted">waiting on {stages[i - 1].name}</span>}
+                    {can === 0 && p.reached[i] < p.qty && <span className="self-center text-xs text-fg-muted">waiting on {stages[i - 1].name}</span>}
                   </div>
                 )
               )}
@@ -684,7 +672,7 @@ function PartSheet({ step, elem, part, stages, canEdit, onClose }: { step: Board
           );
         })}
       </ul>
-    </Sheet>
+    </Dialog>
   );
 }
 
@@ -705,6 +693,7 @@ interface KitGroup {
  * of their own, the rest waiting. Start one when you're ready for it; and the hardware all of them need.
  */
 function KitGroupsCard({ canEdit }: { canEdit: boolean }) {
+  const { confirm } = useAsk();
   const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
@@ -721,14 +710,14 @@ function KitGroupsCard({ canEdit }: { canEdit: boolean }) {
   });
   if (!groups.data?.length) return null;
   const chip = (g: KitGroup) =>
-    g.status === "waiting" ? <span className="chip">Waiting</span> : g.status === "printed" ? <span className="chip border-good/50 text-good">Printed</span> : <span className="chip border-ginger/50 text-ginger">Printing · {ordinal(g.order!)}</span>;
+    g.status === "waiting" ? <span className="chip">Waiting</span> : g.status === "printed" ? <span className="chip border-status-good/50 text-status-good">Printed</span> : <span className="chip border-accent-teal/50 text-accent-teal">Printing · {ordinal(g.order!)}</span>;
   return (
     <section className="card space-y-3 p-4 text-sm">
       <div>
         <h2 className="text-base font-semibold">Kit groups</h2>
-        <p className="text-xs text-muted">Started groups print in the order you started them, each on plates of its own. Waiting ones stay out of the queue until you start them.</p>
+        <p className="text-xs text-fg-muted">Started groups print in the order you started them, each on plates of its own. Waiting ones stay out of the queue until you start them.</p>
       </div>
-      <ul className="divide-y divide-line rounded-xl border border-line">
+      <ul className="divide-y divide-edge rounded-xl border border-edge">
         {groups.data.map((g) => {
           const total = g.plates.queued + g.plates.printing + g.plates.done;
           return (
@@ -737,7 +726,7 @@ function KitGroupsCard({ canEdit }: { canEdit: boolean }) {
                 <div className="flex flex-wrap items-center gap-2 font-semibold">
                   {g.count} × {g.name} {chip(g)}
                 </div>
-                <div className="text-xs text-muted tabular">
+                <div className="text-xs text-fg-muted tabular">
                   {int(g.pieces)} pieces
                   {total > 0 && ` · ${g.plates.done} of ${total} plates printed${g.plates.printing ? `, ${g.plates.printing} printing` : ""}`}
                 </div>
@@ -746,19 +735,19 @@ function KitGroupsCard({ canEdit }: { canEdit: boolean }) {
               {canEdit && (
                 <div className="flex gap-2">
                   {g.status === "waiting" ? (
-                    <button className="btn-primary min-h-[36px] py-1" disabled={act.isPending} onClick={() => act.mutate({ id: g.id, what: "start" })}>
+                    <button className="btn-primary btn-sm" disabled={act.isPending} onClick={() => act.mutate({ id: g.id, what: "start" })}>
                       Start printing
                     </button>
                   ) : (
                     g.status === "printing" &&
                     g.plates.queued > 0 && (
-                      <button className="btn-ghost min-h-[36px] py-1" disabled={act.isPending} onClick={() => act.mutate({ id: g.id, what: "pause" })} title="Take its queued plates out; what's printing or printed stays">
+                      <button className="btn-ghost btn-sm" disabled={act.isPending} onClick={() => act.mutate({ id: g.id, what: "pause" })} title="Take its queued plates out; what's printing or printed stays">
                         Put back to waiting
                       </button>
                     )
                   )}
                   {g.removable && (
-                    <button className="btn-bad min-h-[36px] py-1" disabled={act.isPending} onClick={() => confirm(`Take ${g.count} × ${g.name} out of the project? Its sections and pieces go.`) && act.mutate({ id: g.id, what: "remove" })}>
+                    <button className="btn-bad btn-sm" disabled={act.isPending} onClick={async () => (await confirm({ title: `Take ${g.count} × ${g.name} out of the project?`, body: "Its sections and pieces go.", action: "Remove", bad: true })) && act.mutate({ id: g.id, what: "remove" })}>
                       Remove
                     </button>
                   )}
@@ -773,7 +762,7 @@ function KitGroupsCard({ canEdit }: { canEdit: boolean }) {
           <h3 className="label">Hardware to buy, all groups</h3>
           <ul className="grid gap-1 sm:grid-cols-2">
             {hardware.data.totals.map((h) => (
-              <li key={h.item} className="flex justify-between gap-2 rounded-lg bg-bg2 px-3 py-1.5">
+              <li key={h.item} className="flex justify-between gap-2 rounded-lg bg-surface-sunken px-3 py-1.5">
                 <span>{h.item}</span>
                 <b className="tabular">{h.qty}</b>
               </li>

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Bar, Spinner, Swatch } from "../components/bits.tsx";
+import { Bar, Loading, Swatch } from "../components/bits.tsx";
 import { Panel } from "../components/ui.tsx";
 import { api, type Plate, type Queue, type StagedOverview } from "../lib/api.ts";
 import { ago, date, hours, int, kg, pct, plateName } from "../lib/format.ts";
@@ -19,7 +19,7 @@ export default function PublicProgress() {
     refetchInterval: (q) => (q.state.data?.printers.some((p) => p.live?.connected) ? 15_000 : 60_000),
   });
   const tl = useQuery({ queryKey: [base, "timeline"], queryFn: () => api<{ days: { day: string; plates: number; pieces: number; grams: number }[] }>(`${base}/timeline`) });
-  if (!ov.data || !qs.data || !info) return <Spinner />;
+  if (!ov.data || !qs.data || !info) return <Loading q={[ov, qs]} what="the progress" />;
   const o = ov.data;
   if (o.totals.parts === 0)
     return (
@@ -39,8 +39,8 @@ export default function PublicProgress() {
         {falcon && <p className="mb-5 max-w-2xl text-lg text-fg-secondary">A brick-built light freighter, printed at {o.settings.scale * 100}% to hang as a chandelier.</p>}
         <div className="grid gap-6 lg:grid-cols-[auto_minmax(0,1fr)] lg:items-end">
           <div>
-            <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">{done ? "Finished" : "Printed so far"}</div>
-            <div className="mt-1 font-mono text-6xl font-semibold leading-none text-accent-teal sm:text-7xl">{pct(o.progress.percent)}</div>
+            <div className="label">{done ? "Finished" : "Printed so far"}</div>
+            <div className="mt-1 tabular text-6xl font-semibold leading-none text-accent-teal sm:text-7xl">{pct(o.progress.percent)}</div>
           </div>
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
             <Fact label="Pieces" value={`${int(o.progress.pieces)} of ${int(o.progress.of)}`} />
@@ -66,7 +66,7 @@ export default function PublicProgress() {
                     <li key={s.id}>
                       <div className="flex justify-between gap-2 text-sm">
                         <span>{s.name}</span>
-                        <span className="font-mono text-xs text-fg-muted">
+                        <span className="tabular text-xs text-fg-muted">
                           {int(v)}/{int(of)} {bySteps ? "steps" : "pieces"}
                         </span>
                       </div>
@@ -125,7 +125,7 @@ function PrintingNow({ printers }: { printers: Queue[] }) {
                     <span className="truncate">
                       {p.filament.name} · {int(p.pieces)} pieces
                     </span>
-                    <span className="ml-auto shrink-0 font-mono text-xs text-fg-muted">{live ? `${live.percent}%${live.remainingMin != null ? ` · ${hours(live.remainingMin / 60)} left` : ""}` : p.startedAt ? `started ${ago(p.startedAt)}` : hours(p.hours)}</span>
+                    <span className="ml-auto shrink-0 tabular text-xs text-fg-muted">{live ? `${live.percent}%${live.remainingMin != null ? ` · ${hours(live.remainingMin / 60)} left` : ""}` : p.startedAt ? `started ${ago(p.startedAt)}` : hours(p.hours)}</span>
                   </div>
                   {live && <Bar value={live.percent!} of={100} colour="rgb(var(--status-good))" className="h-1" />}
                 </div>
@@ -157,7 +157,7 @@ function Colours({ o }: { o: StagedOverview }) {
             <li key={c.colour} className="flex items-center gap-2 text-sm">
               <Swatch hex={c.hex} label={c.colour} size="h-3.5 w-3.5" />
               <span className="min-w-0 flex-1 truncate">{c.colour}</span>
-              <span className="font-mono text-xs text-fg-muted">
+              <span className="tabular text-xs text-fg-muted">
                 {int(c.done)}/{int(c.pieces)}
               </span>
             </li>
@@ -181,7 +181,7 @@ function Recent({ plates, to }: { plates: Plate[]; to: (p: string) => string }) 
                   <div className="truncate text-sm">
                     {int(p.pieces)} pieces in {p.filament.name}
                   </div>
-                  <div className="font-mono text-xs text-fg-muted">{plateName(p)}</div>
+                  <div className="tabular text-xs text-fg-muted">{plateName(p)}</div>
                 </div>
                 <span className="shrink-0 text-xs text-fg-muted">{ago(p.doneAt!)}</span>
               </Link>
@@ -208,7 +208,7 @@ function Days({ days }: { days: { day: string; pieces: number }[] }) {
   const max = Math.max(1, ...cols.map((c) => c.n));
   const sum = cols.reduce((a, c) => a + c.n, 0);
   return (
-    <Panel title="Last four weeks" right={<span className="font-mono text-xs text-fg-muted">{int(sum)} pieces</span>}>
+    <Panel title="Last four weeks" right={<span className="tabular text-xs text-fg-muted">{int(sum)} pieces</span>}>
       <div className="flex h-20 items-end gap-[3px] p-5 pt-4">
         {cols.map((c) => (
           <span key={c.key} className="flex-1 rounded-sm bg-accent-teal" style={{ height: c.n ? `${Math.max(8, (100 * c.n) / max)}%` : 2, opacity: c.n ? 0.85 : 0.25 }} title={`${c.key}: ${int(c.n)} pieces`} />

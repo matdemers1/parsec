@@ -2,6 +2,7 @@ import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 import { api } from "../lib/api.ts";
 import { BUILD, recentErrors, recentRequests, reportRenderError } from "../lib/diag.ts";
 import { BRAND } from "../lib/brand.ts";
+import { Dialog, DialogActions } from "./dialog.tsx";
 
 /**
  * Report a problem (PARSEC-T-21.2): what went wrong in the person's words, plus what the browser saw (the last failed
@@ -39,28 +40,20 @@ export function ReportProblemDialog({ onClose, prefill = "" }: { onClose: () => 
     }
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-4" onClick={() => !busy && onClose()}>
-      <div
-        role="dialog"
-        aria-modal
-        aria-label="Report a problem"
-        className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-2xl border border-edge-strong bg-surface-raised p-5 shadow-2xl sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="text-lg font-semibold">Report a problem</h2>
+    <Dialog title="Report a problem" busy={busy} onClose={onClose}>
         {sent !== null ? (
           <>
             <p className="text-sm text-fg-secondary">Thanks, it's sent (report #{sent}). The admin gets a notification, along with what {BRAND.name} saw on its side.</p>
-            <div className="flex justify-end">
+            <DialogActions>
               <button className="btn-primary" onClick={onClose}>
                 Done
               </button>
-            </div>
+            </DialogActions>
           </>
         ) : (
           <>
             <label className="block space-y-1.5">
-              <span className="text-sm font-medium">What happened?</span>
+              <span className="label">What happened?</span>
               <textarea
                 className="input min-h-[120px] py-2"
                 value={note}
@@ -84,18 +77,17 @@ export function ReportProblemDialog({ onClose, prefill = "" }: { onClose: () => 
               ))}
             </div>
             {error && <p className="text-sm text-status-bad">{error}</p>}
-            <div className="flex justify-end gap-2">
+            <DialogActions>
               <button className="btn-ghost" onClick={onClose} disabled={busy}>
                 Cancel
               </button>
               <button className="btn-primary" onClick={submit} disabled={busy || !note.trim()}>
                 {busy ? "Sending…" : "Send report"}
               </button>
-            </div>
+            </DialogActions>
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }
 

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Bar, Empty, FilamentTag, Spinner, Swatch } from "../components/bits.tsx";
+import { Bar, Empty, FilamentTag, Loading, Spinner, Swatch } from "../components/bits.tsx";
 import { PageHead, Segmented } from "../components/ui.tsx";
 import { Scanner, type Read } from "../components/Scanner.tsx";
 import { api, type KnownBarcode, type Shelf as ShelfData, type Spool, type SpoolStatus } from "../lib/api.ts";
@@ -11,6 +11,7 @@ import { useToast } from "../lib/toast.tsx";
 import { materialLabel } from "../lib/materials.ts";
 import { BRAND } from "../lib/brand.ts";
 import { shoppingList } from "../../../src/shared/shopping.ts";
+import { useAsk } from "../components/dialog.tsx";
 
 type FilamentOption = { code: string; name: string; hex: string; material: string; materialName: string };
 
@@ -51,7 +52,7 @@ export default function Shelf() {
     if (ready && adding) document.getElementById("add-spools")?.scrollIntoView({ block: "center" });
   }, [ready, adding]);
   if (!signedIn) return <Empty>Sign in to see your filament shelf.</Empty>;
-  if (!q.data) return <Spinner />;
+  if (!q.data) return <Loading q={q} what="the filament shelf" />;
   const s = q.data;
   return (
     <div className="space-y-5">
@@ -62,7 +63,7 @@ export default function Shelf() {
           <ScanPanel barcodes={s.barcodes} />
           <AddSpools key={adding} initial={adding ?? ""} />
           {s.filaments.length === 0 ? (
-            <Empty>No spools yet. Add what's on your shelf above.</Empty>
+            <Empty title="No spools yet">Add what's on your shelf above, by scanning a box or by hand.</Empty>
           ) : (
             <ul className="space-y-3">
               {s.filaments.map((f) => (
@@ -114,14 +115,14 @@ function ShoppingList({ filaments, onAdd }: { filaments: ShelfData["filaments"];
                     <span className="truncate text-sm font-semibold">
                       {r.f.name} <span className="font-mono text-xs font-normal text-fg-muted">{r.f.code}</span>
                     </span>
-                    <span className="shrink-0 font-mono text-xs text-fg-secondary">{r.spools} × 1 kg</span>
+                    <span className="shrink-0 tabular text-xs text-fg-secondary">{r.spools} × 1 kg</span>
                   </div>
                   <div className={`text-xs ${r.f.short ? "text-status-bad" : "text-fg-muted"}`}>
                     Need {kg(r.need)}, {r.unlogged ? "none on your shelf" : `have ${kg(r.f.onHand)}`}
                   </div>
                   <div className="truncate text-xs text-fg-muted">{r.f.projects.map((p) => p.name).join(", ")}</div>
                   {r.unlogged && (
-                    <button className="mt-1 text-xs text-accent-teal hover:underline" onClick={() => onAdd(r.f.code)}>
+                    <button className="btn-quiet btn-sm -ml-2" onClick={() => onAdd(r.f.code)}>
                       Already have some? Add spools
                     </button>
                   )}
@@ -133,7 +134,7 @@ function ShoppingList({ filaments, onAdd }: { filaments: ShelfData["filaments"];
         {rows.length > 0 && (
           <div className="flex items-center gap-2 border-t border-edge pt-3">
             <span className="min-w-0 flex-1 text-sm font-medium">{total} {total === 1 ? "spool" : "spools"}</span>
-            <button className="btn-ghost min-h-[32px] px-3 text-xs" onClick={() => void navigator.clipboard?.writeText(text).then(() => toast({ text: "List copied", tone: "good" }, 2000))}>
+            <button className="btn-ghost btn-sm" onClick={() => void navigator.clipboard?.writeText(text).then(() => toast({ text: "List copied", tone: "good" }, 2000))}>
               Copy list
             </button>
           </div>
@@ -147,6 +148,7 @@ function ShoppingList({ filaments, onAdd }: { filaments: ShelfData["filaments"];
 }
 
 function StartShelf({ shelf }: { shelf: ShelfData }) {
+  const { confirm } = useAsk();
   const action = useShelfAction();
   const [grams, setGrams] = useState<Record<string, string>>(() => Object.fromEntries(shelf.starting.map((c) => [c.code, String(c.grams / 1000)])));
   const start = useMutation(
@@ -164,26 +166,26 @@ function StartShelf({ shelf }: { shelf: ShelfData }) {
     return (
       <section className="card space-y-2 p-4 text-sm">
         <h2 className="text-base font-semibold">Set up your shelf</h2>
-        <p className="text-muted">Add the spools you have below. Plates you finish from then on come off them.</p>
+        <p className="text-fg-muted">Add the spools you have below. Plates you finish from then on come off them.</p>
       </section>
     );
   return (
     <section className="card space-y-3 p-4">
       <h2 className="text-base font-semibold">Start from your projects' counts</h2>
-      <p className="text-sm text-muted">
+      <p className="text-sm text-fg-muted">
         Each project used to keep its own stock. Two projects may have counted the same spools, so each filament starts at the largest count, not the total. Correct anything
         that's off; each becomes one open spool you can weigh later.
       </p>
       <ul className="space-y-2">
         {shelf.starting.map((c) => (
-          <li key={c.code} className="flex flex-wrap items-center gap-3 rounded-xl bg-bg2 px-3 py-2 text-sm">
+          <li key={c.code} className="flex flex-wrap items-center gap-3 rounded-xl bg-surface-sunken px-3 py-2 text-sm">
             <span className="min-w-0 flex-1">
               <FilamentTag name={c.name} hex={c.hex} />
-              <span className="mt-0.5 block text-xs text-muted">{c.from.join(" · ")}</span>
+              <span className="mt-0.5 block text-xs text-fg-muted">{c.from.join(" · ")}</span>
             </span>
-            <label className="flex items-center gap-2 text-xs text-muted">
+            <label className="flex items-center gap-2 text-xs text-fg-muted">
               <input
-                className="input w-24 text-right text-sm tabular"
+                className="input w-24 text-right tabular"
                 inputMode="decimal"
                 aria-label={`${c.name} on hand, kg`}
                 value={grams[c.code] ?? ""}
@@ -198,7 +200,7 @@ function StartShelf({ shelf }: { shelf: ShelfData }) {
         <button className="btn-primary" disabled={start.isPending} onClick={() => start.mutate()}>
           Start the shelf with these
         </button>
-        <button className="btn-ghost" disabled={empty.isPending} onClick={() => confirm("Start with an empty shelf? The counts above are dropped.") && empty.mutate()}>
+        <button className="btn-ghost" disabled={empty.isPending} onClick={async () => (await confirm({ title: "Start with an empty shelf?", body: "The counts above are dropped, and you add spools yourself.", action: "Start empty", bad: true })) && empty.mutate()}>
           Start empty
         </button>
       </div>
@@ -305,28 +307,28 @@ function ScanPanel({ barcodes }: { barcodes: KnownBarcode[] }) {
     <section className="card space-y-3 p-4">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold">Scan a box</h2>
-        <button className="text-xs text-teal" onClick={() => setOpen(false)}>
+        <button className="btn-quiet btn-sm" onClick={() => setOpen(false)}>
           Close
         </button>
       </div>
       {!result ? (
         <>
-          <p className="text-sm text-muted">
+          <p className="text-sm text-fg-muted">
             Point the camera at the barcode on the box or spool label. The first time {BRAND.name} sees one, you say what it is
             {barcodes.length ? ` (it knows ${barcodes.length === 1 ? "1 barcode" : `${barcodes.length} barcodes`} so far)` : ""}.
           </p>
-          {scan.isPending ? <Spinner /> : <Scanner key={round} onRead={(r) => scan.mutate(r)} />}
+          {scan.isPending ? <Spinner inline /> : <Scanner key={round} onRead={(r) => scan.mutate(r)} />}
         </>
       ) : (
         <div className="space-y-3">
-          <p className="rounded-xl bg-bg2 px-3 py-2 font-mono text-xs break-all">
-            {result.text} <span className="text-muted">· {result.format === "typed" ? "typed" : result.format}</span>
+          <p className="rounded-xl bg-surface-sunken px-3 py-2 font-mono text-xs break-all">
+            {result.text} <span className="text-fg-muted">· {result.format === "typed" ? "typed" : result.format}</span>
           </p>
           {result.known && result.spoolId ? (
             <>
               <p className="flex flex-wrap items-center gap-2 text-sm">
                 Added <FilamentTag name={result.known.name} hex={result.known.hex} /> {materialName(result.known.material)}, {result.known.grams >= 1000 ? `${result.known.grams / 1000} kg` : `${result.known.grams} g`}{" "}
-                <span className="text-muted">(spool #{result.spoolId})</span>
+                <span className="text-fg-muted">(spool #{result.spoolId})</span>
               </p>
               <div className="flex gap-2">
                 <button className="btn-primary flex-1" onClick={next}>
@@ -370,23 +372,24 @@ function ScanPanel({ barcodes }: { barcodes: KnownBarcode[] }) {
 
 /** The barcodes Parsec has learned, to correct or forget one. */
 function Barcodes({ barcodes }: { barcodes: KnownBarcode[] }) {
+  const { confirm } = useAsk();
   const action = useShelfAction();
   const forget = useMutation(action((text: string) => api("/api/shelf/barcodes", { method: "DELETE", json: { text } }), "Barcode forgotten"));
   return (
     <details className="card p-4">
       <summary className="cursor-pointer text-base font-semibold">Barcodes {BRAND.name} knows ({barcodes.length})</summary>
-      <p className="mt-2 text-xs text-muted">Scanning one adds a spool of it. Forget one that was named wrong, and the next scan asks again.</p>
+      <p className="mt-2 text-xs text-fg-muted">Scanning one adds a spool of it. Forget one that was named wrong, and the next scan asks again.</p>
       <ul className="mt-3 space-y-2">
         {barcodes.map((b) => (
-          <li key={b.text} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-bg2 px-3 py-2 text-sm">
+          <li key={b.text} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-surface-sunken px-3 py-2 text-sm">
             <span className="min-w-0 flex-1">
-              <FilamentTag name={b.name} hex={b.hex} /> <span className="text-xs text-muted">{materialName(b.material)} · {kg(b.grams)}</span>
-              <span className="mt-0.5 block font-mono text-xs break-all text-muted">
+              <FilamentTag name={b.name} hex={b.hex} /> <span className="text-xs text-fg-muted">{materialName(b.material)} · {kg(b.grams)}</span>
+              <span className="mt-0.5 block font-mono text-xs break-all text-fg-muted">
                 {b.text}
                 {b.format && ` · ${b.format}`} · {b.spools === 1 ? "1 spool" : `${b.spools} spools`}
               </span>
             </span>
-            <button className="text-xs text-bad" disabled={forget.isPending} onClick={() => confirm(`Forget ${b.text}?`) && forget.mutate(b.text)}>
+            <button className="btn-quiet btn-sm text-status-bad" disabled={forget.isPending} onClick={async () => (await confirm({ title: `Forget this barcode?`, body: `The next scan of ${b.text} asks what it is. Spools already added stay.`, action: "Forget", bad: true })) && forget.mutate(b.text)}>
               Forget
             </button>
           </li>
@@ -436,33 +439,33 @@ function FilamentCard({ f, spools }: { f: ShelfData["filaments"][number]; spools
   const capacity = live.reduce((a, s) => a + s.grams, 0);
   const isShort = f.short;
   return (
-    <li className={`card ${isShort ? "border-bad/60" : ""}`}>
+    <li className={`card ${isShort ? "border-status-bad/60" : ""}`}>
       <button className="flex w-full flex-wrap items-center gap-3 p-4 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="min-w-0 flex-1">
           <FilamentTag name={f.name} hex={f.hex} />
-          <span className="mt-0.5 block text-xs text-muted">
+          <span className="mt-0.5 block text-xs text-fg-muted">
             {materialName(f.material)} · #{f.code} · {f.spools === 1 ? "1 spool" : `${f.spools} spools`}
           </span>
         </span>
         <span className="text-right tabular">
-          <span className={`block text-lg font-semibold ${isShort ? "text-bad" : ""}`}>{f.spools > 0 ? kg(f.onHand) : "none"}</span>
-          <span className="block text-xs text-muted">{f.needAll > 0 ? `queued work needs ${kg(f.needAll)}` : "nothing queued"}</span>
+          <span className={`block text-lg font-semibold ${isShort ? "text-status-bad" : ""}`}>{f.spools > 0 ? kg(f.onHand) : "none"}</span>
+          <span className="block text-xs text-fg-muted">{f.needAll > 0 ? `queued work needs ${kg(f.needAll)}` : "nothing queued"}</span>
         </span>
       </button>
       {f.spools > 0 && (
         <div className="px-4 pb-3">
-          <Bar value={f.onHand} of={Math.max(capacity, f.needNext, 1)} colour={isShort ? "rgb(var(--bad))" : "rgb(var(--good))"} />
+          <Bar value={f.onHand} of={Math.max(capacity, f.needNext, 1)} colour={isShort ? "rgb(var(--status-bad))" : "rgb(var(--status-good))"} />
         </div>
       )}
       {open && (
-        <div className="space-y-3 border-t border-line p-4">
+        <div className="space-y-3 border-t border-edge p-4">
           {f.projects.length > 0 && (
-            <p className="text-xs text-muted">
+            <p className="text-xs text-fg-muted">
               Needed by{" "}
               {f.projects.map((p, i) => (
                 <span key={p.slug}>
                   {i > 0 && ", "}
-                  <Link className="text-teal" to={`/p/${p.slug}/stock`}>
+                  <Link className="text-accent-teal" to={`/p/${p.slug}/stock`}>
                     {p.name}
                   </Link>{" "}
                   ({kg(p.needAll)})
@@ -471,7 +474,7 @@ function FilamentCard({ f, spools }: { f: ShelfData["filaments"][number]; spools
               . The next few plates of each need {kg(f.needNext)}.
             </p>
           )}
-          {f.unassigned > 0 && <p className="text-xs text-warn">{kg(f.unassigned)} was printed when the shelf had none of it left. Add or weigh a spool to set it right.</p>}
+          {f.unassigned > 0 && <p className="text-xs text-status-warn">{kg(f.unassigned)} was printed when the shelf had none of it left. Add or weigh a spool to set it right.</p>}
           <ul className="space-y-2">
             {spools.map((s) => (
               <SpoolRow key={s.id} s={s} />
@@ -486,47 +489,54 @@ function FilamentCard({ f, spools }: { f: ShelfData["filaments"][number]; spools
 const STATUS: Record<SpoolStatus, string> = { sealed: "sealed", open: "open", empty: "empty" };
 
 function SpoolRow({ s }: { s: Spool }) {
+  const { confirm, prompt } = useAsk();
   const action = useShelfAction();
   const patch = useMutation(action((json: { grams?: number; status?: SpoolStatus }) => api(`/api/shelf/spools/${s.id}`, { method: "PATCH", json })));
   const remove = useMutation(action(() => api(`/api/shelf/spools/${s.id}`, { method: "DELETE" }), "Spool removed"));
-  const weigh = () => {
-    const v = prompt(`Grams of filament on spool #${s.id} now (not counting the spool itself)`, String(Math.max(0, Math.round(s.left))));
-    if (v === null) return;
-    const g = Number(v);
-    if (Number.isFinite(g) && g >= 0) patch.mutate({ grams: g });
+  const weigh = async () => {
+    const v = await prompt({
+      title: `Weigh spool #${s.id}`,
+      label: "Filament left on it",
+      hint: "Not counting the empty spool itself.",
+      unit: "g",
+      number: true,
+      value: String(Math.max(0, Math.round(s.left))),
+      check: (x) => !(x !== "" && Number.isFinite(Number(x)) && Number(x) >= 0) && "A number of grams, 0 or more",
+    });
+    if (v !== null) patch.mutate({ grams: Number(v) });
   };
   return (
-    <li className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-bg2 px-3 py-2 text-sm ${s.status === "empty" ? "opacity-60" : ""}`}>
+    <li className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-surface-sunken px-3 py-2 text-sm ${s.status === "empty" ? "opacity-60" : ""}`}>
       <span className="min-w-0 flex-1">
-        <b className="tabular">#{s.id}</b> <span className={`chip ${s.status === "open" ? "border-good/50 text-good" : ""}`}>{STATUS[s.status]}</span>
-        {s.note && <span className="ml-2 text-xs text-muted">{s.note}</span>}
-        <span className="block text-xs text-muted tabular">
+        <b className="tabular">#{s.id}</b> <span className={`chip ${s.status === "open" ? "border-status-good/50 text-status-good" : ""}`}>{STATUS[s.status]}</span>
+        {s.note && <span className="ml-2 text-xs text-fg-muted">{s.note}</span>}
+        <span className="block text-xs text-fg-muted tabular">
           {s.status === "empty" ? `emptied ${s.emptiedAt ? date(s.emptiedAt) : ""}` : `${kg(Math.max(0, s.left))} left of ${kg(s.grams)}`}
           {s.plates > 0 && ` · ${s.plates === 1 ? "1 plate" : `${s.plates} plates`}`} · added {date(s.addedAt)}
         </span>
       </span>
-      <span className="flex gap-3 text-xs">
+      <span className="flex gap-1">
         {s.status !== "empty" && (
-          <button className="text-teal" disabled={patch.isPending} onClick={weigh}>
+          <button className="btn-quiet btn-sm" disabled={patch.isPending} onClick={weigh}>
             Weigh
           </button>
         )}
         {s.status === "sealed" && (
-          <button className="text-teal" disabled={patch.isPending} onClick={() => patch.mutate({ status: "open" })}>
+          <button className="btn-quiet btn-sm" disabled={patch.isPending} onClick={() => patch.mutate({ status: "open" })}>
             Open
           </button>
         )}
         {s.status !== "empty" ? (
-          <button className="text-teal" disabled={patch.isPending} onClick={() => confirm(`Mark spool #${s.id} empty?`) && patch.mutate({ status: "empty" })}>
+          <button className="btn-quiet btn-sm" disabled={patch.isPending} title="You can mark it not empty again" onClick={() => patch.mutate({ status: "empty" })}>
             Empty
           </button>
         ) : (
-          <button className="text-teal" disabled={patch.isPending} onClick={() => patch.mutate({ status: "open" })}>
+          <button className="btn-quiet btn-sm" disabled={patch.isPending} onClick={() => patch.mutate({ status: "open" })}>
             Not empty
           </button>
         )}
         {s.plates === 0 && (
-          <button className="text-bad" disabled={remove.isPending} onClick={() => confirm(`Remove spool #${s.id}? Use this for one added by mistake.`) && remove.mutate()}>
+          <button className="btn-quiet btn-sm text-status-bad" disabled={remove.isPending} onClick={async () => (await confirm({ title: `Remove spool #${s.id}?`, body: "For one added by mistake. A spool you've used up is Empty instead, so its history stays.", action: "Remove spool", bad: true })) && remove.mutate()}>
             Remove
           </button>
         )}

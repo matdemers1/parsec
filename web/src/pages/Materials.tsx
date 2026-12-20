@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FilamentTag, PartThumb, Spinner } from "../components/bits.tsx";
+import { FilamentTag, Loading, PartThumb } from "../components/bits.tsx";
 import { api, type ColourReport, type Part } from "../lib/api.ts";
 import { int, kg } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
@@ -35,8 +35,8 @@ export default function Materials() {
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  if (info && falcon) return <p className="text-sm text-muted">The v1 build maps LEGO colours on the Colours page.</p>;
-  if (!parts.data || !fil.data) return <Spinner />;
+  if (info && falcon) return <p className="text-sm text-fg-muted">The v1 build maps LEGO colours on the Colours page.</p>;
+  if (!parts.data || !fil.data) return <Loading q={[parts, fil]} what="the materials" />;
   const byCode = new Map(fil.data.map((f) => [f.code, f]));
   const sections = [...new Set(parts.data.parts.map((p) => p.steps))];
   const totals = new Map<string, number>();
@@ -46,7 +46,7 @@ export default function Materials() {
     codes.forEach((code, i) => totals.set(code, (totals.get(code) ?? 0) + p.grams * p.qty * (p.shares?.[i] ?? 1 / codes.length)));
   }
   const select = (value: string, onChange: (code: string) => void, label: string) => (
-    <select className="input min-w-0 py-1 text-sm sm:!w-auto" aria-label={label} value={value} disabled={!canEdit || set.isPending} onChange={(e) => onChange(e.target.value)}>
+    <select className="input input-sm min-w-0 sm:w-auto" aria-label={label} value={value} disabled={!canEdit || set.isPending} onChange={(e) => onChange(e.target.value)}>
       {value === "" && <option value="">mixed…</option>}
       {fil.data!.map((f) => (
         <option key={f.code} value={f.code}>
@@ -58,14 +58,14 @@ export default function Materials() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-[28px] font-semibold leading-tight">Materials</h1>
-        <p className="mt-1 text-sm text-muted">
+        <h2 className="title-tab">Materials</h2>
+        <p className="mt-1 text-sm text-fg-muted">
           Each plate is one filament, or one set of them for multi-colour parts. Set a whole section (as arranged on the Steps board), or any part on its own; the queue re-plans.
         </p>
       </div>
       <section className="card flex flex-wrap gap-2 p-4">
         {[...totals].sort((a, b) => b[1] - a[1]).map(([code, g]) => (
-          <span key={code} className="flex items-center gap-2 rounded-xl bg-bg2 px-3 py-1.5 text-sm">
+          <span key={code} className="flex items-center gap-2 rounded-xl bg-surface-sunken px-3 py-1.5 text-sm">
             {byCode.get(code) && <FilamentTag name={byCode.get(code)!.name} hex={byCode.get(code)!.hex} />} <b className="tabular">{kg(g)}</b>
           </span>
         ))}
@@ -75,10 +75,10 @@ export default function Materials() {
         const list = parts.data!.parts.filter((p) => p.steps === s);
         const codes = new Set(list.map((p) => p.filament));
         return (
-          <section key={s} className="card divide-y divide-line">
+          <section key={s} className="card divide-y divide-edge">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
               <h2 className="text-base font-semibold">
-                {s} <span className="text-sm font-normal text-muted">· {int(list.reduce((a, p) => a + p.qty, 0))} pieces</span>
+                {s} <span className="text-sm font-normal text-fg-muted">· {int(list.reduce((a, p) => a + p.qty, 0))} pieces</span>
               </h2>
               {select(codes.size === 1 ? [...codes][0] ?? "" : "", (code) => set.mutate({ code, elems: list.map((p) => p.elem) }), `Filament for ${s}`)}
             </div>
@@ -87,13 +87,13 @@ export default function Materials() {
               <div key={p.elem} className="grid grid-cols-[40px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-2 sm:grid-cols-[40px_minmax(0,1fr)_auto]">
                 <PartThumb elem={p.elem} name={p.name || p.elem} size={40} v={p.filament ?? ""} />
                 <span className="min-w-0 text-sm sm:truncate">
-                  {p.name || p.elem} <span className="text-xs text-muted">×{p.qty}</span>
+                  {p.name || p.elem} <span className="text-xs text-fg-muted">×{p.qty}</span>
                 </span>
                 {p.palette ? (
                   <span className="col-start-2 flex flex-wrap items-center gap-1.5 sm:col-start-3 sm:justify-end">
                     {p.palette.map((f, i) => (
                       <span key={i} className="flex items-center gap-1">
-                        <span className="text-xs text-muted">{i + 1}</span>
+                        <span className="text-xs text-fg-muted">{i + 1}</span>
                         {select(f.code, (code) => slot.mutate({ elem: p.elem, slot: i + 1, code }), `Colour ${i + 1} of ${p.name}`)}
                       </span>
                     ))}
@@ -156,7 +156,7 @@ function Colours({ material, materialName }: { material: string; materialName: s
     <section className="card space-y-3 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-base font-semibold">{materialName} colours</h2>
-        <span className="text-xs text-muted">
+        <span className="text-xs text-fg-muted">
           {bambu ? `${bambu} of Bambu's` : "Bambu's list doesn't come with this filament"}
           {mine.length ? ` · ${mine.length} of yours` : ""}
         </span>
@@ -164,10 +164,10 @@ function Colours({ material, materialName }: { material: string; materialName: s
       {mine.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {mine.map((c) => (
-            <span key={c.code} className="flex items-center gap-2 rounded-xl bg-bg2 py-1 pl-3 pr-1 text-sm">
+            <span key={c.code} className="flex items-center gap-2 rounded-xl bg-surface-sunken py-1 pl-3 pr-1 text-sm">
               <FilamentTag name={c.name} hex={c.hex} />
-              {c.costPerKg !== null && <span className="text-xs text-muted">${c.costPerKg}/kg</span>}
-              <button type="button" className="btn-ghost !px-2 !py-0.5 text-xs" aria-label={`Remove ${c.name}`} disabled={remove.isPending} onClick={() => remove.mutate(c.code)}>
+              {c.costPerKg !== null && <span className="text-xs text-fg-muted">${c.costPerKg}/kg</span>}
+              <button type="button" className="btn-ghost btn-sm" aria-label={`Remove ${c.name}`} disabled={remove.isPending} onClick={() => remove.mutate(c.code)}>
                 ×
               </button>
             </span>
@@ -181,19 +181,19 @@ function Colours({ material, materialName }: { material: string; materialName: s
           if (name.trim()) add.mutate();
         }}
       >
-        <label className="flex flex-col gap-1 text-xs text-muted">
+        <label className="flex flex-col gap-1 text-xs text-fg-muted">
           Colour
           <input type="color" className="h-9 w-12 cursor-pointer rounded-lg border border-edge bg-surface p-1" value={hex} onChange={(e) => setHex(e.target.value.toUpperCase())} aria-label="Colour" />
         </label>
-        <label className="flex flex-col gap-1 text-xs text-muted">
+        <label className="flex flex-col gap-1 text-xs text-fg-muted">
           Name
-          <input className="input !w-44 py-1" value={name} maxLength={60} placeholder="e.g. Charcoal" onChange={(e) => setName(e.target.value)} />
+          <input className="input input-sm w-44" value={name} maxLength={60} placeholder="e.g. Charcoal" onChange={(e) => setName(e.target.value)} />
         </label>
-        <label className="flex flex-col gap-1 text-xs text-muted">
+        <label className="flex flex-col gap-1 text-xs text-fg-muted">
           $ per kg (optional)
-          <input className="input !w-28 py-1" inputMode="decimal" value={cost} placeholder="19.99" onChange={(e) => setCost(e.target.value.replace(/[^\d.]/g, ""))} />
+          <input className="input input-sm w-28" inputMode="decimal" value={cost} placeholder="19.99" onChange={(e) => setCost(e.target.value.replace(/[^\d.]/g, ""))} />
         </label>
-        <button type="submit" className="btn-primary py-1.5" disabled={!name.trim() || add.isPending}>
+        <button type="submit" className="btn-primary" disabled={!name.trim() || add.isPending}>
           Add colour
         </button>
       </form>

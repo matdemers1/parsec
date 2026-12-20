@@ -32,9 +32,9 @@ export default function Changes() {
   });
   useEffect(() => markSeen(), []);
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="max-w-3xl space-y-6">
       <header className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight">What's new</h1>
+        <h1 className="title">What's new</h1>
         <p className="text-sm text-fg-muted">
           You're on {BRAND.name} <span className="font-mono text-fg">{VERSION}</span>. Newest changes first.
         </p>

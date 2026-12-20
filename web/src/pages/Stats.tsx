@@ -3,13 +3,15 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from "re
 import { Link, useSearchParams } from "react-router-dom";
 import type { JobDetail, PrinterSeries, StatsCheck, StatsJob, StatsPrinter, StatsResponse } from "../../../src/shared/stats.ts";
 import { Bars, Calendar, HBar, Legend, Lines, SERIES, Scatter, type BarDatum, type Dot } from "../components/charts.tsx";
-import { Empty, Spinner, Stat } from "../components/bits.tsx";
-import { PageHead, Panel, Pill, Segmented, type Tone } from "../components/ui.tsx";
+import { Empty, Loading, Stat } from "../components/bits.tsx";
+import { DataTable, PageHead, Panel, Pill, Segmented, Tabs, type Tone } from "../components/ui.tsx";
 import { api } from "../lib/api.ts";
 import { usePrintersLive } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { PrintersTabs } from "../components/Layout.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { hours, plateNo } from "../lib/format.ts";
+import { Dialog } from "../components/dialog.tsx";
 
 /**
  * Stats (PARSEC-P-20): everything the printers have done, from what the watcher saw live and what was rebuilt from
@@ -52,8 +54,7 @@ const isOpen = (j: StatsJob) => !j.endedAt && j.source === "watcher" && !j.resul
 /** Seconds a job ran; 0 when that isn't known (a print rebuilt from the card with no end or estimate). */
 const durS = (j: StatsJob, now = Date.now()) => (j.endedAt ? (Date.parse(j.endedAt) - Date.parse(j.startedAt)) / 1000 : isOpen(j) ? (now - Date.parse(j.startedAt)) / 1000 : 0);
 const hasLength = (j: StatsJob) => !!j.endedAt || isOpen(j);
-const h1 = (s: number) => (s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 60)} min`);
-const hrsShort = (h: number) => (h >= 100 ? `${Math.round(h)}` : h >= 10 ? h.toFixed(0) : h.toFixed(1));
+const h1 = (s: number) => hours(s / 3600);
 const kgOrG = (g: number) => (g >= 1000 ? `${(g / 1000).toFixed(g >= 10_000 ? 0 : 1)} kg` : `${Math.round(g)} g`);
 const money = (v: number) => `$${v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(2)}`;
 
@@ -127,24 +128,25 @@ export function Stats() {
   const from = range === "all" ? 0 : Date.now() - Number(range) * DAY;
   const jobs = useMemo(() => (data?.jobs ?? []).filter((j) => (printer === "all" || String(j.printerId) === printer) && Date.parse(j.startedAt) >= from), [data, printer, from]);
 
-  if (q.isLoading) return <Spinner />;
-  if (q.isError || !data) return <Empty>Couldn't load stats: {(q.error as Error)?.message}</Empty>;
+  if (!data) return <Loading q={q} what="the stats" />;
   if (!known.length) {
     const names = data.printers.map((p) => p.name);
     return (
       <div className="space-y-6">
         <PrintersTabs />
         <PageHead title="Stats" />
-        <div className="card flex flex-col items-center gap-3 p-8 text-center text-sm">
-          <p className="max-w-md text-fg-secondary">
+        <Empty
+          title={names.length ? "Nothing watched yet" : "No printers yet"}
+          action={
+            <Link className="btn-primary" to="/printers#manage">
+              {names.length ? "Set up live status" : "Add a printer"}
+            </Link>
+          }
+        >
             {names.length
               ? `${new Intl.ListFormat("en", { type: "conjunction" }).format(names)} ${names.length === 1 ? "isn't" : "aren't"} being watched yet. Stats start with the first print after a printer's live status is set up.`
               : "Stats come from your printers. Add one and set up its live status, and every print from then on shows here."}
-          </p>
-          <Link className="btn-primary" to="/printers#manage">
-            {names.length ? "Set up live status" : "Add a printer"}
-          </Link>
-        </div>
+        </Empty>
       </div>
     );
   }
@@ -161,22 +163,12 @@ export function Stats() {
         <Segmented label="Range" value={range} onChange={setRange} options={RANGES} />
       </PageHead>
 
-      <div className="-mx-1 flex gap-1 overflow-x-auto border-b border-edge px-1" role="tablist">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            ref={tab === t.id ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
-            className={`-mb-px flex shrink-0 items-center gap-2 border-b-2 px-3 py-2 sm:px-4 text-sm font-semibold ${tab === t.id ? "border-accent-teal text-fg" : "border-transparent text-fg-muted hover:text-fg"}`}
-            onClick={() => setParams((p) => ({ ...Object.fromEntries(p), tab: t.id }), { replace: true })}
-          >
-            {t.label}
-            {t.id === "prints" && <span className="text-xs font-normal tabular-nums text-fg-muted">{jobs.length}</span>}
-            {t.id === "checks" && toLook > 0 && <span className="rounded-md bg-status-warn/15 px-1.5 py-0.5 text-xs text-status-warn">{toLook}</span>}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="Stats sections"
+        value={tab}
+        onChange={(id) => setParams((p) => ({ ...Object.fromEntries(p), tab: id }), { replace: true })}
+        tabs={TABS.map((t) => ({ id: t.id, label: t.id === "prints" ? `${t.label} (${jobs.length})` : t.id === "checks" && toLook > 0 ? `${t.label} (${toLook})` : t.label }))}
+      />
 
       {tab === "overview" && (
         <>
@@ -193,7 +185,7 @@ export function Stats() {
       )}
       {tab === "timing" && (
         <>
-          {!jobs.length && <Empty>No prints in this range.</Empty>}
+          {!jobs.length && <Empty title="No prints in this range">Pick a longer one above.</Empty>}
           <Accuracy jobs={jobs} printers={printers} colourOf={colourOf} onPick={setOpen} />
           <Timing jobs={jobs} printers={printers} colourOf={colourOf} />
         </>
@@ -214,7 +206,7 @@ export function Stats() {
 
 function Headline({ jobs, printers }: { jobs: StatsJob[]; printers: StatsPrinter[] }) {
   const ended = jobs.filter((j) => j.endedAt);
-  const hours = jobs.reduce((a, j) => a + Math.max(0, durS(j)), 0) / 3600;
+  const total = jobs.reduce((a, j) => a + Math.max(0, durS(j)), 0) / 3600;
   const timed = jobs.filter(hasLength).length;
   const known = jobs.filter((j) => j.result === "finished" || j.result === "failed" || j.result === "stopped");
   const ok = known.filter((j) => j.result === "finished").length;
@@ -230,7 +222,7 @@ function Headline({ jobs, printers }: { jobs: StatsJob[]; printers: StatsPrinter
   const lifetime = printers.reduce((a, p) => a + (p.printHours ?? 0), 0);
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-      <Stat label="Print time" value={`${hrsShort(hours)} h`} sub={timed < jobs.length ? `${timed} of ${jobs.length} prints with a known length` : `${jobs.length} prints, ${ended.length} ended`} />
+      <Stat label="Print time" value={hours(total)} sub={timed < jobs.length ? `${timed} of ${jobs.length} prints with a known length` : `${jobs.length} prints, ${ended.length} ended`} />
       <Stat label="Finished" value={known.length ? `${Math.round((ok / known.length) * 100)}%` : "—"} sub={known.length ? `${ok} of ${known.length} with a known result` : "No results yet"} />
       <Stat label="Filament" value={kgOrG(grams)} sub={`${withGrams.length} of ${used.length} prints weighed`} />
       <Stat label="Length" value={metres >= 1000 ? `${(metres / 1000).toFixed(2)} km` : `${Math.round(metres)} m`} sub="of 1.75 mm filament" />
@@ -288,7 +280,7 @@ function PrinterCards({ printers, colourOf, jobs }: { printers: StatsPrinter[]; 
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">Kept from this printer</span>
                 {owner && p.storage !== "no card" && (
-                  <button className="btn-ghost ml-auto min-h-0 px-3 py-1 text-xs" disabled={sync.isPending} onClick={() => sync.mutate(p.id)}>
+                  <button className="btn-ghost btn-sm ml-auto" disabled={sync.isPending} onClick={() => sync.mutate(p.id)}>
                     Copy card now
                   </button>
                 )}
@@ -391,7 +383,7 @@ function Activity({ jobs, series, printers, range }: { jobs: StatsJob[]; series:
           <div className="text-fg-muted">
             {printers.map((p) => (
               <div key={p.id}>
-                {p.name}: {(e.byPrinter.get(p.id) ?? 0).toFixed(1)} h
+                {p.name}: {hours(e.byPrinter.get(p.id) ?? 0)}
               </div>
             ))}
           </div>
@@ -418,7 +410,7 @@ function Activity({ jobs, series, printers, range }: { jobs: StatsJob[]; series:
   return (
     <div className="grid gap-3 xl:grid-cols-2">
       <Panel title="Print time per day" right={<span className="text-xs text-fg-muted">{busy} of {days.length} days printing</span>}>
-        <div className="p-5">{jobs.length ? <Calendar days={days} format={(v) => `${v.toFixed(1)} h`} /> : <p className="text-sm text-fg-muted">No prints in this range.</p>}</div>
+        <div className="p-5">{jobs.length ? <Calendar days={days} format={hours} /> : <p className="text-sm text-fg-muted">No prints in this range.</p>}</div>
       </Panel>
       <Panel title={`Print time per ${monthly ? "month" : "week"}`}>
         <div className="p-5">
@@ -442,7 +434,7 @@ function Accuracy({ jobs, printers, colourOf, onPick }: { jobs: StatsJob[]; prin
     series: idx.get(j.printerId) ?? 0,
     title: (
       <>
-        <div className="font-medium text-fg">{j.plate ? `${j.plate.project} #${j.plate.seq}` : j.name}</div>
+        <div className="font-medium text-fg">{j.plate ? `${j.plate.project} ${plateNo(j.plate.seq)}` : j.name}</div>
         <div className="text-fg-secondary">
           Estimate {h1(est)}, took {h1(durS(j))} ({Math.round((durS(j) / est) * 100)}%)
         </div>
@@ -537,7 +529,7 @@ function Timing({ jobs, printers, colourOf }: { jobs: StatsJob[]; printers: Stat
         <div className="space-y-2 p-5">
           <Bars data={binned} series={printers.map((p) => ({ name: p.name, colour: colourOf.get(p.id)! }))} every={1} />
           <p className="text-xs text-fg-muted">
-            From one watched print finishing to the next starting: {waiting.toFixed(0)} h in all over {gaps.length} turnarounds, {gaps.filter((g) => g.overnight).length} of them after a print finished overnight.
+            From one watched print finishing to the next starting: {hours(waiting)} in all over {gaps.length} turnarounds, {gaps.filter((g) => g.overnight).length} of them after a print finished overnight.
           </p>
         </div>
       </Panel>
@@ -573,7 +565,7 @@ function Filament({ jobs, shelf }: { jobs: StatsJob[]; shelf: StatsResponse["she
                 key={`${r.type}${r.colour}`}
                 label={
                   <span className="inline-flex items-center gap-2">
-                    <span className="h-3 w-3 shrink-0 rounded-sm border border-edge" style={{ background: r.colour }} />
+                    <span className="h-3 w-3 shrink-0 rounded-sm filament-edge" style={{ background: r.colour }} />
                     {r.type} <span className="text-fg-muted">{r.colour}</span>
                   </span>
                 }
@@ -597,7 +589,7 @@ function Filament({ jobs, shelf }: { jobs: StatsJob[]; shelf: StatsResponse["she
                 key={s.code}
                 label={
                   <span className="inline-flex items-center gap-2">
-                    <span className="h-3 w-3 shrink-0 rounded-sm border border-edge" style={{ background: s.hex ?? "#888" }} />
+                    <span className="h-3 w-3 shrink-0 rounded-sm filament-edge" style={{ background: s.hex ?? "#888" }} />
                     {s.name}
                   </span>
                 }
@@ -622,39 +614,20 @@ function Outcomes({ jobs, printers, hms, onPick }: { jobs: StatsJob[]; printers:
   return (
     <div className="grid gap-3 xl:grid-cols-2">
       <Panel title="How prints ended">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-fg-muted">
-              <tr>
-                <th className="px-5 py-2 font-medium">Printer</th>
-                {KINDS.map((k) => (
-                  <th key={k} className="px-3 py-2 text-right font-medium">
-                    {RESULT[k].label}
-                  </th>
-                ))}
-                <th className="px-5 py-2 text-right font-medium">Finished</th>
-              </tr>
-            </thead>
-            <tbody>
-              {printers.map((p) => {
-                const mine = jobs.filter((j) => j.printerId === p.id);
-                const c = (k: string) => mine.filter((j) => (j.result ?? "open") === k).length;
-                const known = c("finished") + c("failed") + c("stopped");
-                return (
-                  <tr key={p.id} className="border-t border-edge">
-                    <td className="px-5 py-2">{p.name}</td>
-                    {KINDS.map((k) => (
-                      <td key={k} className="px-3 py-2 text-right tabular-nums">
-                        {c(k)}
-                      </td>
-                    ))}
-                    <td className="px-5 py-2 text-right tabular-nums">{known ? `${Math.round((c("finished") / known) * 100)}%` : "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          label="How prints ended"
+          rowKey={(r) => r.p.id}
+          rows={printers.map((p) => {
+            const mine = jobs.filter((j) => j.printerId === p.id);
+            const c = (k: string) => mine.filter((j) => (j.result ?? "open") === k).length;
+            return { p, c, known: c("finished") + c("failed") + c("stopped") };
+          })}
+          columns={[
+            { head: "Printer", cell: (r) => r.p.name },
+            ...KINDS.map((k) => ({ head: RESULT[k].label, right: true, cell: (r: { c: (k: string) => number }) => r.c(k) })),
+            { head: "Success", title: "Finished, of the prints whose end was seen", right: true, cell: (r) => (r.known ? `${Math.round((r.c("finished") / r.known) * 100)}%` : "—") },
+          ]}
+        />
         <p className="border-t border-edge px-5 py-2 text-xs text-fg-muted">“Ended” is a print rebuilt from the card: it ran, but how it ended wasn't recorded.</p>
         {bad.length > 0 && (
           <ul className="divide-y divide-edge border-t border-edge text-sm">
@@ -663,7 +636,7 @@ function Outcomes({ jobs, printers, hms, onPick }: { jobs: StatsJob[]; printers:
                 <button className="flex w-full items-start gap-3 px-5 py-2 text-left hover:bg-surface-sunken" onClick={() => onPick(j.id)}>
                   <Pill tone={RESULT[j.result!].tone}>{RESULT[j.result!].label}</Pill>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{j.plate ? `${j.plate.project} #${j.plate.seq}` : j.name}</span>
+                    <span className="block truncate">{j.plate ? `${j.plate.project} ${plateNo(j.plate.seq)}` : j.name}</span>
                     <span className="block text-xs text-fg-muted">
                       {when(j.startedAt)} · {h1(durS(j))}
                       {j.lastPercent ? ` · got to ${j.lastPercent}%` : ""}
@@ -725,10 +698,8 @@ function Readings({ printers, counters, range, colourOf }: { printers: StatsPrin
   const any = all.some((s) => s.points.length);
   return (
     <Panel title="Readings over time" right={<span className="text-xs text-fg-muted">{qs.data?.[0] ? `averaged per ${qs.data[0].bucketMin >= 60 ? `${qs.data[0].bucketMin / 60} h` : `${qs.data[0].bucketMin} min`}` : ""}</span>}>
-      {qs.isLoading ? (
-        <div className="p-5">
-          <Spinner />
-        </div>
+      {!qs.data ? (
+        <Loading inline q={qs} what="the readings" />
       ) : !any ? (
         <p className="p-5 text-sm text-fg-muted">{BRAND.name} started keeping readings with this update; they fill in from now on (every 10 seconds while printing, every minute otherwise).</p>
       ) : (
@@ -787,7 +758,7 @@ function Records({ jobs, onPick }: { jobs: StatsJob[]; onPick: (id: number) => v
     }
   }
   const layers = jobs.filter(counts).reduce((a, j) => a + (j.lastLayer ?? j.layers ?? 0), 0);
-  const name = (j: StatsJob) => (j.plate ? `${j.plate.project} #${j.plate.seq}` : j.name);
+  const name = (j: StatsJob) => (j.plate ? `${j.plate.project} ${plateNo(j.plate.seq)}` : j.name);
   const R = ({ label, value, sub, job }: { label: string; value: string; sub: string; job?: StatsJob | null }) => (
     <button className="card p-4 text-left hover:bg-surface-sunken disabled:hover:bg-surface-raised" disabled={!job} onClick={() => job && onPick(job.id)}>
       <div className="label">{label}</div>
@@ -803,7 +774,7 @@ function Records({ jobs, onPick }: { jobs: StatsJob[]; onPick: (id: number) => v
         <R label="Longest print" value={longest ? h1(durS(longest)) : "—"} sub={longest ? name(longest) : ""} job={longest} />
         <R label="Heaviest" value={heaviest ? kgOrG(gramsOf(heaviest)!) : "—"} sub={heaviest ? name(heaviest) : ""} job={heaviest} />
         <R label="Most filament cost" value={priciest ? money(priciest.cost!) : "—"} sub={priciest ? name(priciest) : ""} job={priciest} />
-        <R label="Busiest day" value={busiest ? `${busiest[1].hours.toFixed(1)} h` : "—"} sub={busiest ? new Date(`${busiest[0]}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : ""} />
+        <R label="Busiest day" value={busiest ? hours(busiest[1].hours) : "—"} sub={busiest ? new Date(`${busiest[0]}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : ""} />
         <R label="Longest streak" value={best ? `${best} days` : "—"} sub={bestEnd ? `printing every day to ${new Date(`${bestEnd}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : ""} />
         <R label="Layers laid" value={layers.toLocaleString()} sub="in prints with a layer count" />
       </div>
@@ -885,65 +856,66 @@ function History({ jobs, printers, onPick }: { jobs: StatsJob[]; printers: Stats
         />
       }
     >
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="text-left text-xs text-fg-muted">
-            <tr>
-              <th className="px-5 py-2 font-medium">Print</th>
-              <th className="px-3 py-2 font-medium">Printer</th>
-              <th className="px-3 py-2 font-medium">Started</th>
-              <th className="px-3 py-2 text-right font-medium">Took</th>
-              <th className="px-3 py-2 font-medium">Result</th>
-              <th className="px-3 py-2 text-right font-medium">Filament</th>
-              <th className="px-5 py-2 text-right font-medium">Cost</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.slice(0, limit).map((j) => {
-              const r = RESULT[j.result ?? "open"];
-              return (
-                <tr key={j.id} className="cursor-pointer border-t border-edge hover:bg-surface-sunken" onClick={() => onPick(j.id)}>
-                  <td className="max-w-[22rem] px-5 py-2">
-                    <div className="flex items-center gap-3">
-                      <Thumb job={j} size={36} />
-                      <div className="min-w-0">
-                        <div className="truncate">{j.plate ? `${j.plate.project} #${j.plate.seq}` : j.name}</div>
-                        <div className="flex items-center gap-1.5 text-xs text-fg-muted">
-                          <span title={SOURCE[j.source].note}>
-                            <Pill tone={SOURCE[j.source].tone}>{SOURCE[j.source].label}</Pill>
-                          </span>
-                          {j.plate && <span className="truncate">{j.name}</span>}
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-3 py-2">{name(j.printerId)}</td>
-                  <td className="whitespace-nowrap px-3 py-2 tabular-nums">{when(j.startedAt)}</td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                    {hasLength(j) ? h1(durS(j)) : "—"}
-                    {j.endedInferred && <span className="text-fg-muted" title="The end wasn't seen; from the timelapse or the slicer's estimate">*</span>}
-                  </td>
-                  <td className="px-3 py-2">
-                    <Pill tone={r.tone}>{r.label}</Pill>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                    <span className="inline-flex items-center gap-1.5">
-                      {(j.filaments ?? []).slice(0, 4).map((f, i) => (
-                        <span key={i} className="h-2.5 w-2.5 rounded-sm border border-edge" style={{ background: f.colour ?? "#888" }} title={`${f.type ?? ""} ${f.colour ?? ""} ${Math.round(f.grams)} g`} />
-                      ))}
-                      {!j.filaments?.length && j.plate?.hex && <span className="h-2.5 w-2.5 rounded-sm border border-edge" style={{ background: j.plate.hex }} />}
-                      {gramsOf(j) !== null ? kgOrG(gramsOf(j)!) : "—"}
+      <DataTable
+        label="Every print"
+        rowKey={(j) => j.id}
+        rows={list.slice(0, limit)}
+        onRow={(j) => onPick(j.id)}
+        empty="No prints from that source in this range."
+        columns={[
+          {
+            head: "Print",
+            className: "max-w-[22rem]",
+            cell: (j) => (
+              <div className="flex items-center gap-3">
+                <Thumb job={j} size={36} />
+                <div className="min-w-0">
+                  <div className="truncate">{j.plate ? `${j.plate.project} ${plateNo(j.plate.seq)}` : j.name}</div>
+                  <div className="flex items-center gap-1.5 text-xs font-normal text-fg-muted">
+                    <span title={SOURCE[j.source].note}>
+                      <Pill tone={SOURCE[j.source].tone}>{SOURCE[j.source].label}</Pill>
                     </span>
-                  </td>
-                  <td className="px-5 py-2 text-right tabular-nums" title={costNote(j, rate)}>
-                    {totalCost(j, rate) !== null ? money(totalCost(j, rate)!) : "—"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                    {j.plate && <span className="truncate">{j.name}</span>}
+                  </div>
+                </div>
+              </div>
+            ),
+          },
+          { head: "Printer", cell: (j) => name(j.printerId) },
+          { head: "Started", className: "whitespace-nowrap tabular", cell: (j) => when(j.startedAt) },
+          {
+            head: "Took",
+            right: true,
+            className: "whitespace-nowrap",
+            cell: (j) => (
+              <>
+                {hasLength(j) ? h1(durS(j)) : "—"}
+                {j.endedInferred && (
+                  <span className="text-fg-muted" title="The end wasn't seen; from the timelapse or the slicer's estimate">
+                    *
+                  </span>
+                )}
+              </>
+            ),
+          },
+          { head: "Result", cell: (j) => <Pill tone={RESULT[j.result ?? "open"].tone}>{RESULT[j.result ?? "open"].label}</Pill> },
+          {
+            head: "Filament",
+            right: true,
+            className: "whitespace-nowrap",
+            cell: (j) => (
+              <span className="inline-flex items-center gap-1.5">
+                {(j.filaments ?? []).slice(0, 4).map((f, i) => (
+                  <span key={i} className="h-2.5 w-2.5 rounded-sm filament-edge" style={{ background: f.colour ?? "#888" }} title={`${f.type ?? ""} ${f.colour ?? ""} ${Math.round(f.grams)} g`} />
+                ))}
+                {!j.filaments?.length && j.plate?.hex && <span className="h-2.5 w-2.5 rounded-sm filament-edge" style={{ background: j.plate.hex }} />}
+                {gramsOf(j) !== null ? kgOrG(gramsOf(j)!) : "—"}
+              </span>
+            ),
+          },
+          { head: "Cost", right: true, cell: (j) => <span title={costNote(j, rate)}>{totalCost(j, rate) !== null ? money(totalCost(j, rate)!) : "—"}</span> },
+        ]}
+      />
       {list.length > limit && (
         <button className="w-full border-t border-edge px-5 py-2 text-xs text-fg-secondary hover:bg-surface-sunken" onClick={() => setLimit(limit + 100)}>
           Show more ({list.length - limit} left)
@@ -1003,16 +975,9 @@ function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrint
   const meta = d?.file?.meta as { settings?: Record<string, unknown>; model?: Record<string, unknown>; objects?: string[]; slicer?: string; warnings?: string[] } | null | undefined;
   const sm = j?.summary ?? {};
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={onClose}>
-      <div className="h-full w-full max-w-2xl overflow-y-auto border-l border-edge bg-surface-canvas p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Print details">
-        <div className="mb-4 flex items-start gap-3">
-          <h2 className="min-w-0 flex-1 text-lg font-semibold">{j ? (j.plate ? `${j.plate.project} #${j.plate.seq}` : j.name) : "Print"}</h2>
-          <button className="btn-ghost min-h-0 px-3 py-1 text-xs" onClick={onClose}>
-            Close
-          </button>
-        </div>
+    <Dialog side title={j ? (j.plate ? `${j.plate.project} ${plateNo(j.plate.seq)}` : j.name) : "Print"} onClose={onClose}>
         {!d || !j ? (
-          <Spinner />
+          <Loading inline q={q} what="this print" />
         ) : (
           <div className="space-y-5">
             <div className="flex gap-4">
@@ -1070,7 +1035,7 @@ function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrint
                 <ul className="space-y-1 text-sm">
                   {j.filaments.map((f, i) => (
                     <li key={i} className="flex items-center gap-2">
-                      <span className="h-3 w-3 rounded-sm border border-edge" style={{ background: f.colour ?? "#888" }} />
+                      <span className="h-3 w-3 rounded-sm filament-edge" style={{ background: f.colour ?? "#888" }} />
                       {f.type} {f.profile ? <span className="text-fg-muted">{f.profile}</span> : null}
                       <span className="ml-auto tabular-nums text-fg-secondary">
                         {Math.round(f.grams)} g · {f.metres.toFixed(1)} m
@@ -1126,7 +1091,6 @@ function JobDrawer({ id, printers, onClose }: { id: number; printers: StatsPrint
             )}
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }

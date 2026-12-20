@@ -136,7 +136,7 @@ export function PlateEditor({ plate }: { plate: Plate }) {
       <svg
         ref={svg}
         viewBox={`0 0 ${bed.x} ${bed.y}`}
-        className={`w-full rounded-xl border border-line bg-bg2 outline-none ${editable ? "touch-none" : ""}`}
+        className={`w-full rounded-xl border border-edge bg-surface-sunken outline-none ${editable ? "touch-none" : ""}`}
         role="img"
         aria-label={editable ? "Plate layout editor, seen from above" : "Plate layout, seen from above"}
         tabIndex={editable ? 0 : undefined}
@@ -152,14 +152,14 @@ export function PlateEditor({ plate }: { plate: Plate }) {
       >
         <defs>
           <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgb(var(--line))" strokeWidth="0.5" />
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgb(var(--border-default))" strokeWidth="0.5" />
           </pattern>
         </defs>
         <rect width={bed.x} height={bed.y} fill="url(#grid)" />
         {/* Bambu's origin is front-left with Y going back; SVG's is top-left, so the bed is flipped once here. */}
         <g ref={g} transform={`translate(0 ${bed.y}) scale(1 -1)`}>
           {exclude.map((e, i) => (
-            <rect key={`x${i}`} x={e.x} y={e.y} width={e.w} height={e.h} fill="rgb(var(--line))" opacity={0.6}>
+            <rect key={`x${i}`} x={e.x} y={e.y} width={e.w} height={e.h} fill="rgb(var(--border-default))" opacity={0.6}>
               <title>No-print zone</title>
             </rect>
           ))}
@@ -169,7 +169,7 @@ export function PlateEditor({ plate }: { plate: Plate }) {
               d={path(o)}
               fill={plate.filament.hex}
               fillOpacity={editable && bad.has(i) ? 0.55 : 0.9}
-              stroke={!editable ? "rgb(var(--bg))" : bad.has(i) ? "rgb(var(--bad))" : sel.has(i) ? "rgb(var(--teal))" : tight.has(i) ? "rgb(var(--warn))" : "rgb(var(--bg))"}
+              stroke={!editable ? "rgb(var(--surface-canvas))" : bad.has(i) ? "rgb(var(--status-bad))" : sel.has(i) ? "rgb(var(--accent-teal))" : tight.has(i) ? "rgb(var(--status-warn))" : "rgb(var(--surface-canvas))"}
               strokeWidth={editable && (sel.has(i) || bad.has(i) || tight.has(i)) ? 1.6 : 0.8}
               className={editable ? "cursor-grab active:cursor-grabbing" : ""}
               onPointerDown={(e) => down(e, i)}
@@ -182,29 +182,29 @@ export function PlateEditor({ plate }: { plate: Plate }) {
 
       {editable && (
         <div className="card space-y-2 p-3 text-sm">
-          <p className="text-xs text-muted">
+          <p className="text-xs text-fg-muted">
             Drag to move ({picking ? "tap" : "Shift-click"} to pick several). Turn with the buttons or R; arrow keys nudge 1 mm (Shift: 10). Red: touching or off the bed. Amber: noticeably
             closer than the planner's {plate.spacing} mm. Saving pins the plate.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button className={picking ? "btn-primary py-1" : "btn-ghost py-1"} onClick={() => setPicking(!picking)}>
+            <button className={picking ? "btn-primary btn-sm" : "btn-ghost btn-sm"} onClick={() => setPicking(!picking)}>
               {picking ? "Done picking" : "Pick several"}
             </button>
-            <span className="text-muted">{sel.size ? `${sel.size} selected` : "Nothing selected"}</span>
+            <span className="text-fg-muted">{sel.size ? `${sel.size} selected` : "Nothing selected"}</span>
             <span className="flex-1" />
             {/* Angles count anticlockwise seen from above, as in the 3MF. */}
-            <button className="btn-ghost px-3 py-1" disabled={!sel.size} onClick={() => turn(15)} aria-label="Turn 15° anticlockwise">
+            <button className="btn-ghost btn-sm" disabled={!sel.size} onClick={() => turn(15)} aria-label="Turn 15° anticlockwise">
               ⟲ 15°
             </button>
-            <button className="btn-ghost px-3 py-1" disabled={!sel.size} onClick={() => turn(-15)} aria-label="Turn 15° clockwise">
+            <button className="btn-ghost btn-sm" disabled={!sel.size} onClick={() => turn(-15)} aria-label="Turn 15° clockwise">
               ⟳ 15°
             </button>
-            <button className="btn-ghost px-3 py-1" disabled={!sel.size} onClick={() => turn(90)}>
+            <button className="btn-ghost btn-sm" disabled={!sel.size} onClick={() => turn(90)}>
               90°
             </button>
             {one !== null && (
               <label className="flex items-center gap-1">
-                <input className="input !w-20 py-1 tabular" type="number" step={1} value={items[one].rot} aria-label="Angle in degrees"
+                <input className="input input-sm w-20 tabular" type="number" step={1} value={items[one].rot} aria-label="Angle in degrees"
                   onChange={(e) => setItems(items.map((it, i) => (i === one ? { ...it, rot: ((Number(e.target.value) % 360) + 360) % 360 } : it)))} />°
               </label>
             )}
@@ -218,7 +218,7 @@ export function PlateEditor({ plate }: { plate: Plate }) {
             </button>
             <span className="flex-1" />
             <select
-              className="input !w-auto py-1"
+              className="input input-sm w-auto"
               value=""
               disabled={!sel.size || dirty || move.isPending}
               title={dirty ? "Save or reset the layout first" : undefined}

@@ -1,6 +1,6 @@
 import { LAN_ONLY } from "./printerConnection.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "../lib/api.ts";
 import { clock } from "./ui.tsx";
 import type { PrinterLive, Telemetry, Temp } from "../lib/printers.ts";
@@ -8,6 +8,8 @@ import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
 import { Panel } from "./ui.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { plateNo } from "../lib/format.ts";
+import { Check, Dialog, DialogActions, Switch } from "./dialog.tsx";
 
 /**
  * Printer controls (PARSEC-T-17.4). Everything goes through POST /api/printers/:id/command, which checks the printer's
@@ -48,32 +50,12 @@ export function cantControl(live: PrinterLive | undefined): string | null {
   return null;
 }
 
-export function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50 ${on ? "bg-accent-teal" : "bg-edge-strong"}`}
-    >
-      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-[left] ${on ? "left-[18px]" : "left-0.5"}`} />
-    </button>
-  );
-}
-
 /** Stopping can't be undone on the printer; this asks, and can mark the plate failed so its pieces print again. */
 export function StopDialog({ printer, t, plate, onClose }: { printer: { id: number; name: string }; t: Telemetry; plate: { id: number; slug: string; seq: number; pieces: number } | null; onClose: () => void }) {
   const cmd = usePrinterCommand(printer.id);
   const qc = useQueryClient();
   const toast = useToast();
   const [markFailed, setMarkFailed] = useState(true);
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose]);
   const stop = async () => {
     await cmd.mutateAsync({ kind: "stop", confirm: true });
     if (plate && markFailed) {
@@ -83,32 +65,23 @@ export function StopDialog({ printer, t, plate, onClose }: { printer: { id: numb
     onClose();
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4" onClick={onClose}>
-      <div role="dialog" aria-modal aria-label={`Stop the print on ${printer.name}`} className="w-full max-w-md space-y-4 rounded-t-2xl border border-edge-strong bg-surface-raised p-5 shadow-2xl sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-lg font-semibold">Stop the print on {printer.name}?</h2>
+    <Dialog title={`Stop the print on ${printer.name}?`} role="alertdialog" width="sm" busy={cmd.isPending} onClose={onClose}>
         <p className="text-sm text-fg-secondary">
-          {plate ? `Plate #${String(plate.seq).padStart(4, "0")}` : (t.job.name ?? "The print")} is {t.job.percent ?? 0}% done{t.job.layer && t.job.layers ? ` (layer ${t.job.layer} of ${t.job.layers})` : ""}. Stopping ends the job on the printer; it can't be resumed.
+          {plate ? `Plate ${plateNo(plate.seq)}` : (t.job.name ?? "The print")} is {t.job.percent ?? 0}% done{t.job.layer && t.job.layers ? ` (layer ${t.job.layer} of ${t.job.layers})` : ""}. Stopping ends the job on the printer; it can't be resumed.
         </p>
         {plate && (
-          <label className="flex items-start gap-3 rounded-lg bg-surface-sunken px-3 py-2.5 text-sm">
-            <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--accent-teal))]" checked={markFailed} onChange={(e) => setMarkFailed(e.target.checked)} />
-            <span>
-              <span className="font-medium">Mark plate #{String(plate.seq).padStart(4, "0")} failed</span>
-              <span className="block text-xs text-fg-muted">Its {plate.pieces} pieces go back on the queue to print again.</span>
-            </span>
-          </label>
+          <Check className="rounded-lg bg-surface-sunken px-3 py-2.5" checked={markFailed} onChange={setMarkFailed} label={`Mark plate ${plateNo(plate.seq)} failed`} hint={`Its ${plate.pieces} pieces go back on the queue to print again.`} />
         )}
-        <div className="flex justify-end gap-2">
-          <button className="btn-ghost" onClick={onClose}>
+        <DialogActions>
+          <button className="btn-ghost" autoFocus onClick={onClose}>
             Keep printing
           </button>
-          <button className="inline-flex items-center gap-2 rounded-lg bg-status-bad px-4 py-2 text-sm font-medium text-fg-on-accent disabled:opacity-60" disabled={cmd.isPending} onClick={() => void stop().catch(() => {})}>
+          <button className="btn-danger" disabled={cmd.isPending} onClick={() => void stop().catch(() => {})}>
             <Icon name="stop" className="h-4 w-4" />
             {cmd.isPending ? "Stopping…" : "Stop print"}
           </button>
-        </div>
-      </div>
-    </div>
+        </DialogActions>
+    </Dialog>
   );
 }
 
@@ -121,7 +94,7 @@ export function PrintButtons({ printer, live, plate, small }: { printer: { id: n
   const t = live?.telemetry;
   const off = cantControl(live);
   if (!t) return null;
-  const btn = small ? "min-h-[32px] px-3 text-xs" : "";
+  const btn = small ? "btn-sm" : "";
   const running = t.state === "RUNNING" || t.state === "PREPARE";
   const paused = t.state === "PAUSE";
   return (
@@ -140,7 +113,7 @@ export function PrintButtons({ printer, live, plate, small }: { printer: { id: n
         )
       )}
       {(running || paused) && (
-        <button className={`inline-flex items-center gap-2 rounded-lg border border-status-bad/40 bg-status-bad/10 px-3.5 py-2 text-sm font-medium text-status-bad disabled:opacity-50 ${btn}`} disabled={!!off} title={off ?? undefined} onClick={() => setStopping(true)}>
+        <button className={`btn-bad ${btn}`} disabled={!!off} title={off ?? undefined} onClick={() => setStopping(true)}>
           <Icon name="stop" className="h-4 w-4" />
           Stop
         </button>
@@ -209,7 +182,7 @@ function TempRow({ printerId, name, heater, temp, settable, disabled }: { printe
       <Icon name="thermo" className="h-4 w-4 text-fg-muted" />
       <div className="min-w-0 flex-1">
         <div className="text-sm text-fg-secondary">{name}</div>
-        <div className="font-mono text-xl">{temp ? `${temp.current}°` : "—"}</div>
+        <div className="tabular text-xl">{temp ? `${temp.current}°` : "—"}</div>
       </div>
       {settable ? (
         <form
@@ -229,11 +202,11 @@ function TempRow({ printerId, name, heater, temp, settable, disabled }: { printe
               disabled={disabled}
               value={value === "" ? String(temp?.target ?? 0) : value}
               onChange={(e) => setValue(e.target.value)}
-              className="w-14 bg-transparent px-2 py-1.5 text-right font-mono text-sm focus:outline-none"
+              className="w-14 bg-transparent px-2 py-1.5 text-right tabular text-sm focus:outline-none"
             />
             <span className="text-xs text-fg-muted">°</span>
           </label>
-          <button className="btn-ghost min-h-[32px] px-3 text-xs" disabled={disabled || cmd.isPending || value === "" || Number.isNaN(target)}>
+          <button className="btn-ghost btn-sm" disabled={disabled || cmd.isPending || value === "" || Number.isNaN(target)}>
             Set
           </button>
         </form>
@@ -258,7 +231,7 @@ export function TemperaturesPanel({ printerId, t, chamberHeater, disabled }: { p
         <TempRow printerId={printerId} name="Chamber" heater="chamber" temp={t.temps.chamber} settable={chamberHeater} disabled={disabled} />
         <div className="flex flex-wrap gap-2 pt-1">
           {PRESETS.map((p) => (
-            <button key={p.name} className="btn-ghost min-h-[30px] px-3 text-xs" disabled={disabled || cmd.isPending} onClick={() => void preset(p).catch(() => {})} title={p.nozzle ? `Nozzle ${p.nozzle}°, bed ${p.bed}°` : "Nozzle and bed off"}>
+            <button key={p.name} className="btn-ghost btn-sm" disabled={disabled || cmd.isPending} onClick={() => void preset(p).catch(() => {})} title={p.nozzle ? `Nozzle ${p.nozzle}°, bed ${p.bed}°` : "Nozzle and bed off"}>
               {p.name}
             </button>
           ))}
@@ -281,7 +254,7 @@ function FanRow({ printerId, name, fan, percent, disabled }: { printerId: number
       <div className="flex items-center gap-2 text-sm">
         <Icon name="fan" className="h-3.5 w-3.5 text-fg-muted" />
         <span className="flex-1 text-fg-secondary">{name}</span>
-        <span className="font-mono text-xs">{fan ? `${shown}%` : "automatic"}</span>
+        <span className="tabular text-xs">{fan ? `${shown}%` : "automatic"}</span>
       </div>
       {fan && (
         <input
@@ -427,10 +400,10 @@ export function MotionPanel({ printerId, t, disabled }: { printerId: number; t: 
           <div className="space-y-1.5">
             <div className="text-xs text-fg-muted">Bed (Z)</div>
             <div className="flex gap-1.5">
-              <button className="btn-ghost min-h-[30px] px-3 text-xs" disabled={off} onClick={() => move("z", -1)}>
+              <button className="btn-ghost btn-sm" disabled={off} onClick={() => move("z", -1)}>
                 <Icon name="up" className="h-3.5 w-3.5" /> Up
               </button>
-              <button className="btn-ghost min-h-[30px] px-3 text-xs" disabled={off} onClick={() => move("z", 1)}>
+              <button className="btn-ghost btn-sm" disabled={off} onClick={() => move("z", 1)}>
                 <Icon name="down" className="h-3.5 w-3.5" /> Down
               </button>
             </div>
@@ -471,7 +444,7 @@ export function CommandLog({ printerId }: { printerId: number }) {
         <ul className="divide-y divide-edge">
           {q.data.slice(0, 12).map((r) => (
             <li key={r.id} className="flex items-start gap-3 px-5 py-2 text-sm">
-              <span className="w-12 shrink-0 font-mono text-xs leading-5 text-fg-muted">{clock(r.at)}</span>
+              <span className="w-12 shrink-0 tabular text-xs leading-5 text-fg-muted">{clock(r.at)}</span>
               <div className="min-w-0 flex-1">
                 <div className={r.ok ? "" : "text-fg-muted line-through"}>{r.label}</div>
                 {!r.ok && r.error && <div className="text-xs text-status-warn">Not sent: {r.error}</div>}

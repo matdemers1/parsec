@@ -18,6 +18,9 @@ the repository.
 
 Each of these is one fix in a shared place that improves many screens. They make up T-33.2.
 
+**Done in 1.17.0**, except 4 (internal text), which is T-33.6. The pieces are listed in `AGENTS.md`; the per-page
+findings in `screens-*.md` that these didn't settle are T-33.3.
+
 1. **Loading, error and empty states (every page).**
    - Pages do `if (!q.data) return <Spinner/>` with no error branch. So a failed or 404 request shows "Loading…"
      forever, or worse, looks empty. The Admin audit log says "Nothing recorded yet" when it failed to load, and an

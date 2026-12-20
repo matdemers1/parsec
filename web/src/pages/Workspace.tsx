@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Bar, Empty, PlateLink, Spinner } from "../components/bits.tsx";
+import { Bar, Empty, Loading, PlateLink } from "../components/bits.tsx";
 import { Icon, useProjects, type IconName } from "../components/Layout.tsx";
 import { DropOffLinks } from "./Settings.tsx";
 import { clock, dayMonth, PageHead, Panel, Pill, ProjectDot, ProjectTile, Segmented, StatusPill, type Tone } from "../components/ui.tsx";
@@ -9,7 +9,7 @@ import { ModelView } from "../components/ModelView.tsx";
 import { usePrintersLive, type PrinterLive } from "../lib/printers.ts";
 import { active, modelOf, stateOf } from "./Printers.tsx";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
-import { hours, int } from "../lib/format.ts";
+import { hours, int, plateNo } from "../lib/format.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { useSession } from "../lib/session.tsx";
 import { BRAND } from "../lib/brand.ts";
@@ -86,7 +86,7 @@ function NeedsAttention({ items }: { items: Attention[] }) {
               </div>
               {a.projectId !== null && <ProjectDot id={a.projectId} />}
               {a.action && (
-                <Link to={a.action.to} className="btn-ghost min-h-[30px] shrink-0 px-3 text-xs">
+                <Link to={a.action.to} className="btn-ghost btn-sm shrink-0">
                   {a.action.label}
                   <Icon name="chevron" className="h-3 w-3" />
                 </Link>
@@ -109,8 +109,8 @@ function Capacity({ sched, projects }: { sched: ScheduleView; projects: Workspac
   const pos = (iso: string) => Math.max(0, new Date(iso).getTime() - now);
   const rows = sched.printers.map((pr) => {
     const segs: { id: number; name: string; from: number; to: number }[] = [];
-    if (pr.printing) segs.push({ id: pr.printing.projectId, name: `${pr.printing.project} #${pr.printing.seq} (printing)`, from: 0, to: Math.max(pos(pr.freeAt), 15 * 60_000) });
-    for (const s of pr.slots) if (pos(s.start) < span) segs.push({ id: s.projectId, name: `${s.project} #${s.seq} · ${s.filament} · ${hours(s.hours)}`, from: pos(s.start), to: pos(s.end) });
+    if (pr.printing) segs.push({ id: pr.printing.projectId, name: `${pr.printing.project} ${plateNo(pr.printing.seq)} (printing)`, from: 0, to: Math.max(pos(pr.freeAt), 15 * 60_000) });
+    for (const s of pr.slots) if (pos(s.start) < span) segs.push({ id: s.projectId, name: `${s.project} ${plateNo(s.seq)} · ${s.filament} · ${hours(s.hours)}`, from: pos(s.start), to: pos(s.end) });
     const last = pr.slots.at(-1);
     return { pr, segs, total: last ? pos(last.end) : pr.printing ? pos(pr.freeAt) : 0 };
   });
@@ -169,7 +169,7 @@ export function WorkspaceHome() {
   const ws = useWorkspace();
   const sched = useSchedule(14);
   const live = usePrintersLive();
-  if (!ws.data) return <Spinner />;
+  if (!ws.data) return <Loading q={ws} what="your workshop" />;
   const { projects, attention, printers } = ws.data;
   const active = projects.filter((p) => p.status !== "done");
   const first = session?.user?.displayName?.split(/\s+/)[0];
@@ -193,7 +193,11 @@ export function WorkspaceHome() {
         </div>
       )}
       {sched.data && <Capacity sched={sched.data} projects={projects} />}
-      {projects.length === 0 ? <Empty>No projects yet. Start one from Projects.</Empty> : <RankedProjects projects={ranked} nextFor={nextFor} />}
+      {projects.length === 0 ? (
+        <Empty title="No projects yet" action={session?.canCreateProjects ? <Link className="btn-primary" to="/projects/new">New project</Link> : undefined}>
+          {session?.canCreateProjects ? "Start one with a 3MF, or a few STLs." : "Ask someone to share one with you."}
+        </Empty>
+      ) : <RankedProjects projects={ranked} nextFor={nextFor} />}
       <NeedsAttention items={attention} />
     </div>
   );
@@ -264,14 +268,14 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
                 <span className="truncate">{plate.project}</span>
               </PlateLink>
               <div className="mt-0.5 flex items-center gap-1.5 text-sm text-fg-secondary">
-                <span className="font-mono">#{String(plate.seq).padStart(4, "0")}</span>·
-                <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ background: plate.hex }} />
+                <span className="tabular">{plateNo(plate.seq)}</span>·
+                <span className="h-2.5 w-2.5 rounded-full filament-edge" style={{ background: plate.hex }} />
                 {plate.filament} · {plate.pieces} pcs
               </div>
             </div>
             {finish && (
               <div>
-                <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">{paused ? "Done once resumed" : plate.overdue && fromPlan ? "Was due off the bed" : "Done at"}</div>
+                <div className="label">{paused ? "Done once resumed" : plate.overdue && fromPlan ? "Was due off the bed" : "Done at"}</div>
                 <div className="text-3xl font-semibold leading-tight tabular">{clock(finish.toISOString())}</div>
                 <div className="text-sm text-fg-secondary">
                   {relDay(finish)}
@@ -324,7 +328,7 @@ function RankedProjects({ projects, nextFor }: { projects: WorkspaceProject[]; n
           return (
             <li key={p.id}>
               <Link to={`/p/${p.slug}`} className="grid grid-cols-[1.5rem_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-5 py-3 transition hover:bg-surface-sunken sm:grid-cols-[1.5rem_auto_minmax(0,1fr)_10rem_auto]">
-                <span className="text-right font-mono text-sm text-fg-muted">{i + 1}</span>
+                <span className="text-right tabular text-sm text-fg-muted">{i + 1}</span>
                 <ProjectTile id={p.id} />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -358,8 +362,8 @@ function NextJob({ job, more }: { job: ScheduleJob; more: number }) {
   return (
     <section className="card space-y-3 p-4 lg:hidden">
       <div className="flex items-center justify-between text-xs">
-        <span className="font-medium uppercase tracking-wide text-fg-muted">Next at the printer</span>
-        <span className={`font-mono ${job.overdue ? "text-status-warn" : "text-fg-secondary"}`}>{job.overdue ? "Now" : new Date(job.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}</span>
+        <span className="label">Next at the printer</span>
+        <span className={`tabular ${job.overdue ? "text-status-warn" : "text-fg-secondary"}`}>{job.overdue ? "Now" : new Date(job.at).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}</span>
       </div>
       <div className="flex items-start gap-3">
         <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${job.kind === "material" ? "bg-status-bad/10 text-status-bad" : job.kind === "swap" ? "bg-accent-ginger/10 text-accent-ginger" : "bg-accent-teal/10 text-accent-teal"}`}>
@@ -446,9 +450,9 @@ function Timeline({ sched, days, hidden }: { sched: ScheduleView; days: number; 
                   <div
                     className="absolute top-5 h-[68px] overflow-hidden rounded-md border-2 border-dashed px-2 py-1.5 text-xs"
                     style={{ left: `${Math.max(0, x(new Date(pr.printing.startedAt ?? sched.from).getTime()))}%`, width: `${Math.max(0.6, x(new Date(pr.freeAt).getTime()) - Math.max(0, x(new Date(pr.printing.startedAt ?? sched.from).getTime())))}%`, borderColor: projectColour(pr.printing.projectId), background: projectTint(pr.printing.projectId, 0.12) }}
-                    title={`${pr.printing.project} #${pr.printing.seq} · ${pr.printing.filament} · on the bed`}
+                    title={`${pr.printing.project} ${plateNo(pr.printing.seq)} · ${pr.printing.filament} · on the bed`}
                   >
-                    <div className="truncate font-medium">#{pr.printing.seq} on the bed</div>
+                    <div className="truncate font-medium">{plateNo(pr.printing.seq)} on the bed</div>
                   </div>
                 )}
                 {pr.slots.map((s) => {
@@ -464,14 +468,14 @@ function Timeline({ sched, days, hidden }: { sched: ScheduleView; days: number; 
                         plate={s}
                         className="absolute inset-y-0 left-px right-px overflow-hidden rounded-md border px-2 py-1.5 text-xs hover:brightness-110"
                         style={{ background: projectTint(s.projectId, 0.16), borderColor: projectTint(s.projectId, 0.45), boxShadow: `inset 3px 0 0 ${projectColour(s.projectId)}` }}
-                        title={`${s.project} #${s.seq} · ${s.filament} · ${hours(s.hours)} · ${new Date(s.start).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}\nHere because it ${WHY[s.why]}`}
+                        title={`${s.project} ${plateNo(s.seq)} · ${s.filament} · ${hours(s.hours)} · ${new Date(s.start).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}\nHere because it ${WHY[s.why]}`}
                       >
                         {wide && (
                           <>
                             <div className="flex items-center gap-1 truncate font-medium">
-                              <span className="h-2 w-2 shrink-0 rounded-full border border-black/20" style={{ background: s.hex }} />#{s.seq} {s.filament}
+                              <span className="h-2 w-2 shrink-0 rounded-full filament-edge" style={{ background: s.hex }} />{plateNo(s.seq)} {s.filament}
                             </div>
-                            <div className="truncate font-mono text-[11px] text-fg-muted">{hours(s.hours)}</div>
+                            <div className="truncate tabular text-[11px] text-fg-muted">{hours(s.hours)}</div>
                           </>
                         )}
                       </PlateLink>
@@ -517,7 +521,7 @@ export function Schedule() {
   const [days, setDays] = useState(7);
   const [hidden, setHidden] = useState<Set<number>>(new Set());
   const s = useSchedule(days);
-  if (!s.data) return <Spinner />;
+  if (!s.data) return <Loading q={s} what="the schedule" />;
   const sched = s.data;
   const first = new Date(sched.from);
   const last = new Date(first.getTime() + (days - 1) * 86400_000);
@@ -564,7 +568,7 @@ export function Schedule() {
             <ul className="divide-y divide-edge">
               {sched.jobs.map((j, i) => (
                 <li key={i} className="flex items-center gap-3 px-5 py-2.5 text-sm">
-                  <span className={`hidden w-24 shrink-0 whitespace-nowrap font-mono text-xs sm:block ${j.overdue ? "text-status-warn" : "text-fg"}`}>{jobTime(j, first)}</span>
+                  <span className={`hidden w-24 shrink-0 whitespace-nowrap tabular text-xs sm:block ${j.overdue ? "text-status-warn" : "text-fg"}`}>{jobTime(j, first)}</span>
                   <span className="hidden w-20 shrink-0 truncate text-fg-muted sm:block">{j.printer}</span>
                   <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md ${j.kind === "material" ? "bg-status-bad/10 text-status-bad" : j.kind === "swap" ? "bg-accent-ginger/10 text-accent-ginger" : "bg-accent-teal/10 text-accent-teal"}`}>
                     <Icon name={JOB_ICON[j.kind]} className="h-3.5 w-3.5" />
@@ -572,13 +576,13 @@ export function Schedule() {
                   <div className="min-w-0 flex-1">
                     {/* On a phone the time and the printer share a line above the job, which needs the width. */}
                     <div className="truncate text-xs text-fg-muted sm:hidden">
-                      <span className={`font-mono ${j.overdue ? "text-status-warn" : "text-fg"}`}>{jobTime(j, first)}</span> · {j.printer}
+                      <span className={`tabular ${j.overdue ? "text-status-warn" : "text-fg"}`}>{jobTime(j, first)}</span> · {j.printer}
                     </div>
                     <div className="font-medium sm:truncate">{j.title}</div>
                     <div className="truncate text-xs text-fg-muted">{j.detail}</div>
                   </div>
                   {j.plate && (
-                    <Link to={`/p/${j.plate.slug}/plates/${j.plate.id}`} className="btn-ghost min-h-[28px] shrink-0 px-2.5 text-xs">
+                    <Link to={`/p/${j.plate.slug}/plates/${j.plate.id}`} className="btn-ghost btn-sm shrink-0">
                       Plate
                     </Link>
                   )}
@@ -594,10 +598,10 @@ export function Schedule() {
             <ul className="divide-y divide-edge">
               {waiting.map((w) => (
                 <li key={`${w.printer}-${w.id}`} className="flex items-center gap-3 px-5 py-2.5 text-sm">
-                  <span className="h-3 w-3 shrink-0 rounded-full border border-black/20" style={{ background: w.hex }} />
+                  <span className="h-3 w-3 shrink-0 rounded-full filament-edge" style={{ background: w.hex }} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium">
-                      {w.project} #{w.seq}
+                      {w.project} {plateNo(w.seq)}
                     </div>
                     <div className="truncate text-xs text-fg-muted">
                       {w.filament} · {hours(w.hours)} · {w.printer}
@@ -616,13 +620,15 @@ export function Schedule() {
 /** Drop-off links for every project you own, in one place (PARSEC-REQ-032, PARSEC-T-16.7). /s/:token is unchanged. */
 export function DropOffs() {
   const projects = useProjects();
-  if (!projects.data) return <Spinner />;
+  if (!projects.data) return <Loading q={projects} what="your projects" />;
   const owned = projects.data.filter((p) => p.role === "owner" && !p.archivedAt && p.kind !== "falcon");
   return (
     <div className="space-y-6">
       <PageHead title="Drop-offs" sub="Links for people without an account: they send .stl and .3mf files, pick a colour and how many, and the parts go into that project's queue under a step with their name. The same link shows them what has printed." />
       {owned.length === 0 ? (
-        <Empty>You don't own a project that takes drop-offs yet.</Empty>
+        <Empty title="No project to drop off into" action={<Link className="btn-primary" to="/projects">Projects</Link>}>
+          Drop-off links belong to a project you own. Start one, and make its links here.
+        </Empty>
       ) : (
         owned.map((p) => (
           <section key={p.id} id={p.slug} className="card scroll-mt-20 overflow-hidden">

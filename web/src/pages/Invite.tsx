@@ -61,21 +61,21 @@ export default function Invite() {
             <span className="text-2xl font-semibold">{BRAND.name}</span>
           </Link>
           {q.isLoading || loading ? (
-            <p className="text-sm text-muted">Checking the invite…</p>
+            <p className="text-sm text-fg-muted">Checking the invite…</p>
           ) : !inv ? (
             <div className="space-y-2">
-              <h1 className="text-[28px] font-semibold leading-tight">This link doesn't work</h1>
-              <p className="text-sm text-muted">It's been used, it expired, or it was revoked. Ask whoever sent it for a new one.</p>
+              <h1 className="title">This link doesn't work</h1>
+              <p className="text-sm text-fg-muted">It's been used, it expired, or it was revoked. Ask whoever sent it for a new one.</p>
             </div>
           ) : (
             <>
               <div>
-                <h1 className="text-[28px] font-semibold leading-tight">You're invited</h1>
-                <p className="mt-1 text-sm text-ink2">
+                <h1 className="title">You're invited</h1>
+                <p className="mt-1 text-sm text-fg-secondary">
                   {inv.invitedBy} invited you to {what}
                   {inv.projectName && inv.canCreateProjects && ", and to start your own projects"}.
                 </p>
-                <p className="text-xs text-muted">The link works once, until {date(inv.expiresAt)}.</p>
+                <p className="text-xs text-fg-muted">The link works once, until {date(inv.expiresAt)}.</p>
               </div>
               {signedIn ? (
                 <div className="space-y-3">
@@ -104,10 +104,10 @@ export default function Invite() {
                   <button className="btn-primary w-full" disabled={busy || !human}>
                     {busy ? "Creating…" : "Create account"}
                   </button>
-                  <p className="text-xs text-muted">Next you'll set up an authenticator app for two-factor sign-in.</p>
+                  <p className="text-xs text-fg-muted">Next you'll set up an authenticator app for two-factor sign-in.</p>
                   {(!hosted || session?.oidcAvailable) && (
-                    <div className="flex items-center gap-3 text-xs text-muted">
-                      <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
+                    <div className="flex items-center gap-3 text-xs text-fg-muted">
+                      <span className="h-px flex-1 bg-edge" /> or <span className="h-px flex-1 bg-edge" />
                     </div>
                   )}
                   {session?.oidcAvailable ? (
@@ -119,9 +119,9 @@ export default function Invite() {
                       Sign up with D3 Auth
                     </button>
                   )}
-                  <p className="text-center text-xs text-muted">
+                  <p className="text-center text-xs text-fg-muted">
                     Already have an account?{" "}
-                    <Link className="text-teal" to={`/signin?next=${encodeURIComponent(`/invite/${token}`)}`}>
+                    <Link className="text-accent-teal" to={`/signin?next=${encodeURIComponent(`/invite/${token}`)}`}>
                       Sign in
                     </Link>{" "}
                     and come back to this link.
@@ -129,7 +129,7 @@ export default function Invite() {
                 </form>
               )}
               {error && (
-                <p role="alert" className="rounded-xl border border-bad/40 bg-bad/10 px-3 py-2 text-sm text-bad">
+                <p role="alert" className="rounded-xl border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
                   {error}
                 </p>
               )}

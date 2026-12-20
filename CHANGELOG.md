@@ -7,6 +7,30 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.17.0 — 2026-12-20
+
+### Better
+
+- Questions like "Delete this part?" are Parsec's own windows now, in your theme, and say what will happen. Esc closes
+  them, and the keyboard goes back to where you were.
+- If something doesn't load, the page says what and offers another try, instead of loading forever. Pages with nothing
+  in them yet say what goes there and how to start.
+- A part's actions (preset, fit, brim, supports, STL, delete) are in one Change menu on its card.
+- On a phone, tables are lists you can read without scrolling sideways, small buttons are big enough to tap, and tapping
+  a field no longer zooms the page.
+- Times read one way everywhere, like "7h 57m" or "2d 4h", and plates have one number, like #0042.
+- Black filament shows on the dark theme, and white on the light one: swatches, parts and the 3D view have an edge or a
+  lighter background.
+- It's clear which option is picked in a row of choices, which buttons are off, and what the keyboard is on.
+- Switches take effect at once; checkboxes are choices you save. Both follow your theme.
+- Tabs, headings and page widths match from page to page. A project's Queues tab is headed Plates, and its Build log
+  Activity, like their tabs.
+- Marking a spool empty doesn't ask first, as you can undo it.
+
+### Behind the scenes
+
+- Dialogs, menus, tables, tabs, empty and error states are shared pieces, and the old colour names are gone.
+
 ## 1.16.0 — 2026-12-20
 
 ### Better

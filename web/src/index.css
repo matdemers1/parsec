@@ -12,6 +12,8 @@
   --surface-raised: 27 27 27;
   --surface-sunken: 35 35 35;
   --surface-control: 42 42 42;
+  --surface-selected: 64 64 64;
+  --surface-viewer: 58 58 58;
   --border-default: 47 47 47;
   --border-strong: 69 69 69;
   --text-primary: 236 236 236;
@@ -33,6 +35,8 @@
   --surface-raised: 255 255 255;
   --surface-sunken: 240 240 240;
   --surface-control: 232 232 232;
+  --surface-selected: 255 255 255;
+  --surface-viewer: 240 240 240;
   --border-default: 228 228 228;
   --border-strong: 204 204 204;
   --text-primary: 23 23 23;
@@ -55,6 +59,8 @@
     --surface-raised: 255 255 255;
     --surface-sunken: 240 240 240;
     --surface-control: 232 232 232;
+    --surface-selected: 255 255 255;
+    --surface-viewer: 240 240 240;
     --border-default: 228 228 228;
     --border-strong: 204 204 204;
     --text-primary: 23 23 23;
@@ -151,40 +157,78 @@
   }
 }
 
-/*
- * The old dormice names, kept as aliases so every page picks up the new look at once. "ginger" was the main
- * accent (selection, primary buttons, focus), which is teal now; the new orange lives at accent-ginger.
- * New code uses the token names (bg-surface-raised, text-fg-muted, border-edge…); these go once pages move over.
- */
-:root {
-  --bg: var(--surface-canvas);
-  --bg2: var(--surface-sunken);
-  --card: var(--surface-raised);
-  --ink: var(--text-primary);
-  --ink2: var(--text-secondary);
-  --muted: var(--text-muted);
-  --line: var(--border-default);
-  --ginger: var(--accent-teal);
-  --teal: var(--accent-teal);
-  --pink: var(--accent-ginger);
-  --good: var(--status-good);
-  --bad: var(--status-bad);
-  --warn: var(--status-warn);
-}
-
 html, body { background: rgb(var(--surface-canvas)); color: rgb(var(--text-primary)); }
 body { font-family: "IBM Plex Sans", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
 .tabular { font-variant-numeric: tabular-nums; }
-.btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium transition active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100; min-height: 40px; }
-.btn-primary { @apply btn bg-accent-teal text-fg-on-accent hover:brightness-110; }
-.btn-ghost { @apply btn border border-edge bg-surface-raised text-fg-secondary hover:bg-surface-sunken; }
-.btn-good { @apply btn bg-status-good text-surface-canvas hover:brightness-110; }
-.btn-bad { @apply btn border border-status-bad/60 text-status-bad hover:bg-status-bad/10; }
-.card { @apply rounded-xl border border-edge bg-surface-raised; }
-.chip { @apply inline-flex items-center gap-1 rounded-md border border-edge px-2 py-0.5 text-xs text-fg-secondary; }
-.input { @apply w-full rounded-lg border border-edge bg-surface-sunken px-3 text-fg placeholder:text-fg-muted focus:border-accent-teal focus:outline-none; min-height: 40px; }
-.label { @apply text-xs font-medium text-fg-muted; }
+/*
+ * Shared pieces. They sit in the components layer, so a utility on the element always wins over them.
+ * Buttons come in two heights: .btn-* (40 px) and .btn-* .btn-sm (32 px, 40 px on a touch screen).
+ */
+@layer components {
+  .btn, .btn-primary, .btn-ghost, .btn-good, .btn-bad, .btn-quiet { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium transition active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100; min-height: 40px; }
+  .btn-primary { @apply bg-accent-teal text-fg-on-accent enabled:hover:brightness-110; }
+  a.btn-primary { @apply hover:brightness-110; }
+  .btn-ghost { @apply border border-edge bg-surface-raised text-fg-secondary hover:bg-surface-sunken; }
+  .btn-good { @apply bg-status-good text-surface-canvas enabled:hover:brightness-110; }
+  .btn-bad { @apply border border-status-bad/60 text-status-bad hover:bg-status-bad/10; }
+  /* The irreversible button inside a dialog that asks first. */
+  .btn-danger { @apply inline-flex items-center justify-center gap-2 rounded-lg bg-status-bad px-4 text-sm font-medium text-surface-canvas transition enabled:hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed; min-height: 40px; }
+  /* No edge: the small actions beside a row (Rename, Remove, Copy). */
+  .btn-quiet { @apply text-accent-teal hover:bg-surface-sunken; }
+  .btn-sm { @apply gap-1.5 px-3 text-xs; min-height: 32px; }
+  .btn-quiet.btn-sm { @apply px-2; }
+  .icon-btn { @apply inline-grid h-8 w-8 shrink-0 place-items-center rounded-lg text-fg-muted transition hover:bg-surface-sunken hover:text-fg disabled:cursor-not-allowed disabled:opacity-40; }
+  /* Off is grey, never a paler version of on. */
+  :is(.btn-primary, .btn-good, .btn-danger):disabled { @apply bg-surface-control text-fg-muted; }
+  :is(.btn-ghost, .btn-bad, .btn-quiet):disabled { @apply border-edge bg-transparent text-fg-muted; opacity: 0.7; }
 
+  .card { @apply rounded-xl border border-edge bg-surface-raised; }
+  .chip { @apply inline-flex items-center gap-1 rounded-md border border-edge px-2 py-0.5 text-xs text-fg-secondary; }
+  /* A chip you can press: a filter, or one of a few sizes. Which ones are on comes from aria-pressed. */
+  button.chip { @apply transition hover:text-fg; min-height: 30px; }
+  button.chip[aria-pressed="true"] { @apply border-accent-teal bg-accent-teal/15 text-fg; }
+  /* 16 px on a phone, or iOS zooms the page when the field takes focus. */
+  .input { @apply w-full rounded-lg border border-edge-strong bg-surface-sunken px-3 text-base text-fg placeholder:text-fg-muted focus:border-accent-teal focus:outline-none focus:ring-2 focus:ring-accent-teal/30 disabled:cursor-not-allowed disabled:border-edge disabled:text-fg-muted sm:text-sm; min-height: 40px; }
+  .input-sm { @apply px-2.5; min-height: 32px; }
+  .label { @apply text-xs font-medium text-fg-muted; }
+  label > .label { @apply block; }
+
+  /* Headings: a page's name, and the name of a tab inside a project (the project's own name is the page's). */
+  .title { @apply text-2xl font-semibold leading-tight sm:text-[28px]; }
+  .title-tab { @apply text-xl font-semibold leading-tight; }
+
+  /* A filament's colour keeps its edge on any surface: black on dark, white on light. */
+  .filament-edge { box-shadow: inset 0 0 0 1px rgb(var(--text-primary) / 0.28); }
+
+  .wait { animation: appear 0.2s 0.2s backwards, wait 1.6s ease-in-out 0.4s infinite; }
+
+  @media (pointer: coarse) {
+    .btn-sm, .input-sm { min-height: 40px; }
+    .icon-btn { @apply h-10 w-10; }
+    button.chip { @apply px-3; min-height: 36px; }
+  }
+}
+
+@layer base {
+  /* Keyboard focus, the same everywhere. Fields draw their own ring (.input). */
+  :focus-visible { outline: 2px solid rgb(var(--accent-teal)); outline-offset: 2px; }
+  input[type="checkbox"], input[type="radio"] {
+    appearance: none; display: inline-grid; place-content: center; flex: none; width: 1.125rem; height: 1.125rem; margin: 0; cursor: pointer;
+    border: 1.5px solid rgb(var(--text-muted)); border-radius: 0.3rem; background: rgb(var(--surface-sunken));
+  }
+  input[type="radio"] { border-radius: 999px; }
+  input[type="checkbox"]::before, input[type="radio"]::before { content: ""; width: 0.7rem; height: 0.7rem; transform: scale(0); background: rgb(var(--text-on-accent)); clip-path: polygon(14% 44%, 0 59%, 40% 96%, 100% 18%, 84% 6%, 38% 66%); }
+  input[type="radio"]::before { width: 0.45rem; height: 0.45rem; border-radius: 999px; clip-path: none; }
+  input[type="checkbox"]:checked, input[type="radio"]:checked { border-color: rgb(var(--accent-teal)); background: rgb(var(--accent-teal)); }
+  input[type="checkbox"]:checked::before, input[type="radio"]:checked::before { transform: scale(1); }
+  input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allowed; opacity: 0.45; }
+}
+
+/* A field in small type still has to be 16 px where iOS would zoom to it. */
+@media (pointer: coarse) { input:not([readonly]), select, textarea { font-size: 16px !important; } }
+
+@keyframes appear { from { opacity: 0; } }
+@keyframes wait { 50% { opacity: 0.5; } }
 @keyframes drift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
 @keyframes orbit { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes twinkle { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }

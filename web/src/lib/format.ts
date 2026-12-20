@@ -1,9 +1,11 @@
+import { hours, plateNo } from "../../../src/shared/format.ts";
+
+export { hours, plateNo };
 export const kg = (g: number) => (g >= 10_000 ? `${(g / 1000).toFixed(0)} kg` : g >= 1000 ? `${(g / 1000).toFixed(1)} kg` : `${Math.round(g)} g`);
-export const hours = (h: number) => (h >= 48 ? `${(h / 24).toFixed(0)} d` : h >= 1 ? `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}m` : `${Math.round(h * 60)} m`);
 export const int = (n: number) => Math.round(n).toLocaleString("en-US");
 export const pct = (n: number, digits = 1) => `${n.toFixed(digits)}%`;
 /** Plate number with its printer's code, e.g. 'X1C #0042'. */
-export const plateName = (p: { printer: string; seq: number }) => `${p.printer.toUpperCase()} #${String(p.seq).padStart(4, "0")}`;
+export const plateName = (p: { printer: string; seq: number }) => `${p.printer.toUpperCase()} ${plateNo(p.seq)}`;
 export const date = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 export const ago = (iso: string) => {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;

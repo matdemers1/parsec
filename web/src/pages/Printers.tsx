@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Bar, Empty, PlateLink, Spinner } from "../components/bits.tsx";
+import { Bar, Empty, Loading, PlateLink } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
 import { Icon, PrintersTabs } from "../components/Layout.tsx";
 import { RecentJobs, SendPlateDialog, Timelapses, type SendablePlate } from "../components/printerJobs.tsx";
 import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintButtons, SpeedControl, TemperaturesPanel, usePrinterCommand } from "../components/printerControls.tsx";
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
 import type { ScheduleSlot, WorkspacePrinter } from "../lib/api.ts";
-import { hours } from "../lib/format.ts";
+import { hours, plateNo } from "../lib/format.ts";
 import { gramsLeft, gramsText, MODEL_NAMES, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry, type Temp } from "../lib/printers.ts";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
@@ -27,7 +27,7 @@ export function Printers() {
   const ws = useWorkspace();
   const live = usePrintersLive();
   const sched = useSchedule(2);
-  if (!ws.data) return <Spinner />;
+  if (!ws.data) return <Loading q={ws} what="the printers" />;
   const printers = ws.data.printers;
   const liveBy = new Map((live.data ?? []).map((p) => [p.id, p]));
   const unwatched = printers.filter((p) => !p.watched && p.access === "owner");
@@ -107,7 +107,7 @@ function SendButton({ printer, live, plate, primary }: { printer: { id: number; 
   if (!canSendTo(live)) return null;
   return (
     <>
-      <button className={`${primary ? "btn-primary" : "btn-ghost"} min-h-[28px] shrink-0 px-2.5 text-xs`} onClick={() => setOpen(true)} title={`Send #${plate.seq} to ${printer.name} and start it`}>
+      <button className={`${primary ? "btn-primary" : "btn-ghost"} btn-sm shrink-0`} onClick={() => setOpen(true)} title={`Send ${plateNo(plate.seq)} to ${printer.name} and start it`}>
         <Icon name="play" className="h-3.5 w-3.5" />
         Send
       </button>
@@ -140,12 +140,12 @@ function NeedsYou({ printer, live }: { printer: WorkspacePrinter; live: PrinterL
         </div>
       </div>
       {codes[0]?.url && (
-        <a className="btn-ghost min-h-[32px] px-3 text-xs" href={codes[0].url} target="_blank" rel="noreferrer">
+        <a className="btn-ghost btn-sm" href={codes[0].url} target="_blank" rel="noreferrer">
           What this code means
           <Icon name="external" className="h-3.5 w-3.5" />
         </a>
       )}
-      <Link className="btn-primary min-h-[32px] px-3 text-xs" to={`/printers/${printer.ref}`}>
+      <Link className="btn-primary btn-sm" to={`/printers/${printer.ref}`}>
         Open {printer.name}
       </Link>
     </section>
@@ -206,7 +206,7 @@ function Metric({ label, value, sub, warn }: { label: string; value: string; sub
   return (
     <div className="min-w-0">
       <div className="text-xs text-fg-muted">{label}</div>
-      <div className={`font-mono text-[15px] ${warn ? "text-status-warn" : ""}`}>{value}</div>
+      <div className={`tabular text-[15px] ${warn ? "text-status-warn" : ""}`}>{value}</div>
       {sub && <div className="text-xs text-fg-muted">{sub}</div>}
     </div>
   );
@@ -226,7 +226,7 @@ function metrics(t: Telemetry) {
 function Spool({ tray, size = "h-6 w-14" }: { tray: AmsTray; size?: string }) {
   return (
     <span
-      className={`block rounded-md ${size} ${tray.empty ? "border border-dashed border-edge-strong" : "border border-fg/25"} ${tray.active ? "ring-2 ring-accent-teal ring-offset-2 ring-offset-surface-raised" : ""}`}
+      className={`block rounded-md ${size} ${tray.empty ? "border border-dashed border-edge-strong" : "filament-edge"} ${tray.active ? "ring-2 ring-accent-teal ring-offset-2 ring-offset-surface-raised" : ""}`}
       style={tray.empty || !tray.colour ? undefined : { background: tray.colour }}
       title={tray.empty ? "Empty" : [tray.brand ?? tray.type, tray.remain !== null ? `${tray.remain}% left` : null, gramsLeft(tray) !== null ? `${gramsText(gramsLeft(tray)!)} of filament` : null].filter(Boolean).join(" · ")}
     />
@@ -240,7 +240,7 @@ function AmsStrip({ t }: { t: Telemetry }) {
       {t.ams.units.map((u) => (
         <div key={u.id} className="space-y-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-medium uppercase tracking-wide text-fg-muted">
+            <span className="label">
               {u.name}
               {u.nozzle && <span className="ml-1.5 normal-case tracking-normal">→ {u.nozzle} nozzle</span>}
             </span>
@@ -251,15 +251,15 @@ function AmsStrip({ t }: { t: Telemetry }) {
               <div key={tr.slot} className="w-14 space-y-1">
                 <Spool tray={tr} />
                 <div className="truncate text-[11px] text-fg-secondary">{tr.empty ? "Empty" : (tr.type ?? "Loaded")}</div>
-                <div className="font-mono text-[11px] text-fg-muted">{tr.empty ? "" : tr.remain !== null ? `${tr.remain}%` : "—"}</div>
-                {gramsLeft(tr) !== null && <div className="font-mono text-[11px] text-fg-secondary">{gramsText(gramsLeft(tr)!)}</div>}
+                <div className="tabular text-[11px] text-fg-muted">{tr.empty ? "" : tr.remain !== null ? `${tr.remain}%` : "—"}</div>
+                {gramsLeft(tr) !== null && <div className="tabular text-[11px] text-fg-secondary">{gramsText(gramsLeft(tr)!)}</div>}
               </div>
             ))}
             {t.ams.external && (
               <div className="w-14 space-y-1">
                 <Spool tray={t.ams.external} />
                 <div className="truncate text-[11px] text-fg-secondary">External</div>
-                <div className="font-mono text-[11px] text-fg-muted">{t.ams.external.empty ? "empty" : (t.ams.external.type ?? "")}</div>
+                <div className="tabular text-[11px] text-fg-muted">{t.ams.external.empty ? "empty" : (t.ams.external.type ?? "")}</div>
               </div>
             )}
           </div>
@@ -299,7 +299,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
           {modelOf(printer) && <span className="text-sm text-fg-muted">{modelOf(printer)}</span>}
           <span className="flex-1" />
           {t?.wifiDbm !== null && t?.wifiDbm !== undefined && (
-            <span className="flex items-center gap-1 font-mono text-[11px] text-fg-muted" title="Wi-Fi signal">
+            <span className="flex items-center gap-1 tabular text-[11px] text-fg-muted" title="Wi-Fi signal">
               <Icon name="wifi" className="h-3.5 w-3.5" />
               {t.wifiDbm} dBm
             </span>
@@ -319,7 +319,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
                 <PlateLink plate={plate} className="flex min-w-0 items-center gap-2 font-medium hover:underline">
                   <ProjectDot id={plate.projectId} />
                   <span className="truncate">
-                    {plate.project} · #{String(plate.seq).padStart(4, "0")}
+                    {plate.project} · {plateNo(plate.seq)}
                   </span>
                 </PlateLink>
               ) : (
@@ -328,7 +328,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
               <span className="flex-1" />
               {plate && (
                 <span className="flex shrink-0 items-center gap-1.5 text-xs text-fg-secondary">
-                  <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ background: plate.hex }} />
+                  <span className="h-2.5 w-2.5 rounded-full filament-edge" style={{ background: plate.hex }} />
                   {plate.filament} · {plate.pieces} pcs
                 </span>
               )}
@@ -377,7 +377,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
           </div>
         )}
         <div className="space-y-1.5 border-t border-edge pt-4">
-          <div className="text-xs font-medium uppercase tracking-wide text-fg-muted">Next on the shared queue</div>
+          <div className="label">Next on the shared queue</div>
           {printer.next.length === 0 ? (
             <div className="text-sm text-fg-muted">Nothing queued.</div>
           ) : (
@@ -386,11 +386,11 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
                 <li key={n.id} className="flex items-center gap-2 text-sm">
                   <ProjectDot id={n.projectId} />
                   <PlateLink plate={n} className="min-w-0 flex-1 truncate hover:underline">
-                    {n.project} #{n.seq}
+                    {n.project} {plateNo(n.seq)}
                   </PlateLink>
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: n.hex }} />
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full filament-edge" style={{ background: n.hex }} />
                   <span className="w-24 truncate text-xs text-fg-secondary">{n.filament}</span>
-                  <span className="w-14 text-right font-mono text-xs text-fg-muted">{hours(n.hours)}</span>
+                  <span className="w-14 text-right tabular text-xs text-fg-muted">{hours(n.hours)}</span>
                   {i === 0 && <SendButton printer={printer} live={live} plate={sendable(n)} primary />}
                 </li>
               ))}
@@ -442,7 +442,7 @@ export function PrinterPage() {
     document.addEventListener("visibilitychange", hide);
     return () => document.removeEventListener("visibilitychange", hide);
   }, []);
-  if (!ws.data) return <Spinner />;
+  if (!ws.data) return <Loading q={ws} what="the printers" />;
   const printer = ws.data.printers.find((p) => p.ref === code);
   if (!printer)
     return (
@@ -474,7 +474,7 @@ export function PrinterPage() {
         </span>
         <div className="min-w-[min(100%,16rem)] flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-[28px] font-semibold leading-tight">{printer.name}</h1>
+            <h1 className="title">{printer.name}</h1>
             <Pill tone={st.tone} dot>
               {st.label}
             </Pill>
@@ -533,14 +533,14 @@ export function PrinterPage() {
               )}
             </section>
           )}
-          <Panel title="Current job" right={plate?.slug && <PlateLink plate={plate} className="btn-ghost min-h-[30px] px-3 text-xs">Open plate</PlateLink>}>
+          <Panel title="Current job" right={plate?.slug && <PlateLink plate={plate} className="btn-ghost btn-sm">Open plate</PlateLink>}>
             <div className="space-y-4 px-5 py-4">
               {plate || active(t) ? (
                 <>
                   <div className="flex items-center gap-2">
                     {plate && <ProjectDot id={plate.projectId} className="h-2.5 w-2.5" />}
                     <div className="min-w-0">
-                      <div className="truncate font-semibold">{plate ? `${plate.project} · plate #${String(plate.seq).padStart(4, "0")}` : (t?.job.name ?? `A job ${BRAND.name} didn't send`)}</div>
+                      <div className="truncate font-semibold">{plate ? `${plate.project} · plate ${plateNo(plate.seq)}` : (t?.job.name ?? `A job ${BRAND.name} didn't send`)}</div>
                       <div className="truncate text-xs text-fg-muted">{[plate ? `${plate.filament} · ${plate.pieces} pieces` : null, t?.job.name].filter(Boolean).join(" · ")}</div>
                     </div>
                   </div>
@@ -628,11 +628,11 @@ export function PrinterPage() {
               <ul className="divide-y divide-edge">
                 {tl.slots.slice(0, 5).map((s, i) => (
                   <li key={s.id} className="flex items-center gap-2.5 px-5 py-2.5 text-sm">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20" style={{ background: s.hex }} />
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full filament-edge" style={{ background: s.hex }} />
                     <PlateLink plate={s} className="min-w-0 flex-1 truncate hover:underline">
-                      {s.project} #{s.seq} · {s.filament}
+                      {s.project} {plateNo(s.seq)} · {s.filament}
                     </PlateLink>
-                    <span className="font-mono text-xs text-fg-muted">{hours(s.hours)}</span>
+                    <span className="tabular text-xs text-fg-muted">{hours(s.hours)}</span>
                     <SendButton printer={printer} live={l} plate={sendable(s)} primary={i === 0} />
                   </li>
                 ))}
@@ -659,7 +659,7 @@ const H2_MODELS = new Set(["h2s", "h2d", "h2d-pro", "h2c"]);
 function ClearError({ printerId, disabled }: { printerId: number; disabled: boolean }) {
   const cmd = usePrinterCommand(printerId);
   return (
-    <button className="btn-ghost min-h-[28px] px-2.5 text-xs" disabled={disabled || cmd.isPending} onClick={() => cmd.mutate({ kind: "clearError" })} title="Tell the printer you've dealt with it">
+    <button className="btn-ghost btn-sm" disabled={disabled || cmd.isPending} onClick={() => cmd.mutate({ kind: "clearError" })} title="Tell the printer you've dealt with it">
       Clear
     </button>
   );
@@ -670,11 +670,11 @@ function AmsPanel({ t, printerId, disabled }: { t: Telemetry; printerId: number;
   const printing = t.state === "RUNNING" || t.state === "PREPARE";
   const act = (tray: AmsTray, unit: number) =>
     tray.empty ? null : tray.active ? (
-      <button className="btn-ghost min-h-[28px] w-full px-2 text-xs" disabled={disabled || printing || cmd.isPending} title={printing ? "Pause the print first" : undefined} onClick={() => cmd.mutate({ kind: "unload" })}>
+      <button className="btn-ghost btn-sm w-full" disabled={disabled || printing || cmd.isPending} title={printing ? "Pause the print first" : undefined} onClick={() => cmd.mutate({ kind: "unload" })}>
         Unload
       </button>
     ) : (
-      <button className="btn-ghost min-h-[28px] w-full px-2 text-xs" disabled={disabled || printing || cmd.isPending} title={printing ? "Pause the print first" : undefined} onClick={() => cmd.mutate({ kind: "load", unit, slot: tray.slot })}>
+      <button className="btn-ghost btn-sm w-full" disabled={disabled || printing || cmd.isPending} title={printing ? "Pause the print first" : undefined} onClick={() => cmd.mutate({ kind: "load", unit, slot: tray.slot })}>
         Load
       </button>
     );
@@ -712,7 +712,7 @@ function AmsPanel({ t, printerId, disabled }: { t: Telemetry; printerId: number;
 function Slot({ tray, action }: { tray: AmsTray; action?: React.ReactNode }) {
   return (
     <div className={`space-y-2 rounded-xl border bg-surface-sunken p-3 ${tray.active ? "border-2 border-accent-teal" : "border-edge"}`}>
-      <span className={`block h-9 rounded-md ${tray.empty ? "border border-dashed border-edge-strong" : "border border-fg/25"}`} style={tray.empty || !tray.colour ? undefined : { background: tray.colour }} />
+      <span className={`block h-9 rounded-md ${tray.empty ? "border border-dashed border-edge-strong" : "filament-edge"}`} style={tray.empty || !tray.colour ? undefined : { background: tray.colour }} />
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{tray.empty ? "Empty" : (tray.type ?? "Loaded")}</span>
         {tray.active && <Pill tone="teal">In use</Pill>}
@@ -722,7 +722,7 @@ function Slot({ tray, action }: { tray: AmsTray; action?: React.ReactNode }) {
         (tray.remain !== null ? (
           <>
             <Bar value={tray.remain} of={100} colour={tray.remain < 20 ? "rgb(var(--status-warn))" : "rgb(var(--text-secondary))"} className="h-1" />
-            <div className={`font-mono text-[11px] ${tray.remain < 20 ? "text-status-warn" : "text-fg-muted"}`}>
+            <div className={`tabular text-[11px] ${tray.remain < 20 ? "text-status-warn" : "text-fg-muted"}`}>
               {tray.remain}% left · {gramsText(gramsLeft(tray)!)}
             </div>
           </>

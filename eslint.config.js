@@ -13,4 +13,12 @@ export default tseslint.config(
       "no-empty": ["error", { allowEmptyCatch: true }],
     },
   },
+  {
+    // The app asks its own questions: useAsk() and <Dialog> in web/src/components/dialog.tsx.
+    files: ["web/src/**"],
+    rules: {
+      "no-restricted-globals": ["error", ...["confirm", "alert", "prompt"].map((name) => ({ name, message: "Use useAsk() or a toast (web/src/components/dialog.tsx)." }))],
+      "no-restricted-properties": ["error", ...["confirm", "alert", "prompt"].map((property) => ({ object: "window", property, message: "Use useAsk() or a toast." }))],
+    },
+  },
 );

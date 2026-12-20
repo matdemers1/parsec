@@ -30,7 +30,7 @@ export function NozzleCard({ printerId, model, reported }: { printerId: number; 
       <b>Nozzle</b>
       <label className="flex items-center gap-2">
         <span className="text-fg-muted">Size</span>
-        <select className="input !w-auto py-1" aria-label="Nozzle size" value={p.nozzle} disabled={save.isPending} onChange={(e) => save.mutate({ nozzle: Number(e.target.value) })}>
+        <select className="input input-sm w-auto" aria-label="Nozzle size" value={p.nozzle} disabled={save.isPending} onChange={(e) => save.mutate({ nozzle: Number(e.target.value) })}>
           {sizes.map((n) => (
             <option key={n} value={n}>
               {n} mm
@@ -40,7 +40,7 @@ export function NozzleCard({ printerId, model, reported }: { printerId: number; 
       </label>
       <label className="flex items-center gap-2">
         <span className="text-fg-muted">Made of</span>
-        <select className="input !w-auto py-1" aria-label="Nozzle material" value={type ?? ""} disabled={save.isPending} onChange={(e) => save.mutate({ nozzleType: (e.target.value || null) as NozzleType | null })}>
+        <select className="input input-sm w-auto" aria-label="Nozzle material" value={type ?? ""} disabled={save.isPending} onChange={(e) => save.mutate({ nozzleType: (e.target.value || null) as NozzleType | null })}>
           <option value="">Not sure (stainless)</option>
           {NOZZLE_TYPES.map((n) => (
             <option key={n.id} value={n.id}>
@@ -52,7 +52,7 @@ export function NozzleCard({ printerId, model, reported }: { printerId: number; 
       {differs && (
         <button
           type="button"
-          className="btn-ghost py-1 text-xs"
+          className="btn-ghost btn-sm"
           disabled={save.isPending}
           onClick={() => save.mutate({ ...(reported!.diameter !== null && sizes.includes(reported!.diameter) ? { nozzle: reported!.diameter } : {}), ...(reported!.material ? { nozzleType: reported!.material } : {}) })}
         >

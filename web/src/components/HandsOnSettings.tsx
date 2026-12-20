@@ -79,7 +79,7 @@ export function HandsOnSettings() {
                 <span key={i} className="flex items-center gap-1 rounded-lg bg-surface-sunken px-2 py-1">
                   <input
                     type="time"
-                    className="input w-[7.5rem] py-0.5 font-mono text-xs"
+                    className="input input-sm w-[7.5rem] font-mono text-xs"
                     value={hhmm(f)}
                     aria-label={`${label} from`}
                     onChange={(e) => e.target.value && setDay(d, w.map((x, j) => (j === i ? [minutes(e.target.value, false), x[1]] : x)))}
@@ -87,7 +87,7 @@ export function HandsOnSettings() {
                   <span className="text-fg-muted">to</span>
                   <input
                     type="time"
-                    className="input w-[7.5rem] py-0.5 font-mono text-xs"
+                    className="input input-sm w-[7.5rem] font-mono text-xs"
                     value={hhmm(t)}
                     aria-label={`${label} to`}
                     onChange={(e) => e.target.value && setDay(d, w.map((x, j) => (j === i ? [x[0], minutes(e.target.value, true)] : x)))}
@@ -98,12 +98,12 @@ export function HandsOnSettings() {
                 </span>
               ))}
               {w.length < 6 && (
-                <button className="text-xs text-accent-teal" onClick={() => setDay(d, [...w, w.length ? [Math.min(w[w.length - 1][1] + 60, 1380), 1440] : [8 * 60, 23 * 60]])}>
+                <button className="btn-quiet btn-sm" onClick={() => setDay(d, [...w, w.length ? [Math.min(w[w.length - 1][1] + 60, 1380), 1440] : [8 * 60, 23 * 60]])}>
                   Add hours
                 </button>
               )}
               {d === 1 && (
-                <button className="text-xs text-accent-teal" onClick={() => setDraft({ ...draft, week: draft.week.map((x, i) => (i >= 2 && i <= 5 ? w.map((y) => [...y] as Window) : x)) })}>
+                <button className="btn-quiet btn-sm" onClick={() => setDraft({ ...draft, week: draft.week.map((x, i) => (i >= 2 && i <= 5 ? w.map((y) => [...y] as Window) : x)) })}>
                   Copy to Tue–Fri
                 </button>
               )}
@@ -114,15 +114,15 @@ export function HandsOnSettings() {
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="text-fg-muted">Time zone</span>
-        <span className="font-mono text-xs">{draft.tz}</span>
+        <span className="tabular text-xs">{draft.tz}</span>
         {draft.tz !== deviceTz() && (
-          <button className="text-xs text-accent-teal" onClick={() => setDraft({ ...draft, tz: deviceTz() })}>
+          <button className="btn-quiet btn-sm" onClick={() => setDraft({ ...draft, tz: deviceTz() })}>
             Use this device's ({deviceTz()})
           </button>
         )}
         <span className="flex-1" />
         <span className="text-xs text-fg-muted">{Math.round(total)} h a week</span>
-        <button className="btn-primary min-h-[30px] px-3 text-xs" disabled={!dirty || bad || save.isPending} onClick={() => save.mutate(draft)}>
+        <button className="btn-primary btn-sm" disabled={!dirty || bad || save.isPending} onClick={() => save.mutate(draft)}>
           Save
         </button>
       </div>

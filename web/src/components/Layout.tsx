@@ -10,6 +10,7 @@ import { useTheme, type Theme } from "../lib/theme.ts";
 import { useUnseen, VERSION } from "../lib/whatsNew.ts";
 import { ErrorBoundary, ReportProblemDialog } from "./ReportProblem.tsx";
 import { BRAND } from "../lib/brand.ts";
+import { LinkTabs } from "./ui.tsx";
 
 /** The Parsec mark: a spool on a teal tile. Fixed colours, the same in both themes (PARSEC-T-16.1). A configured brand
  * icon (PARSEC-T-24.4) takes its place. */
@@ -317,29 +318,10 @@ function workspaceNav(hasLibrary: boolean, runsPrinters = true, seesPrinters = r
   ];
 }
 
-/** Links between the pages that share one sidebar item. Hidden when there's only one to show. */
-function SectionTabs({ label, tabs }: { label: string; tabs: { to: string; label: string; end?: boolean }[] }) {
-  if (tabs.length < 2) return null;
-  return (
-    <nav aria-label={label} className="flex w-fit gap-0.5 rounded-lg bg-surface-control p-0.5">
-      {tabs.map((t) => (
-        <NavLink
-          key={t.to}
-          to={t.to}
-          end={t.end}
-          className={({ isActive }) => `whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${isActive ? "bg-surface-raised text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
-        >
-          {t.label}
-        </NavLink>
-      ))}
-    </nav>
-  );
-}
-
 /** Printers · Stats, at the top of both pages. */
 export function PrintersTabs() {
   return (
-    <SectionTabs
+    <LinkTabs
       label="Printers sections"
       tabs={[
         { to: "/printers", label: "Printers", end: true },
@@ -354,7 +336,7 @@ export function LibraryTabs() {
   const { can } = useSession();
   const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<unknown[]>("/api/libraries"), staleTime: 5 * 60_000 });
   return (
-    <SectionTabs
+    <LinkTabs
       label="Library sections"
       tabs={[
         ...((libs.data?.length ?? 0) > 0 ? [{ to: "/library", label: "Model libraries" }] : []),
@@ -819,7 +801,7 @@ function PublicShell() {
           <span className="text-lg font-semibold tracking-tight">{BRAND.name}</span>
         </span>
         <div className="flex-1" />
-        <Link className="btn-ghost min-h-[34px] px-3" to={`/signin?next=${encodeURIComponent(loc.pathname)}`}>
+        <Link className="btn-ghost btn-sm" to={`/signin?next=${encodeURIComponent(loc.pathname)}`}>
           <Icon name="signin" className="h-4 w-4" />
           Sign in
         </Link>
@@ -870,7 +852,7 @@ export function ProjectGate({ children }: { children: React.ReactNode }) {
   if (!missing) return <>{children}</>;
   return (
     <div className="card mx-auto max-w-md space-y-3 p-6 text-center">
-      <h1 className="text-2xl font-semibold">Nothing to see here</h1>
+      <h1 className="title">Nothing to see here</h1>
       <p className="text-sm text-fg-muted">This project doesn't exist, or it's private and you're not a member.</p>
       {!signedIn && (
         <Link className="btn-primary" to={`/signin?next=${encodeURIComponent(loc.pathname)}`}>
