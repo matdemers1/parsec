@@ -55,7 +55,10 @@ or generate a production secret.**
 | `DATA_DIR`, `PROJECTS_DIR`, `LIBRARY_DIR` | Writable app data / per-project files / purchased model libraries (read-only) | Default `./tmp/data`, `./tmp/projects`, `./tmp/library` |
 | `SEED_DIR` | Seed folder | Default `seed` |
 | `DEFAULT_PROJECT` | Project shown at `/` | Default `freighter` |
-| `SLICER_URL` / `BAMBU_CLI` | Slicer service (production) / local Bambu Studio binary; neither set = estimate from volume | Optional |
+| `SLICER_URL` / `BAMBU_CLI` | Slicer service(s) (production; a comma-separated list is a pool, one job per slicer, PARSEC-T-25.5) / local Bambu Studio binary; neither set = estimate from volume | Optional |
+| `PARSEC_ROLE` | `all` (default: one process does everything), `web` (serves and sends; imports, re-plans and slicing go to the worker as `work_jobs`) or `worker` (`node dist/worker.js`); PARSEC-T-25.3 | Optional |
+| `PARSEC_TRUSTED_PROXY` | Who may set `cf-connecting-ip`: comma-separated IPs or names (`tunnel`). Unset: self-hosted trusts it, hosted doesn't (PARSEC-T-25.5) | Optional |
+| `WORK_CONCURRENCY` | Worker: jobs at a time | Default 2 |
 | `BAMBU_PROFILES` | (slicer service) Bambu Studio's `profiles/BBL` folder, when it isn't next to the CLI | Optional |
 | `SLICE_CONCURRENCY`, `SLICE_MAX_TRIS`, `IMPORT_MAX_TRIS`, `IMPORT_THIN_MAX_CELL` | Slicing and import limits | Optional |
 | `SCAD_URL` | OpenSCAD service for generated libraries (Gridfinity) | Default `http://127.0.0.1:8797` |
@@ -72,7 +75,8 @@ or generate a production secret.**
 | `PARSEC_BUILD` | Build label baked into the web bundle for error reports | Optional |
 | `TEST_DATABASE_URL` | Database the tests use (see Gotchas) | Default `…@127.0.0.1:5435/parsec_test` |
 
-Compose-only (production): `POSTGRES_PASSWORD`, `TUNNEL_TOKEN`, plus path overrides in `docker-compose.yml`.
+Compose-only (production): `POSTGRES_PASSWORD`, `TUNNEL_TOKEN`, plus path overrides in `docker-compose.yml`. The
+hosted box has its own compose and env template in `deploy/hosted/` (README there: releases, backups, restore drill).
 
 ## Commands
 
@@ -127,14 +131,19 @@ no entry.
 - `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Diagnostics → Storage,
   `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
   README section lists, and never turn it on by default.
-- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–051 so far).
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–053 so far).
+- `src/work/jobs.ts` the job queue between the web and the worker; `src/worker.ts` the worker's entry
+  (`dist/worker.js`). `src/net/trustedProxy.ts` who may set the visitor's address. `src/domain/reconcile.ts`
+  `parsec files reconcile`, for after a restore.
 - `web/src/{pages,components,lib}` the SPA; `web/public/` static files (`sw.js`, `theme-init.js`).
 - `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
 - `seed/` printer library, flattened Bambu profiles and 3MF templates, slice data, booklet steps. **Generated**:
   `seed/printer-library.json` and `seed/profiles/` come from `tools/profiles/flatten.py` and
   `tools/profiles/make-templates.sh` (need Bambu Studio on a Mac); `seed/oriented_250.json` from
   `tools/profiles/reslice.ts`; `src/domain/hms-text.json` from `node scripts/hms-text.mjs`. Regenerate, don't hand-edit.
-- `slicer/`, `scad/` service images; `deploy/` server env template, D3 Auth client, go2rtc config; `scripts/` deploy.
+- `slicer/`, `scad/` service images; `deploy/` server env template, D3 Auth client, go2rtc config; `deploy/hosted/` the
+  hosted box (compose, bootstrap, Postgres with pgBackRest/restic, fence check); `scripts/` deploy, and
+  `release-hosted.sh` (hosted images from a `deployed/*` tag 48 hours old, `.github/workflows/hosted-images.yml`).
 - `integrations/home-assistant/` the Home Assistant integration (`custom_components/parsec`, Python, follows
   `/api/printers/live/stream` with an API token; PARSEC-P-32), a WLED status-light blueprint, and `dev/fake_parsec.py`,
   a stand-in server for testing it. Not part of the npm build or CI; test it in a throwaway Home Assistant container
@@ -216,6 +225,18 @@ no entry.
   the LAN goes through the watcher's `command` or `uploadToPrinter`, which pick the relay themselves, and gets a case
   in `test/relay.test.ts` with the fake relay. On the relay side, error text bound for Parsec goes through `scrub`
   (`src/relay/relay.ts`), which takes out the printer's address.
+- **Uploads are read through the limited zip reader (PARSEC-T-25.4).** Never unzip an upload with `fflate`'s
+  `unzipSync` or anything that trusts an entry's stated size: use `unzipLimited`/`openZip`/`zipEntries` from
+  `src/domain/zipread.ts`, which cap each entry, the archive's total and the compression ratio (hosted limits are
+  tighter). A one-request upload on hosted stops at 95 MB (Cloudflare's 100 MB); bigger files use the resumable
+  upload, which `upload_command` (MCP) writes out in 8 MB pieces.
+- **Work that can take seconds goes through `runWork` (PARSEC-T-25.3).** Imports (`createDraft`) and re-plans
+  (`replan`) run inline on self-hosted and on the worker on hosted, so never call them inside a transaction (the
+  worker can't see uncommitted rows), and pass only JSON in the job's input. An error a route maps to a status code
+  is registered with `registerWorkError` beside its class, so it comes back from the worker as itself. Anything new
+  of that kind (heavy CPU, big files) gets a `registerWork` handler and a case in `test/work.test.ts`.
+- **Several processes, one database (PARSEC-T-25.8).** Migrations take an advisory lock; a file both the web and the
+  worker write in `/data` goes through a temporary name of its own (`randomUUID`), never a shared `.part`.
 - Don't change CI's runner: personal repo, GitHub-hosted runners only (Nebula's runners belong to another org).
 
 ## Gotchas

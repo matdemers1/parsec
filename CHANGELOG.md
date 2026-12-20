@@ -7,6 +7,32 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.15.0 — 2026-12-19
+
+### Better
+
+- A big upload doesn't slow the app down for everyone else on parsecprint.com: reading files and laying out plates
+  happen in a separate worker, and three slicers take one part each. If the work takes more than a minute and a half,
+  the page waits for it rather than timing out.
+- Uploads that are bigger than they say once unpacked (a "zip bomb"), or far bigger than any real model, are refused
+  with a plain message instead of filling the server. Self-hosted installs keep much higher limits.
+- Claude's upload command sends big files in 8 MB pieces, so they get through on parsecprint.com too.
+
+### Fixed
+
+- A restart in the middle of sending a plate used to leave it stuck on "sending". It now waits up to two minutes for
+  sends to finish, and any send it still cuts off is marked failed, so you can send it again.
+
+### Behind the scenes
+
+- Everything to run the hosted edition on one box (`deploy/hosted/`): web and worker containers, slicers with no
+  network and no privileges, Postgres ready for continuous backups (off until a bucket is set), a restore drill, and
+  `parsec files reconcile` for after a restore. Hosted releases are built only from a build that's been live on nebula
+  for 48 hours.
+- Visitors' addresses (for sign-in limits and the audit log) are taken from Cloudflare's header only when the
+  connection comes from the tunnel.
+- Starting two copies at once can't run a migration twice.
+
 ## 1.14.0 — 2026-12-19
 
 ### New
