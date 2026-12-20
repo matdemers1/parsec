@@ -91,7 +91,7 @@ npm test -- test/planner.test.ts          # one file
 npm test -- test/planner.test.ts -t "name" # one test by name
 npm run build        # typecheck + vite build + esbuild dist/server.js and dist/cli.js
 npm run cli -- <cmd> # CLI; run with no command for usage (import, plan, owner, plate3mf, library …, history …,
-                     # backup run|loop|list|restore, 2fa reset <email>, unlock <email>)
+                     # backup run|loop|list|restore, 2fa reset <email>, unlock <email>, demo [file])
 ```
 
 There is no formatter configured; match the surrounding style.
@@ -126,6 +126,10 @@ no entry.
   printer commands, library and kits, stats. `src/bambu/cloud.ts` is the only place for Bambu cloud API calls.
 - `src/auth/` passwords, TOTP, sessions, RBAC, tokens, OIDC, Turnstile. `src/obs/` logging and request context.
 - `src/shared/` code shared with the web app (geometry, telemetry, stats). `src/cli/main.ts` the CLI.
+- `src/demo/` demo data (`parsec demo`, PARSEC-T-37.1): `seed.ts` fills a fresh install through the domain functions,
+  then moves times into the past; `shapes.ts` makes the STLs. Use it to check screens and for browser tests. When a
+  page gains a state (empty, busy, broken) or a table gains a column a page reads, add it to the demo so every page
+  keeps something to show. Keep it made up: @example.com, documentation IPs, no `printer_lan` rows.
 - `src/lan/bambu.ts` talking to a printer over the LAN (MQTT, FTPS, serial from the certificate), with no database or
   config in it: the watcher and the relay both use it. `src/relay/` the relay app (PARSEC-T-23.5): its own entry
   (`main.ts`, bundled whole into `dist/relay.js` by `npm run build:relay`), image in `relay/Dockerfile`, Pi install

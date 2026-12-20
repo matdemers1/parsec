@@ -245,6 +245,14 @@ A dev-only owner: see `.env.example`.
 CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container; `PARSEC_PROJECT=<slug>` picks the project):
 `import`, `plan`, `owner <email> [file]`, `renders`, `booklet`, `plate3mf <printer-code> <seq> <out>`, `bootstrap`.
 
+**Demo data.** To see every screen with something on it, point a fresh database at the app and run
+`npm run cli -- demo [file]`. In a couple of seconds it fills the install with made-up people, printers, eight
+projects and two months of printing history, including the awkward cases: a plate printing, a bed to clear, a late
+project short on filament, a printer that can't be reached, a failed backup, a locked account and two sign-up
+requests. Everyone is @example.com and shares one password, written to `[file]` (or printed); Alex Morgan is the
+admin. It refuses to run on an install that already has accounts, and no demo printer has a network address, so
+nothing reaches a real printer.
+
 ### Bambu tooling (Mac, Bambu Studio installed)
 
 - `python3 tools/profiles/flatten.py`: build `seed/printer-library.json` and flatten each printer's presets into

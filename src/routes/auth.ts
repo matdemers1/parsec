@@ -24,7 +24,7 @@ import { humanMessage, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
 import { pendingCount, siteSettings } from "../domain/admin.ts";
 import { resolveToken, type Scope } from "../auth/tokens.ts";
 import { RELAY_PREFIX } from "../domain/relay.ts";
-import { findInvite, Forbidden, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
+import { defaultProject, findInvite, Forbidden, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 import { findResetLink, redeemResetLink } from "../domain/passwordReset.ts";
 import { BRAND } from "../brand.ts";
 import { trustsForwarding } from "../net/trustedProxy.ts";
@@ -281,7 +281,10 @@ export function authRoutes(oidc: () => OidcClient | null) {
     if (!userId) {
       const site = await siteSettings(sql);
       const rules = await securitySettings(sql);
-      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, passwordMin: rules.passwordMin, turnstileSiteKey: turnstileKeys()?.siteKey ?? null, edition: edition(), capabilities: capabilities(), brand: publicBrand() });
+      // The default project, when it's public, is linked from the sign-in page; an install without one links nothing.
+      const def = await defaultProject(sql);
+      const showcase = def?.public ? { slug: def.slug, name: def.name } : null;
+      return c.json({ authenticated: false, oidcAvailable: oidc() !== null, signupMode: site.signupMode, passwordMin: rules.passwordMin, turnstileSiteKey: turnstileKeys()?.siteKey ?? null, edition: edition(), capabilities: capabilities(), brand: publicBrand(), showcase, defaultProject: def !== null });
     }
     const perms = c.get("permissions") ?? new Set<Permission>();
     const due = c.get("twoFactorDue") ?? null;
@@ -317,6 +320,8 @@ export function authRoutes(oidc: () => OidcClient | null) {
       brand: publicBrand(),
       // Their plan on hosted Parsec (PARSEC-T-23.2); null when self-hosted.
       plan: await accountPlan(sql, userId),
+      // Whether the old root paths (/queues, /api/project…) have a project behind them; a new install may have none.
+      defaultProject: (await defaultProject(sql)) !== null,
     });
   });
 

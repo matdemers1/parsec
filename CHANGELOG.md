@@ -7,6 +7,19 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.17.1 — 2026-12-20
+
+### Fixed
+
+- A server without a default project (a new install, or one whose first project was deleted) no longer asks for one
+  on every page.
+
+### Behind the scenes
+
+- **Demo data**: `parsec demo` fills a fresh install with made-up people, printers, projects and two months of
+  history in a couple of seconds, so every page has something to show, including the empty, busy and broken cases.
+  For checking screens and for browser tests.
+
 ## 1.17.0 — 2026-12-20
 
 ### New

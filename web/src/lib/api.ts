@@ -336,6 +336,10 @@ export interface Session {
   /** Signed out: whether anyone may ask for an account, and the Turnstile key to draw the check with. */
   signupMode?: "approval" | "closed";
   turnstileSiteKey?: string | null;
+  /** Signed out: the install's public default project, linked from the sign-in page. */
+  showcase?: { slug: string; name: string } | null;
+  /** Whether this server has a default project at the root paths (hosted never does; a new install may not). */
+  defaultProject?: boolean;
   /** Which edition this server is and what it can do with printers (PARSEC-T-23.1). */
   edition?: Edition;
   capabilities?: Capabilities;

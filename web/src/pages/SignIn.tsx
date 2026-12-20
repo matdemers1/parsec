@@ -1,8 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon, Logo, type IconName } from "../components/Layout.tsx";
-import { api, ApiError, type ProjectInfo } from "../lib/api.ts";
+import { api, ApiError } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
 import { BRAND } from "../lib/brand.ts";
 
@@ -136,7 +136,10 @@ const POINTS: { icon: IconName; title: string; body: string }[] = [
 ];
 
 /** The site's default project, which signed-out visitors used to land on; linked when it's public. */
-const useDefaultProject = () => useQuery({ queryKey: ["/api", "project"], queryFn: () => api<ProjectInfo>("/api/project"), staleTime: 60_000, retry: false });
+function useDefaultProject() {
+  const showcase = useSession().session?.showcase;
+  return { data: showcase ? { ...showcase, public: true } : null };
+}
 
 /** GL-007: the product side of the sign-in and invite pages. */
 export function ProductPanel() {

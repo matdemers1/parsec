@@ -197,6 +197,9 @@ it commits anything.
 
 `GET /healthz` and `GET /api/auth/session` (signed in or not) include `edition` (`"self"` or `"hosted"`) and the
 session `capabilities`: `{ lan, bambuCloud, relay, camera }`. Self-hosted has all four; hosted has only `relay`.
+The session also says `defaultProject` (whether the root paths such as `/api/project` have a project behind them; a
+new install or one whose first project was deleted has none) and, signed out, `showcase` (`{ slug, name }` of that
+project when it's public, else `null`), which the sign-in page links to.
 On hosted:
 
 - every `/api/bambu…` route is a `404`;

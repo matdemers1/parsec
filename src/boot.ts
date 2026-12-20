@@ -50,6 +50,6 @@ export async function removeSeededBuild(): Promise<{ projects: number; printers:
       and not exists (select 1 from parts x where x.project_id = p.id)
     returning p.id`;
   const printers = await sql`delete from printers r where r.owner_id is null and not exists (select 1 from plates x where x.printer_id = r.id) returning r.id`;
-  if (projects.length || printers.length) console.log(`[boot] hosted: removed the seeded v1 build (${projects.length} project, ${printers.length} printers)`);
+  if (projects.length || printers.length) console.log(`[boot] removed the unused seeded v1 build (${projects.length} project, ${printers.length} printers)`);
   return { projects: projects.length, printers: printers.length };
 }
