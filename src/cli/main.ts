@@ -6,6 +6,7 @@ import { migrate, sql } from "../db/index.ts";
 import { upsertOwner } from "../auth/login.ts";
 import { resealSecrets } from "../auth/reseal.ts";
 import { storageReport } from "../domain/storage.ts";
+import { reconcileFiles } from "../domain/reconcile.ts";
 import { bootstrap } from "../boot.ts";
 import { addAddons } from "../domain/addons.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
@@ -31,6 +32,7 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   plate3mf <printer> <seq> <out>   write one plate's 3MF (as the download would) to <out>; printer is its code
   reprint <printer> <seq> <elem> <count>   print <count> of a started plate's <elem> again, and re-plan (0 takes it back)
   bootstrap                   what the server does on first boot
+  files reconcile [--fix]     after a restore: rows whose files are missing (--fix drops project-file rows with no file)
   storage                     what printer data costs to keep: printer tables, WAL and the raw archive, per printer-day
   secrets reseal              seal every stored secret again under PARSEC_SECRET_KEY (after a key change, with the
                               old key in PARSEC_SECRET_KEY_OLD)
@@ -186,6 +188,13 @@ async function main() {
         }
         console.log(`${files.length} files, ${made} thumbnails and previews made in ${Math.round((Date.now() - t) / 1000)} s`);
       } else if (sub !== "index") throw new Error("library add|index|thumbs");
+      break;
+    }
+    case "files": {
+      // After a restore (PARSEC-T-25.6): rows whose files are missing. --fix drops project-file rows with no file.
+      if (args[0] !== "reconcile") throw new Error("usage: parsec files reconcile [--fix]");
+      const r = await reconcileFiles(sql, config.dataDir, { fix: args.includes("--fix") });
+      console.log(JSON.stringify(r, null, 2));
       break;
     }
     case "storage": {

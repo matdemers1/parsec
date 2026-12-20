@@ -1,0 +1,192 @@
+# Hosted Parsec on one rented x86 box (PARSEC-T-25.1). Started by bootstrap.sh from $PARSEC_HOME (default /srv/parsec);
+# secrets only in $PARSEC_HOME/.env (template: env.example). Nothing here listens on a public address: visitors come
+# through cloudflared (profile `tunnel`), the operator through Tailscale (PARSEC-T-25.2). Unlike nebula's compose it has
+# no alerts network or Bark hosts, no camera, no v1 /files and no model libraries; and the app is split into a web
+# process and a worker (PARSEC-T-25.3), with three single-job slicers (PARSEC-T-25.5).
+name: parsec-hosted
+
+x-app: &app
+  image: ${PARSEC_IMAGE:-ghcr.io/matdemers1/parsec-hosted}:${PARSEC_TAG:?set PARSEC_TAG in .env}
+  restart: unless-stopped
+  user: "1000:1000"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment: &env
+    PARSEC_EDITION: hosted
+    DATABASE_URL: postgresql://parsec:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/parsec
+    BASE_URL: ${BASE_URL:?set in .env}
+    PARSEC_SECRET_KEY: ${PARSEC_SECRET_KEY:?set in .env}
+    PARSEC_SECRET_KEY_OLD: ${PARSEC_SECRET_KEY_OLD:-}
+    AUTH_PEPPER: ${AUTH_PEPPER:?set in .env}
+    PARSEC_BRAND_NAME: ${PARSEC_BRAND_NAME:-}
+    PARSEC_BRAND_DOMAIN: ${PARSEC_BRAND_DOMAIN:-}
+    PARSEC_SUPPORT_EMAIL: ${PARSEC_SUPPORT_EMAIL:-}
+    PARSEC_BRAND_LOGO: ${PARSEC_BRAND_LOGO:-}
+    TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+    TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+    BED_TYPE: ${BED_TYPE:-Textured PEI Plate}
+    DATA_DIR: /data
+    PROJECTS_DIR: /projects
+    FILES_DIR: /data/v1-none
+    LIBRARY_DIR: /data/libraries
+    SLICER_URL: http://slicer-1:8796,http://slicer-2:8796,http://slicer-3:8796
+    SCAD_URL: http://scad:8797
+    SLICE_CONCURRENCY: "3"
+    SLICE_MAX_TRIS: ${SLICE_MAX_TRIS:-2000000}
+    PARSEC_TRUSTED_PROXY: tunnel
+    PORT: "8795"
+  volumes:
+    - ${PARSEC_HOME:-/srv/parsec}/data:/data
+    - ${PARSEC_HOME:-/srv/parsec}/projects:/projects
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+x-slicer: &slicer
+  image: ${SLICER_IMAGE:-ghcr.io/matdemers1/parsec-slicer}:${SLICER_VERSION:-02.09.01.70}
+  restart: unless-stopped
+  environment:
+    SLICER_JOBS: "1"
+  networks: [slicing]
+  read_only: true
+  tmpfs: ["/tmp:size=2g", "/home/slicer:size=512m"]
+  # One Bambu Studio each: ~1.1 GB per million triangles; parts over SLICE_MAX_TRIS are estimated, not sliced.
+  mem_limit: 3g
+  cpus: 2
+  pids_limit: 512
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-ghcr.io/matdemers1/parsec-postgres}:${PARSEC_TAG}
+    restart: unless-stopped
+    environment: &pg
+      POSTGRES_USER: parsec
+      POSTGRES_DB: parsec
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      # Backups (PARSEC-T-25.6): off until a target is set in .env; see README.md.
+      PGBACKREST_STANZA: parsec
+      PGBACKREST_PG1_PATH: /var/lib/postgresql/data
+      PGBACKREST_REPO1_TYPE: s3
+      PGBACKREST_REPO1_PATH: /pgbackrest
+      PGBACKREST_REPO1_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      PGBACKREST_REPO1_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      PGBACKREST_REPO1_S3_REGION: ${BACKUP_S3_REGION:-us-east-1}
+      PGBACKREST_REPO1_S3_KEY: ${BACKUP_S3_KEY:-}
+      PGBACKREST_REPO1_S3_KEY_SECRET: ${BACKUP_S3_KEY_SECRET:-}
+      PGBACKREST_REPO1_S3_URI_STYLE: ${BACKUP_S3_URI_STYLE:-path}
+      PGBACKREST_REPO1_CIPHER_TYPE: aes-256-cbc
+      PGBACKREST_REPO1_CIPHER_PASS: ${BACKUP_PASSPHRASE:-}
+      PGBACKREST_REPO1_RETENTION_FULL_TYPE: time
+      PGBACKREST_REPO1_RETENTION_FULL: "30"
+      PGBACKREST_ARCHIVE_ASYNC: "n"
+      PGBACKREST_LOG_LEVEL_CONSOLE: warn
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - work_mem=16MB
+      # Every finished WAL segment goes to the backup target, and a segment is finished at least every 5 minutes: a
+      # restore loses at most 5 minutes of database writes. Without a target, archive-wal keeps nothing.
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=/usr/local/bin/archive-wal %p
+      - -c
+      - archive_timeout=300
+    volumes:
+      - ${PARSEC_HOME:-/srv/parsec}/pgdata:/var/lib/postgresql/data
+      - pgsocket:/var/run/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U parsec -d parsec"]
+      interval: 5s
+      retries: 30
+    mem_limit: 2g
+
+  # The web process: requests, sign-in, relays' sockets and plate sends (PARSEC-T-25.3).
+  app:
+    <<: *app
+    environment:
+      <<: *env
+      PARSEC_ROLE: web
+    # A deploy lets running sends finish (PARSEC-T-25.8).
+    stop_grace_period: 135s
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8795}:8795"
+    networks: [default, slicing]
+    mem_limit: 1g
+
+  # Imports, re-plans and the slice queue (PARSEC-T-25.3).
+  worker:
+    <<: *app
+    command: ["node", "dist/worker.js"]
+    environment:
+      <<: *env
+      PARSEC_ROLE: worker
+      WORK_CONCURRENCY: "2"
+    networks: [default, slicing]
+    mem_limit: 2g
+
+  slicer-1: *slicer
+  slicer-2: *slicer
+  slicer-3: *slicer
+
+  # OpenSCAD for generated libraries (Gridfinity); bootstrap.sh fetches the generator at a pinned commit.
+  scad:
+    image: ${SCAD_IMAGE:-ghcr.io/matdemers1/parsec-scad}:${PARSEC_TAG}
+    restart: unless-stopped
+    environment:
+      SCAD_JOBS: "2"
+    networks: [slicing]
+    read_only: true
+    tmpfs: ["/tmp:size=1g"]
+    volumes:
+      - ${PARSEC_HOME:-/srv/parsec}/generators/gridfinity-rebuilt-openscad:/gen:ro
+    mem_limit: 1g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  # Nightly database base backups and hourly file snapshots (PARSEC-T-25.6). Sleeps until a target is set.
+  backup:
+    image: ${POSTGRES_IMAGE:-ghcr.io/matdemers1/parsec-postgres}:${PARSEC_TAG}
+    restart: unless-stopped
+    user: postgres
+    entrypoint: ["/usr/local/bin/backup-loop"]
+    environment:
+      <<: *pg
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}
+      RESTIC_PASSWORD: ${BACKUP_PASSPHRASE:-}
+      AWS_ACCESS_KEY_ID: ${BACKUP_S3_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_S3_KEY_SECRET:-}
+    volumes:
+      - ${PARSEC_HOME:-/srv/parsec}/pgdata:/var/lib/postgresql/data:ro
+      - pgsocket:/var/run/postgresql
+      - ${PARSEC_HOME:-/srv/parsec}/data:/backup/data:ro
+      - ${PARSEC_HOME:-/srv/parsec}/projects:/backup/projects:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 512m
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.9.0
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on: [app]
+    profiles: [tunnel]
+    mem_limit: 128m
+
+volumes:
+  pgsocket:
+
+networks:
+  # The slicers and OpenSCAD reach nothing: no internet, no other container but the app and worker.
+  slicing:
+    internal: true

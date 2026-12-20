@@ -1,0 +1,70 @@
+name: hosted-images
+# The hosted edition's images (PARSEC-T-25.1, T-25.8), private on ghcr.io: parsec-hosted (the app, built with
+# PARSEC_EDITION=hosted), parsec-postgres (Postgres with pgBackRest and restic), parsec-scad and parsec-slicer.
+# Only by hand, through scripts/release-hosted.sh, and only from a deployed/* tag that has been live on nebula for
+# 48 hours: hosted runs nothing nebula hasn't run first. Each image is tagged <version>-<commit>, the PARSEC_TAG the
+# hosted box's .env names.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "A deployed/YYYYMMDD-HHMMSS tag at least 48 hours old"
+        required: true
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check the tag
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$REF" =~ ^deployed/([0-9]{8})-([0-9]{2})([0-9]{2})([0-9]{2})$ ]] || { echo "::error::$REF is not a deployed/* tag"; exit 1; }
+          at=$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s)
+          age=$(( ($(date -u +%s) - at) / 3600 ))
+          [ "$age" -ge 48 ] || { echo "::error::$REF has been live $age hours; hosted takes builds live at least 48"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.ref }}
+      - name: Tag
+        id: tag
+        run: echo "tag=$(node -p 'require("./package.json").version')-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          build-args: PARSEC_EDITION=hosted
+          push: true
+          tags: ghcr.io/matdemers1/parsec-hosted:${{ steps.tag.outputs.tag }}
+          labels: org.opencontainers.image.source=https://github.com/matdemers1/parsec
+      - uses: docker/build-push-action@v6
+        with:
+          context: deploy/hosted/postgres
+          push: true
+          tags: ghcr.io/matdemers1/parsec-postgres:${{ steps.tag.outputs.tag }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: scad
+          push: true
+          tags: ghcr.io/matdemers1/parsec-scad:${{ steps.tag.outputs.tag }}
+      - name: Bambu Studio, checked against the release's sha256 (as slicer/build.sh does)
+        id: bambu
+        run: |
+          eval "$(grep -E '^(VERSION|ASSET|SHA256)=' slicer/build.sh)"
+          curl -fsSL -o slicer/BambuStudio.AppImage "https://github.com/bambulab/BambuStudio/releases/download/v$VERSION/$ASSET"
+          echo "$SHA256  slicer/BambuStudio.AppImage" | sha256sum -c
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: slicer
+          push: true
+          tags: ghcr.io/matdemers1/parsec-slicer:${{ steps.bambu.outputs.version }}
+      - run: echo "PARSEC_TAG=${{ steps.tag.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"

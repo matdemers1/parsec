@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Bed, Preset, Rect } from "./settings.ts";
@@ -178,8 +179,10 @@ export async function loadCatalogue(src: ProfileSource | null, dataDir: string, 
     try {
       const cat: BambuCatalogue = { ...(await src.catalog()), source: "slicer" };
       mkdirSync(dataDir, { recursive: true });
-      writeFileSync(`${saved}.part`, JSON.stringify(cat));
-      renameSync(`${saved}.part`, saved);
+      // The web and the worker share /data and both load this at start (PARSEC-T-25.3): each its own temporary file.
+      const part = `${saved}.${randomUUID()}.part`;
+      writeFileSync(part, JSON.stringify(cat));
+      renameSync(part, saved);
       use(cat);
     } catch (e) {
       console.error("[profiles] slicer catalogue", (e as Error).message);
@@ -260,8 +263,9 @@ export async function ensureTemplate(seedDir: string, t: TemplateSpec): Promise<
   templates.set(templateKey(t), settings);
   if (file) {
     mkdirSync(templatesDir!, { recursive: true });
-    writeFileSync(`${file}.part`, JSON.stringify(settings));
-    renameSync(`${file}.part`, file);
+    const part = `${file}.${randomUUID()}.part`;
+    writeFileSync(part, JSON.stringify(settings));
+    renameSync(part, file);
   }
 }
 
