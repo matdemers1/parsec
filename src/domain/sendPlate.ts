@@ -127,8 +127,33 @@ export async function startSend(deps: SendDeps, plate: PlateRow, prefix: string,
   if (!deps.backend?.exportPrintable) throw new Error(`no slicer on this server: ${BRAND.name} can't slice a plate to send it`);
   if (!deps.command) throw new Error("printer watching is off on this server");
   const [row] = await sql<{ id: number }[]>`insert into printer_sends (printer_id, plate_id, user_id, status) values (${plate.printer_id}, ${plate.id}, ${userId}, 'slicing') returning id`;
-  void runSend(deps, row.id, plate, prefix, userId, input, nozzleMap);
+  const run = runSend(deps, row.id, plate, prefix, userId, input, nozzleMap).finally(() => inflight.delete(run));
+  inflight.add(run);
   return row.id;
+}
+
+/** Sends still running in this process: a deploy waits for them (PARSEC-T-25.8). */
+const inflight = new Set<Promise<void>>();
+export const sendsRunning = () => inflight.size;
+
+/** Waits until every running send has finished, or `ms` has passed; true when none are left. */
+export async function drainSends(ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (inflight.size && Date.now() < deadline) {
+    await Promise.race([Promise.allSettled([...inflight]), new Promise((r) => setTimeout(r, Math.min(1000, deadline - Date.now())))]);
+  }
+  return inflight.size === 0;
+}
+
+/**
+ * At boot, a send still slicing, uploading or starting belonged to the process that just stopped: nothing will finish
+ * it, so it's marked failed with a reason instead of spinning forever (PARSEC-T-25.8).
+ */
+export async function failInterruptedSends(sql: Sql): Promise<number> {
+  const rows = await sql<{ id: number }[]>`
+    update printer_sends set status = 'failed', error = ${`${BRAND.name} restarted during this send; send the plate again`}, updated_at = now()
+    where status in ('slicing', 'uploading', 'starting') returning id`;
+  return rows.length;
 }
 
 async function runSend(deps: SendDeps, id: number, plate: PlateRow, prefix: string, userId: string, input: SendInput, nozzleMap?: (1 | 2)[]) {

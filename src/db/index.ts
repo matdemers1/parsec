@@ -27,16 +27,36 @@ function migrationsDir() {
   throw new Error("migrations dir not found");
 }
 
-export async function migrate() {
-  await sql`create table if not exists schema_migrations (name text primary key, at timestamptz not null default now())`;
-  const done = new Set((await sql<{ name: string }[]>`select name from schema_migrations`).map((r) => r.name));
-  const dir = migrationsDir();
-  for (const f of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
-    if (done.has(f)) continue;
-    await sql.begin(async (tx) => {
-      await tx.unsafe(readFileSync(join(dir, f), "utf8"));
-      await tx.unsafe(`insert into schema_migrations (name) values ('${f.replace(/'/g, "''")}')`);
-    });
-    console.log(`[db] applied ${f}`);
+/** Any number fixed for Parsec's migration lock; pg_advisory_lock takes a bigint. */
+export const MIGRATION_LOCK = 7_243_510_113;
+
+/**
+ * Runs the migrations not yet applied. Several containers starting at once (a web and a worker, or two webs in a
+ * rolling deploy, PARSEC-T-25.8) take turns on an advisory lock, so each migration runs exactly once.
+ */
+export async function migrate(db: Sql = sql) {
+  const conn = await db.reserve();
+  try {
+    await conn`select pg_advisory_lock(${MIGRATION_LOCK})`;
+    await conn`create table if not exists schema_migrations (name text primary key, at timestamptz not null default now())`;
+    // Read after the lock: whoever held it before may have just applied some.
+    const done = new Set((await conn<{ name: string }[]>`select name from schema_migrations`).map((r) => r.name));
+    const dir = migrationsDir();
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+      if (done.has(f)) continue;
+      await conn.unsafe("begin");
+      try {
+        await conn.unsafe(readFileSync(join(dir, f), "utf8"));
+        await conn.unsafe(`insert into schema_migrations (name) values ('${f.replace(/'/g, "''")}')`);
+        await conn.unsafe("commit");
+      } catch (e) {
+        await conn.unsafe("rollback").catch(() => {});
+        throw e;
+      }
+      console.log(`[db] applied ${f}`);
+    }
+  } finally {
+    await conn`select pg_advisory_unlock(${MIGRATION_LOCK})`.catch(() => {});
+    conn.release();
   }
 }

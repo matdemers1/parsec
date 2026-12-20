@@ -23,12 +23,19 @@ import { join } from "node:path";
 import { SEED_DIR, setWatcher } from "./routes/api.ts";
 import { setRawArchive } from "./routes/stats.ts";
 import { createApp } from "./server.ts";
+import { refreshTrustedProxies } from "./net/trustedProxy.ts";
+import { drainSends, failInterruptedSends, sendsRunning } from "./domain/sendPlate.ts";
 
 // Structured logs (PARSEC-T-21.2): the server's console.* lines come out as JSON with a component and request id.
 bridgeConsole();
 await migrate();
+// Look the tunnel's address up before the first request (PARSEC-T-25.5).
+await refreshTrustedProxies(true);
 // The v1 build's catalogue is this install's own project; a hosted server starts empty (PARSEC-T-23.3, T-24.2).
 await bootstrap(SEED_DIR);
+// Sends the last process was in the middle of can't finish now (PARSEC-T-25.8).
+const interrupted = await failInterruptedSends(sql);
+if (interrupted) console.warn(`[send] ${interrupted} send(s) were cut off by the restart and are marked failed`);
 let oidc: OidcClient | null = null;
 const app = createApp(() => oidc);
 const server = serve({ fetch: app.fetch, port: config.port }, (i) => console.log(`[http] listening on :${i.port}`));
@@ -80,4 +87,18 @@ startDiagPrune(sql);
 startInstallPing(sql);
 // Linked Bambu accounts are checked every 6 hours (PARSEC-T-21.3).
 if (caps.bambuCloud) startAccountChecks(sql, config.secretKey, config.baseUrl);
-for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => process.exit(0));
+// A deploy stops this process: take no new requests, let running sends finish for up to 2 minutes (compose gives the
+// app 2 m 15 s before it kills it), then exit (PARSEC-T-25.8).
+let stopping = false;
+for (const sig of ["SIGINT", "SIGTERM"] as const)
+  process.on(sig, () => {
+    if (stopping) process.exit(0);
+    stopping = true;
+    server.close();
+    const n = sendsRunning();
+    if (n) console.log(`[shutdown] waiting up to 2 minutes for ${n} running send(s)`);
+    void drainSends(n ? 120_000 : 0).then((done) => {
+      if (!done) console.warn("[shutdown] sends still running after 2 minutes; they'll be marked failed at the next start");
+      process.exit(0);
+    });
+  });

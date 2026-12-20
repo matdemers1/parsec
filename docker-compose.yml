@@ -22,6 +22,8 @@ services:
     build: .
     image: parsec:local
     restart: unless-stopped
+    # A deploy lets running sends finish (up to 2 minutes) before the old app stops (PARSEC-T-25.8).
+    stop_grace_period: 135s
     environment:
       DATABASE_URL: postgresql://parsec:${POSTGRES_PASSWORD}@postgres:5432/parsec
       BASE_URL: ${BASE_URL:-https://parsec.dormice.ai}
@@ -47,6 +49,8 @@ services:
       PROJECTS_DIR: /projects
       LIBRARY_DIR: /library
       SLICER_URL: http://slicer:8796
+      # Visitors' addresses come from Cloudflare's header only on connections from the tunnel (PARSEC-T-25.5).
+      PARSEC_TRUSTED_PROXY: ${PARSEC_TRUSTED_PROXY:-tunnel}
       # The live camera (PARSEC-T-17.3).
       GO2RTC_URL: http://camera:1984
       SCAD_URL: http://scad:8797
@@ -95,6 +99,11 @@ services:
     tmpfs: [/tmp, /home/slicer]
     # Bambu Studio needs ~1.1 GB per million triangles; parts over SLICE_MAX_TRIS are estimated, not sliced.
     mem_limit: 3g
+    # It runs as an ordinary user and needs no Linux capabilities, new privileges or more than a few hundred processes
+    # (PARSEC-T-25.5).
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 512
 
   # OpenSCAD behind a tiny HTTP wrapper (scad/), for generated libraries such as Gridfinity (PARSEC-T-11.1). The
   # generator's source is mounted read-only from /tank/parsec/generators; internal network only, like the slicer.
