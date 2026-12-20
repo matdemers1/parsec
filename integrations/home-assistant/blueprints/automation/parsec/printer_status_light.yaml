@@ -1,7 +1,7 @@
 blueprint:
   name: Parsec printer status light
   description: >-
-    Shows a Parsec printer's status on a light, made for a WLED strip or one of its segments (PARSEC-T-32.2).
+    Shows a Parsec printer's status on a light, made for a WLED strip or some of its segments (PARSEC-T-32.2).
     Printing fills the strip as a progress bar; paused breathes amber; finished stays green for a while, then goes
     back to idle; an error or a failed print blinks red; offline for two minutes turns the light off.
     For the progress bar, WLED needs the segment's background colour (colour 2 in WLED) set to black once.
@@ -26,20 +26,24 @@ blueprint:
             - integration: parsec
               domain: sensor
     light_entity:
-      name: Light
-      description: The WLED light, or the segment under this printer.
+      name: Lights
+      description: >-
+        The WLED light, or the segments under this printer. Pick more than one when a printer's part of the strip
+        is in pieces (say one along the back and one along the front); they all show the same thing.
       selector:
         entity:
+          multiple: true
           filter:
             - domain: light
     intensity_entity:
       name: Effect intensity (for the progress bar)
       description: >-
-        WLED's Intensity number for the same light or segment. Leave empty to show printing as a plain colour
-        instead of a progress bar.
-      default: ""
+        WLED's Intensity number for each of the lights or segments above. Leave empty to show printing as a plain
+        colour instead of a progress bar.
+      default: []
       selector:
         entity:
+          multiple: true
           filter:
             - domain: number
     brightness:
@@ -120,7 +124,8 @@ actions:
       - alias: Printing
         conditions: "{{ status == 'printing' }}"
         sequence:
-          - if: "{{ intensity_entity != '' }}"
+          # A list since several segments are allowed; an automation made when this took one entity has a string.
+          - if: "{{ intensity_entity | length > 0 }}"
             then:
               - action: light.turn_on
                 target: { entity_id: !input light_entity }

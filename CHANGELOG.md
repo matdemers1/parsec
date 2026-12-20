@@ -7,6 +7,14 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.15.1 — 2026-12-20
+
+### Better
+
+- Home Assistant: the status-light blueprint can light several WLED segments at once, so a printer's part of a strip
+  can be in pieces (say along the back of a shelf and again along the front). Automations made with one light keep
+  working.
+
 ## 1.15.0 — 2026-12-19
 
 ### Better

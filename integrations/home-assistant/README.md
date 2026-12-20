@@ -39,7 +39,7 @@ If the token is revoked later, Home Assistant asks for a new one.
 ## Status lights (WLED)
 
 `blueprints/automation/parsec/printer_status_light.yaml` shows one printer's status on a light, made for a
-[WLED](https://kno.wled.ge/) strip or one segment of it. Copy it to `config/blueprints/automation/parsec/`, then
+[WLED](https://kno.wled.ge/) strip or some of its segments. Copy it to `config/blueprints/automation/parsec/`, then
 **Settings → Automations → Create automation → Use a blueprint**. Make one automation per printer.
 
 | Status | Light |
@@ -52,11 +52,15 @@ If the token is revoked later, Home Assistant asks for a new one.
 | Idle | Dim warm white, or off |
 | Offline for two minutes | Off. Shorter drops (a Parsec restart) leave the light as it was |
 
-For the progress bar, pick the WLED light's (or segment's) **Intensity** number, and set the segment's background
-colour (colour 2 in WLED) to black once.
+For the progress bar, pick the **Intensity** number of each light or segment you chose, and set each segment's
+background colour (colour 2 in WLED) to black once.
 
-To give two printers one strip each half, make two segments in WLED; Home Assistant's WLED integration then has a
-light and an intensity number per segment.
+To share one strip between printers, split it into segments in WLED (one per printer, or more); Home Assistant's
+WLED integration then has a light and an intensity number per segment. A printer's part of the strip can be in
+pieces: a strip that loops round a shelf, say, has each printer's part on the back and again on the front. Pick all
+of its pieces in the one automation and they show the same thing. Turn on **Reverse** in WLED for a piece that runs
+right to left, so every progress bar fills the same way. Save the segments as a WLED preset and make it the boot
+preset, or WLED forgets them when it restarts.
 
 ## Trying it without printers
 
