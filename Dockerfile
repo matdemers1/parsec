@@ -1,11 +1,14 @@
-FROM node:22-alpine AS build
+# Alpine pinned: 3.25 dropped postgresql16-client, and pg_dump 17's output doesn't restore into the Postgres 16 we run
+# (it sets transaction_timeout). Move both stages together, and only to an Alpine with postgresql16-client, or when
+# Postgres itself moves to 17.
+FROM node:22-alpine3.23 AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:22-alpine
+FROM node:22-alpine3.23
 WORKDIR /app
 ENV NODE_ENV=production
 # pdftoppm renders the booklet's step pages (node dist/cli.js booklet). pg_dump, psql and restic are for the backup

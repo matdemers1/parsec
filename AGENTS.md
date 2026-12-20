@@ -269,6 +269,9 @@ no entry.
 
 ## Gotchas
 
+- **The image's Alpine is pinned** (`node:22-alpine3.23` in both Dockerfile stages): newer Alpine has no
+  `postgresql16-client`, and pg_dump 17's dumps don't restore into Postgres 16. CI's `image` job builds it and checks
+  `pg_dump`, `restic` and `pdftoppm` are there.
 - **Shared classes and utilities:** `.btn*`, `.input` and the rest sit in Tailwind's components layer, so a utility on the
   element wins (`btn-ghost hidden` hides). Vite keeps the Tailwind config it started with: restart it after adding a
   colour, or the new class quietly does nothing.

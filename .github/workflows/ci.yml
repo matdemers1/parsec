@@ -6,6 +6,14 @@ on:
   pull_request:
 
 jobs:
+  # The image builds: its apk packages can vanish from a newer Alpine (1.17.0's first deploy failed that way).
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t parsec:ci .
+      - run: docker run --rm --entrypoint sh parsec:ci -c 'pg_dump --version && restic version && pdftoppm -v'
+
   check:
     # GitHub-hosted: Nebula's self-hosted runners are registered on the D3Cloud-io org and can't serve a personal
     # repo (homelab-infra docs/pulsar-ci.md). Parsec is a personal project, so it stays on matdemers1.
