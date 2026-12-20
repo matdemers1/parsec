@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { unzipSync } from "fflate";
+import { unzipLimited, ZipError } from "../zipread.ts";
 import { projectDirs, storageUsage } from "../projects.ts";
 import { addGeneratedFile } from "../uploads.ts";
 import { partsFromFiles } from "./folder.ts";
@@ -23,9 +22,11 @@ export const zipImporter: Importer = {
       let budget = Math.min(2 * 2 ** 30, usage.quota - usage.used);
       let entries = 0;
       let refused = "";
-      // The filter sees each entry's unpacked size before anything is inflated: a zip bomb stops here.
-      const files = unzipSync(readFileSync(join(projectDirs(ctx.project).files, zip)), {
-        filter: (f) => {
+      // The filter sees each entry's declared size before anything is inflated; the reader then holds every entry to
+      // the upload limits as it unpacks it, read from disk one entry at a time (PARSEC-T-25.4).
+      let files: Record<string, Uint8Array>;
+      try {
+        files = unzipLimited(join(projectDirs(ctx.project).files, zip), (f) => {
           const name = f.name.replace(/\\/g, "/");
           if (name.endsWith("/") || name.split("/").some((s) => s.startsWith(".") || s === "__MACOSX") || !/\.(stl|csv)$/i.test(name)) return false;
           if (++entries > ZIP_MAX_ENTRIES || f.originalSize > budget) {
@@ -34,8 +35,12 @@ export const zipImporter: Importer = {
           }
           budget -= f.originalSize;
           return true;
-        },
-      });
+        });
+      } catch (e) {
+        if (!(e instanceof ZipError)) throw e;
+        warnings.push(`${zip}: ${e.message}`);
+        continue;
+      }
       if (refused) warnings.push(`${zip}: stopped unpacking: ${refused}`);
       const folder = zip.replace(/\.zip$/i, "");
       for (const [name, bytes] of Object.entries(files)) {

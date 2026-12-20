@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
-import { strFromU8, strToU8, unzipSync } from "fflate";
+import { strFromU8, strToU8 } from "fflate";
 import { projectDirs } from "../projects.ts";
 import { writeStl } from "../stl.ts";
 import { addGeneratedFile } from "../uploads.ts";
 import { type Material, isLegacy, materialName } from "../materials.ts";
 import { soup } from "../meshtools.ts";
-import { openZip } from "../zipread.ts";
+import { openZip, unzipLimited } from "../zipread.ts";
 import { readPieces, type PlacedPiece } from "./bambu3mf.ts";
 import { keyFor, type ImportedPart, type Importer, type ManifestFilament } from "./types.ts";
 
@@ -100,7 +100,7 @@ export interface ThreemfObject {
 
 /** Every placed object of a 3MF, and its metadata (Title, Designer, License…). Objects without a mesh are skipped. */
 export function read3mf(raw: Uint8Array): { meta: Record<string, string>; objects: ThreemfObject[]; missing: string[] } | null {
-  const files = unzipSync(raw, { filter: (f) => /\.(model|config)$/i.test(f.name) && f.originalSize < 512 * 2 ** 20 });
+  const files = unzipLimited(raw, (f) => /\.(model|config)$/i.test(f.name) && f.originalSize < 512 * 2 ** 20);
   const main = files["3D/3dmodel.model"];
   if (!main) return null;
   const mainXml = strFromU8(main);

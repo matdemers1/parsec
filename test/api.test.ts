@@ -1633,7 +1633,8 @@ describe("API tokens, one-request uploads and the MCP endpoint (P-12: PARSEC-T-1
     expect((await rpc(null, "initialize", {})).status).toBe(401);
     const init = await rpc(write, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     expect(init.body.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "parsec" } });
-    expect(init.body.result.instructions).toContain("source-files");
+    expect(init.body.result.instructions).toContain("upload_command");
+    expect(init.body.result.instructions).toContain("8 MB pieces");
     const note = await app.request("/mcp", { method: "POST", headers: { Authorization: `Bearer ${write}`, "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
     expect(note.status).toBe(202);
     const all = (await rpc(write, "tools/list")).body.result.tools.map((t: { name: string }) => t.name);
@@ -1646,7 +1647,11 @@ describe("API tokens, one-request uploads and the MCP endpoint (P-12: PARSEC-T-1
     expect((await tool(read, "create_project", { name: "x" })).raw.error.message).toContain("write token");
 
     // A MakerWorld model: uploaded by curl (upload_command), imported with its source, reviewed, edited, committed.
-    expect((await tool(write, "upload_command", { project: "office-storage", file: "/Users/me/Downloads/Drawer bins.3mf" })).data.command).toContain("/api/p/office-storage/source-files?name=Drawer%20bins.3mf");
+    // The command sends 8 MB pieces through the resumable upload (PARSEC-T-25.4); test/uploadLimits.test.ts runs one.
+    const upCmd = (await tool(write, "upload_command", { project: "office-storage", file: "/Users/me/Downloads/Drawer bins.3mf" })).data.command;
+    expect(upCmd).toContain("/api/p/office-storage'");
+    expect(upCmd).toContain('"$u/uploads/$id?offset=$off"');
+    expect(upCmd).toContain('{"name":"Drawer bins.3mf","size":');
     const bins = new Uint8Array(writeStl(box(120, 80, 40)));
     const up = await j(as(write, "/api/p/office-storage/source-files?name=drawer_bin_x2.stl", { method: "POST", body: bins }));
     const started = await tool(write, "start_import", { project: "office-storage", paths: [up.path], source: { url: "https://makerworld.com/en/models/654321", designer: "Maker" } });

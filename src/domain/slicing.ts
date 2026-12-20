@@ -41,29 +41,102 @@ export interface SliceBackend extends Partial<ProfileSource> {
 
 export class SliceError extends Error {}
 
-/** The slicer service (slicer/server.py). */
-export function httpBackend(url: string): SliceBackend {
+/**
+ * Which slicer takes the next job (PARSEC-T-25.5). Hosted runs several single-job slicer containers; slices, exports
+ * for sends and templates all claim one the same way, so an export waits its turn instead of starting a second Bambu
+ * Studio in a container sized for one. A slicer says how many slots are free (/healthz) and turns a job away with
+ * 503 {busy} when it's full; an older slicer that just queues the job is treated as free. Works across processes
+ * (the web and the worker) because the claim is the slicer's own.
+ */
+export class SlicerPool {
+  private next = 0;
+  constructor(
+    readonly urls: string[],
+    private opts: { pollMs?: number; fetch?: typeof fetch } = {},
+  ) {
+    if (!urls.length) throw new Error("no slicer URLs");
+  }
+
+  private async free(url: string): Promise<boolean> {
+    try {
+      const r = await (this.opts.fetch ?? fetch)(new URL("/healthz", url), { signal: AbortSignal.timeout(5000) });
+      const b = (await r.json()) as { free?: number };
+      return r.ok && (b.free === undefined || b.free > 0);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Runs `call` against a slicer with a free slot, waiting for one up to `waitMs`. `call` returns null when the slicer
+   * turned the job away as busy (another process got there first), and the claim goes on.
+   */
+  async claim<T>(call: (url: string) => Promise<T | null>, waitMs = 20 * 60_000, pollMs = this.opts.pollMs ?? 1500): Promise<T> {
+    const deadline = Date.now() + waitMs;
+    // Each claim starts at the next slicer along, taken before any await, so claims made together spread out.
+    const start = this.next++ % this.urls.length;
+    for (;;) {
+      for (let i = 0; i < this.urls.length; i++) {
+        const url = this.urls[(start + i) % this.urls.length];
+        if (!(await this.free(url))) continue;
+        const out = await call(url);
+        if (out !== null) return out;
+      }
+      if (Date.now() > deadline) throw new SliceError("every slicer stayed busy; try again shortly");
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+  }
+}
+
+/** 503 {busy: true} from a slicer: someone else took its last slot. */
+const isBusy = async (res: Response) => res.status === 503 && ((await res.clone().json().catch(() => ({}))) as { busy?: boolean }).busy === true;
+
+/** The slicer service (slicer/server.py): one URL, or several separated by commas (PARSEC-T-25.5). */
+export function httpBackend(urls: string, opts: { pollMs?: number; fetch?: typeof fetch } = {}): SliceBackend {
+  const pool = new SlicerPool(
+    urls
+      .split(",")
+      .map((u) => u.trim())
+      .filter(Boolean),
+    opts,
+  );
+  const f = opts.fetch ?? fetch;
+  const url = pool.urls[0];
   return {
-    name: url,
+    name: pool.urls.join(", "),
     async slice(threeMf) {
-      const res = await fetch(new URL("/slice", url), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
+      const res = await pool.claim(async (u) => {
+        const r = await f(new URL("/slice", u), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
+        return (await isBusy(r)) ? null : r;
+      });
       const body = (await res.json().catch(() => ({}))) as { ok?: boolean; grams?: number; seconds?: number; each?: number[]; error?: string };
       if (!res.ok || !body.ok) throw new SliceError(body.error ?? `slicer said ${res.status}`);
       return saneSlice({ grams: body.grams!, seconds: body.seconds!, ...(body.each && body.each.length > 1 ? { each: body.each } : {}) });
     },
     async catalog() {
-      const res = await fetch(new URL("/catalog", url), { signal: AbortSignal.timeout(60_000) });
+      const res = await f(new URL("/catalog", url), { signal: AbortSignal.timeout(60_000) });
       if (!res.ok) throw new Error(`slicer catalogue: ${res.status}`);
       return (await res.json()) as Awaited<ReturnType<ProfileSource["catalog"]>>;
     },
     async template(req) {
-      const res = await fetch(new URL("/template", url), { method: "POST", body: JSON.stringify(req), headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(5 * 60_000) });
+      const res = await pool.claim(async (u) => {
+        const r = await f(new URL("/template", u), { method: "POST", body: JSON.stringify(req), headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(5 * 60_000) });
+        return (await isBusy(r)) ? null : r;
+      }, 5 * 60_000);
       const body = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
       if (!res.ok) throw new SliceError(body.error ?? `slicer said ${res.status}`);
       return body;
     },
     async exportPrintable(threeMf) {
-      const res = await fetch(new URL("/export", url), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
+      // A send: someone is waiting on it, so it looks for a free slicer more often than background slices do.
+      const res = await pool.claim(
+        async (u) => {
+          const r = await f(new URL("/export", u), { method: "POST", body: Buffer.from(threeMf), headers: { "Content-Type": "model/3mf" }, signal: AbortSignal.timeout(20 * 60_000) });
+          return (await isBusy(r)) ? null : r;
+        },
+        20 * 60_000,
+        500,
+      );
       if (!res.ok) throw new SliceError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `slicer said ${res.status}`);
       return new Uint8Array(await res.arrayBuffer());
     },

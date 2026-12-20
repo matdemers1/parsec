@@ -21,20 +21,23 @@ import { RELAY_PREFIX } from "../domain/relay.ts";
 import { findInvite, Forbidden, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
 import { findResetLink, MIN_PASSWORD, redeemResetLink } from "../domain/passwordReset.ts";
 import { BRAND } from "../brand.ts";
+import { trustsForwarding } from "../net/trustedProxy.ts";
 
 export type Env = { Variables: { requestId?: string; userId?: string; sessionId?: string; token?: { id: number; scope: Scope }; project: Project; role: Role | null; host?: boolean } };
 
 const deps: login.AuthDeps = { sql, secretKey: config.secretKey, pepper: config.pepper };
 
 export function clientIp(c: Context): string {
-  // Behind cloudflared: Cloudflare's header is the visitor; otherwise the socket.
-  const cf = c.req.header("cf-connecting-ip");
-  if (cf) return cf;
+  let remote: string | undefined;
   try {
-    return getConnInfo(c).remote.address ?? "unknown";
+    remote = getConnInfo(c).remote.address;
   } catch {
-    return "unknown";
+    remote = undefined;
   }
+  // Behind cloudflared, Cloudflare's header is the visitor, but only on connections from the tunnel (PARSEC-T-25.5).
+  const cf = c.req.header("cf-connecting-ip");
+  if (cf && trustsForwarding(remote)) return cf;
+  return remote ?? "unknown";
 }
 
 /** Attach the session when a cookie presents one, or the user behind an API token (PARSEC-T-12.1). Never rejects; guards decide. */

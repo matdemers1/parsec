@@ -4,6 +4,8 @@ import { dirname, join, normalize } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { Forbidden, NotFound, projectDirs, storageUsage, type Project } from "./projects.ts";
 import { BRAND } from "../brand.ts";
+import { edition } from "../edition.ts";
+import { zipLimits } from "./zipread.ts";
 
 /**
  * Browser uploads into a project's source folder (PARSEC-REQ-022, PARSEC-T-6.2): resumable chunks, so a reload or a
@@ -50,6 +52,7 @@ export async function startUpload(sql: Sql, project: Project, userId: string, in
   if (project.kind === "falcon") throw new Forbidden("the v1 build's files come from its own folder");
   const name = safePath(input.name);
   if (!ACCEPTED.test(name)) throw new Forbidden(`${name}: ${BRAND.name} takes .stl, .3mf, .zip and .csv files`);
+  archiveTooBig(name, input.size);
   if (input.sha256) {
     const [dup] = await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id} and sha256 = ${input.sha256.toLowerCase()}`;
     if (dup) {
@@ -117,6 +120,19 @@ function sha256File(path: string): Promise<string> {
 
 /** The most one request can send (PARSEC-T-12.2); bigger files go through the resumable upload. */
 export const PUT_MAX = 2 * 2 ** 30;
+/**
+ * One request carries at most this (PARSEC-T-25.4): on hosted, Cloudflare refuses bodies over 100 MB, so bigger files
+ * go through the resumable upload (8 MB chunks) and the refusal says so instead of failing at the edge.
+ */
+export const HOSTED_PUT_MAX = 95 * 2 ** 20;
+const putMax = () => (edition() === "hosted" ? HOSTED_PUT_MAX : PUT_MAX);
+const putTooBig = () => (edition() === "hosted" ? "over 95 MB in one request: use the resumable upload (POST /uploads, then 8 MB chunks)" : "over 2 GB: use the resumable upload");
+
+/** A packed archive (.zip, .3mf) bigger than the server will unpack is refused before it's sent (PARSEC-T-25.4). */
+function archiveTooBig(name: string, size: number) {
+  const { archive } = zipLimits();
+  if (/\.(zip|3mf)$/i.test(name) && size > archive) throw new Forbidden(`${name} is ${Math.round(size / 2 ** 20)} MB; archives can be ${Math.round(archive / 2 ** 20)} MB at most`);
+}
 
 /**
  * A whole file in one request (PARSEC-T-12.2), for scripts and Claude: streamed to disk while it's hashed, never held
@@ -127,8 +143,10 @@ export async function putFile(sql: Sql, project: Project, userId: string, name: 
   const clean = safePath(name);
   if (!ACCEPTED.test(clean)) throw new Forbidden(`${clean}: ${BRAND.name} takes .stl, .3mf, .zip and .csv files`);
   const usage = await storageUsage(sql, userId);
-  const room = Math.min(PUT_MAX, usage.quota - usage.used);
-  if (declared !== null && declared > room) throw new Forbidden(declared > PUT_MAX ? "over 2 GB: use the resumable upload" : `that's over your storage quota (${Math.round(usage.quota / 2 ** 30)} GB)`);
+  const max = putMax();
+  const room = Math.min(max, usage.quota - usage.used);
+  if (declared !== null) archiveTooBig(clean, declared);
+  if (declared !== null && declared > room) throw new Forbidden(declared > max ? putTooBig() : `that's over your storage quota (${Math.round(usage.quota / 2 ** 30)} GB)`);
   const [row] = await sql<{ id: string }[]>`
     insert into uploads (project_id, user_id, name, size, status) values (${project.id}, ${userId}, ${clean}, ${declared ?? 0}, 'uploading') returning id`;
   const part = incoming(project, row.id);
@@ -144,7 +162,7 @@ export async function putFile(sql: Sql, project: Project, userId: string, name: 
       size += value.length;
       if (size > room) {
         await reader.cancel();
-        throw new Forbidden(size > PUT_MAX ? "over 2 GB: use the resumable upload" : "that's over your storage quota");
+        throw new Forbidden(size > max ? putTooBig() : "that's over your storage quota");
       }
       h.update(value);
       writeSync(fd, value);

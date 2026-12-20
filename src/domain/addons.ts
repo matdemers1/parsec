@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
-import { unzipSync } from "fflate";
 import type { Sql } from "../db/index.ts";
 import { area, loops, section } from "./axlehole.ts";
 import { CELL, UNIT } from "./gridfinity.ts";
 import { read3mf, rotated } from "./importers/threemf.ts";
 import { indexFile, libraryArt, libraryPath, previewPath, thumbPath, type Library } from "./library.ts";
 import { Forbidden, NotFound } from "./projects.ts";
+import { unzipLimited, zipEntries } from "./zipread.ts";
 import { bounds, parseStl, writeStl, type Triangles } from "./stl.ts";
 
 /**
@@ -144,7 +144,7 @@ function objectsIn(name: string, raw: Uint8Array, notes: string[], meta: Record<
   if (/\.3mf$/i.test(name)) {
     // Its meshes are XML, about 80 bytes a triangle: past this the app would run short of memory reading it.
     let xml = 0;
-    unzipSync(raw, { filter: (f) => ((xml += /\.model$/i.test(f.name) ? f.originalSize : 0), false) });
+    for (const f of zipEntries(raw)) xml += /\.model$/i.test(f.name) ? f.originalSize : 0;
     if (xml > MAX_MODEL_XML) throw new Forbidden(`${name}: ${Math.round(xml / 2 ** 20)} MB of model inside; ${MAX_MODEL_XML / 2 ** 20} MB at most`);
     const r = read3mf(raw);
     if (!r) throw new Forbidden(`${name}: no 3D model inside; is it a 3MF?`);
@@ -160,7 +160,7 @@ function objectsIn(name: string, raw: Uint8Array, notes: string[], meta: Record<
     return objs.map((o) => ({ name: objs.length === 1 ? r.meta.Title || stem : `${r.meta.Title || stem} - ${o.name.replace(/\.(stl|obj|step)$/i, "")}`, mesh: rotated(o.mesh, o.placed) }));
   }
   if (/\.zip$/i.test(name) && depth === 0) {
-    const files = unzipSync(raw, { filter: (f) => /\.(stl|3mf)$/i.test(f.name) && !f.name.startsWith("__MACOSX/") && f.originalSize < 512 * 2 ** 20 });
+    const files = unzipLimited(raw, (f) => /\.(stl|3mf)$/i.test(f.name) && !f.name.startsWith("__MACOSX/") && f.originalSize < 512 * 2 ** 20);
     const out = Object.entries(files).flatMap(([n, b]) => objectsIn(n, b, notes, meta, 1));
     if (!out.length) throw new Forbidden(`${name}: no .stl or .3mf files inside`);
     return out;

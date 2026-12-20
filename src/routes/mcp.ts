@@ -18,11 +18,30 @@ const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS = `${BRAND.name} plans 3D prints: projects hold parts, ${BRAND.name} lays them out on plates per printer, slices them for grams and hours, and tracks what's printed.
 To add a model (for example from MakerWorld, which the user downloads themselves while signed in):
-1. Upload the file (.3mf, .zip or .stl) with one HTTP request: curl --data-binary @FILE -H "Authorization: Bearer $PARSEC_TOKEN" "${config.baseUrl}/api/p/<project>/source-files?name=<file name>". Use upload_command for the exact line.
+1. Upload the file (.3mf, .zip or .stl) with the shell command upload_command gives: it sends the file in 8 MB pieces through the resumable upload (one request can't carry more than about 95 MB) and prints the path.
 2. start_import with the uploaded path, and a source (the model page URL, title, designer, license) so the credit is kept.
 3. review_import until slicing is done; fix quantities, filament or presets with edit_import_part; drop parts that aren't wanted.
 4. commit_import only after the user agrees: it adds the parts to the print queue.
 Projects are named by slug. Never commit an import or create a project the user didn't ask for.`;
+
+/**
+ * The upload as one shell line (PARSEC-T-25.4): start a resumable upload, send 8 MB pieces at their offsets, finish
+ * it. Runs in a subshell, so a failure stops it without closing the caller's shell. Needs only sh, curl, wc, tail,
+ * head and sed.
+ */
+export function uploadCommand(file: string, name: string, projectUrl: string): string {
+  const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const chunk = 8 * 1024 * 1024;
+  return [
+    `(f=${q(file)}; u=${q(projectUrl)}; a="Authorization: Bearer $PARSEC_TOKEN"`,
+    `size=$(wc -c <"$f" | tr -d ' ')`,
+    `r=$(curl -fsS -H "$a" -H 'Content-Type: application/json' -d ${q(`{"name":${JSON.stringify(name)},"size":`)}"$size"'}' "$u/uploads") || exit 1`,
+    `case "$r" in *'"duplicate"'*) echo "$r"; exit 0;; esac`,
+    `id=$(printf %s "$r" | sed 's/.*"id":"\\([^"]*\\)".*/\\1/'); off=$(printf %s "$r" | sed 's/.*"received":\\([0-9]*\\).*/\\1/')`,
+    `while [ "$off" -lt "$size" ]; do tail -c +$((off+1)) "$f" | head -c ${chunk} | curl -fsS -X PUT -H "$a" --data-binary @- "$u/uploads/$id?offset=$off" >/dev/null || exit 1; off=$((off+${chunk})); [ "$off" -gt "$size" ] && off=$size; done`,
+    `curl -fsS -X POST -H "$a" "$u/uploads/$id/complete")`,
+  ].join("; ");
+}
 
 const P = { type: "string", description: "The project's slug (from list_projects)" };
 
@@ -173,13 +192,12 @@ const TOOLS: Tool[] = [
   },
   {
     name: "upload_command",
-    description: "The curl command that uploads a local file into a project (the token comes from $PARSEC_TOKEN, never pasted).",
+    description: "The shell command that uploads a local file into a project in 8 MB pieces, resumable, any size within the quota (the token comes from $PARSEC_TOKEN, never pasted). It prints the uploaded path.",
     schema: { type: "object", properties: { project: P, file: { type: "string", description: "Local path to the .3mf, .zip or .stl" }, name: { type: "string", description: "Name to keep it under (defaults to the file's)" } }, required: ["project", "file"] },
     run: async (a) => {
       const file = String(a.file);
       const name = String(a.name ?? file.split("/").pop());
-      const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-      return { command: `curl -fsS --data-binary @${q(file)} -H "Authorization: Bearer $PARSEC_TOKEN" ${q(`${config.baseUrl}/api/p/${enc(String(a.project))}/source-files?name=${enc(name)}`)}`, then: "start_import with the path it returns" };
+      return { command: uploadCommand(file, name, `${config.baseUrl}/api/p/${enc(String(a.project))}`), then: "start_import with the path it prints" };
     },
   },
   {

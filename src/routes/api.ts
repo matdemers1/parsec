@@ -57,6 +57,7 @@ import {
 } from "../domain/projects.ts";
 import { forgetSlices, retryFailed, sliceStatus } from "../domain/slicing.ts";
 import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart, sources } from "../domain/imports.ts";
+import { ZipError, ZipLimitError } from "../domain/zipread.ts";
 import { appendChunk, CHUNK_MAX, completeUpload, listFiles, putFile, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
 import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
@@ -1875,6 +1876,9 @@ export function apiRoutes() {
     // Hosted plans (PARSEC-T-23.2): what the printer owner's plan doesn't include, and which plan does.
     if (e instanceof PlanRequired) return c.json({ error: e.message, needs: e.needs }, 402);
     if (e instanceof ShelfError) return c.json({ error: e.message }, 400);
+    // An archive past the upload limits, or one that isn't a zip (PARSEC-T-25.4).
+    if (e instanceof ZipLimitError) return c.json({ error: e.message }, 413);
+    if (e instanceof ZipError) return c.json({ error: e.message }, 400);
     return serverError(c, e, "api");
   });
   r.route("/", accountRoutes());

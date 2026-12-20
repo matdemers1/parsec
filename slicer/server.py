@@ -1,6 +1,8 @@
 """Parsec's slicer service (PARSEC-REQ-023): POST a 3MF to /slice, get back the grams and seconds Bambu Studio's CLI
 reports for it. Stdlib only. It runs on an internal compose network with no internet; at most SLICER_JOBS slices run at
-once and the rest wait their turn. Spike and numbers: docs/SPIKE-T6.1-linux-slicer.md.
+once. A job that finds every slot taken gets 503 {"busy": true} at once, and /healthz says how many slots are free, so
+the app can try another slicer instead of queuing a 200 MB body behind a long job (PARSEC-T-25.5). Spike and numbers:
+docs/SPIKE-T6.1-linux-slicer.md.
 
 It also answers from the Bambu Studio it ships with (PARSEC-T-22.1): GET /catalog lists every printer and nozzle, its
 process presets and the filament presets that fit it; POST /template has the CLI write the project settings for a
@@ -23,6 +25,29 @@ JOBS = int(os.environ.get("SLICER_JOBS", "2"))
 TIMEOUT = int(os.environ.get("SLICER_TIMEOUT", "900"))
 MAX_BYTES = 200 * 1024 * 1024
 slots = threading.BoundedSemaphore(JOBS)
+busy_lock = threading.Lock()
+running = 0
+
+
+class Busy(Exception):
+    pass
+
+
+class Slot:
+    """One of the JOBS slots, or Busy at once when none is free (PARSEC-T-25.5)."""
+
+    def __enter__(self):
+        global running
+        if not slots.acquire(blocking=False):
+            raise Busy()
+        with busy_lock:
+            running += 1
+
+    def __exit__(self, *exc):
+        global running
+        with busy_lock:
+            running -= 1
+        slots.release()
 UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 
 
@@ -288,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/healthz":
-            return self.reply(200, {"ok": True, "jobs": JOBS})
+            return self.reply(200, {"ok": True, "jobs": JOBS, "free": JOBS - running})
         if self.path == "/catalog":
             try:
                 return self.reply(200, catalog())
@@ -297,11 +322,17 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, {"error": "not found"})
 
     def do_POST(self):
+        try:
+            return self.post()
+        except Busy:
+            return self.reply(503, {"ok": False, "busy": True, "error": "every slot is busy; try another slicer or again shortly"})
+
+    def post(self):
         if self.path == "/template":
             n = int(self.headers.get("Content-Length") or 0)
             try:
                 req = json.loads(self.rfile.read(n) if 0 < n < 1 << 16 else b"{}")
-                with slots:
+                with Slot():
                     return self.reply(200, template(req))
             except (ValueError, subprocess.TimeoutExpired) as e:
                 return self.reply(422, {"error": str(e)})
@@ -312,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(413, {"error": "send a 3MF under 200 MB"})
         data = self.rfile.read(n)
         if self.path == "/export":
-            with slots:
+            with Slot():
                 out, error = export_3mf(data)
             if out is None:
                 return self.reply(422, {"ok": False, "error": error})
@@ -322,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(out)
             return
-        with slots:
+        with Slot():
             result = slice_3mf(data)
         self.reply(200 if result["ok"] else 422, result)
 
