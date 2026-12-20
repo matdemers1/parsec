@@ -9,9 +9,10 @@ import { backupStatus, backupTick, listBackups, requestBackup, restoreBackup, ta
 
 /** PARSEC-T-36.2: a backup is only a backup once it has been put back. */
 
+// restic answers `restic version`; the Postgres tools `--version`.
 const onPath = (name: string, dir?: string) => {
   try {
-    execFileSync(dir ? join(dir, name) : name, ["--version"], { stdio: "ignore" });
+    execFileSync(dir ? join(dir, name) : name, [name === "restic" ? "version" : "--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
