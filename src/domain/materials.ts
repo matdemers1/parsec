@@ -41,7 +41,8 @@ export function parseMaterial(v: unknown): Material | null {
   const legacy = MATERIAL_IDS.find((m) => m === k);
   if (legacy) return legacy;
   const want = slug(v);
-  const line = Object.keys(catalogue().lines).find((l) => slug(l) === want || slug(l) === `bambu-${want}`);
+  // materialLine finds a saved key whose name has a '+' its key doesn't ('esun-pla' for eSUN PLA+).
+  const line = Object.keys(catalogue().lines).find((l) => slug(l) === want || slug(l) === `bambu-${want}`) ?? materialLine(want);
   return line ? materialKey(line) : null;
 }
 

@@ -66,25 +66,25 @@ export const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-/** A filament line's material key: 'pla-basic' and 'petg-hf' as before, else its slug ('bambu-pla-matte', 'generic-petg'). */
+/** The slug with '+' dropped, as every key was made before Silk+ and Tough+ got their own. */
+const slugWithoutPlus = (s: string) => slug(s.replace(/\+/g, " "));
+
+/**
+ * A filament line's material key: 'pla-basic' and 'petg-hf' as before, else its slug ('bambu-pla-matte', 'generic-petg').
+ * Only Bambu's own lines spell '+' out ('bambu-pla-silk-plus'): Bambu sells PLA Silk and PLA Silk+, PLA Tough and PLA
+ * Tough+. Other brands' lines keep the key projects and colours are already saved under ('esun-pla' for eSUN PLA+).
+ */
 export function materialKey(line: string): string {
-  return Object.entries(LEGACY_LINES).find(([, l]) => l === line)?.[0] ?? slug(line);
+  const legacy = Object.entries(LEGACY_LINES).find(([, l]) => l === line)?.[0];
+  return legacy ?? (line.startsWith("Bambu ") ? slug(line) : slugWithoutPlus(line));
 }
 
 /** The filament line a material key names, if the catalogue has it. */
 export function materialLine(key: string, cat = catalogue()): string | null {
   if (LEGACY_LINES[key]) return LEGACY_LINES[key];
   const lines = Object.keys(cat.lines);
-  // Keys made before '+' was spelt out ("esun-pla" for eSUN PLA+) still find their line.
-  return lines.find((l) => slug(l) === key) ?? lines.find((l) => slugBeforePlus(l) === key) ?? null;
+  return lines.find((l) => materialKey(l) === key) ?? lines.find((l) => slug(l) === key) ?? null;
 }
-
-/** The slug as it was before '+' was spelt out, for keys already saved in projects and colours. */
-const slugBeforePlus = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 
 /** A printer in seed/printer-library.json (read here, not through printers.ts, which pulls in the watcher). */
 export interface LibraryPrinter {

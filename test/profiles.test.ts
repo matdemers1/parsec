@@ -88,10 +88,12 @@ describe("Bambu Studio's catalogue (PARSEC-T-22.1)", () => {
     expect(materialKey("Bambu PLA Matte")).toBe("bambu-pla-matte");
     expect(materialKey("Bambu PLA Silk+")).toBe("bambu-pla-silk-plus");
     expect(materialKey("Bambu PLA Silk")).toBe("bambu-pla-silk");
-    // A key saved before '+' was spelt out still finds its line.
+    // Another brand's line keeps the key it was saved under; spelt out finds it too.
     const plus = { ...seedCatalogue(SEED), lines: { "eSUN PLA+": { id: "GFL03", type: "PLA", vendor: "eSUN", density: 1.25, cost: 20, hrc: 0, support: false, soluble: false, temp: 220 } } };
     expect(materialLine("esun-pla", plus)).toBe("eSUN PLA+");
     expect(materialLine("esun-pla-plus", plus)).toBe("eSUN PLA+");
+    expect(materialKey("eSUN PLA+")).toBe("esun-pla");
+    expect(materialKey("SUNLU PLA+ 2.0")).toBe("sunlu-pla-2-0");
     expect(materialKey("Bambu PLA Basic")).toBe("pla-basic");
     expect(parseMaterial("bambu-pla-matte")).toBe("bambu-pla-matte");
     expect(parseMaterial("Bambu PLA Matte")).toBe("bambu-pla-matte");
@@ -102,6 +104,19 @@ describe("Bambu Studio's catalogue (PARSEC-T-22.1)", () => {
     expect(materialName("pla-basic")).toBe("PLA Basic");
     expect(materialDensity("bambu-pla-matte")).toBe(1.32);
     expect(allMaterials().map((m) => m.id)).toEqual(expect.arrayContaining(["pla-basic", "petg-hf", "bambu-pla-matte", "bambu-pla-cf"]));
+  });
+
+  it("keeps the keys projects are saved under when a filament's name has a '+'", () => {
+    const line = (vendor: string) => ({ id: "x", type: "PLA", vendor, density: 1.25, cost: 20, hrc: 0, support: false, soluble: false, temp: 220 });
+    const names = ["Bambu PLA Silk", "Bambu PLA Silk+", "eSUN PLA+", "SUNLU PLA+ 2.0"];
+    setCatalogue({ ...fakeCatalogue(), lines: Object.fromEntries(names.map((n) => [n, line(n.split(" ")[0])])) });
+    // Every name, and every key the catalogue offers, parses to the same key and back to its line.
+    const keys = ["bambu-pla-silk", "bambu-pla-silk-plus", "esun-pla", "sunlu-pla-2-0"];
+    expect(names.map(parseMaterial)).toEqual(keys);
+    expect(keys.map(parseMaterial)).toEqual(keys);
+    expect(keys.map((k) => materialLine(k))).toEqual(names);
+    expect(allMaterials().map((m) => m.id)).toEqual(expect.arrayContaining(keys));
+    expect(parseMaterial("PLA Silk+")).toBe("bambu-pla-silk-plus");
   });
 
   it("knows which printers can't print a filament (PARSEC-T-22.3)", () => {
