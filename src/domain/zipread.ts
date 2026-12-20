@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { createInflateRaw, inflateRawSync } from "node:zlib";
 import { edition } from "../edition.ts";
+import { registerWorkError } from "../work/jobs.ts";
 
 /**
  * Reading entries of a zip (a 3MF, or a zip of STLs) one at a time, without holding the archive or its unpacked
@@ -46,6 +47,9 @@ export const zipLimits = (): ZipLimits => (edition() === "hosted" ? HOSTED_ZIP_L
 export class ZipError extends Error {}
 /** The archive breaks a limit: say which, plainly (shown to the person who uploaded it). */
 export class ZipLimitError extends ZipError {}
+// Read on the worker, answered by the web (PARSEC-T-25.3): the more specific class first.
+registerWorkError("ZipLimitError", ZipLimitError, (m) => new ZipLimitError(m));
+registerWorkError("ZipError", ZipError, (m) => new ZipError(m));
 
 interface Entry {
   name: string;

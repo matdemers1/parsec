@@ -33,6 +33,11 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
   }
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => ({}));
+  // Long work on hosted (PARSEC-T-25.3): the server answers 202 with a job after 90 s; its answer comes from polling.
+  if (res.status === 202 && (body as { pending?: boolean; poll?: string }).pending && (body as { poll?: string }).poll) {
+    await new Promise((r) => setTimeout(r, 2000));
+    return api<T>((body as { poll: string }).poll, { signal: init?.signal });
+  }
   if (!res.ok) {
     const requestId = (body as { requestId?: string }).requestId ?? res.headers.get("x-request-id") ?? undefined;
     // HTTP/2 has no status text, and a page from Cloudflare isn't JSON: never let the message be blank.

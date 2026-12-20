@@ -9,6 +9,7 @@ import { appendChunk, CHUNK_MAX, completeUpload, startUpload, UploadConflict, up
 import { bad, body, param } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
 import { checkHumanPass, humanMessage, issueHumanPass, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
+import { WorkPending } from "../work/jobs.ts";
 import { BRAND } from "../brand.ts";
 
 /**
@@ -34,6 +35,8 @@ export function shareRoutes() {
   r.onError((e, c) => {
     if (e instanceof NotFound) return c.json({ error: e.message }, 404);
     if (e instanceof Forbidden) return c.json({ error: e.message }, 403);
+    // A big file still being read on the worker (PARSEC-T-25.3): it lands in the project when it's done.
+    if (e instanceof WorkPending) return c.json({ pending: true, note: "Still reading your file; it'll show up in the project when it's done." }, 202);
     return serverError(c, e, "share", `something went wrong on ${BRAND.name}'s side`);
   });
   r.use("/:token/*", linked);

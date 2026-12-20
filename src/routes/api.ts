@@ -58,6 +58,7 @@ import {
 import { forgetSlices, retryFailed, sliceStatus } from "../domain/slicing.ts";
 import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart, sources } from "../domain/imports.ts";
 import { ZipError, ZipLimitError } from "../domain/zipread.ts";
+import { jobAnswer, waitFor, WorkPending } from "../work/jobs.ts";
 import { appendChunk, CHUNK_MAX, completeUpload, listFiles, putFile, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
 import { createToken, listTokens, revokeToken } from "../auth/tokens.ts";
 import { buildParts } from "../domain/model.ts";
@@ -1878,8 +1879,20 @@ export function apiRoutes() {
     if (e instanceof ShelfError) return c.json({ error: e.message }, 400);
     // An archive past the upload limits, or one that isn't a zip (PARSEC-T-25.4).
     if (e instanceof ZipLimitError) return c.json({ error: e.message }, 413);
+    // The worker is still at it after 90 s (PARSEC-T-25.3): the page polls the job instead of waiting on Cloudflare.
+    if (e instanceof WorkPending) return c.json({ pending: true, job: e.jobId, poll: `/api/jobs/${e.jobId}` }, 202);
     if (e instanceof ZipError) return c.json({ error: e.message }, 400);
     return serverError(c, e, "api");
+  });
+  // A long job's answer, for whoever asked for it (PARSEC-T-25.3): 202 while it runs, then its result or its error.
+  r.get("/jobs/:id", requireUser, async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "not found" }, 404);
+    const a = await jobAnswer(sql, id, c.get("userId")!);
+    if (a.status === "missing") return c.json({ error: "not found" }, 404);
+    if (a.status === "done") return c.json(a.result ?? {});
+    if (a.status === "failed") await waitFor(sql, id, 0);
+    return c.json({ pending: true, job: id, poll: `/api/jobs/${id}` }, 202);
   });
   r.route("/", accountRoutes());
   r.route("/", libraryRoutes());

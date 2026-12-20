@@ -24,6 +24,7 @@ import { SEED_DIR, setWatcher } from "./routes/api.ts";
 import { setRawArchive } from "./routes/stats.ts";
 import { createApp } from "./server.ts";
 import { refreshTrustedProxies } from "./net/trustedProxy.ts";
+import { role } from "./work/jobs.ts";
 import { drainSends, failInterruptedSends, sendsRunning } from "./domain/sendPlate.ts";
 
 // Structured logs (PARSEC-T-21.2): the server's console.* lines come out as JSON with a component and request id.
@@ -54,7 +55,9 @@ const backend = backendFromEnv();
 setSliceSeedDir(SEED_DIR);
 // Bambu Studio's printers, nozzles and filaments, from the slicer (PARSEC-T-22.1); the seed's if there's none.
 void loadCatalogue(backend?.catalog && backend.template ? (backend as Required<Pick<typeof backend, "catalog" | "template">>) : null, config.dataDir, SEED_DIR);
-if (backend)
+// On hosted the worker container runs the slice queue (PARSEC-T-25.3); the web only serves and sends.
+if (role() === "web") console.log("[work] web process: imports, re-plans and slicing run on the worker");
+else if (backend)
   startSliceWorker(sql, backend, { seedDir: SEED_DIR, concurrency: Number(process.env.SLICE_CONCURRENCY ?? 2), onDrained: (id) => replan(sql, id, null, "slices ready") });
 else console.log("[slice] no SLICER_URL or BAMBU_CLI: parts without slices are estimated from their volume");
 // Printer watching (PARSEC-T-9.2, T-21.4): over the LAN or through Bambu's cloud; PARSEC_WATCH=off turns it off.

@@ -3,6 +3,7 @@ import { audit } from "../auth/rbac.ts";
 import { edition } from "../edition.ts";
 import { NotFound } from "./projects.ts";
 import { BRAND } from "../brand.ts";
+import { registerWorkError } from "../work/jobs.ts";
 
 /**
  * Plans on hosted Parsec (PARSEC-T-23.2). Self-hosted Parsec has no plans: every check here passes there.
@@ -39,6 +40,7 @@ export class PlanRequired extends Error {
     super(message);
   }
 }
+registerWorkError("PlanRequired", PlanRequired, (m, x) => new PlanRequired(m, (x.needs as Plan) ?? "farm"));
 
 export interface AccountPlan {
   plan: Plan;

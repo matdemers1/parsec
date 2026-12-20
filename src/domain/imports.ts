@@ -7,7 +7,8 @@ import type { ImportedPart, Importer, ManifestFilament } from "./importers/types
 import { defaultFilament, ensureColour, isLegacy, materialName, scopedColour } from "./materials.ts";
 import { COLOUR_WARN, nearestFilament } from "./importers/threemf.ts";
 import { zipImporter } from "./importers/zip.ts";
-import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
+import { Forbidden, NotFound, projectById, projectDirs, type Project } from "./projects.ts";
+import { registerWork, runWork } from "../work/jobs.ts";
 import { replan } from "./service.ts";
 import { ensureSlices, forgetSlices } from "./slicing.ts";
 import { placeImported } from "./steps.ts";
@@ -40,7 +41,21 @@ export interface SentVia {
   note: string;
 }
 
-export async function createDraft(sql: Sql, project: Project, userId: string | null, paths: string[], source?: ImportSource | null, via?: SentVia) {
+/**
+ * Reads files into a draft import. On hosted the reading (a 3MF can be a gigabyte of mesh XML) runs on the worker, off
+ * the web's event loop (PARSEC-T-25.3); everywhere else it runs here, as before.
+ */
+export function createDraft(sql: Sql, project: Project, userId: string | null, paths: string[], source?: ImportSource | null, via?: SentVia): Promise<Draft> {
+  return runWork<Draft>(sql, "import", { paths, source: source ?? null, via: via ?? null }, { projectId: project.id, userId });
+}
+type Draft = Awaited<ReturnType<typeof createDraftNow>>;
+registerWork("import", async (sql, job) => {
+  const project = await projectById(sql, job.projectId!);
+  if (!project) throw new NotFound("that project is gone");
+  return createDraftNow(sql, project, job.userId, job.input.paths as string[], job.input.source as ImportSource | null, (job.input.via as SentVia | null) ?? undefined);
+});
+
+async function createDraftNow(sql: Sql, project: Project, userId: string | null, paths: string[], source?: ImportSource | null, via?: SentVia) {
   if (project.kind === "falcon") throw new Forbidden("the v1 build imports from Print Order.md (parsec import)");
   const known = new Set((await sql<{ path: string }[]>`select path from project_files where project_id = ${project.id}`).map((r) => r.path));
   const missing = paths.filter((p) => !known.has(p));

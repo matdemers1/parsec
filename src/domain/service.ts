@@ -16,6 +16,7 @@ import { DEFAULT_MATERIAL, MATERIALS, ensureColour, isLegacy, knownMaterial, mat
 import { Forbidden, NotFound, projectById, projectDirs } from "./projects.ts";
 import { fitKey, fitMesh, readStl } from "./stl.ts";
 import { BRAND } from "../brand.ts";
+import { registerWork, registerWorkError, runWork } from "../work/jobs.ts";
 
 /** Everything the routes do to plates, colours and progress, in one place so routes stay thin. Always per project. */
 
@@ -179,7 +180,16 @@ export interface ReplanResult {
  * done and pinned plates are never touched; their pieces are subtracted first, and the ones still to print count
  * towards their printer's hours. `dryRun` works it all out and writes nothing, so the change can be shown first.
  */
-export async function replan(sql: Sql, projectId: number, userId: string | null = null, reason = "replan", opts: { dryRun?: boolean } = {}): Promise<ReplanResult> {
+/**
+ * Re-plans a project. On hosted the nesting runs on the worker, off the web's event loop (PARSEC-T-25.3); everywhere
+ * else it runs here, as before.
+ */
+export function replan(sql: Sql, projectId: number, userId: string | null = null, reason = "replan", opts: { dryRun?: boolean } = {}): Promise<ReplanResult> {
+  return runWork<ReplanResult>(sql, "replan", { reason, dryRun: opts.dryRun === true }, { projectId, userId });
+}
+registerWork("replan", (sql, job) => replanNow(sql, job.projectId!, job.userId, String(job.input.reason ?? "replan"), { dryRun: job.input.dryRun === true }));
+
+async function replanNow(sql: Sql, projectId: number, userId: string | null = null, reason = "replan", opts: { dryRun?: boolean } = {}): Promise<ReplanResult> {
   // Plan with what's sliced now; missing slices queue, and the plan is redone when they're in.
   if (!opts.dryRun) await ensureSlices(sql, projectId);
   const { s, printers, parts, stepAt } = await projectModel(sql, projectId);
@@ -309,6 +319,7 @@ export interface PlateRow {
 export type PlateAction = "start" | "done" | "failed";
 
 export class ConflictError extends Error {}
+registerWorkError("ConflictError", ConflictError, (m) => new ConflictError(m));
 
 const snapshot = (p: PlateRow) => ({ status: p.status, position: p.position, started_at: p.started_at, done_at: p.done_at, fail_count: p.fail_count });
 

@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, withDefaults, type Settings } from "./settings.ts";
 import { createStages } from "./steps.ts";
 import { can, type SiteRole } from "../auth/rbac.ts";
 import { reachablePrinters } from "./sharing.ts";
+import { registerWorkError } from "../work/jobs.ts";
 import { edition } from "../edition.ts";
 
 /**
@@ -73,6 +74,9 @@ const fromRow = (r: ProjectRow): Project => ({
 
 export class NotFound extends Error {}
 export class Forbidden extends Error {}
+// Errors from work done on the worker come back as themselves (PARSEC-T-25.3).
+registerWorkError("NotFound", NotFound, (m) => new NotFound(m));
+registerWorkError("Forbidden", Forbidden, (m) => new Forbidden(m));
 
 export async function projectBySlug(sql: Sql, slug: string): Promise<Project | null> {
   const [r] = await sql<ProjectRow[]>`select ${sql.unsafe(COLS)} from projects where slug = ${slug}`;
