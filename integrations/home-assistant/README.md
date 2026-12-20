@@ -14,7 +14,7 @@ A device per printer, with:
 
 | Entity | What it is |
 |---|---|
-| **Status** | One word: `offline`, `idle`, `preparing`, `printing`, `paused`, `finished`, `failed` or `error` (a serious or fatal printer error). The one to build lights and automations on |
+| **Status** | One word: `offline`, `idle`, `preparing`, `printing`, `paused`, `finished`, `failed` or `error` (a print stopped by a serious or fatal printer error; warnings while it keeps printing show in Needs attention and Error instead). The one to build lights and automations on |
 | Stage | What it's doing within the job, in words ("Heating the bed", "Paused: filament ran out") |
 | Progress, Time left, Finishes at, Layer, Job | The print in progress |
 | Nozzle, Bed, Chamber | Temperatures, with the target as an attribute |

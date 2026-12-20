@@ -15,6 +15,12 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
   can be in pieces (say along the back of a shelf and again along the front). Automations made with one light keep
   working.
 
+### Fixed
+
+- Home Assistant: a printer that keeps printing with a warning showing (a loose belt, a dirty lidar) is `printing`,
+  not `error`, so its status light no longer blinks red through a good print. The warning still shows in Needs
+  attention and Error; `error` is now a print paused by a serious problem.
+
 ## 1.15.0 — 2026-12-19
 
 ### Better

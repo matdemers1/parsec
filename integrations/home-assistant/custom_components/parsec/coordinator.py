@@ -54,9 +54,12 @@ def status(printer: Printer) -> str:
     state = (t.get("state") or "").upper()
     if state == "FAILED":
         return STATUS_FAILED
-    if any(i.get("severity") in _SERIOUS for i in issues(printer)):
-        return STATUS_ERROR
     if state == "PAUSE":
+        # Paused by a serious problem is an error; paused by hand (or for a filament change) is just paused.
+        # Bambu printers keep warnings like a loose belt or a dirty lidar while printing on, so a warning alone
+        # never outranks printing, finished or idle: it shows in Needs attention and Error instead.
+        if t.get("printError") or any(i.get("severity") in _SERIOUS for i in issues(printer)):
+            return STATUS_ERROR
         return STATUS_PAUSED
     if state == "RUNNING":
         return STATUS_PRINTING
