@@ -47,8 +47,9 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 }
 
 /** `v` changes the URL when the render would change (a generic part's orientation or filament). */
-export function PartThumb({ elem, name, size = 56, className = "", v = "" }: { elem: string; name?: string; size?: number; className?: string; v?: string }) {
-  const { base } = useProject();
+export function PartThumb({ elem, name, size = 56, className = "", v = "", base: from }: { elem: string; name?: string; size?: number; className?: string; v?: string; /** The project it's from, off that project's own pages. */ base?: string }) {
+  const project = useProject();
+  const base = from ?? project.base;
   return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={name ?? `Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-surface-viewer object-contain ${className}`} style={{ width: size, height: size }} />;
 }
 

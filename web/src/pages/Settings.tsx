@@ -611,8 +611,8 @@ function AfterPrint() {
         <span>
           <span className="font-medium">Ask how each print went</span>
           <span className="block text-xs text-fg-muted">
-            When a plate comes off the bed, its page, Queues and Home ask how it came out. Say which pieces failed and they print again. A finished-print
-            notification opens the question.
+            When a plate comes off the bed, a window asks whether every piece came out right, and keeps asking until someone answers. Say which pieces failed
+            and they print again.
           </span>
         </span>
       </label>

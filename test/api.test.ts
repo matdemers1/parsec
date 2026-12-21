@@ -239,7 +239,14 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     const x1c = (await j(req("/api/queues?limit=1"))).printers.find((x: { code: string }) => x.code === "x1c");
     expect(x1c.recent.find((r: { id: number }) => r.id === p.id).checkIn).toBe("pending");
     expect((await j(req("/api/workspace", { cookie }))).attention.some((a: { id: string }) => a.id === `checkin-${p.id}`)).toBe(true);
-    // Viewers and strangers can't answer; "some" needs a failed piece.
+    // The app's window lists it with every part, to go through wherever you are.
+    const waiting = async () => ((await j(req("/api/check-ins", { cookie }))).plates as { id: number; slug: string; items: { elem: string; count: number; reprint: number }[] }[]).find((x) => x.id === p.id);
+    const w = await waiting();
+    expect(w?.slug).toBe("freighter");
+    expect(w?.items.map((i) => [i.elem, i.count, i.reprint]).sort()).toEqual(v.items.map((i: { elem: string; count: number }) => [i.elem, i.count, 0]).sort());
+    expect((await req("/api/check-ins")).status).toBe(401);
+    // Viewers and strangers can't answer; "some" needs a failed piece, and "good" can't have one.
+    expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good", failed: [{ elem: v.items[0].elem, count: 1 }] } })).status).toBe(409);
     expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", json: { outcome: "good" } })).status).toBe(401);
     expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "some", failed: [] } })).status).toBe(409);
     expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "meh" } })).status).toBe(400);
@@ -258,6 +265,9 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(await printed()).toBe(p0 - 1);
     const after = await j(req(`/api/plates/${p.id}`));
     expect(after.checkIn).toBe("some");
+    expect(await waiting()).toBeUndefined();
+    // The same answer again changes nothing, so nothing re-plans.
+    expect(await j(req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "some", failed } }))).toEqual({ outcome: "some", replan: null });
     expect(after.items.find((i: { elem: string }) => i.elem === item.elem).reprint).toBe(1);
     expect((await j(req("/api/workspace", { cookie }))).attention.some((a: { id: string }) => a.id === `checkin-${p.id}`)).toBe(false);
     const [ev] = await sql<{ after: { plateId: number; outcome: string; failed: unknown[] } }[]>`select after from events where action = 'check_in' order by id desc limit 1`;
@@ -266,9 +276,13 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     // An answer with nothing failed is refused, and the last answer stands.
     expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "some", failed: failed.map((f: { elem: string }) => ({ ...f, count: 0 })) } })).status).toBe(409);
     expect(await queued()).toBe(q0 + 1);
-    expect((await req(`/api/plates/${p.id}/reprint`, { method: "POST", cookie, json: { elem: item.elem, count: 0 } })).status).toBe(200);
+    // "All good" on its own leaves a reprint queued; with every count given as 0 it takes it back.
+    expect(await j(req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good" } }))).toEqual({ outcome: "good", replan: null });
+    expect(await queued()).toBe(q0 + 1);
+    const back = await j(req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good", failed: failed.map((f: { elem: string }) => ({ ...f, count: 0 })) } }));
+    expect(back.replan.plates).toBeGreaterThan(0);
     expect(await queued()).toBe(q0);
-    // "All good" re-plans nothing.
+    // Nothing queued again: "all good" re-plans nothing.
     const good = await j(req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good" } }));
     expect(good).toEqual({ outcome: "good", replan: null });
     expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBe("good");
@@ -283,6 +297,7 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(off).toEqual({ saved: ["checkIn"] });
     expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBeNull();
     expect((await j(req("/api/workspace", { cookie }))).attention.some((a: { id: string }) => a.id === `checkin-${p.id}`)).toBe(false);
+    expect(await waiting()).toBeUndefined();
     await req("/api/settings", { method: "PATCH", cookie, json: { checkIn: true } });
     // Leave the queues as they were for the tests after this one: the plate back at the front of its queue.
     expect((await req(`/api/events/${redone.eventId}/undo`, { method: "POST", cookie })).status).toBe(200);

@@ -22,6 +22,7 @@ import {
   replan,
   reprintPieces,
   checkInPlate,
+  pendingCheckIns,
   setProjectMaterial,
   undo,
   UNDO_WINDOW_MS,
@@ -498,7 +499,7 @@ function projectRoutes() {
 
   /**
    * How a finished plate went (PARSEC: print check-in): "good", or "some" with the pieces that failed ({elem, count}
-   * each), which are printed again in one re-plan.
+   * each), which are printed again in one re-plan. A count of 0 takes a part's reprint back, with either answer.
    */
   r.post("/plates/:id/check-in", edit, async (c) => {
     const b = z
@@ -1198,6 +1199,8 @@ function accountRoutes() {
     return c.json({ ok: true });
   });
 
+  /** Finished plates waiting to be checked, in every project this person edits (print check-in). */
+  r.get("/check-ins", requireUser, async (c) => c.json({ plates: await pendingCheckIns(sql, c.get("userId")!) }));
   /** The workshop at a glance (PARSEC-T-16.3): your projects, your printers, and what needs you next. */
   r.get("/workspace", requireUser, async (c) => c.json(await workspace(sql, c.get("userId")!)));
 

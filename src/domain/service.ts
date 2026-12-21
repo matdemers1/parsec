@@ -389,10 +389,10 @@ export async function undo(sql: Sql, projectId: number, eventId: number, userId:
  */
 export async function reprintPieces(sql: Sql, projectId: number, plateId: number, elem: string, count: number, userId: string | null) {
   const label = await sql.begin(async (tx) => markReprints(tx as unknown as Sql, projectId, plateId, [{ elem, count }], userId));
-  return replan(sql, projectId, userId, label);
+  return replan(sql, projectId, userId, label ?? `reprint ${count} × ${elem}: nothing new`);
 }
 
-/** Set how many of each part on a started plate print again, in one transaction: the reprint label for the re-plan. */
+/** Set how many of each part on a started plate print again, in one transaction: the reprint label for the re-plan, or null when nothing changed. */
 async function markReprints(tx: Sql, projectId: number, plateId: number, items: { elem: string; count: number }[], userId: string | null) {
   const done: string[] = [];
   let name = "";
@@ -404,14 +404,14 @@ async function markReprints(tx: Sql, projectId: number, plateId: number, items: 
     if (p.status === "queued") throw new ConflictError("this plate hasn't printed yet");
     if (count > p.n) throw new ConflictError(`the plate only has ${p.n} of ${elem}`);
     name = `${p.code.toUpperCase()} #${String(p.seq).padStart(4, "0")}`;
-    // Several at once (a check-in) lists every part on the plate: only the ones that change are news.
-    if (items.length > 1 && p.scrapped === count) continue;
+    // A check-in lists every part on the plate: only the ones that change are news.
+    if (p.scrapped === count) continue;
     await tx`update plate_items set scrapped = ${count} where plate_id = ${plateId} and elem = ${elem}`;
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'reprint',
       ${tx.json({ plateId, plate: name, elem, from: p.scrapped, to: count })})`;
     done.push(`${count} × ${elem}`);
   }
-  return `reprint ${done.join(", ") || "nothing new"} from ${name}`;
+  return done.length ? `reprint ${done.join(", ")} from ${name}` : null;
 }
 
 export type CheckInOutcome = "good" | "some";
@@ -419,12 +419,15 @@ export type CheckInOutcome = "good" | "some";
 /**
  * How a finished plate went (PARSEC: print check-in). "good": every piece is fine. "some": the pieces in `failed`
  * (part and how many) came out unusable, so they're sent to print again, all in one re-plan. Answering again replaces
- * the last answer: a part left out of a second "some" keeps the reprint the first one set.
+ * the last answer: a part left out of "failed" keeps the reprint it has; one given with 0 has it taken back, which
+ * "good" may do too. Nothing re-plans when no count changes.
  */
 export async function checkInPlate(sql: Sql, projectId: number, plateId: number, outcome: CheckInOutcome, failed: { elem: string; count: number }[], userId: string | null) {
   // Every part given is set as given, 0 included: changing an answer can take a part's reprint back.
-  const items = outcome === "some" ? failed : [];
-  if (outcome === "some" && !items.some((f) => f.count > 0)) throw new ConflictError("say which pieces failed, or answer that it all went well");
+  const items = failed;
+  const any = items.some((f) => f.count > 0);
+  if (outcome === "some" && !any) throw new ConflictError("say which pieces failed, or answer that it all went well");
+  if (outcome === "good" && any) throw new ConflictError("some pieces are marked failed: answer 'some', or take them off");
   const label = await sql.begin(async (tx) => {
     const [p] = await tx<{ status: string; seq: number }[]>`select status, seq from plates where id = ${plateId} and project_id = ${projectId} for update`;
     if (!p) throw new ConflictError("no such plate");
@@ -433,9 +436,34 @@ export async function checkInPlate(sql: Sql, projectId: number, plateId: number,
     // No plate_id, like a reprint: a check-in isn't a change to undo, and mustn't block undoing the plate's "done".
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'check_in',
       ${tx.json({ plateId, plate: p.seq, outcome, failed: items.filter((f) => f.count > 0) })})`;
-    return outcome === "some" ? markReprints(tx as unknown as Sql, projectId, plateId, items, userId) : null;
+    return items.length ? markReprints(tx as unknown as Sql, projectId, plateId, items, userId) : null;
   });
   return { outcome, replan: label ? await replan(sql, projectId, userId, label) : null };
+}
+
+/** How long after a plate is done it still asks how it went. */
+const CHECK_IN_DAYS = 14;
+
+/**
+ * Every finished plate nobody has checked yet, across the projects this person can edit that ask (print check-in),
+ * newest first: what the app's "did every piece come out?" window goes through. `reprint` is what's already queued again.
+ */
+export async function pendingCheckIns(sql: Sql, userId: string) {
+  return sql<
+    { id: number; seq: number; slug: string; project: string; projectId: number; printerId: number; printer: string; printerName: string; pieces: number; doneAt: Date; items: { elem: string; name: string; count: number; reprint: number }[] }[]
+  >`
+    select p.id, p.seq, pj.slug, pj.name as project, pj.id as "projectId", p.printer_id as "printerId", pr.code as printer, pr.name as "printerName",
+      p.pieces, p.done_at as "doneAt",
+      (select coalesce(json_agg(json_build_object('elem', i.elem, 'count', i.count, 'reprint', i.scrapped,
+          'name', case when pj.kind = 'falcon' then i.elem else coalesce(nullif(pt.name, ''), i.elem) end) order by i.count desc, i.elem), '[]'::json)
+        from plate_items i left join parts pt on pt.project_id = pj.id and pt.elem = i.elem where i.plate_id = p.id) as items
+    from plates p
+      join projects pj on pj.id = p.project_id
+      join printers pr on pr.id = p.printer_id
+      join project_access a on a.project_id = pj.id and a.user_id = ${userId} and a.role in ('owner', 'edit')
+    where p.status = 'done' and p.checked_at is null and p.done_at > now() - make_interval(days => ${CHECK_IN_DAYS})
+      and pj.archived_at is null and not pj.setup and coalesce((pj.settings->>'checkIn')::boolean, true)
+    order by p.done_at desc, p.id desc limit 50`;
 }
 
 /** Done counts per element, less the pieces being reprinted. */

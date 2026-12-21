@@ -7,6 +7,18 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.18.0 — 2026-12-20
+
+### Better
+
+- **You can't miss the check after a print.** When a plate comes off the bed, a window opens wherever you are in the
+  app and asks whether every piece came out right. It lists the pieces with their pictures: set how many failed and
+  they print again, or say they all came out fine. With several plates waiting it goes through them one by one, for
+  every project. Not at the printer? "Ask me in an hour" puts it off, and a banner stays at the top until it's done.
+- **Print pieces again** is a button now, on every finished plate and under Recently done on Plates, instead of a small
+  menu on each part.
+- Saying a plate is all good after queuing a reprint by mistake takes the reprint back.
+
 ## 1.17.1 — 2026-12-20
 
 ### Fixed

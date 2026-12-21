@@ -50,7 +50,7 @@ export const ROUTES: Record<string, RouteRule> = {
   // Needs edit in the project, which a role without projects.edit never has.
   ...reads("signed-in", "/api/events", "/api/plates/:id/3mf", "/api/uploads/:id", "/api/source-files", "/api/imports", "/api/imports/:id", "/api/imports/:id/plan", "/api/members", "/api/share-links"),
   ...reads("signed-in", "/files/stl/:name", "/files/thumbs/:name", "/files/booklet", "/files/booklet/page/:file", "/files/print-order"),
-  ...reads("signed-in", "/api/projects/setup", "/api/workspace", "/api/jobs/:id", "/api/people"),
+  ...reads("signed-in", "/api/projects/setup", "/api/workspace", "/api/check-ins", "/api/jobs/:id", "/api/people"),
   ...reads("schedule.view", "/api/schedule"),
   "POST /api/projects": on("projects.create", "project.created"),
   "PUT /api/projects/order": on("projects.edit", "project.ordered"),

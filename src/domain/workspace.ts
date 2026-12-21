@@ -3,7 +3,7 @@ import { dispatch, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
 import { listProjects } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
-import { overview } from "./service.ts";
+import { overview, pendingCheckIns } from "./service.ts";
 import { projectStock } from "./shelf.ts";
 import { hours, plateNo } from "../shared/format.ts";
 
@@ -389,24 +389,17 @@ export async function workspace(sql: Sql, userId: string) {
     }
   }
   // Plates off the bed that nobody has said how they went (PARSEC: print check-in), in projects that ask, newest first.
-  const askIn = [...h.values()].filter((x) => x.p.role && x.p.role !== "view" && x.o.settings.checkIn).map((x) => x.p.id);
-  const unchecked = askIn.length
-    ? await sql<{ id: number; seq: number; slug: string; project: string; project_id: number; printer_id: number; printer: string; pieces: number }[]>`
-        select p.id, p.seq, pj.slug, pj.name as project, pj.id as project_id, p.printer_id, pr.name as printer, p.pieces
-        from plates p join projects pj on pj.id = p.project_id join printers pr on pr.id = p.printer_id
-        where p.project_id = any(${askIn}::int[]) and p.status = 'done' and p.checked_at is null and p.done_at > now() - interval '14 days'
-        order by p.done_at desc limit 6`
-    : [];
+  const unchecked = (await pendingCheckIns(sql, userId)).slice(0, 6);
   for (const u of unchecked)
     attention.push({
       id: `checkin-${u.id}`,
       kind: "checkin",
-      severity: "info",
-      title: `${u.printer} finished ${u.project} ${plateNo(u.seq)}`,
+      severity: "warn",
+      title: `${u.printerName} finished ${u.project} ${plateNo(u.seq)}`,
       detail: `How did ${u.pieces === 1 ? "it" : `the ${u.pieces} pieces`} come out?`,
-      projectId: u.project_id,
-      printerId: u.printer_id,
-      action: { label: "Check in", to: `/p/${u.slug}/plates/${u.id}` },
+      projectId: u.projectId,
+      printerId: u.printerId,
+      action: { label: "Check it", to: `/p/${u.slug}/plates/${u.id}` },
     });
   for (const s of shortByCode.values()) {
     const missing = Math.max(0, s.need - s.onHand);

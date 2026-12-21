@@ -9,6 +9,8 @@ import { Icon } from "./Layout.tsx";
 
 /** Open dialogs, oldest first: Escape and the focus trap belong to the last one. */
 const stack: symbol[] = [];
+/** Whether a window is open: something that opens by itself waits its turn. */
+export const dialogOpen = () => stack.length > 0;
 
 /** The last thing that had focus: what a dialog hands it back to, when its button was off while the dialog loaded. */
 let lastFocus: HTMLElement | null = null;
@@ -22,7 +24,7 @@ const WIDTH = { sm: "sm:max-w-md", md: "sm:max-w-lg", lg: "sm:max-w-3xl" };
  * A window over the page: a sheet from the bottom on a phone, centred on a desktop, or a drawer from the right with
  * `side`. Keeps the keyboard inside, closes on Escape or a click outside (unless `busy`), and gives focus back.
  */
-export function Dialog({ title, sub, label, width = "md", side, busy, role = "dialog", onClose, children }: {
+export function Dialog({ title, sub, label, width = "md", side, busy, must, role = "dialog", onClose, children }: {
   title: ReactNode;
   sub?: ReactNode;
   /** Its name for a screen reader, when `title` isn't plain text. */
@@ -31,6 +33,8 @@ export function Dialog({ title, sub, label, width = "md", side, busy, role = "di
   side?: boolean;
   /** Something is under way: it can't be closed until that ends. */
   busy?: boolean;
+  /** It wants an answer: no close button, and Escape or a click outside does nothing. Its own buttons are the way out. */
+  must?: boolean;
   role?: "dialog" | "alertdialog";
   onClose: () => void;
   children: ReactNode;
@@ -40,8 +44,9 @@ export function Dialog({ title, sub, label, width = "md", side, busy, role = "di
   const [before] = useState(() => (document.activeElement && document.activeElement !== document.body ? (document.activeElement as HTMLElement) : lastFocus));
   const pressed = useRef(false);
   const id = useId();
-  const latest = useRef({ busy, onClose });
-  latest.current = { busy, onClose };
+  const held = busy || must;
+  const latest = useRef({ held, onClose });
+  latest.current = { held, onClose };
   useEffect(() => {
     const me = Symbol();
     const was = document.body.style.overflow;
@@ -54,7 +59,7 @@ export function Dialog({ title, sub, label, width = "md", side, busy, role = "di
       if (e.key === "Escape") {
         // The page under it must not take the same key as its own.
         e.stopPropagation();
-        if (!latest.current.busy) latest.current.onClose();
+        if (!latest.current.held) latest.current.onClose();
       }
       if (e.key !== "Tab" || !box.current) return;
       const all = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
@@ -80,7 +85,7 @@ export function Dialog({ title, sub, label, width = "md", side, busy, role = "di
     <div
       className={`fixed inset-0 z-50 flex bg-black/60 ${side ? "justify-end" : "items-end justify-center sm:items-center sm:p-4"}`}
       onMouseDown={(e) => (hold(e), (pressed.current = e.target === e.currentTarget))}
-      onClick={(e) => (hold(e), pressed.current && e.target === e.currentTarget && !busy && onClose())}
+      onClick={(e) => (hold(e), pressed.current && e.target === e.currentTarget && !held && onClose())}
       onSubmit={hold}
       onKeyDown={hold}
       onPointerDown={hold}
@@ -101,9 +106,11 @@ export function Dialog({ title, sub, label, width = "md", side, busy, role = "di
             </h2>
             {sub && <div className="text-sm text-fg-secondary">{sub}</div>}
           </div>
-          <button type="button" className="icon-btn -mr-1.5 -mt-1" aria-label="Close" disabled={busy} onClick={onClose}>
-            <Icon name="close" className="h-4 w-4" />
-          </button>
+          {!must && (
+            <button type="button" className="icon-btn -mr-1.5 -mt-1" aria-label="Close" disabled={busy} onClick={onClose}>
+              <Icon name="close" className="h-4 w-4" />
+            </button>
+          )}
         </div>
         <div className="space-y-4">{children}</div>
       </div>

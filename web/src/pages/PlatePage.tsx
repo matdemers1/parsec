@@ -16,7 +16,7 @@ import { Segmented } from "../components/ui.tsx";
 
 export default function PlatePage() {
   const { id } = useParams();
-  // ?failed=1 (from "Some failed" on Queues): open the check-in on the failed pieces.
+  // ?again=1 (from "Print pieces again" on Plates): open the piece counts.
   const [params] = useSearchParams();
   const { base, to, canEdit, falcon, info, slug } = useProject();
   const qc = useQueryClient();
@@ -69,7 +69,7 @@ export default function PlatePage() {
       </Link>
       <div className="card space-y-3 p-4">
         <PlateSummary plate={p} compact />
-        {canEdit && p.checkIn && <CheckInCard key={`${p.id}-${p.checkIn}`} plate={p} openFailed={params.get("failed") === "1"} />}
+        {canEdit && p.status === "done" && <CheckInCard key={`${p.id}-${p.checkIn}`} plate={p} startOpen={params.get("again") === "1"} />}
         {p.status === "printing" && <PlatePrinting printerName={p.printerName} live={p.live ?? null} />}
         <div className="text-xs text-fg-muted">
           {p.printerName} · {p.status}
@@ -122,7 +122,7 @@ export default function PlatePage() {
                   Supports
                 </label>
               )}
-              {canEdit && p.status !== "queued" && (
+              {canEdit && p.status === "printing" && (
                 <select
                   className={`mt-1 rounded border border-edge bg-surface-canvas px-1 text-xs ${i.reprint ? "text-accent-teal" : "text-fg-muted"}`}
                   aria-label={`Reprint ${nameOf(i)}`}

@@ -273,6 +273,10 @@ no entry.
 
 ## Gotchas
 
+- The whole suite in one run is slow. `vitest run --shard=n/4` side by side takes under a minute, if every shard has its
+  own database and its own `PROJECTS_DIR`/`DATA_DIR` (vitest.config.ts sets them, so use a copy of it in `tmp/`). Run
+  `test/deploySafety.test.ts` alone: it counts advisory locks across the whole Postgres server. If undo tests fail with
+  409, compare `date -u` with the Postgres container's: Docker's clock can lag after the Mac sleeps.
 - **The image's Alpine is pinned** (`node:22-alpine3.23` in both Dockerfile stages): newer Alpine has no
   `postgresql16-client`, and pg_dump 17's dumps don't restore into Postgres 16. CI's `image` job builds it and checks
   `pg_dump`, `restic` and `pdftoppm` are there.

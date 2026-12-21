@@ -180,6 +180,21 @@ export interface Plate {
   minGap?: number;
 }
 
+/** A finished plate nobody has checked yet (print check-in), from any project you edit. */
+export interface PendingCheckIn {
+  id: number;
+  seq: number;
+  slug: string;
+  project: string;
+  projectId: number;
+  printerId: number;
+  printer: string;
+  printerName: string;
+  pieces: number;
+  doneAt: string;
+  items: { elem: string; name: string; count: number; reprint: number }[];
+}
+
 export interface ReplanResult {
   plates: number;
   removed: number;

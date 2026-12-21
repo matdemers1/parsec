@@ -12,6 +12,7 @@ import { useUnseen, VERSION } from "../lib/whatsNew.ts";
 import { ErrorBoundary, ReportProblemDialog } from "./ReportProblem.tsx";
 import { BRAND } from "../lib/brand.ts";
 import { LinkTabs } from "./ui.tsx";
+import { CheckInBanner, CheckInProvider } from "./CheckIn.tsx";
 
 /** The Parsec mark: a spool on a teal tile. Fixed colours, the same in both themes (PARSEC-T-16.1). A configured brand
  * icon (PARSEC-T-24.4) takes its place. */
@@ -721,11 +722,13 @@ function TwoStepRequired() {
   );
 }
 
+/** Two-step sign-in required and its grace over (PARSEC-T-34.4): nothing else works until it's set up. */
+export const twoStepOverdue = (s: ReturnType<typeof useSession>["session"]) => !!s?.twoFactorDue && new Date(s.twoFactorDue).getTime() <= Date.now() && !s.totpEnrolled;
+
 /** Signed in: sidebar, top bar with jump-to, and the page. */
 function AppShell() {
   const { session, can } = useSession();
-  // Two-step sign-in required and its grace over (PARSEC-T-34.4): nothing else works until it's set up.
-  const twoStepDue = !!session?.twoFactorDue && new Date(session.twoFactorDue).getTime() <= Date.now() && !session.totpEnrolled;
+  const twoStepDue = twoStepOverdue(session);
   const loc = useLocation();
   const [rail, setRail] = useState(readRail);
   const [drawer, setDrawer] = useState(false);
@@ -808,6 +811,7 @@ function AppShell() {
             </Link>
           </div>
         )}
+        <CheckInBanner />
         <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
           <ErrorBoundary resetKey={loc.pathname}>{twoStepDue ? <TwoStepRequired /> : <Outlet />}</ErrorBoundary>
         </main>
@@ -881,7 +885,12 @@ export function Layout() {
   const loc = useLocation();
   useMaterials(); // fills the material names materialLabel reads anywhere (PARSEC-T-22.2)
   if (loading) return null;
-  if (signedIn) return <AppShell />;
+  if (signedIn)
+    return (
+      <CheckInProvider>
+        <AppShell />
+      </CheckInProvider>
+    );
   if (loc.pathname.startsWith("/p/")) return <PublicShell />;
   return <Navigate replace to={loc.pathname === "/" ? "/signin" : `/signin?next=${encodeURIComponent(loc.pathname + loc.search)}`} />;
 }
