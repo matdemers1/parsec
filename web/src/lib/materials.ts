@@ -13,8 +13,10 @@ export interface MaterialInfo {
   hrc: number;
   cost: number;
   support: boolean;
-  /** Comes with Bambu's colour list (PLA Basic, PETG HF); the rest take colours you add. */
+  /** One of the two materials Parsec always had (PLA Basic, PETG HF). */
   seeded: boolean;
+  /** Comes with Bambu's colour list (every Bambu line); other brands take colours you add. */
+  bambuColours?: boolean;
 }
 
 /** Every filament line, from GET /api/materials; the two Parsec always had until it loads. */
@@ -32,8 +34,8 @@ export function useMaterials() {
 let known: MaterialInfo[] = [];
 
 const FALLBACK: MaterialInfo[] = [
-  { id: "pla-basic", name: "PLA Basic", line: "Bambu PLA Basic", vendor: "Bambu Lab", type: "PLA", density: 1.26, hrc: 3, cost: 15.99, support: false, seeded: true },
-  { id: "petg-hf", name: "PETG HF", line: "Bambu PETG HF", vendor: "Bambu Lab", type: "PETG", density: 1.28, hrc: 0, cost: 15.99, support: false, seeded: true },
+  { id: "pla-basic", name: "PLA Basic", line: "Bambu PLA Basic", vendor: "Bambu Lab", type: "PLA", density: 1.26, hrc: 3, cost: 15.99, support: false, seeded: true, bambuColours: true },
+  { id: "petg-hf", name: "PETG HF", line: "Bambu PETG HF", vendor: "Bambu Lab", type: "PETG", density: 1.28, hrc: 0, cost: 15.99, support: false, seeded: true, bambuColours: true },
 ];
 
 /** A material's display name, e.g. 'PLA Basic' or 'Bambu PLA Matte'. */

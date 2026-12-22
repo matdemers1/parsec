@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { catalogue, LEGACY_LINES, materialKey, materialLine, slug } from "./bambuProfiles.ts";
 import { deltaE00, hexToLab, type Filament } from "./colours.ts";
@@ -10,8 +12,9 @@ import { BRAND } from "../brand.ts";
  * projects (the v1 build among them) write the same 3MFs as before.
  *
  * Since PARSEC-T-22.2 a material is any filament line in Bambu Studio's catalogue (bambuProfiles.ts): 'bambu-pla-matte',
- * 'generic-petg', 'polylite-pla'. Only PLA Basic and PETG HF come with Bambu's colour list; for the rest people add
- * their own colours (filaments.owner_id), and an import adds the colours its file uses.
+ * 'generic-petg', 'polylite-pla'. Every Bambu line comes with Bambu's colour list (seed/bambu-colours.json, from
+ * tools/profiles/colours.py); for other brands people add their own colours (filaments.owner_id), and an import adds
+ * the colours its file uses.
  */
 
 export const MATERIALS = {
@@ -38,7 +41,8 @@ export function parseMaterial(v: unknown): Material | null {
   const legacy = MATERIAL_IDS.find((m) => m === k);
   if (legacy) return legacy;
   const want = slug(v);
-  const line = Object.keys(catalogue().lines).find((l) => slug(l) === want || slug(l) === `bambu-${want}`);
+  // materialLine finds a saved key whose name has a '+' its key doesn't ('esun-pla' for eSUN PLA+).
+  const line = Object.keys(catalogue().lines).find((l) => slug(l) === want || slug(l) === `bambu-${want}`) ?? materialLine(want);
   return line ? materialKey(line) : null;
 }
 
@@ -58,6 +62,33 @@ export function materialDensity(m: Material): number {
   return (line && catalogue().lines[line]?.density) || 1.24;
 }
 
+/** A colour in Bambu's list: gradient and multi-colour filaments have more than one hex. */
+export interface BambuColour extends Filament {
+  kind?: "gradient" | "multi";
+  hexes?: string[];
+}
+
+let bambuLists: Map<Material, BambuColour[]> | null = null;
+
+/**
+ * Bambu's colours for each Bambu filament line, by material key (seed/bambu-colours.json). Gradient and multi-colour
+ * spools are left out: one hex can't stand for them, and matching a colour to the nearest would land on them.
+ */
+export function bambuColourLists(seedDir = process.env.SEED_DIR ?? "seed"): Map<Material, BambuColour[]> {
+  if (bambuLists) return bambuLists;
+  const out = new Map<Material, BambuColour[]>();
+  const path = join(resolve(seedDir), "bambu-colours.json");
+  if (existsSync(path)) {
+    const { lines } = JSON.parse(readFileSync(path, "utf8")) as { lines: Record<string, { id: string; colours: BambuColour[] }> };
+    for (const [line, l] of Object.entries(lines)) out.set(materialKey(line), l.colours.filter((c) => !c.kind));
+  }
+  bambuLists = out;
+  return out;
+}
+
+/** Whether a material comes with Bambu's own colours. */
+export const hasBambuColours = (m: Material) => isLegacy(m) || (bambuColourLists().get(m)?.length ?? 0) > 0;
+
 /** Every material Parsec can print in, seeded ones first, with the line's facts. */
 export function allMaterials() {
   const cat = catalogue();
@@ -66,7 +97,7 @@ export function allMaterials() {
   return lines.map((line) => {
     const id = materialKey(line);
     const f = cat.lines[line];
-    return { id, name: materialName(id), line, vendor: f?.vendor ?? "", type: f?.type ?? "", density: f?.density ?? 1.24, hrc: f?.hrc ?? 0, cost: f?.cost ?? 0, support: f?.support ?? false, seeded: isLegacy(id) };
+    return { id, name: materialName(id), line, vendor: f?.vendor ?? "", type: f?.type ?? "", density: f?.density ?? 1.24, hrc: f?.hrc ?? 0, cost: f?.cost ?? 0, support: f?.support ?? false, seeded: isLegacy(id), bambuColours: hasBambuColours(id) };
   });
 }
 

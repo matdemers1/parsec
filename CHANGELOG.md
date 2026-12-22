@@ -7,6 +7,21 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.19.0 — 2026-12-21
+
+### New
+
+- Every Bambu filament now comes with Bambu's own colours: PLA Matte, Silk, Silk+, Tough+, Translucent, PETG Basic,
+  PETG Matte, ABS, ASA, TPU and the rest, about 320 colours across 48 filaments, named as Bambu sells them. Pick them
+  in a part's colour list, and a model you import matches its colours to them. Before, only PLA Basic and PETG HF had
+  Bambu's colours and every other filament needed its colours added by hand. Gradient and multi-colour spools aren't
+  in the list yet; add those as your own colours.
+
+### Fixed
+
+- PLA Silk+ and PLA Tough+ are now their own filaments. Before, picking one printed with PLA Silk's or PLA Tough's
+  profile.
+
 ## 1.18.0 — 2026-12-20
 
 ### Better

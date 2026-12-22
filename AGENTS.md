@@ -161,7 +161,8 @@ no entry.
 - `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
 - `seed/` printer library, flattened Bambu profiles and 3MF templates, slice data, booklet steps. **Generated**:
   `seed/printer-library.json` and `seed/profiles/` come from `tools/profiles/flatten.py` and
-  `tools/profiles/make-templates.sh` (need Bambu Studio on a Mac); `seed/oriented_250.json` from
+  `tools/profiles/make-templates.sh` (need Bambu Studio on a Mac); `seed/bambu-colours.json` from
+  `tools/profiles/colours.py` (Bambu Studio's colour list, same Mac); `seed/oriented_250.json` from
   `tools/profiles/reslice.ts`; `src/domain/hms-text.json` from `node scripts/hms-text.mjs`. Regenerate, don't hand-edit.
 - `slicer/`, `scad/` service images; `deploy/` server env template, D3 Auth client, go2rtc config; `deploy/hosted/` the
   hosted box (compose, bootstrap, Postgres with pgBackRest/restic, fence check); `scripts/` deploy, and

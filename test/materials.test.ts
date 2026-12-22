@@ -5,7 +5,7 @@ import type { Filament } from "../src/domain/colours.ts";
 import { DEFAULT_RATES, defaultRates } from "../src/domain/estimate.ts";
 import { readManifest, resolveFilament } from "../src/domain/importers/folder.ts";
 import type { ManifestFilament } from "../src/domain/importers/types.ts";
-import { MATERIALS, parseMaterial, sameColour } from "../src/domain/materials.ts";
+import { MATERIALS, bambuColourLists, hasBambuColours, parseMaterial, sameColour } from "../src/domain/materials.ts";
 import { write3mf } from "../src/domain/threemf.ts";
 import { box } from "./helpers.ts";
 
@@ -30,6 +30,21 @@ describe("materials (PARSEC-T-13.1)", () => {
     expect(PETG.every((f) => /^#[0-9A-F]{6}$/.test(f.hex))).toBe(true);
     const pla = new Set(PLA.map((f) => f.code));
     expect(PETG.some((f) => pla.has(f.code))).toBe(false);
+  });
+
+  it("has Bambu's colours for every Bambu line, each code once (PARSEC-T-22.2)", () => {
+    const lists = bambuColourLists("seed");
+    expect(lists.size).toBeGreaterThan(40);
+    expect(lists.get("bambu-pla-matte")?.map((f) => f.name)).toEqual(expect.arrayContaining(["Charcoal", "Ivory White", "Scarlet Red"]));
+    expect(lists.get("bambu-pla-silk-plus")?.length).toBeGreaterThan(5);
+    expect(lists.get("bambu-pla-silk")?.some((f) => lists.get("bambu-pla-silk-plus")!.some((g) => g.code === f.code))).toBe(false);
+    const all = [...lists.values()].flat();
+    expect(all.every((f) => /^#[0-9A-F]{6}$/.test(f.hex) && !f.kind)).toBe(true);
+    expect(new Set(all.map((f) => f.code)).size).toBe(all.length);
+    // The two seeded lists agree with the full one.
+    for (const f of [...PLA, ...PETG]) expect(all.find((g) => g.code === f.code)).toMatchObject({ name: f.name, hex: f.hex.toUpperCase() });
+    expect(hasBambuColours("bambu-petg-basic")).toBe(true);
+    expect(hasBambuColours("generic-pla")).toBe(false);
   });
 
   it("takes a colour across by name, or the nearest when the other material doesn't make it", () => {

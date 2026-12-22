@@ -1,0 +1,2057 @@
+{
+ "source": "Bambu Studio 02.09.00.89 resources/profiles/BBL/filament/filaments_color_codes.json, filed by filament id under the line whose presets carry it",
+ "lines": {
+  "Bambu ABS": {
+   "id": "GFB00",
+   "colours": [
+    {
+     "code": "40601",
+     "name": "Azure",
+     "hex": "#489FDF"
+    },
+    {
+     "code": "40500",
+     "name": "Bambu Green",
+     "hex": "#00AE42"
+    },
+    {
+     "code": "40401",
+     "name": "Beige",
+     "hex": "#DFD1A7"
+    },
+    {
+     "code": "40101",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "40600",
+     "name": "Blue",
+     "hex": "#0A2CA5"
+    },
+    {
+     "code": "40701",
+     "name": "Lavender",
+     "hex": "#7248BD"
+    },
+    {
+     "code": "40501",
+     "name": "Mint",
+     "hex": "#7AE1BF"
+    },
+    {
+     "code": "40602",
+     "name": "Navy Blue",
+     "hex": "#0C2340"
+    },
+    {
+     "code": "40502",
+     "name": "Olive",
+     "hex": "#789D4A"
+    },
+    {
+     "code": "40300",
+     "name": "Orange",
+     "hex": "#FF6A13"
+    },
+    {
+     "code": "40700",
+     "name": "Purple",
+     "hex": "#AF1685"
+    },
+    {
+     "code": "40200",
+     "name": "Red",
+     "hex": "#D32941"
+    },
+    {
+     "code": "40102",
+     "name": "Silver",
+     "hex": "#87909A"
+    },
+    {
+     "code": "40402",
+     "name": "Tangerine Yellow",
+     "hex": "#FFC72C"
+    },
+    {
+     "code": "40100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "40400",
+     "name": "Yellow",
+     "hex": "#FCE900"
+    }
+   ]
+  },
+  "Bambu ABS-GF": {
+   "id": "GFB50",
+   "colours": [
+    {
+     "code": "41101",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "41600",
+     "name": "Blue",
+     "hex": "#0C3B95"
+    },
+    {
+     "code": "41102",
+     "name": "Gray",
+     "hex": "#C6C6C6"
+    },
+    {
+     "code": "41500",
+     "name": "Green",
+     "hex": "#61BF36"
+    },
+    {
+     "code": "41300",
+     "name": "Orange",
+     "hex": "#F48438"
+    },
+    {
+     "code": "41200",
+     "name": "Red",
+     "hex": "#E83100"
+    },
+    {
+     "code": "41100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "41400",
+     "name": "Yellow",
+     "hex": "#FFE133"
+    }
+   ]
+  },
+  "Bambu ASA": {
+   "id": "GFB01",
+   "colours": [
+    {
+     "code": "45101",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "45600",
+     "name": "Blue",
+     "hex": "#2140B4"
+    },
+    {
+     "code": "45102",
+     "name": "Gray",
+     "hex": "#8A949E"
+    },
+    {
+     "code": "45500",
+     "name": "Green",
+     "hex": "#00A6A0"
+    },
+    {
+     "code": "45200",
+     "name": "Red",
+     "hex": "#E02928"
+    },
+    {
+     "code": "45100",
+     "name": "White",
+     "hex": "#FFFAF2"
+    }
+   ]
+  },
+  "Bambu ASA-Aero": {
+   "id": "GFB02",
+   "colours": [
+    {
+     "code": "46100",
+     "name": "White",
+     "hex": "#F5F1DD"
+    }
+   ]
+  },
+  "Bambu ASA-CF": {
+   "id": "GFB51",
+   "colours": [
+    {
+     "code": "46101",
+     "name": "Black",
+     "hex": "#000000"
+    }
+   ]
+  },
+  "Bambu PA6-CF": {
+   "id": "GFN05",
+   "colours": [
+    {
+     "code": "72100",
+     "name": "Black",
+     "hex": "#000000"
+    }
+   ]
+  },
+  "Bambu PA6-GF": {
+   "id": "GFN08",
+   "colours": [
+    {
+     "code": "72104",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "72600",
+     "name": "Blue",
+     "hex": "#75AED8"
+    },
+    {
+     "code": "72800",
+     "name": "Brown",
+     "hex": "#5B492F"
+    },
+    {
+     "code": "72103",
+     "name": "Gray",
+     "hex": "#353533"
+    },
+    {
+     "code": "72500",
+     "name": "Lime",
+     "hex": "#C5ED48"
+    },
+    {
+     "code": "72200",
+     "name": "Orange",
+     "hex": "#FF4800"
+    },
+    {
+     "code": "72102",
+     "name": "White",
+     "hex": "#EAEAE4"
+    },
+    {
+     "code": "72400",
+     "name": "Yellow",
+     "hex": "#FFCE00"
+    }
+   ]
+  },
+  "Bambu PAHT-CF": {
+   "id": "GFN04",
+   "colours": [
+    {
+     "code": "70100",
+     "name": "Black",
+     "hex": "#000000"
+    }
+   ]
+  },
+  "Bambu PC": {
+   "id": "GFC00",
+   "colours": [
+    {
+     "code": "60101",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "60102",
+     "name": "Clear Black",
+     "hex": "#686865"
+    },
+    {
+     "code": "60103",
+     "name": "Transparent",
+     "hex": "#000000"
+    },
+    {
+     "code": "60100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu PC FR": {
+   "id": "GFC01",
+   "colours": [
+    {
+     "code": "63100",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "63102",
+     "name": "Gray",
+     "hex": "#A8A8AA"
+    },
+    {
+     "code": "63101",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu PET-CF": {
+   "id": "GFT01",
+   "colours": [
+    {
+     "code": "71100",
+     "name": "Black",
+     "hex": "#000000"
+    }
+   ]
+  },
+  "Bambu PETG Basic": {
+   "id": "GFG00",
+   "colours": [
+    {
+     "code": "30105",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "30504",
+     "name": "Bright Green",
+     "hex": "#97D700"
+    },
+    {
+     "code": "30403",
+     "name": "Dark Beige",
+     "hex": "#DBC8B6"
+    },
+    {
+     "code": "30800",
+     "name": "Dark Brown",
+     "hex": "#4F2C1D"
+    },
+    {
+     "code": "30107",
+     "name": "Gray",
+     "hex": "#7F7E83"
+    },
+    {
+     "code": "30502",
+     "name": "Green",
+     "hex": "#009639"
+    },
+    {
+     "code": "30702",
+     "name": "Hot Pink",
+     "hex": "#F277C6"
+    },
+    {
+     "code": "30108",
+     "name": "Misty Blue",
+     "hex": "#688197"
+    },
+    {
+     "code": "30604",
+     "name": "Navy Blue",
+     "hex": "#0086D6"
+    },
+    {
+     "code": "30301",
+     "name": "Orange",
+     "hex": "#FF671F"
+    },
+    {
+     "code": "30503",
+     "name": "Pine Green",
+     "hex": "#034638"
+    },
+    {
+     "code": "30701",
+     "name": "Purple",
+     "hex": "#8A75D1"
+    },
+    {
+     "code": "30201",
+     "name": "Red",
+     "hex": "#D6001C"
+    },
+    {
+     "code": "30603",
+     "name": "Reflex Blue",
+     "hex": "#001489"
+    },
+    {
+     "code": "30404",
+     "name": "Sunflower Yellow",
+     "hex": "#FFB81C"
+    },
+    {
+     "code": "30106",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "30402",
+     "name": "Yellow",
+     "hex": "#FCE300"
+    }
+   ]
+  },
+  "Bambu PETG HF": {
+   "id": "GFG02",
+   "colours": [
+    {
+     "code": "33102",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "33600",
+     "name": "Blue",
+     "hex": "#002E96"
+    },
+    {
+     "code": "33401",
+     "name": "Cream",
+     "hex": "#F9DFB9"
+    },
+    {
+     "code": "33103",
+     "name": "Dark Gray",
+     "hex": "#515151"
+    },
+    {
+     "code": "33502",
+     "name": "Forest Green",
+     "hex": "#39541A"
+    },
+    {
+     "code": "33101",
+     "name": "Gray",
+     "hex": "#ADB1B2"
+    },
+    {
+     "code": "33500",
+     "name": "Green",
+     "hex": "#00AE42"
+    },
+    {
+     "code": "33601",
+     "name": "Lake Blue",
+     "hex": "#1F79E5"
+    },
+    {
+     "code": "33501",
+     "name": "Lime Green",
+     "hex": "#6EE53C"
+    },
+    {
+     "code": "33300",
+     "name": "Orange",
+     "hex": "#F75403"
+    },
+    {
+     "code": "33801",
+     "name": "Peanut Brown",
+     "hex": "#875718"
+    },
+    {
+     "code": "33200",
+     "name": "Red",
+     "hex": "#BC0900"
+    },
+    {
+     "code": "33100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "33400",
+     "name": "Yellow",
+     "hex": "#FFD00B"
+    }
+   ]
+  },
+  "Bambu PETG Matte": {
+   "id": "GFG03",
+   "colours": [
+    {
+     "code": "35501",
+     "name": "Avocado Green",
+     "hex": "#BCE194"
+    },
+    {
+     "code": "35600",
+     "name": "Baby Blue",
+     "hex": "#B9D9EB"
+    },
+    {
+     "code": "35101",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "35801",
+     "name": "Caramel",
+     "hex": "#BF9474"
+    },
+    {
+     "code": "35601",
+     "name": "Cyan",
+     "hex": "#00A9E0"
+    },
+    {
+     "code": "35602",
+     "name": "Dark Blue",
+     "hex": "#003087"
+    },
+    {
+     "code": "35102",
+     "name": "Gray",
+     "hex": "#7F7E83"
+    },
+    {
+     "code": "35703",
+     "name": "Hot Pink",
+     "hex": "#EF4A81"
+    },
+    {
+     "code": "35500",
+     "name": "Lime",
+     "hex": "#C0DF16"
+    },
+    {
+     "code": "35300",
+     "name": "Orange",
+     "hex": "#FF671F"
+    },
+    {
+     "code": "35700",
+     "name": "Pink",
+     "hex": "#FABBCB"
+    },
+    {
+     "code": "35200",
+     "name": "Red",
+     "hex": "#D6001C"
+    },
+    {
+     "code": "35701",
+     "name": "Rose Beige",
+     "hex": "#F0BDA5"
+    },
+    {
+     "code": "35603",
+     "name": "Turquoise",
+     "hex": "#00C7B1"
+    },
+    {
+     "code": "35702",
+     "name": "Violet",
+     "hex": "#A7A4E0"
+    },
+    {
+     "code": "35100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "35400",
+     "name": "Yellow",
+     "hex": "#FFD100"
+    }
+   ]
+  },
+  "Bambu PETG Translucent": {
+   "id": "GFG01",
+   "colours": [
+    {
+     "code": "32101",
+     "name": "Clear",
+     "hex": "#000000"
+    },
+    {
+     "code": "32800",
+     "name": "Translucent Brown",
+     "hex": "#C9A381"
+    },
+    {
+     "code": "32100",
+     "name": "Translucent Gray",
+     "hex": "#8E8E8E"
+    },
+    {
+     "code": "32600",
+     "name": "Translucent Light Blue",
+     "hex": "#61B0FF"
+    },
+    {
+     "code": "32500",
+     "name": "Translucent Olive",
+     "hex": "#748C45"
+    },
+    {
+     "code": "32300",
+     "name": "Translucent Orange",
+     "hex": "#FF911A"
+    },
+    {
+     "code": "32200",
+     "name": "Translucent Pink",
+     "hex": "#F9C1BD"
+    },
+    {
+     "code": "32700",
+     "name": "Translucent Purple",
+     "hex": "#D6ABFF"
+    },
+    {
+     "code": "32501",
+     "name": "Translucent Teal",
+     "hex": "#77EDD7"
+    }
+   ]
+  },
+  "Bambu PETG-CF": {
+   "id": "GFG50",
+   "colours": [
+    {
+     "code": "31100",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "31200",
+     "name": "Brick Red",
+     "hex": "#9F332A"
+    },
+    {
+     "code": "31600",
+     "name": "Indigo Blue",
+     "hex": "#324585"
+    },
+    {
+     "code": "31500",
+     "name": "Malachite Green",
+     "hex": "#16B08E"
+    },
+    {
+     "code": "31101",
+     "name": "Titan Gray",
+     "hex": "#565656"
+    },
+    {
+     "code": "31700",
+     "name": "Violet Purple",
+     "hex": "#583061"
+    }
+   ]
+  },
+  "Bambu PLA Aero": {
+   "id": "GFA11",
+   "colours": [
+    {
+     "code": "14103",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "14104",
+     "name": "Gray",
+     "hex": "#CDCECA"
+    },
+    {
+     "code": "14102",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu PLA Basic": {
+   "id": "GFA00",
+   "colours": [
+    {
+     "code": "10900",
+     "name": "Arctic Whisper",
+     "hex": "#9CDBD9",
+     "kind": "gradient",
+     "hexes": [
+      "#9CDBD9",
+      "#FFFFFF"
+     ]
+    },
+    {
+     "code": "10501",
+     "name": "Bambu Green",
+     "hex": "#00AE42"
+    },
+    {
+     "code": "10201",
+     "name": "Beige",
+     "hex": "#F7E6DE"
+    },
+    {
+     "code": "10101",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "10601",
+     "name": "Blue",
+     "hex": "#0A2989"
+    },
+    {
+     "code": "10602",
+     "name": "Blue Gray",
+     "hex": "#5B6579"
+    },
+    {
+     "code": "10905",
+     "name": "Blueberry Bubblegum",
+     "hex": "#6FCAEF",
+     "kind": "gradient",
+     "hexes": [
+      "#6FCAEF",
+      "#8573DD"
+     ]
+    },
+    {
+     "code": "10503",
+     "name": "Bright Green",
+     "hex": "#BECF00"
+    },
+    {
+     "code": "10801",
+     "name": "Bronze",
+     "hex": "#847D48"
+    },
+    {
+     "code": "10800",
+     "name": "Brown",
+     "hex": "#9D432C"
+    },
+    {
+     "code": "10604",
+     "name": "Cobalt Blue",
+     "hex": "#0056B8"
+    },
+    {
+     "code": "10802",
+     "name": "Cocoa Brown",
+     "hex": "#6F5034"
+    },
+    {
+     "code": "10907",
+     "name": "Cotton Candy Cloud",
+     "hex": "#E7C1D5",
+     "kind": "gradient",
+     "hexes": [
+      "#E7C1D5",
+      "#8EC9E9"
+     ]
+    },
+    {
+     "code": "10603",
+     "name": "Cyan",
+     "hex": "#0086D6"
+    },
+    {
+     "code": "10105",
+     "name": "Dark Gray",
+     "hex": "#545454"
+    },
+    {
+     "code": "10906",
+     "name": "Dusk Glare",
+     "hex": "#CE4406",
+     "kind": "gradient",
+     "hexes": [
+      "#CE4406",
+      "#ED9558"
+     ]
+    },
+    {
+     "code": "10401",
+     "name": "Gold",
+     "hex": "#E4BD68"
+    },
+    {
+     "code": "10103",
+     "name": "Gray",
+     "hex": "#8E9089"
+    },
+    {
+     "code": "10204",
+     "name": "Hot Pink",
+     "hex": "#F5547C"
+    },
+    {
+     "code": "10701",
+     "name": "Indigo Purple",
+     "hex": "#482960"
+    },
+    {
+     "code": "10100",
+     "name": "Jade White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "10104",
+     "name": "Light Gray",
+     "hex": "#D1D3D5"
+    },
+    {
+     "code": "10202",
+     "name": "Magenta",
+     "hex": "#EC008C"
+    },
+    {
+     "code": "10205",
+     "name": "Maroon Red",
+     "hex": "#9D2235"
+    },
+    {
+     "code": "10904",
+     "name": "Mint Lime",
+     "hex": "#B6FF43",
+     "kind": "gradient",
+     "hexes": [
+      "#B6FF43",
+      "#4EC939"
+     ]
+    },
+    {
+     "code": "10502",
+     "name": "Mistletoe Green",
+     "hex": "#3F8E43"
+    },
+    {
+     "code": "10902",
+     "name": "Ocean to Meadow",
+     "hex": "#307FE2",
+     "kind": "gradient",
+     "hexes": [
+      "#307FE2",
+      "#54FF9B"
+     ]
+    },
+    {
+     "code": "10300",
+     "name": "Orange",
+     "hex": "#FF6A13"
+    },
+    {
+     "code": "10203",
+     "name": "Pink",
+     "hex": "#F55A74"
+    },
+    {
+     "code": "10903",
+     "name": "Pink Citrus",
+     "hex": "#F78F77",
+     "kind": "gradient",
+     "hexes": [
+      "#F78F77",
+      "#E4505A"
+     ]
+    },
+    {
+     "code": "10301",
+     "name": "Pumpkin Orange",
+     "hex": "#FF9016"
+    },
+    {
+     "code": "10700",
+     "name": "Purple",
+     "hex": "#5E43B7"
+    },
+    {
+     "code": "10200",
+     "name": "Red",
+     "hex": "#C12E1F"
+    },
+    {
+     "code": "10102",
+     "name": "Silver",
+     "hex": "#A6A9AA"
+    },
+    {
+     "code": "10901",
+     "name": "Solar Breeze",
+     "hex": "#E94B3C",
+     "kind": "gradient",
+     "hexes": [
+      "#E94B3C",
+      "#FFFFFF"
+     ]
+    },
+    {
+     "code": "10402",
+     "name": "Sunflower Yellow",
+     "hex": "#FEC600"
+    },
+    {
+     "code": "10605",
+     "name": "Turquoise",
+     "hex": "#00B1B7"
+    },
+    {
+     "code": "10400",
+     "name": "Yellow",
+     "hex": "#F4EE2A"
+    }
+   ]
+  },
+  "Bambu PLA Dynamic": {
+   "id": "GFA13",
+   "colours": [
+    {
+     "code": "15100",
+     "name": "UV Color Changing - White to Coral",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu PLA Galaxy": {
+   "id": "GFA15",
+   "colours": [
+    {
+     "code": "13203",
+     "name": "Brown",
+     "hex": "#684A43"
+    },
+    {
+     "code": "13503",
+     "name": "Green",
+     "hex": "#3B665E"
+    },
+    {
+     "code": "13504",
+     "name": "Nebulae",
+     "hex": "#424379"
+    },
+    {
+     "code": "13602",
+     "name": "Purple",
+     "hex": "#594177"
+    }
+   ]
+  },
+  "Bambu PLA Glow": {
+   "id": "GFA12",
+   "colours": [
+    {
+     "code": "15600",
+     "name": "Glow Blue",
+     "hex": "#7AC0E9"
+    },
+    {
+     "code": "15500",
+     "name": "Glow Green",
+     "hex": "#A1FFAC"
+    },
+    {
+     "code": "15300",
+     "name": "Glow Orange",
+     "hex": "#FF9D5B"
+    },
+    {
+     "code": "15200",
+     "name": "Glow Pink",
+     "hex": "#F17B8F"
+    },
+    {
+     "code": "15400",
+     "name": "Glow Yellow",
+     "hex": "#F8FF80"
+    }
+   ]
+  },
+  "Bambu PLA Lite": {
+   "id": "GFA18",
+   "colours": [
+    {
+     "code": "16100",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "16601",
+     "name": "Blue",
+     "hex": "#004EA8"
+    },
+    {
+     "code": "16800",
+     "name": "Cocoa Brown",
+     "hex": "#745335"
+    },
+    {
+     "code": "16600",
+     "name": "Cyan",
+     "hex": "#4DAFDA"
+    },
+    {
+     "code": "16102",
+     "name": "Dark Gray",
+     "hex": "#8C8B8C"
+    },
+    {
+     "code": "16101",
+     "name": "Gray",
+     "hex": "#999D9D"
+    },
+    {
+     "code": "16501",
+     "name": "Green",
+     "hex": "#00BB31"
+    },
+    {
+     "code": "16700",
+     "name": "Matte Beige",
+     "hex": "#ECC3B2"
+    },
+    {
+     "code": "16301",
+     "name": "Orange",
+     "hex": "#FF671F"
+    },
+    {
+     "code": "16200",
+     "name": "Red",
+     "hex": "#C6001A"
+    },
+    {
+     "code": "16401",
+     "name": "Sunflower Yellow",
+     "hex": "#FFB549"
+    },
+    {
+     "code": "16103",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "16400",
+     "name": "Yellow",
+     "hex": "#EFE255"
+    }
+   ]
+  },
+  "Bambu PLA Marble": {
+   "id": "GFA07",
+   "colours": [
+    {
+     "code": "13201",
+     "name": "Red Granite",
+     "hex": "#AD4E38"
+    },
+    {
+     "code": "13103",
+     "name": "White Marble",
+     "hex": "#F7F3F0"
+    }
+   ]
+  },
+  "Bambu PLA Matte": {
+   "id": "GFA01",
+   "colours": [
+    {
+     "code": "11502",
+     "name": "Apple Green",
+     "hex": "#C2E189"
+    },
+    {
+     "code": "11102",
+     "name": "Ash Gray",
+     "hex": "#9B9EA0"
+    },
+    {
+     "code": "11103",
+     "name": "Bone White",
+     "hex": "#CBC6B8"
+    },
+    {
+     "code": "11803",
+     "name": "Caramel",
+     "hex": "#AE835B"
+    },
+    {
+     "code": "11101",
+     "name": "Charcoal",
+     "hex": "#000000"
+    },
+    {
+     "code": "11602",
+     "name": "Dark Blue",
+     "hex": "#042F56"
+    },
+    {
+     "code": "11801",
+     "name": "Dark Brown",
+     "hex": "#7D6556"
+    },
+    {
+     "code": "11802",
+     "name": "Dark Chocolate",
+     "hex": "#4D3324"
+    },
+    {
+     "code": "11501",
+     "name": "Dark Green",
+     "hex": "#68724D"
+    },
+    {
+     "code": "11202",
+     "name": "Dark Red",
+     "hex": "#BB3D43"
+    },
+    {
+     "code": "11401",
+     "name": "Desert Tan",
+     "hex": "#E8DBB7"
+    },
+    {
+     "code": "11500",
+     "name": "Grass Green",
+     "hex": "#61C680"
+    },
+    {
+     "code": "11601",
+     "name": "Ice Blue",
+     "hex": "#A3D8E1"
+    },
+    {
+     "code": "11100",
+     "name": "Ivory White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "11800",
+     "name": "Latte Brown",
+     "hex": "#D3B7A7"
+    },
+    {
+     "code": "11400",
+     "name": "Lemon Yellow",
+     "hex": "#F7D959"
+    },
+    {
+     "code": "11700",
+     "name": "Lilac Purple",
+     "hex": "#AE96D4"
+    },
+    {
+     "code": "11300",
+     "name": "Mandarin Orange",
+     "hex": "#F99963"
+    },
+    {
+     "code": "11600",
+     "name": "Marine Blue",
+     "hex": "#0078BF"
+    },
+    {
+     "code": "11104",
+     "name": "Nardo Gray",
+     "hex": "#757575"
+    },
+    {
+     "code": "11204",
+     "name": "Plum",
+     "hex": "#950051"
+    },
+    {
+     "code": "11201",
+     "name": "Sakura Pink",
+     "hex": "#E8AFCF"
+    },
+    {
+     "code": "11200",
+     "name": "Scarlet Red",
+     "hex": "#DE4343"
+    },
+    {
+     "code": "11603",
+     "name": "Sky Blue",
+     "hex": "#56B7E6"
+    },
+    {
+     "code": "11203",
+     "name": "Terracotta",
+     "hex": "#B15533"
+    }
+   ]
+  },
+  "Bambu PLA Metal": {
+   "id": "GFA02",
+   "colours": [
+    {
+     "code": "13600",
+     "name": "Cobalt Blue Metallic",
+     "hex": "#39699E"
+    },
+    {
+     "code": "13800",
+     "name": "Copper Brown Metallic",
+     "hex": "#AA6443"
+    },
+    {
+     "code": "13400",
+     "name": "Iridium Gold Metallic",
+     "hex": "#B39B84"
+    },
+    {
+     "code": "13100",
+     "name": "Iron Gray Metallic",
+     "hex": "#43403D"
+    },
+    {
+     "code": "13500",
+     "name": "Oxide Green Metallic",
+     "hex": "#1D7C6A"
+    }
+   ]
+  },
+  "Bambu PLA Palette": {
+   "id": "GFA20",
+   "colours": [
+    {
+     "code": "18600",
+     "name": "Cyan",
+     "hex": "#0090DA"
+    },
+    {
+     "code": "18101",
+     "name": "Key",
+     "hex": "#000000"
+    },
+    {
+     "code": "18200",
+     "name": "Magenta",
+     "hex": "#E24585"
+    },
+    {
+     "code": "18100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "18400",
+     "name": "Yellow",
+     "hex": "#FCE300"
+    }
+   ]
+  },
+  "Bambu PLA Pure": {
+   "id": "GFA19",
+   "colours": [
+    {
+     "code": "17101",
+     "name": "Absolute Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "17300",
+     "name": "Apricot",
+     "hex": "#FFB673"
+    },
+    {
+     "code": "17600",
+     "name": "Baby Blue",
+     "hex": "#A4DBE8"
+    },
+    {
+     "code": "17200",
+     "name": "Milky Pink",
+     "hex": "#F7CED7"
+    },
+    {
+     "code": "17100",
+     "name": "Pure White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu PLA Silk": {
+   "id": "GFA05",
+   "colours": [
+    {
+     "code": "13909",
+     "name": "Aurora Purple",
+     "hex": "#7F3696",
+     "kind": "gradient",
+     "hexes": [
+      "#7F3696",
+      "#006EC9"
+     ]
+    },
+    {
+     "code": "13601",
+     "name": "Blue",
+     "hex": "#147BD1"
+    },
+    {
+     "code": "13904",
+     "name": "Blue Hawaii",
+     "hex": "#418FDE",
+     "kind": "multi",
+     "hexes": [
+      "#418FDE",
+      "#70C884"
+     ]
+    },
+    {
+     "code": "13300",
+     "name": "Copper",
+     "hex": "#5E4B3C"
+    },
+    {
+     "code": "13912",
+     "name": "Dawn Radiance",
+     "hex": "#EC984C",
+     "kind": "gradient",
+     "hexes": [
+      "#EC984C",
+      "#6CD4BC",
+      "#A66EB9",
+      "#D87694"
+     ]
+    },
+    {
+     "code": "13901",
+     "name": "Gilded Rose",
+     "hex": "#FF9425",
+     "kind": "multi",
+     "hexes": [
+      "#FF9425",
+      "#C16784"
+     ]
+    },
+    {
+     "code": "13401",
+     "name": "Gold",
+     "hex": "#E5B03D"
+    },
+    {
+     "code": "13502",
+     "name": "Green",
+     "hex": "#4CE4A0"
+    },
+    {
+     "code": "13902",
+     "name": "Midnight Blaze",
+     "hex": "#0047BB",
+     "kind": "multi",
+     "hexes": [
+      "#0047BB",
+      "#7D1B49"
+     ]
+    },
+    {
+     "code": "13913",
+     "name": "Mystic Magenta",
+     "hex": "#720062",
+     "kind": "multi",
+     "hexes": [
+      "#720062",
+      "#3A913F"
+     ]
+    },
+    {
+     "code": "13903",
+     "name": "Neon City",
+     "hex": "#0047BB",
+     "kind": "multi",
+     "hexes": [
+      "#0047BB",
+      "#BB22A3"
+     ]
+    },
+    {
+     "code": "13916",
+     "name": "Phantom Blue",
+     "hex": "#00629B",
+     "kind": "multi",
+     "hexes": [
+      "#00629B",
+      "#000000"
+     ]
+    },
+    {
+     "code": "13202",
+     "name": "Pink",
+     "hex": "#EEB1C1"
+    },
+    {
+     "code": "13701",
+     "name": "Purple",
+     "hex": "#854CE4"
+    },
+    {
+     "code": "13104",
+     "name": "Silver",
+     "hex": "#EAECEB"
+    },
+    {
+     "code": "13906",
+     "name": "South Beach",
+     "hex": "#F772A4",
+     "kind": "gradient",
+     "hexes": [
+      "#F772A4",
+      "#00918B"
+     ]
+    },
+    {
+     "code": "13905",
+     "name": "Velvet Eclipse (Black-Red)",
+     "hex": "#000000",
+     "kind": "multi",
+     "hexes": [
+      "#000000",
+      "#A34342"
+     ]
+    },
+    {
+     "code": "13105",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu PLA Silk+": {
+   "id": "GFA06",
+   "colours": [
+    {
+     "code": "13603",
+     "name": "Baby Blue",
+     "hex": "#A8C6EE"
+    },
+    {
+     "code": "13604",
+     "name": "Blue",
+     "hex": "#008BDA"
+    },
+    {
+     "code": "13506",
+     "name": "Candy Green",
+     "hex": "#018814"
+    },
+    {
+     "code": "13205",
+     "name": "Candy Red",
+     "hex": "#D02727"
+    },
+    {
+     "code": "13404",
+     "name": "Champagne",
+     "hex": "#F3CFB2"
+    },
+    {
+     "code": "13405",
+     "name": "Gold",
+     "hex": "#F4A925"
+    },
+    {
+     "code": "13507",
+     "name": "Mint",
+     "hex": "#96DCB9"
+    },
+    {
+     "code": "13207",
+     "name": "Pink",
+     "hex": "#F7ADA6"
+    },
+    {
+     "code": "13702",
+     "name": "Purple",
+     "hex": "#8671CB"
+    },
+    {
+     "code": "13206",
+     "name": "Rose Gold",
+     "hex": "#BA9594"
+    },
+    {
+     "code": "13109",
+     "name": "Silver",
+     "hex": "#C8C8C8"
+    },
+    {
+     "code": "13108",
+     "name": "Titan Gray",
+     "hex": "#5F6367"
+    },
+    {
+     "code": "13110",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu PLA Sparkle": {
+   "id": "GFA08",
+   "colours": [
+    {
+     "code": "13501",
+     "name": "Alpine Green Sparkle",
+     "hex": "#3F5443"
+    },
+    {
+     "code": "13402",
+     "name": "Classic Gold Sparkle",
+     "hex": "#CEA629"
+    },
+    {
+     "code": "13200",
+     "name": "Crimson Red Sparkle",
+     "hex": "#792B36"
+    },
+    {
+     "code": "13101",
+     "name": "Onyx Black Sparkle",
+     "hex": "#2D2B28"
+    },
+    {
+     "code": "13700",
+     "name": "Royal Purple Sparkle",
+     "hex": "#483D8B"
+    },
+    {
+     "code": "13102",
+     "name": "Slate Gray Sparkle",
+     "hex": "#8E9089"
+    }
+   ]
+  },
+  "Bambu PLA Tough": {
+   "id": "GFA09",
+   "colours": [
+    {
+     "code": "12101",
+     "name": "Black",
+     "hex": "#25282A"
+    },
+    {
+     "code": "12102",
+     "name": "Gray",
+     "hex": "#515A6C"
+    },
+    {
+     "code": "12700",
+     "name": "Lavender Blue",
+     "hex": "#6667AB"
+    },
+    {
+     "code": "12600",
+     "name": "Light Blue",
+     "hex": "#0085AD"
+    },
+    {
+     "code": "12300",
+     "name": "Orange",
+     "hex": "#FF7F41"
+    },
+    {
+     "code": "12500",
+     "name": "Pine Green",
+     "hex": "#00482B"
+    },
+    {
+     "code": "12103",
+     "name": "Silver",
+     "hex": "#898D8D"
+    },
+    {
+     "code": "12200",
+     "name": "Vermilion Red",
+     "hex": "#DD3C22"
+    },
+    {
+     "code": "12100",
+     "name": "White",
+     "hex": "#F9F7F4"
+    },
+    {
+     "code": "12400",
+     "name": "Yellow",
+     "hex": "#FEDB00"
+    }
+   ]
+  },
+  "Bambu PLA Tough+": {
+   "id": "GFA10",
+   "colours": [
+    {
+     "code": "12104",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "12601",
+     "name": "Cyan",
+     "hex": "#009BD8"
+    },
+    {
+     "code": "12105",
+     "name": "Gray",
+     "hex": "#AFB1AE"
+    },
+    {
+     "code": "12301",
+     "name": "Orange",
+     "hex": "#DC3A27"
+    },
+    {
+     "code": "12106",
+     "name": "Silver",
+     "hex": "#959698"
+    },
+    {
+     "code": "12107",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "12401",
+     "name": "Yellow",
+     "hex": "#F4D53F"
+    }
+   ]
+  },
+  "Bambu PLA Translucent": {
+   "id": "GFA17",
+   "colours": [
+    {
+     "code": "13611",
+     "name": "Blue",
+     "hex": "#0047BB"
+    },
+    {
+     "code": "13211",
+     "name": "Cherry Pink",
+     "hex": "#F5B6CD"
+    },
+    {
+     "code": "13610",
+     "name": "Ice Blue",
+     "hex": "#B8CDE9"
+    },
+    {
+     "code": "13711",
+     "name": "Lavender",
+     "hex": "#B8ACD6"
+    },
+    {
+     "code": "13510",
+     "name": "Light Jade",
+     "hex": "#96D8AF"
+    },
+    {
+     "code": "13410",
+     "name": "Mellow Yellow",
+     "hex": "#F5DBAB"
+    },
+    {
+     "code": "13301",
+     "name": "Orange",
+     "hex": "#F74E02"
+    },
+    {
+     "code": "13710",
+     "name": "Purple",
+     "hex": "#8344B0"
+    },
+    {
+     "code": "13210",
+     "name": "Red",
+     "hex": "#B50011"
+    },
+    {
+     "code": "13612",
+     "name": "Teal",
+     "hex": "#009FA1"
+    }
+   ]
+  },
+  "Bambu PLA Wood": {
+   "id": "GFA16",
+   "colours": [
+    {
+     "code": "13107",
+     "name": "Black Walnut",
+     "hex": "#4F3F24"
+    },
+    {
+     "code": "13505",
+     "name": "Classic Birch",
+     "hex": "#918669"
+    },
+    {
+     "code": "13801",
+     "name": "Clay Brown",
+     "hex": "#995F11"
+    },
+    {
+     "code": "13403",
+     "name": "Ochre Yellow",
+     "hex": "#C98935"
+    },
+    {
+     "code": "13204",
+     "name": "Rosewood",
+     "hex": "#4C241C"
+    },
+    {
+     "code": "13106",
+     "name": "White Oak",
+     "hex": "#D6CCA3"
+    }
+   ]
+  },
+  "Bambu PLA-CF": {
+   "id": "GFA50",
+   "colours": [
+    {
+     "code": "14100",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "14200",
+     "name": "Burgundy Red",
+     "hex": "#951E23"
+    },
+    {
+     "code": "14700",
+     "name": "Iris Purple",
+     "hex": "#69398E"
+    },
+    {
+     "code": "14600",
+     "name": "Jeans Blue",
+     "hex": "#6E88BC"
+    },
+    {
+     "code": "14101",
+     "name": "Lava Gray",
+     "hex": "#4D5054"
+    },
+    {
+     "code": "14500",
+     "name": "Matcha Green",
+     "hex": "#5C9748"
+    },
+    {
+     "code": "14601",
+     "name": "Royal Blue",
+     "hex": "#2842AD"
+    }
+   ]
+  },
+  "Bambu PPA-CF": {
+   "id": "GFN06",
+   "colours": [
+    {
+     "code": "73100",
+     "name": "Black",
+     "hex": "#000000"
+    }
+   ]
+  },
+  "Bambu PPS-CF": {
+   "id": "GFT02",
+   "colours": [
+    {
+     "code": "76100",
+     "name": "Black",
+     "hex": "#000000"
+    }
+   ]
+  },
+  "Bambu PVA": {
+   "id": "GFS04",
+   "colours": [
+    {
+     "code": "66400",
+     "name": "Clear",
+     "hex": "#F0F1A8"
+    }
+   ]
+  },
+  "Bambu Support For PA/PET": {
+   "id": "GFS03",
+   "colours": [
+    {
+     "code": "65500",
+     "name": "Green",
+     "hex": "#C0DF16"
+    }
+   ]
+  },
+  "Bambu Support For PLA": {
+   "id": "GFS02",
+   "colours": [
+    {
+     "code": "65104",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu Support For PLA/PETG": {
+   "id": "GFS05",
+   "colours": [
+    {
+     "code": "65103",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "65102",
+     "name": "Nature",
+     "hex": "#000000"
+    }
+   ]
+  },
+  "Bambu Support for ABS": {
+   "id": "GFS06",
+   "colours": [
+    {
+     "code": "66100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu TPU 75A(2.85mm)": {
+   "id": "GFU06",
+   "colours": [
+    {
+     "code": "56100",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "56600",
+     "name": "Cyan",
+     "hex": "#00A3E1"
+    },
+    {
+     "code": "56500",
+     "name": "Dark Green",
+     "hex": "#617354"
+    },
+    {
+     "code": "56401",
+     "name": "Dark Ivory",
+     "hex": "#F1E6B2"
+    },
+    {
+     "code": "56501",
+     "name": "Grass Green",
+     "hex": "#7CCC6C"
+    },
+    {
+     "code": "56400",
+     "name": "Lemon Yellow",
+     "hex": "#FBDB65"
+    },
+    {
+     "code": "56300",
+     "name": "Mandarin Orange",
+     "hex": "#FFA06A"
+    },
+    {
+     "code": "56701",
+     "name": "Pink",
+     "hex": "#FABBCB"
+    },
+    {
+     "code": "56700",
+     "name": "Purple",
+     "hex": "#AD96DC"
+    },
+    {
+     "code": "56200",
+     "name": "Red",
+     "hex": "#E4002B"
+    }
+   ]
+  },
+  "Bambu TPU 85A": {
+   "id": "GFU04",
+   "colours": [
+    {
+     "code": "51107",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "51500",
+     "name": "Light Cyan",
+     "hex": "#C3E2D6"
+    },
+    {
+     "code": "51501",
+     "name": "Lime Green",
+     "hex": "#CDEA80"
+    },
+    {
+     "code": "51305",
+     "name": "Neon Orange",
+     "hex": "#F68B1B"
+    },
+    {
+     "code": "51201",
+     "name": "Rose Beige/Flesh",
+     "hex": "#F3CFB2"
+    }
+   ]
+  },
+  "Bambu TPU 90A": {
+   "id": "GFU03",
+   "colours": [
+    {
+     "code": "51103",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "51901",
+     "name": "Blaze",
+     "hex": "#D21B3C",
+     "kind": "gradient",
+     "hexes": [
+      "#D21B3C",
+      "#F1AAA8"
+     ]
+    },
+    {
+     "code": "51800",
+     "name": "Cocoa Brown",
+     "hex": "#5C4738"
+    },
+    {
+     "code": "51601",
+     "name": "Crystal Blue",
+     "hex": "#7EB4E1"
+    },
+    {
+     "code": "51900",
+     "name": "Frozen",
+     "hex": "#40B6E4",
+     "kind": "gradient",
+     "hexes": [
+      "#40B6E4",
+      "#FFFFFF"
+     ]
+    },
+    {
+     "code": "51700",
+     "name": "Grape Jelly",
+     "hex": "#D6ABFF"
+    },
+    {
+     "code": "51106",
+     "name": "Quicksilver",
+     "hex": "#9EA2A2"
+    },
+    {
+     "code": "51105",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu TPU 95A": {
+   "id": "GFU01",
+   "colours": [
+    {
+     "code": "50101",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "50100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    }
+   ]
+  },
+  "Bambu TPU 95A HF": {
+   "id": "GFU00",
+   "colours": [
+    {
+     "code": "51100",
+     "name": "Black",
+     "hex": "#101820"
+    },
+    {
+     "code": "51600",
+     "name": "Blue",
+     "hex": "#0072CE"
+    },
+    {
+     "code": "51101",
+     "name": "Gray",
+     "hex": "#898D8D"
+    },
+    {
+     "code": "51200",
+     "name": "Red",
+     "hex": "#C8102E"
+    },
+    {
+     "code": "51102",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "51400",
+     "name": "Yellow",
+     "hex": "#F3E600"
+    }
+   ]
+  },
+  "Bambu TPU for AMS": {
+   "id": "GFU02",
+   "colours": [
+    {
+     "code": "53101",
+     "name": "Black",
+     "hex": "#000000"
+    },
+    {
+     "code": "53600",
+     "name": "Blue",
+     "hex": "#5898DD"
+    },
+    {
+     "code": "53102",
+     "name": "Gray",
+     "hex": "#939393"
+    },
+    {
+     "code": "53500",
+     "name": "Neon Green",
+     "hex": "#90FF1A"
+    },
+    {
+     "code": "53200",
+     "name": "Red",
+     "hex": "#ED0000"
+    },
+    {
+     "code": "53100",
+     "name": "White",
+     "hex": "#FFFFFF"
+    },
+    {
+     "code": "53400",
+     "name": "Yellow",
+     "hex": "#F9EF41"
+    }
+   ]
+  }
+ }
+}
