@@ -41,7 +41,7 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `GET /api/printer-library` | Models Parsec knows, with `bed` and the `nozzles` Bambu Studio has profiles for |
 | `PATCH /api/printers/:id` | (owner) `{ name?, nozzle?, nozzleType?: "stainless_steel" \| "hardened_steel" \| "tungsten_carbide" \| null }` (PARSEC-T-22.3). A new nozzle re-slices for it and re-plans the projects it's in; one that can't take a project's filament is left out of its plan |
 | `GET /api/me/storage` | Your upload quota and what's used |
-| `GET /api/shelf` | Your filament shelf: per filament `onHand`, `spools`, `needNext`/`needAll` over every project you own, `short`, `unassigned`; every spool (`grams` at its last weigh-in, `left`, `status`, `plates`); the `barcodes` you've named; `starting` counts until it's set up |
+| `GET /api/shelf` | Your filament shelf: per filament `onHand`, `spools`, `needNext`/`needAll` over every project you own that isn't archived, `short`, `unassigned`; every spool (`grams` at its last weigh-in, `left`, `status`, `plates`); the `barcodes` you've named; `starting` counts until it's set up |
 | `POST /api/shelf/start` | `{ counts: [{ code, grams }] }`: set the shelf up, a spool per count (`[]` starts it empty) |
 | `POST /api/shelf/spools` | `{ code, grams? (1000), count? (1), note? }`: add sealed spools |
 | `PATCH /api/shelf/spools/:id` | `{ grams?, status?: "sealed"\|"open"\|"empty", note? }`: `grams` is a weigh-in, net of the spool |

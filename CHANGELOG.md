@@ -7,6 +7,13 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.19.1 — 2026-12-22
+
+### Fixed
+
+- The shopping list and the filament shelf no longer count archived projects. Before, an archived project's unprinted
+  plates still added spools to buy, and could hold back another project's plates by claiming the filament first.
+
 ## 1.19.0 — 2026-12-21
 
 ### New
