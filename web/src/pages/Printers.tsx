@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Bar, Empty, Loading, PlateLink } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
@@ -7,7 +7,7 @@ import { RecentJobs, SendPlateDialog, Timelapses, type SendablePlate } from "../
 import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintButtons, SpeedControl, TemperaturesPanel, usePrinterCommand } from "../components/printerControls.tsx";
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
 import type { ScheduleSlot, WorkspacePrinter } from "../lib/api.ts";
-import { hours, plateNo } from "../lib/format.ts";
+import { hours, pieces, plateNo } from "../lib/format.ts";
 import { gramsLeft, gramsText, MODEL_NAMES, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry, type Temp } from "../lib/printers.ts";
 import { projectColour } from "../lib/projectColour.ts";
 import { useSchedule, useWorkspace } from "../lib/workspace.ts";
@@ -23,7 +23,7 @@ import { BRAND } from "../lib/brand.ts";
  * the AMS and anything that needs you; printers without live status show the plan. One printer's page has the rest.
  */
 export function Printers() {
-  const { can, caps } = useSession();
+  const { can } = useSession();
   const ws = useWorkspace();
   const live = usePrintersLive();
   const sched = useSchedule(2);
@@ -38,13 +38,13 @@ export function Printers() {
       <PrintersTabs />
       <PageHead
         title="Printers"
-        sub={`${printers.length} ${printers.length === 1 ? "printer" : "printers"} · ${printing} printing${needs.length ? `, ${needs.length} ${needs.length === 1 ? "needs" : "need"} you` : ""}${printers.length && !unwatched.length ? " · all watched live" : ""}`}
+        sub={!printers.length ? undefined : `${printers.length} ${printers.length === 1 ? "printer" : "printers"} · ${printing} printing${needs.length ? `, ${needs.length} ${needs.length === 1 ? "needs" : "need"} you` : ""}${unwatched.length ? "" : " · all watched live"}`}
       >
         <Link to="/account#alerts" className="btn-ghost">
           <Icon name="bell" className="h-4 w-4" />
           Alerts
         </Link>
-        {can("printers.manage") && (
+        {can("printers.manage") && printers.length > 0 && (
           <a href="#manage" className="btn-ghost">
             <Icon name="printer" className="h-4 w-4" />
             Manage printers
@@ -54,29 +54,11 @@ export function Printers() {
       {needs.map(({ p, l }) => (
         <NeedsYou key={p.id} printer={p} live={l!} />
       ))}
-      {unwatched.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3">
-          <Icon name="printer" className="h-5 w-5 text-accent-teal" />
-          <div className="min-w-[min(100%,16rem)] flex-1 text-sm">
-            <div className="font-medium">Live status is off for {unwatched.map((p) => p.name).join(", ")}</div>
-            <div className="text-fg-secondary">
-              {BRAND.name} shows the plan for {unwatched.length === 1 ? "it" : "them"}.{" "}
-              {caps.lan || caps.bambuCloud ? (
-                "To see real progress, temperatures and errors, sign in with Bambu (Settings → Bambu account) to watch through the cloud, or put the printer on LAN Only with Developer Mode and set it up below."
-              ) : (
-                <HostedPrintersNote className="inline" />
-              )}
-            </div>
-          </div>
-          {(caps.lan || caps.bambuCloud) && (
-            <a href="#manage" className="btn-ghost">
-              Set up live status
-            </a>
-          )}
-        </div>
-      )}
+      {unwatched.length > 0 && <LiveStatusOff printers={unwatched} />}
       {printers.length === 0 ? (
-        <Empty>No printers yet. Add one below.</Empty>
+        <Empty title="No printers yet" action={can("printers.manage") ? <Link className="btn-primary" to="#add-printer">Add a printer</Link> : undefined}>
+          {can("printers.manage") ? `${BRAND.name} plans plates to fit your printers and can watch them print.` : "Printers show here when someone shares one with you."}
+        </Empty>
       ) : (
         <ul className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {printers.map((p) => (
@@ -199,6 +181,20 @@ function jobLine(t: Telemetry) {
     .join(" · ");
 }
 
+/** The figures a running job reports; one the printer hasn't given is left out. */
+function jobFigures(t: Telemetry) {
+  const j = t.job;
+  return (
+    [
+      ["Progress", j.percent !== null && `${j.percent}%`],
+      ["Layer", j.layer !== null && j.layers && `${j.layer} / ${j.layers}`],
+      ["Elapsed", j.startedAt && hours((Date.now() - new Date(j.startedAt).getTime()) / 3_600_000)],
+      ["Left", j.remainingMin !== null && hours(j.remainingMin / 60)],
+      ["Off the bed", j.remainingMin !== null && t.state === "RUNNING" && `~${clock(new Date(Date.now() + j.remainingMin * 60_000).toISOString())}`],
+    ] as [string, string | false | null | 0][]
+  ).filter((f): f is [string, string] => !!f[1]);
+}
+
 const deg = (t: Temp | null) => (t ? `${t.current}°` : "—");
 const target = (t: Temp | null) => (!t ? null : t.target === null ? null : t.target === 0 ? "off" : `of ${t.target}°`);
 
@@ -269,11 +265,71 @@ function AmsStrip({ t }: { t: Telemetry }) {
   );
 }
 
-function Stale({ live }: { live: PrinterLive }) {
-  if (!live.watched) return null;
-  if (!live.connected) return <p className="text-xs text-fg-muted">{live.error ? `Not connected: ${live.error}` : "Not connected right now."}</p>;
-  // How long since it last reported is on the connection badge (PARSEC-T-21.5).
-  return null;
+/** How the printer is watched, in one line: what its state pill doesn't say already. */
+function Watched({ live }: { live: PrinterLive | undefined }) {
+  if (!live?.watched) return <p className="text-xs text-fg-muted">Planned, not watched live.</p>;
+  if (!live.connected) return <p className="text-xs text-fg-muted first-letter:uppercase">{live.error ?? "No answer from the printer right now."}</p>;
+  return <ConnectionBadge live={live} />;
+}
+
+/** Your printers that only show the plan, and where to turn live status on. */
+function LiveStatusOff({ printers }: { printers: WorkspacePrinter[] }) {
+  const { caps, can } = useSession();
+  const names = printers.map((p) => p.name);
+  const canWatch = caps.lan || caps.bambuCloud;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3">
+      <Icon name="printer" className="h-5 w-5 text-accent-teal" />
+      <div className="min-w-[min(100%,16rem)] flex-1 text-sm">
+        <div className="font-medium">Live status is off for {names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}</div>
+        <div className="text-fg-secondary">
+          {BRAND.name} is showing the plan. {canWatch ? "Turn it on to see real progress, temperatures and errors." : <HostedPrintersNote className="inline" />}
+        </div>
+      </div>
+      {canWatch && can("printers.manage") && (
+        <Link to={`/printers#connect-${printers[0].id}`} className="btn-ghost">
+          Set up live status
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/** A plate waiting its turn on a printer. Its number always shows: it's what tells two plates of a project apart. */
+function QueueRow({ s, stacked, children }: { s: ScheduleSlot; /** For a narrow column: the filament and time go under the plate. */ stacked?: boolean; children?: ReactNode }) {
+  const filament = s.slots && s.slots.length > 1 ? `${s.slots.length} colours` : s.filament;
+  const dot = <span className="h-2.5 w-2.5 shrink-0 rounded-full filament-edge" style={{ background: s.hex }} title={filament} />;
+  if (stacked)
+    return (
+      <>
+        <span className="min-w-0 flex-1">
+          <PlateLink plate={s} className="flex items-center gap-1.5 hover:underline">
+            <ProjectDot id={s.projectId} />
+            <span className="truncate">{s.project}</span>
+            <span className="tabular">{plateNo(s.seq)}</span>
+          </PlateLink>
+          <span className="mt-0.5 flex items-center gap-1.5 pl-3.5 text-xs text-fg-muted">
+            {dot}
+            <span className="truncate">{filament}</span>
+            <span className="whitespace-nowrap tabular">· {hours(s.hours)}</span>
+          </span>
+        </span>
+        {children}
+      </>
+    );
+  return (
+    <>
+      <ProjectDot id={s.projectId} />
+      <PlateLink plate={s} className="flex min-w-0 flex-1 gap-1.5 hover:underline">
+        <span className="truncate">{s.project}</span>
+        <span className="tabular">{plateNo(s.seq)}</span>
+      </PlateLink>
+      {dot}
+      <span className="hidden w-24 truncate text-xs text-fg-secondary sm:block">{filament}</span>
+      <span className="w-14 text-right tabular text-xs text-fg-muted">{hours(s.hours)}</span>
+      {children}
+    </>
+  );
 }
 
 function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; live: PrinterLive | undefined; waiting: number | null }) {
@@ -282,7 +338,9 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
   const plate = printer.printing;
   return (
     <section className="card overflow-hidden">
+      {/* A printer that isn't answering has no picture to show, so its card doesn't hold a big black box for one. */}
       {live?.watched &&
+        live.connected &&
         live.connection === "lan" &&
         (t?.camera.liveview === false ? (
           <Link to={`/printers/${printer.ref}`} className="block" aria-label={`Open ${printer.name}`}>
@@ -299,7 +357,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
           {modelOf(printer) && <span className="text-sm text-fg-muted">{modelOf(printer)}</span>}
           <span className="flex-1" />
           {t?.wifiDbm !== null && t?.wifiDbm !== undefined && (
-            <span className="flex items-center gap-1 tabular text-[11px] text-fg-muted" title="Wi-Fi signal">
+            <span className="hidden items-center gap-1 tabular text-[11px] text-fg-muted sm:flex" title="Wi-Fi signal">
               <Icon name="wifi" className="h-3.5 w-3.5" />
               {t.wifiDbm} dBm
             </span>
@@ -308,9 +366,8 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
             {st.label}
           </Pill>
         </div>
-        <ConnectionBadge live={live} />
+        <Watched live={live} />
         {printer.owner && <Shared printer={printer} />}
-        {live && <Stale live={live} />}
 
         {(plate || active(t)) && (
           <div className="space-y-2">
@@ -329,14 +386,14 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
               {plate && (
                 <span className="flex shrink-0 items-center gap-1.5 text-xs text-fg-secondary">
                   <span className="h-2.5 w-2.5 rounded-full filament-edge" style={{ background: plate.hex }} />
-                  {plate.filament} · {plate.pieces} pcs
+                  {plate.filament} · {pieces(plate.pieces)}
                 </span>
               )}
             </div>
             {t && active(t) ? (
               <>
                 <Bar value={t.job.percent ?? 0} of={100} colour={t.state === "PAUSE" ? "rgb(var(--status-warn))" : "rgb(var(--accent-teal))"} className="h-1.5" />
-                <div className="font-mono text-xs text-fg-secondary">{jobLine(t)}</div>
+                <div className="tabular text-xs text-fg-secondary">{jobLine(t)}</div>
                 {t.stage && t.stage.code !== 0 && <div className="text-xs text-fg-muted">{t.stage.label}</div>}
               </>
             ) : (
@@ -377,21 +434,14 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
           </div>
         )}
         <div className="space-y-1.5 border-t border-edge pt-4">
-          <div className="label">Next on the shared queue</div>
+          <div className="label">Up next</div>
           {printer.next.length === 0 ? (
             <div className="text-sm text-fg-muted">Nothing queued.</div>
           ) : (
             <ul className="space-y-1">
               {printer.next.map((n, i) => (
                 <li key={n.id} className="flex items-center gap-2 text-sm">
-                  <ProjectDot id={n.projectId} />
-                  <PlateLink plate={n} className="min-w-0 flex-1 truncate hover:underline">
-                    {n.project} {plateNo(n.seq)}
-                  </PlateLink>
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full filament-edge" style={{ background: n.hex }} />
-                  <span className="w-24 truncate text-xs text-fg-secondary">{n.filament}</span>
-                  <span className="w-14 text-right tabular text-xs text-fg-muted">{hours(n.hours)}</span>
-                  {i === 0 && <SendButton printer={printer} live={live} plate={sendable(n)} primary />}
+                  <QueueRow s={n}>{i === 0 && <SendButton printer={printer} live={live} plate={sendable(n)} primary />}</QueueRow>
                 </li>
               ))}
             </ul>
@@ -425,7 +475,7 @@ function Shared({ printer }: { printer: WorkspacePrinter }) {
 
 export function PrinterPage() {
   const { code } = useParams();
-  const { caps, hosted } = useSession();
+  const { hosted } = useSession();
   const ws = useWorkspace();
   const live = usePrintersLive();
   const sched = useSchedule(2);
@@ -456,7 +506,7 @@ export function PrinterPage() {
   const tl = sched.data?.printers.find((p) => p.id === printer.id);
   const plate = printer.printing;
   const off = cantControl(l);
-  const sub = [MODEL_NAMES[printer.model] ?? printer.model.toUpperCase(), t?.nozzle.label ? `${t.nozzle.label} nozzle` : null, t?.firmware ? `firmware ${t.firmware}` : null, t?.wifiDbm !== null && t?.wifiDbm !== undefined ? `Wi-Fi ${t.wifiDbm} dBm` : null, l?.connection === "cloud" ? "watched through Bambu's cloud" : l?.watched ? `watched ${l.connection === "relay" ? "through a relay" : "over the LAN"}` : "live status off"]
+  const sub = [modelOf(printer), t?.nozzle.label ? `${t.nozzle.label} nozzle` : null, t?.firmware ? `firmware ${t.firmware}` : null, t?.wifiDbm !== null && t?.wifiDbm !== undefined ? `Wi-Fi ${t.wifiDbm} dBm` : null]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -479,34 +529,16 @@ export function PrinterPage() {
               {st.label}
             </Pill>
           </div>
-          <p className="text-sm text-fg-muted">{sub}</p>
+          {sub && <p className="text-sm text-fg-muted">{sub}</p>}
         </div>
         <PrintButtons printer={printer} live={l} plate={plate ? { id: plate.id, slug: plate.slug, seq: plate.seq, pieces: plate.pieces } : null} />
       </div>
-      <ConnectionBadge live={l} />
+      {(l?.watched || printer.access !== "owner") && <Watched live={l} />}
       {printer.owner && <Shared printer={printer} />}
-      {l && <Stale live={l} />}
-      {printer.access === "owner" && <NozzleCard printerId={printer.id} model={printer.model} reported={t?.nozzle ?? null} />}
-      {!l?.watched && (
-        <div className="rounded-xl border border-accent-teal/40 bg-accent-teal/10 px-4 py-3 text-sm">
-          Live status is off for {printer.name}, so this shows the plan.{" "}
-          {!caps.lan && !caps.bambuCloud ? (
-            <HostedPrintersNote className="inline" />
-          ) : printer.access === "owner" ? (
-            <>
-              <Link to="/printers#manage" className="font-medium text-accent-teal underline">
-                Set it up
-              </Link>
-              : sign in with Bambu to watch it through the cloud, or use its IP and access code on the LAN (LAN Only and Developer Mode on the printer).
-            </>
-          ) : (
-            `${printer.owner} can turn it on.`
-          )}
-        </div>
-      )}
+      {!l?.watched && printer.access === "owner" && <LiveStatusOff printers={[printer]} />}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0 space-y-5">
-          {l?.watched && (
+          {l?.watched && l.connected && (
             <section className="card overflow-hidden">
               {l.connection === "cloud" || l.connection === "relay" ? (
                 <CloudCamera relay={l.connection === "relay"} />
@@ -541,7 +573,7 @@ export function PrinterPage() {
                     {plate && <ProjectDot id={plate.projectId} className="h-2.5 w-2.5" />}
                     <div className="min-w-0">
                       <div className="truncate font-semibold">{plate ? `${plate.project} · plate ${plateNo(plate.seq)}` : (t?.job.name ?? `A job ${BRAND.name} didn't send`)}</div>
-                      <div className="truncate text-xs text-fg-muted">{[plate ? `${plate.filament} · ${plate.pieces} pieces` : null, t?.job.name].filter(Boolean).join(" · ")}</div>
+                      <div className="truncate text-xs text-fg-muted">{plate && `${plate.filament} · ${pieces(plate.pieces)}`}</div>
                     </div>
                   </div>
                   {t && active(t) && (
@@ -549,11 +581,9 @@ export function PrinterPage() {
                       {t.stage && <div className="text-sm text-fg-secondary">{t.stage.label}</div>}
                       <Bar value={t.job.percent ?? 0} of={100} colour={t.state === "PAUSE" ? "rgb(var(--status-warn))" : "rgb(var(--accent-teal))"} className="h-2" />
                       <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-                        <Metric label="Progress" value={t.job.percent !== null ? `${t.job.percent}%` : "—"} />
-                        <Metric label="Layer" value={t.job.layer !== null && t.job.layers ? `${t.job.layer} / ${t.job.layers}` : "—"} />
-                        <Metric label="Elapsed" value={t.job.startedAt ? hours((Date.now() - new Date(t.job.startedAt).getTime()) / 3_600_000) : "—"} />
-                        <Metric label="Left" value={t.job.remainingMin !== null ? hours(t.job.remainingMin / 60) : "—"} />
-                        <Metric label="Off the bed" value={t.job.remainingMin !== null && t.state === "RUNNING" ? `~${clock(new Date(Date.now() + t.job.remainingMin * 60_000).toISOString())}` : "—"} />
+                        {jobFigures(t).map(([label, value]) => (
+                          <Metric key={label} label={label} value={value} />
+                        ))}
                       </div>
                     </>
                   )}
@@ -569,23 +599,20 @@ export function PrinterPage() {
 
           {t && (t.ams.units.length > 0 || t.ams.external) && <AmsPanel t={t} printerId={printer.id} disabled={!!off} />}
 
+          {t && (
           <div id="errors" className="scroll-mt-20">
           <Panel
             title="Printer errors"
             right={
-              t ? (
-                <span className="flex items-center gap-2">
-                  {(t.hms.length > 0 || t.printError) && <ClearError printerId={printer.id} disabled={!!off} />}
-                  <Pill tone={t.hms.length || t.printError ? "bad" : "good"} dot>
-                    {t.hms.length || t.printError ? `${t.hms.length + (t.printError ? 1 : 0)} now` : "None now"}
-                  </Pill>
-                </span>
-              ) : null
+              <span className="flex items-center gap-2">
+                {(t.hms.length > 0 || t.printError) && <ClearError printerId={printer.id} disabled={!!off} />}
+                <Pill tone={t.hms.length || t.printError ? "bad" : "good"} dot>
+                  {t.hms.length || t.printError ? `${t.hms.length + (t.printError ? 1 : 0)} now` : "None now"}
+                </Pill>
+              </span>
             }
           >
-            {!t ? (
-              <p className="px-5 py-4 text-sm text-fg-muted">Shown once the printer reports.</p>
-            ) : t.hms.length === 0 && !t.printError ? (
+            {t.hms.length === 0 && !t.printError ? (
               <p className="px-5 py-4 text-sm text-fg-muted">Nothing wrong right now. Errors show here and at the top of Printers as the printer reports them.</p>
             ) : (
               <ul className="divide-y divide-edge">
@@ -612,6 +639,7 @@ export function PrinterPage() {
             )}
           </Panel>
           </div>
+          )}
           {l?.watched && <RecentJobs printers={[{ id: printer.id, name: printer.name }]} limit={10} />}
           {l?.connection === "lan" && <Timelapses printerId={printer.id} />}
         </div>
@@ -621,24 +649,22 @@ export function PrinterPage() {
           {t && <FansPanel printerId={printer.id} t={t} disabled={!!off} />}
           {t && <DetectionPanel printerId={printer.id} t={t} disabled={!!off} />}
           {t && <MotionPanel printerId={printer.id} t={t} disabled={!!off} />}
-          <Panel title={`Up next on ${printer.name}`} right={<span className="text-xs text-fg-muted">from the Schedule</span>}>
+          <Panel title={`Up next on ${printer.name}`} right={<Link to="/schedule" className="text-sm text-accent-teal">Schedule</Link>}>
             {!tl || tl.slots.length === 0 ? (
               <p className="px-5 py-4 text-sm text-fg-muted">Nothing queued.</p>
             ) : (
               <ul className="divide-y divide-edge">
                 {tl.slots.slice(0, 5).map((s, i) => (
                   <li key={s.id} className="flex items-center gap-2.5 px-5 py-2.5 text-sm">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full filament-edge" style={{ background: s.hex }} />
-                    <PlateLink plate={s} className="min-w-0 flex-1 truncate hover:underline">
-                      {s.project} {plateNo(s.seq)} · {s.filament}
-                    </PlateLink>
-                    <span className="tabular text-xs text-fg-muted">{hours(s.hours)}</span>
-                    <SendButton printer={printer} live={l} plate={sendable(s)} primary={i === 0} />
+                    <QueueRow s={s} stacked>
+                      <SendButton printer={printer} live={l} plate={sendable(s)} primary={i === 0} />
+                    </QueueRow>
                   </li>
                 ))}
               </ul>
             )}
           </Panel>
+          {printer.access === "owner" && <NozzleCard printerId={printer.id} model={printer.model} reported={t?.nozzle ?? null} />}
           {l?.watched && <CommandLog printerId={printer.id} />}
           {l?.watched && (
             <p className="px-1 text-xs text-fg-muted">

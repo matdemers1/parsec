@@ -259,7 +259,7 @@ export function RecentJobs({ printers, limit = 8 }: { printers: { id: number; na
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
     .slice(0, limit);
   return (
-    <Panel title="Recent jobs" right={<span className="hidden text-xs text-fg-muted sm:block">Kept by {BRAND.name}, plus Bambu's own history for cloud printers</span>}>
+    <Panel title="Recent jobs">
       {rows.length === 0 ? (
         <p className="px-5 py-4 text-sm text-fg-muted">{qs.some((q) => q.isLoading) ? "Loading…" : "No jobs seen yet. They show here from the next print on."}</p>
       ) : (
@@ -268,17 +268,24 @@ export function RecentJobs({ printers, limit = 8 }: { printers: { id: number; na
             const [label, tone] = j.result ? RESULT[j.result] : ["Printing", "good" as Tone];
             return (
               <li key={`${j.printer}-${j.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-sm">
-                <span className="w-28 shrink-0 tabular text-xs text-fg-secondary">{when(j.startedAt)}</span>
-                {printers.length > 1 && <span className="w-16 shrink-0 truncate font-medium">{j.printer}</span>}
-                <span className="min-w-0 flex-1 truncate">
+                <span className="tabular text-xs text-fg-secondary sm:w-28 sm:shrink-0">{when(j.startedAt)}</span>
+                {printers.length > 1 && (
+                  <span className="min-w-0 truncate text-xs text-fg-muted sm:w-28 sm:shrink-0 sm:text-sm" title={j.printer}>
+                    {j.printer}
+                  </span>
+                )}
+                {/* On a phone the job takes the line under its time and printer. */}
+                <span className="basis-full sm:hidden" />
+                <span className="flex min-w-0 flex-1 gap-1.5 font-medium">
                   {j.plateId && j.slug ? (
-                    <Link to={`/p/${j.slug}/plates/${j.plateId}`} className="hover:underline">
-                      {j.project} {j.seq !== null && plateNo(j.seq)}
-                      {j.filament ? ` · ${j.filament}` : ""}
+                    <Link to={`/p/${j.slug}/plates/${j.plateId}`} className="flex min-w-0 gap-1.5 hover:underline">
+                      <span className="truncate">{j.project}</span>
+                      {j.seq !== null && <span className="tabular">{plateNo(j.seq)}</span>}
                     </Link>
                   ) : (
-                    j.name
+                    <span className="truncate">{j.name}</span>
                   )}
+                  {j.filament && <span className="hidden shrink-0 font-normal text-fg-muted sm:inline">{j.filament}</span>}
                 </span>
                 <Pill tone={tone} dot>
                   {label}

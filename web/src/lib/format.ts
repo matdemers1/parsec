@@ -1,6 +1,6 @@
-import { hours, plateNo } from "../../../src/shared/format.ts";
+import { hours, pieces, plateNo } from "../../../src/shared/format.ts";
 
-export { hours, plateNo };
+export { hours, pieces, plateNo };
 export const kg = (g: number) => (g >= 10_000 ? `${(g / 1000).toFixed(0)} kg` : g >= 1000 ? `${(g / 1000).toFixed(1)} kg` : `${Math.round(g)} g`);
 export const int = (n: number) => Math.round(n).toLocaleString("en-US");
 export const pct = (n: number, digits = 1) => `${n.toFixed(digits)}%`;

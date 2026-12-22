@@ -4,6 +4,20 @@ I sampled pixels in both themes. Surfaces are true neutral grey (dark 18/27/35/4
 
 Screenshot artefact, not a bug: on full-page captures the sidebar stops at 900 px (and the phone tab bar sits mid-page) because they are `sticky h-screen` / `fixed`. I ignored this below.
 
+## Settled in 1.20.0 (T-33.3, first pass: Home, Schedule, Printers and the printer page)
+
+Every finding under `home`, `schedule`, `printers` and `printer-x1c` below is fixed, by 1.16.0, 1.17.0 or 1.20.0, except
+these, left as they are on purpose:
+
+- **Needs attention stays folded and last on Home.** That was the owner's choice on 2026-12-06: most of it you know, or it
+  can wait. Closed, it now names the most urgent item instead of "What stops a printer first". What has to be answered
+  (the check after a print) asks on its own since 1.18.0.
+- **Swatches are still small spans in places**, not all `Swatch`. They share `.filament-edge`, so they look the same.
+- **No arrows to move the Schedule's dates.** The plan always starts now, so there's nothing before it to go back to, and
+  2 weeks is as far as it goes. The dates are plain text, so they no longer look like a button.
+
+`projects`, `new-project` and `filament` are later passes.
+
 ## home
 - [S2] [page: Workspace.tsx PrinterNow] (all) Printer cards read "X1 Carbon  X1 Carbon" and "H2S  H2S": the name is repeated as the model. The same thing happens on Printers and the printer page → hide the model line when it equals the name, or show the short code (X1C).
 - [S1] [shared: Printers.tsx stateOf] (all) Both printers carry an amber **"Free"** pill. These printers are not connected, so "Free" is a guess from the plan, and amber reads as a warning. On Printers it sits right next to "Not watched", which contradicts it → when unwatched say "Ready for next plate (plan)" in muted or teal, and keep amber for things that need action.

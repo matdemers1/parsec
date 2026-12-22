@@ -150,6 +150,21 @@ describe("sharing a printer", () => {
     const guestView = (await j(req("/api/schedule", { cookie: guest.cookie }))).printers.find((p: { id: number }) => p.id === printer);
     expect(guestView.slots.map((s: { projectId: number }) => s.projectId)).toEqual([h.id, guestId, guestId]);
     expect(guestView.slots[0]).toMatchObject({ slug: "", project: "Someone else's project" });
+    // Nor is it in the printer's history, where the file it printed carries the project's name.
+    const [mine] = await sql<{ id: number }[]>`select id from plates where project_id = ${h.id} and printer_id = ${printer} limit 1`;
+    await sql`insert into printer_jobs (printer_id, plate_id, name, started_at, ended_at, result) values (${printer}, ${mine.id}, 'parsec-host-prints-X1C-0001-black', now() - interval '2 hours', now(), 'finished')`;
+    const history = async (cookie: string) => (await j(req(`/api/printers/${printer}/jobs`, { cookie })))[0];
+    expect(await history(guest.cookie)).toMatchObject({ slug: "", project: "Someone else's project", name: "Someone else's plate" });
+    expect(await history(host.cookie)).toMatchObject({ name: "parsec-host-prints-X1C-0001-black" });
+    // Nor in its live status while it prints.
+    await sql`update printers set connection = 'lan' where id = ${printer}`;
+    await sql`insert into printer_status (printer_id, connected, plate_id, report, report_at, updated_at) values (${printer}, true, ${mine.id}, ${sql.json({ gcode_state: "RUNNING", subtask_name: "parsec-host-prints-X1C-0001-black", mc_percent: 40 })}, now(), now())
+      on conflict (printer_id) do update set connected = true, plate_id = excluded.plate_id, report = excluded.report, report_at = now(), updated_at = now()`;
+    const live = async (cookie: string) => (await j(req("/api/printers/live", { cookie }))).find((p: { id: number }) => p.id === printer).telemetry.job;
+    expect(await live(guest.cookie)).toMatchObject({ name: null, percent: 40 });
+    expect(await live(host.cookie)).toMatchObject({ name: "parsec-host-prints-X1C-0001-black", percent: 40 });
+    await sql`delete from printer_status where printer_id = ${printer}`;
+    await sql`update printers set connection = 'none' where id = ${printer}`;
     // And the hands-on jobs on it are the owner's, not theirs.
     expect((await j(req("/api/schedule", { cookie: guest.cookie }))).jobs.filter((x: { printerId: number }) => x.printerId === printer)).toEqual([]);
   });

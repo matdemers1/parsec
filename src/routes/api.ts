@@ -1551,7 +1551,8 @@ function accountRoutes() {
     const userId = c.get("userId")!;
     const see = sql`(p.owner_id = ${userId} or pj.public or exists (select 1 from project_access m where m.project_id = pj.id and m.user_id = ${userId}))`;
     const rows = await sql`
-      select j.id, j.name, j.started_at as "startedAt", j.ended_at as "endedAt", j.result, j.print_error as "printError",
+      -- A file name says which project it's from, so one you can't see keeps that to itself too.
+      select j.id, case when pj.id is null or ${see} then j.name else 'Someone else''s plate' end as name, j.started_at as "startedAt", j.ended_at as "endedAt", j.result, j.print_error as "printError",
         pl.id as "plateId", pl.seq,
         -- Someone else's project on a shared printer isn't named (PARSEC-P-19).
         case when ${see} then pj.slug else '' end as slug,

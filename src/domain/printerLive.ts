@@ -18,6 +18,8 @@ interface Row {
   report_at: Date | null;
   access: PrinterAccess;
   owner: string;
+  /** What it prints is from a project this person can't see. */
+  hidden: boolean;
 }
 
 /**
@@ -28,7 +30,12 @@ export async function printersLive(sql: Sql, userId: string, onlyId?: number): P
   const rows = await sql<Row[]>`
     select p.id, p.code, p.name, p.model, p.connection, coalesce(l.serial, pc.serial, pr.serial) as serial, s.connected, s.error, s.report, s.report_at,
       case when p.owner_id = ${userId} then 'owner' else sh.access end as access,
-      coalesce(nullif(o.display_name, ''), o.email) as owner
+      coalesce(nullif(o.display_name, ''), o.email) as owner,
+      -- Someone else's project on a shared printer isn't named (PARSEC-P-19), and the job's file name would name it.
+      p.owner_id <> ${userId} and exists (
+        select 1 from plates pl join projects pj on pj.id = pl.project_id
+        where pl.id = s.plate_id and not pj.public and not exists (select 1 from project_access m where m.project_id = pj.id and m.user_id = ${userId})
+      ) as hidden
     from printers p left join printer_lan l on l.printer_id = p.id left join printer_cloud pc on pc.printer_id = p.id left join printer_relay pr on pr.printer_id = p.id left join printer_status s on s.printer_id = p.id
     join users o on o.id = p.owner_id join users me on me.id = ${userId}
     left join printer_access sh on sh.printer_id = p.id and sh.user_id = ${userId}
@@ -39,6 +46,7 @@ export async function printersLive(sql: Sql, userId: string, onlyId?: number): P
     const mem = latestReports.get(r.id);
     const report = watched ? (mem?.report ?? r.report) : null;
     const at = mem?.at ?? r.report_at;
+    const telemetry = report ? parseTelemetry(report, familyPrefix(r.model, r.serial)) : null;
     return {
       id: r.id,
       code: r.code,
@@ -49,7 +57,7 @@ export async function printersLive(sql: Sql, userId: string, onlyId?: number): P
       connected: watched && !!r.connected,
       error: watched ? r.error : null,
       updatedAt: watched && at ? at.toISOString() : null,
-      telemetry: report ? parseTelemetry(report, familyPrefix(r.model, r.serial)) : null,
+      telemetry: telemetry && r.hidden ? { ...telemetry, job: { ...telemetry.job, name: null } } : telemetry,
       // Shared printers (PARSEC-P-19): your access, and whose it is.
       access: r.access,
       owner: r.owner,

@@ -36,8 +36,8 @@ const DOT: Record<Tone, string> = { good: "bg-status-good", warn: "bg-status-war
 
 export function Pill({ tone = "muted", dot, children, title }: { tone?: Tone; dot?: boolean; children: ReactNode; title?: string }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium ${TONE[tone]}`} title={title}>
-      {dot && <span className={`h-1.5 w-1.5 rounded-full ${DOT[tone]}`} />}
+    <span className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium ${TONE[tone]}`} title={title}>
+      {dot && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT[tone]}`} />}
       {children}
     </span>
   );
@@ -58,8 +58,8 @@ export function statusOf(p: Pick<WorkspaceProject, "status" | "pausedOn" | "shor
 export function StatusPill({ project }: { project: Pick<WorkspaceProject, "status" | "pausedOn" | "short"> }) {
   const s = statusOf(project);
   return (
-    <Pill tone={s.tone} dot>
-      {s.label}
+    <Pill tone={s.tone} dot title={s.label}>
+      <span className="truncate">{s.label}</span>
     </Pill>
   );
 }
@@ -255,7 +255,7 @@ export function Panel({ title, right, children, className = "" }: { title?: Reac
 }
 
 export const dayMonth = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 /** Where you are in an import (PARSEC-T-16.7): upload, review, add to the queue. */
 export function ImportSteps({ step }: { step: 1 | 2 | 3 }) {

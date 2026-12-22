@@ -246,11 +246,64 @@ export function Field({ label, hint, error, className = "", children }: { label:
   );
 }
 
+/**
+ * Opens `el` in the browser's top layer, so a card that hides its overflow can't cut it off, and keeps it by its button
+ * while the page moves: under it, or above when there's no room. A press outside calls `away`.
+ */
+function openBeside(el: HTMLElement, button: Element, side: "left" | "right", away: (target: Node) => void) {
+  el.showPopover();
+  const place = () => {
+    const at = button.getBoundingClientRect();
+    const up = at.bottom + el.offsetHeight + 8 > innerHeight && at.top > el.offsetHeight + 8;
+    el.style.top = `${up ? at.top - el.offsetHeight - 4 : at.bottom + 4}px`;
+    el.style.left = `${Math.max(8, Math.min(side === "left" ? at.left : at.right - el.offsetWidth, innerWidth - el.offsetWidth - 8))}px`;
+  };
+  place();
+  const press = (e: MouseEvent) => away(e.target as Node);
+  document.addEventListener("mousedown", press);
+  window.addEventListener("scroll", place, true);
+  window.addEventListener("resize", place);
+  return () => {
+    document.removeEventListener("mousedown", press);
+    window.removeEventListener("scroll", place, true);
+    window.removeEventListener("resize", place);
+  };
+}
+
+const POPOVER = "fixed inset-auto m-0 max-h-[80vh] overflow-y-auto rounded-lg border border-edge-strong bg-surface-raised text-left text-fg shadow-lg";
+
+/** More about one thing on the page, beside it: `at` is the button that opened it. Escape or a press outside closes it. */
+export function Popover({ at, label, onClose, children, width = "w-72" }: { at: HTMLElement; label: string; onClose: () => void; children: ReactNode; width?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const shut = useRef(onClose);
+  shut.current = onClose;
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const stop = openBeside(el, at, "left", (t) => !el.contains(t) && !at.contains(t) && shut.current());
+    el.focus({ preventScroll: true });
+    return stop;
+  }, [at]);
+  return (
+    <div
+      ref={box}
+      popover="manual"
+      role="dialog"
+      aria-label={label}
+      tabIndex={-1}
+      className={`${POPOVER} p-4 focus:outline-none ${width}`}
+      onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose(), at.focus())}
+      onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && e.relatedTarget !== at && onClose()}
+    >
+      {children}
+    </div>
+  );
+}
+
 const MenuCtx = createContext<(focus?: boolean) => void>(() => {});
 
 /**
  * A row's extra actions behind one button. Arrow keys move through it; picking one, Escape or a click away closes
- * it. It opens in the browser's top layer, so a card that hides its overflow can't cut it off.
+ * it.
  */
 export function Menu({ label, children, className = "btn-ghost btn-sm", trigger, width = "w-56" }: { label: string; children: ReactNode; className?: string; trigger?: ReactNode; width?: string }) {
   const [open, setOpen] = useState(false);
@@ -265,25 +318,9 @@ export function Menu({ label, children, className = "btn-ghost btn-sm", trigger,
     const button = box.current?.querySelector("[aria-haspopup]");
     const el = list.current;
     if (!open || !button || !el) return;
-    el.showPopover();
-    // Under the button and flush with its right edge; above it, or further right, when there's no room.
-    const place = () => {
-      const at = button.getBoundingClientRect();
-      const up = at.bottom + el.offsetHeight + 8 > innerHeight && at.top > el.offsetHeight + 8;
-      el.style.top = `${up ? at.top - el.offsetHeight - 4 : at.bottom + 4}px`;
-      el.style.left = `${Math.min(Math.max(8, at.right - el.offsetWidth), innerWidth - el.offsetWidth - 8)}px`;
-    };
-    place();
+    const stop = openBeside(el, button, "right", (t) => !box.current?.contains(t) && close(false));
     items()[0]?.focus({ preventScroll: true });
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && close(false);
-    document.addEventListener("mousedown", away);
-    window.addEventListener("scroll", place, true);
-    window.addEventListener("resize", place);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      window.removeEventListener("scroll", place, true);
-      window.removeEventListener("resize", place);
-    };
+    return stop;
   }, [open, close]);
   const key = (e: ReactKeyboardEvent) => {
     if (!open) return;
@@ -309,7 +346,7 @@ export function Menu({ label, children, className = "btn-ghost btn-sm", trigger,
         )}
       </button>
       {open && (
-        <div ref={list} popover="manual" role="menu" aria-label={label} className={`fixed inset-auto m-0 max-h-[80vh] overflow-y-auto rounded-lg border border-edge-strong bg-surface-raised p-1 text-left text-fg shadow-lg ${width}`}>
+        <div ref={list} popover="manual" role="menu" aria-label={label} className={`${POPOVER} p-1 ${width}`}>
           <MenuCtx.Provider value={close}>{children}</MenuCtx.Provider>
         </div>
       )}

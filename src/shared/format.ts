@@ -6,5 +6,7 @@ export const hours = (h: number) => {
   const whole = Math.round(min / 60);
   return whole % 24 ? `${Math.floor(whole / 24)}d ${whole % 24}h` : `${whole / 24}d`;
 };
+/** "1 piece", "12 pieces". */
+export const pieces = (n: number) => `${n} ${n === 1 ? "piece" : "pieces"}`;
 /** A plate's number where its printer is already clear, e.g. '#0042'. Numbers run per printer. */
 export const plateNo = (seq: number) => `#${String(seq).padStart(4, "0")}`;

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, NOZZLE_TYPES, type MyPrinter, type NozzleType } from "../lib/api.ts";
 import type { Telemetry } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
+import { Panel } from "./ui.tsx";
 
 /**
  * A printer's nozzle (PARSEC-T-22.3): the size its parts are sliced for, and what it's made of, which decides the
@@ -26,8 +27,8 @@ export function NozzleCard({ printerId, model, reported }: { printerId: number; 
   const type = p.nozzleType ?? null;
   const differs = reported && ((reported.diameter !== null && reported.diameter !== p.nozzle && sizes.includes(reported.diameter)) || (reported.material && reported.material !== type));
   return (
-    <section className="card flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm">
-      <b>Nozzle</b>
+    <Panel title="Nozzle">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4 text-sm">
       <label className="flex items-center gap-2">
         <span className="text-fg-muted">Size</span>
         <select className="input input-sm w-auto" aria-label="Nozzle size" value={p.nozzle} disabled={save.isPending} onChange={(e) => save.mutate({ nozzle: Number(e.target.value) })}>
@@ -41,8 +42,8 @@ export function NozzleCard({ printerId, model, reported }: { printerId: number; 
       <label className="flex items-center gap-2">
         <span className="text-fg-muted">Made of</span>
         <select className="input input-sm w-auto" aria-label="Nozzle material" value={type ?? ""} disabled={save.isPending} onChange={(e) => save.mutate({ nozzleType: (e.target.value || null) as NozzleType | null })}>
-          <option value="">Not sure (stainless)</option>
-          {NOZZLE_TYPES.map((n) => (
+          <option value="">Stainless steel (default)</option>
+          {NOZZLE_TYPES.filter((n) => n.id !== "stainless_steel" || type === n.id).map((n) => (
             <option key={n.id} value={n.id}>
               {n.name}
             </option>
@@ -59,7 +60,8 @@ export function NozzleCard({ printerId, model, reported }: { printerId: number; 
           Use what it reports: {reported!.label}
         </button>
       )}
-      {sizes.length < 2 && <span className="text-xs text-fg-muted">Other sizes appear once the slicer service is running.</span>}
-    </section>
+      {sizes.length < 2 && <span className="text-xs text-fg-muted">Only {sizes[0]} mm is available right now.</span>}
+      </div>
+    </Panel>
   );
 }

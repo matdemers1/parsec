@@ -7,6 +7,33 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.20.0 — 2026-12-21
+
+### Better
+
+- **Home** shows the next thing to do at the printer on a computer too, not only on a phone. A printer that's free shows
+  the plate it prints next, in 3D, with a button to open it. Projects line up, say what they need in fewer words, and
+  show their status on a phone.
+- **The Schedule on a phone** is a list: each printer's plates in order, with when they print and what to load. On a
+  computer, press a plate to see when it prints, why it's there and what to load first; that used to need a mouse to
+  hover with.
+- **Printers** say how they're doing once instead of three times, and one that isn't answering no longer shows a big
+  black box where its camera would be. "Add a printer" opens when you ask for it, and "Set up live status" takes you
+  straight to that printer's connection.
+- **A printer's page** opens on what it's doing now. Its nozzle settings moved down, and errors only show for a printer
+  that reports them.
+- Plate numbers are never cut off in a queue or a list of jobs, and times read "4:16 AM", not "04:16 AM".
+- With no printers yet, Home, Schedule and Printers say so and offer the next step.
+
+### Fixed
+
+- On a printer someone shared with you, the job history and live status gave away the name of a project you can't see,
+  through the name of the file it printed. They no longer do.
+
+### Behind the scenes
+
+- The demo data's printing plate reports its time left, and its AMS shows the spool that's really in use.
+
 ## 1.19.0 — 2026-12-21
 
 ### New

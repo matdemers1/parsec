@@ -6,16 +6,17 @@ import { PowerSettings } from "../components/PowerSettings.tsx";
 import { Relays } from "../components/Relays.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Bar, Loading, Spinner } from "../components/bits.tsx";
 import { api, PLAN_BLURBS, type AccountPlan, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
 import { seesAdmin, useSession } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
-import { PageHead, Pill } from "../components/ui.tsx";
+import { PageHead, Panel, Pill } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
 import { BRAND, supportLine } from "../lib/brand.ts";
 import { ago } from "../lib/format.ts";
+import { MODEL_NAMES } from "../lib/printers.ts";
 import { Check, useAsk } from "../components/dialog.tsx";
 
 /**
@@ -430,15 +431,29 @@ export function PrinterManager() {
   const [pick, setHow] = useState<"bambu" | "model">("bambu");
   const how = caps.bambuCloud ? pick : "model";
   const [sharing, setSharing] = useState<number | null>(null);
+  const [openAdd, setAdding] = useState<boolean | null>(null);
+  const { hash } = useLocation();
+  // #add-printer opens the form and #connect-<id> that printer's connection, once the list is here to scroll to.
+  const loaded = !!mine.data;
+  useEffect(() => {
+    if (!loaded) return;
+    const connect = /^#connect-(\d+)$/.exec(hash);
+    if (connect) setWatching(Number(connect[1]));
+    if (hash === "#add-printer") setAdding(true);
+    if (connect || hash === "#add-printer" || hash === "#manage") requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" }));
+  }, [hash, loaded]);
   const refresh = () => void qc.invalidateQueries();
   const own = (mine.data ?? []).filter((p) => p.access === "owner");
   const shared = (mine.data ?? []).filter((p) => p.access !== "owner");
+  // With no printer of your own there's nothing to manage yet, so the form is what you came for.
+  const adding = openAdd ?? (loaded && own.length === 0);
   const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
   const add = useMutation({
     mutationFn: () => api<MyPrinter>("/api/printers", { method: "POST", json: { model } }),
     onSuccess: (p) => {
       toast({ text: `${p.name} added. Turn it on for a project in that project's Settings.`, tone: "good" });
       setModel("");
+      setAdding(false);
       refresh();
     },
     onError,
@@ -447,8 +462,15 @@ export function PrinterManager() {
   const remove = useMutation({ mutationFn: (id: number) => api(`/api/printers/${id}`, { method: "DELETE" }), onSuccess: refresh, onError });
   const chosen = lib.data?.find((p) => p.key === model);
   return (
-    <section className="card space-y-3 p-4">
-      <h2 className="text-base font-semibold">Manage printers</h2>
+    <Panel
+      title="Manage printers"
+      right={
+        <button className="btn-ghost btn-sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          {adding ? "Close" : "Add a printer"}
+        </button>
+      }
+    >
+      <div className="space-y-3 p-4">
       {!mine.data ? (
         <Loading inline q={mine} what="your printers" />
       ) : own.length === 0 ? (
@@ -456,16 +478,16 @@ export function PrinterManager() {
       ) : (
         <ul className="space-y-2">
           {own.map((p) => (
-            <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-sunken px-3 py-2 text-sm">
+            <li key={p.id} id={`connect-${p.id}`} className="flex scroll-mt-20 flex-wrap items-center gap-2 rounded-xl bg-surface-sunken px-3 py-2.5 text-sm">
               <span className="min-w-0 flex-1 basis-full sm:basis-56">
-                <b>{p.name}</b> <span className="font-mono text-xs text-fg-muted">{p.code.toUpperCase()}</span>{" "}
+                <b>{p.name}</b> <span className="text-xs text-fg-muted">{MODEL_NAMES[p.model] ?? p.model.toUpperCase()}</span>{" "}
                 <Pill tone={p.connection === "none" ? "muted" : "teal"}>{CONNECTION_NAME[p.connection]}</Pill>
                 <span className="block text-xs text-fg-muted tabular">
                   {p.bed.x}×{p.bed.y}×{p.bed.z} mm{p.projects.length > 0 && ` · ${p.projects.join(", ")}`}
                 </span>
               </span>
               <button
-                className="btn-quiet btn-sm"
+                className="btn-ghost btn-sm"
                 onClick={async () => {
                   const name = await prompt({ title: `Rename ${p.name}`, label: "Name", value: p.name, action: "Rename", check: (v) => !v && "Give it a name" });
                   if (name) rename.mutate({ id: p.id, name });
@@ -473,14 +495,14 @@ export function PrinterManager() {
               >
                 Rename
               </button>
-              <button className="btn-quiet btn-sm" onClick={() => setWatching(watching === p.id ? null : p.id)} aria-expanded={watching === p.id}>
+              <button className="btn-ghost btn-sm" onClick={() => setWatching(watching === p.id ? null : p.id)} aria-expanded={watching === p.id}>
                 Connection
               </button>
-              <button className="btn-quiet btn-sm" onClick={() => setSharing(sharing === p.id ? null : p.id)} aria-expanded={sharing === p.id}>
+              <button className="btn-ghost btn-sm" onClick={() => setSharing(sharing === p.id ? null : p.id)} aria-expanded={sharing === p.id}>
                 {p.shares ? `Shared with ${p.shares}` : "Share"}
               </button>
               {p.projects.length === 0 && (
-                <button className="btn-quiet btn-sm text-status-bad" onClick={async () => (await confirm({ title: `Remove ${p.name}?`, body: `${BRAND.name} stops watching it and forgets its connection. Add it again any time.`, action: "Remove printer", bad: true })) && remove.mutate(p.id)}>
+                <button className="btn-bad btn-sm" onClick={async () => (await confirm({ title: `Remove ${p.name}?`, body: `${BRAND.name} stops watching it and forgets its connection. Add it again any time.`, action: "Remove printer", bad: true })) && remove.mutate(p.id)}>
                   Remove
                 </button>
               )}
@@ -508,8 +530,9 @@ export function PrinterManager() {
           </ul>
         </div>
       )}
-      <div className="space-y-3 border-t border-edge pt-3">
-        <div className="text-sm font-semibold">Add a printer</div>
+      {adding && (
+      <div id="add-printer" className="scroll-mt-20 space-y-3 border-t border-edge pt-3">
+        <h3 className="text-sm font-semibold">Add a printer</h3>
         {caps.bambuCloud ? (
           <div role="radiogroup" aria-label="How to add it" className="flex flex-col gap-2 sm:flex-row">
             {ADD_WAYS.map(([k, label, sub]) => (
@@ -526,7 +549,6 @@ export function PrinterManager() {
           </>
         )}
         {how === "bambu" && <BambuAccount embedded />}
-      </div>
       {how === "model" && (
         <div className="flex flex-col gap-2 sm:flex-row">
         <select className="input min-w-0 flex-1" aria-label="Printer model" value={model} onChange={(e) => setModel(e.target.value)}>
@@ -548,7 +570,10 @@ export function PrinterManager() {
           {chosen.extruders > 1 && `. Two nozzles: ${BRAND.name} plans one filament per plate, and Bambu Studio may ask how many nozzles are fitted when you open a plate's 3MF.`}
         </p>
       )}
-    </section>
+      </div>
+      )}
+      </div>
+    </Panel>
   );
 }
 

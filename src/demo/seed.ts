@@ -584,8 +584,8 @@ async function writeJobs(
 /** What the Printers page shows now: one printing, one idle with a plate to check in, one that can't be reached. */
 async function printerState(sql: Sql, printer: Record<string, { id: number; code: string; name: string }>, jobs: { printerId: number; plateId: number | null; name: string; end: number }[], jobIds: number[], r: ReturnType<typeof rng>, now: number) {
   const running = jobs.find((j) => j.end === 0 && j.printerId === printer.x1c.id);
-  const ams = (trays: { type: string; colour: string; remain: number }[]) => ({
-    tray_now: "0",
+  const ams = (loaded: number, trays: { type: string; colour: string; remain: number }[]) => ({
+    tray_now: String(loaded),
     ams: [{ id: "0", humidity: "3", temp: "24.6", tray: trays.map((t, i) => ({ id: String(i), tray_type: t.type, tray_sub_brands: t.type === "PLA" ? "PLA Basic" : "PETG HF", tray_color: `${t.colour}FF`, remain: t.remain, tray_weight: "1000" })) }],
   });
   const base = { stg_cur: 0, spd_lvl: 2, spd_mag: 100, wifi_signal: "-52dBm", nozzle_diameter: "0.4", nozzle_type: "hardened_steel", lights_report: [{ node: "chamber_light", mode: "on" }], _modules: [{ name: "ota", sw_ver: "01.08.02.00" }], hms: [], print_error: 0 };
@@ -603,7 +603,7 @@ async function printerState(sql: Sql, printer: Record<string, { id: number; code
     bed_target_temper: 55,
     chamber_temper: 33,
     cooling_fan_speed: "12",
-    ams: ams([
+    ams: ams(2, [
       { type: "PLA", colour: "FFFFFF", remain: 71 },
       { type: "PLA", colour: "000000", remain: 14 },
       { type: "PLA", colour: "8E9089", remain: 58 },
@@ -621,19 +621,19 @@ async function printerState(sql: Sql, printer: Record<string, { id: number; code
     bed_temper: 31,
     bed_target_temper: 0,
     chamber_temper: 24,
-    ams: ams([
-      { type: "PETG", colour: "FFFFFF", remain: 88 },
+    ams: ams(0, [
+      { type: "PLA", colour: "8E9089", remain: 88 },
       { type: "PETG", colour: "000000", remain: 7 },
       { type: "PETG", colour: "C12E1F", remain: 100 },
       { type: "PETG", colour: "8E9089", remain: 40 },
     ]),
   };
-  const put = (p: { id: number }, s: { connected: boolean; error?: string | null; state?: string; job?: string; percent?: number; report?: unknown; at: number }) => sql`
-    insert into printer_status (printer_id, connected, error, state, job, percent, updated_at, report, report_at)
-    values (${p.id}, ${s.connected}, ${s.error ?? null}, ${s.state ?? null}, ${s.job ?? null}, ${s.percent ?? null}, ${new Date(s.at)}, ${s.report ? sql.json(s.report as never) : null}, ${new Date(s.at)})
+  const put = (p: { id: number }, s: { connected: boolean; error?: string | null; state?: string; job?: string; percent?: number; left?: number; report?: unknown; at: number }) => sql`
+    insert into printer_status (printer_id, connected, error, state, job, percent, remaining_min, updated_at, report, report_at)
+    values (${p.id}, ${s.connected}, ${s.error ?? null}, ${s.state ?? null}, ${s.job ?? null}, ${s.percent ?? null}, ${s.left ?? null}, ${new Date(s.at)}, ${s.report ? sql.json(s.report as never) : null}, ${new Date(s.at)})
     on conflict (printer_id) do update set connected = excluded.connected, error = excluded.error, state = excluded.state, job = excluded.job, percent = excluded.percent,
-      updated_at = excluded.updated_at, report = excluded.report, report_at = excluded.report_at`;
-  await put(printer.x1c, { connected: true, state: "RUNNING", job: x1c.subtask_name, percent: 62, report: x1c, at: now - 20_000 });
+      remaining_min = excluded.remaining_min, updated_at = excluded.updated_at, report = excluded.report, report_at = excluded.report_at`;
+  await put(printer.x1c, { connected: true, state: "RUNNING", job: x1c.subtask_name, percent: 62, left: x1c.mc_remaining_time, report: x1c, at: now - 20_000 });
   await put(printer.h2s, { connected: true, state: "FINISH", job: h2s.subtask_name, percent: 100, report: h2s, at: now - 45_000 });
   await put(printer.p1s, { connected: false, error: "couldn't reach the printer: no answer on the network for 3 hours", at: now - 3 * HOUR });
   // Counters and events for Stats: print hours, spool changes, a few warnings.

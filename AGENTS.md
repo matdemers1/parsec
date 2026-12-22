@@ -147,12 +147,13 @@ no entry.
   - `components/bits.tsx`: `if (!q.data) return <Loading q={q} what="the plates" />` covers loading and failure (add
     `inline` in a panel; `q` can be a list); `Empty` (title, one sentence, one action) when there's nothing yet.
   - `components/dialog.tsx`: `Dialog`, `useAsk()` for `confirm` and `prompt` (lint bans the browser's own), `Menu` for a
-    row's extra actions, `Switch` for what takes effect at once, `Check` for a choice that waits for Save, `Field`.
-    Prefer an Undo toast to a question when the action can be undone.
+    row's extra actions, `Popover` for more about one thing beside the button that opened it (never only a `title`,
+    which a phone can't show), `Switch` for what takes effect at once, `Check` for a choice that waits for Save,
+    `Field`. Prefer an Undo toast to a question when the action can be undone.
   - `components/ui.tsx`: `PageHead`, `Panel`, `DataTable` (cards on a phone; `fit` for a few narrow columns), `LinkTabs`
     and `Tabs` to move between views, `Segmented` for a choice.
-  - `src/shared/format.ts` (also through `web/src/lib/format.ts`): `hours()` for every duration and `plateNo()` for every
-    plate number, server text included.
+  - `src/shared/format.ts` (also through `web/src/lib/format.ts`): `hours()` for every duration, `plateNo()` for every
+    plate number and `pieces()` for how many pieces, server text included.
   - `web/src/index.css`: `.btn-primary/-ghost/-bad/-quiet`, `.btn-danger` (the last step of a question), `.btn-sm`,
     `.icon-btn`, `.input`, `.label`, `.title`/`.title-tab`, `.filament-edge` on anything painted in a filament's colour.
     Numbers are `tabular`; `font-mono` is for codes, file names and things to copy. Pages are full width, or `max-w-3xl`

@@ -128,7 +128,7 @@ describe("asking for an account (approval)", () => {
   it("closed: requests are refused, invites still work", async () => {
     expect(await j(req("/api/admin/settings", { method: "PUT", cookie: admin, json: { signupMode: "closed" } }))).toMatchObject({ signupMode: "closed" });
     expect((await request("late@parsec.test")).status).toBe(403);
-    const inv = await j(req("/api/invites", { method: "POST", cookie: admin, json: { note: "Robin" } }));
+    const inv = await j(req("/api/invites", { method: "POST", cookie: admin, json: { note: "Casey" } }));
     const token = new URL(inv.url).pathname.split("/").pop()!;
     const r = await request("robin@parsec.test", { invite: token });
     expect(r.status).toBe(200);

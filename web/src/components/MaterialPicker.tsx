@@ -47,7 +47,7 @@ export function MaterialPicker({ value, onChange, disabled, label = "Material" }
           </optgroup>
         ))}
       </select>
-      {source === "seed" && <span className="text-xs text-fg-muted">More filaments appear once the slicer service is running.</span>}
+      {source === "seed" && <span className="text-xs text-fg-muted">Only the common filaments are available right now.</span>}
     </span>
   );
 }
