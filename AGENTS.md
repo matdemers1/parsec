@@ -328,9 +328,10 @@ no entry.
 ## Contributions
 
 Outside pull requests go against `canary` and need the contributor agreement (`CLA.md`), signed by a comment that
-CLA Assistant Lite (`.github/workflows/cla.yml`) records in the `cla-signatures` branch. `CONTRIBUTING.md` carries the
-self-hosting promise: nothing may be built hosted-only except the hosting itself and what only a shared server needs
-(billing, sign-up). Check a change against it.
+CLA Assistant Lite (`.github/workflows/cla.yml`) records in the `cla-signatures` branch. The bot doesn't notice a new
+pull request by itself: comment `recheck` on it and the bot asks for the signature. Someone who signed before the bot
+asked is recorded by one more `recheck`. `CONTRIBUTING.md` carries the self-hosting promise: nothing may be built
+hosted-only except the hosting itself and what only a shared server needs (billing, sign-up). Check a change against it.
 
 ## Related
 
