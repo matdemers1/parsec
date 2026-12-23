@@ -34,7 +34,7 @@ export function StartShelf({ shelf }: { shelf: Shelf }) {
   return (
     <div className="space-y-6">
       <PageHead title="Count your filament once" sub="After this, every finished plate takes its grams off by itself." />
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         <section className="rounded-[22px] bg-surface-raised px-6 py-4 max-sm:px-4" aria-label="What you have">
           {rows.length === 0 && <p className="py-3 text-sm text-fg-secondary">Add each color you have with how much is left, or start empty and scan boxes as you open them.</p>}
           <ul>
@@ -82,7 +82,7 @@ export function StartShelf({ shelf }: { shelf: Shelf }) {
             </Popover>
           )}
         </section>
-        <aside className="rounded-[22px] bg-surface-raised p-6">
+        <aside aria-label="In short" className="rounded-[22px] bg-surface-raised p-6">
           <h2 className="text-xl font-semibold tabular">{counts.length ? `${coloursOf(counts.length)}, ${kg(total)}` : "Nothing counted yet"}</h2>
           {shelf.starting.length > 0 && <p className="mt-2 text-sm text-fg-secondary">These come from your projects. Where two counted the same color, {BRAND.name} takes the bigger count, since it's probably the same spool.</p>}
           <div className="mt-5 space-y-2.5">

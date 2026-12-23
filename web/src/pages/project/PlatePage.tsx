@@ -172,7 +172,7 @@ export default function PlatePage() {
             </ul>
           </section>
         </div>
-        <aside className="space-y-4">
+        <aside aria-label="About this plate" className="space-y-4">
           <section className="card p-5" aria-label="Uses">
             <h2 className="mb-3 section">Uses</h2>
             <div className="space-y-3">

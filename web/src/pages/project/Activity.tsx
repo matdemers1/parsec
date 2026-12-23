@@ -64,7 +64,7 @@ export default function Activity() {
   const shown = days.slice(0, n);
   const older = days.length > shown.length || q.hasNextPage;
   return (
-    <div className="flex flex-col items-start gap-5 lg:flex-row">
+    <div className="flex flex-col items-start gap-5 xl:flex-row">
       <div className="w-full min-w-0 flex-1">
         {canEdit && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -229,7 +229,7 @@ function Summary({ days }: { days: Day[] }) {
   const top = Math.max(1, ...week.map((d) => d.plates));
   const colours = o?.byColour ?? [];
   return (
-    <aside aria-label="In short" className="w-full shrink-0 space-y-5 lg:sticky lg:top-6 lg:w-[340px]">
+    <aside aria-label="In short" className="w-full shrink-0 space-y-5 xl:sticky xl:top-6 xl:w-[340px]">
       {sum("plates") > 0 && (
         <section className="card p-6">
           <h2 className="text-xl font-semibold">{plates(sum("plates"))} in 7 days</h2>

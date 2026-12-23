@@ -348,7 +348,7 @@ roles (Admin, Maker, Member, Viewer) can't be changed; custom roles can.
 | `GET …/users/:id/holdings`, `POST …/hand-over`, `DELETE /api/admin/users/:id`, `GET …/users/:id/export` | Offboarding: what they own, give it to someone (`{ to }`), delete (`{ confirm: email, deleteOwned? }`), their data as a zip |
 | `GET /api/admin/invites`, `DELETE …/invites/:id` | Open site invite links |
 | `GET`/`PUT /api/admin/security` | `{ require2fa: "off"\|"admins"\|"everyone", graceDays, passwordMin, idleMinutes, sessionMaxDays, tokenMaxDays, lockoutAfter, lockoutMinutes }` (null: no limit). `GET` adds `without` (people with no two-step sign-in) and `endlessTokens` |
-| `GET /api/admin/sessions`, `DELETE …/sessions/:id`, `POST …/sessions/end-all` | Everyone's sessions |
+| `GET /api/admin/sessions`, `DELETE …/sessions/:id`, `POST …/sessions/end-all` | Everyone's sessions (`totp`: signed in with a code) |
 | `GET /api/admin/tokens`, `DELETE …/tokens/:id`, `POST …/tokens/revoke-all` | Everyone's API tokens |
 | `GET /api/admin/alerts`, `POST …/alerts/seen`, `PUT …/alerts/settings` | Admin alerts (new requests, failed sign-ins, lockouts, admin grants, printer tokens, new printers) and which you mute. `person` and `token` say who or which token one is about. Requests aren't listed for someone who can answer them |
 | `GET /api/admin/health` | Checks (database, disk, backups, slicing, errors, imports, printers) with `ok`/`warn`/`bad` |

@@ -3,7 +3,7 @@ import { BRAND } from "./brand.ts";
 
 /**
  * A call Parsec answered with an error. When the failure was Parsec's (5xx) or the server couldn't be reached, the
- * message ends with the request's Problem ID, which matches the server's logs and Admin → Diagnostics (PARSEC-T-21.2).
+ * message ends with the request's Problem ID, which matches the server's logs and Admin → Reports (PARSEC-T-21.2).
  */
 export class ApiError extends Error {
   constructor(

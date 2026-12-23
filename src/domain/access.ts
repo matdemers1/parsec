@@ -74,7 +74,7 @@ export async function updateRole(sql: Sql, who: Who, id: string, input: { name?:
   // Both what it had and what it gets: you can't take away what you couldn't give.
   await assertHolds(sql, who.actorId, new Set([...permissions, ...cur.permissions]), "that role");
   if ((await sql`select 1 from site_settings where default_role = ${id}`).length && permissions.some(isAdminPermission))
-    throw new Forbidden("new accounts get this role, so it can't carry admin permissions; pick another default under Sign-up first");
+    throw new Forbidden("new accounts get this role, so it can't carry admin permissions; pick another default in Rules first");
   try {
     await sql`update roles set name = ${input.name?.trim() ?? cur.name}, blurb = ${input.blurb?.trim() ?? cur.blurb}, permissions = ${permissions}, updated_at = now() where id = ${id}`;
   } catch (e) {
@@ -91,7 +91,7 @@ export async function deleteRole(sql: Sql, who: Who, id: string) {
   const cur = await getRole(sql, id);
   if (cur.builtin) throw new Forbidden("the built-in roles can't be deleted");
   if (cur.people || cur.groups) throw new Forbidden(`${cur.people} ${cur.people === 1 ? "person has" : "people have"} this role and ${cur.groups} group${cur.groups === 1 ? "" : "s"} carry it; move them to another role first`);
-  if ((await sql`select 1 from site_settings where default_role = ${id}`).length) throw new Forbidden("new accounts get this role; pick another default under Sign-up first");
+  if ((await sql`select 1 from site_settings where default_role = ${id}`).length) throw new Forbidden("new accounts get this role; pick another default in Rules first");
   await assertHolds(sql, who.actorId, cur.permissions, "that role");
   await sql`delete from roles where id = ${id}`;
   await audit(sql, { ...who, action: "role.deleted", object: cur.name, detail: { role: id, permissions: cur.permissions } });

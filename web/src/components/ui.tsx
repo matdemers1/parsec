@@ -141,15 +141,15 @@ export function TabStrip({ label, at, role, bare, children }: { label: string; a
 const TAB = (on: boolean) => `${SEG} shrink-0 ${on ? SEG_ON : SEG_OFF}`;
 
 /** Tabs between pages. Nothing when there's only one to show. */
-export function LinkTabs({ tabs, label }: { tabs: { to: string; label: string; /** How many are in it. */ n?: number; end?: boolean }[]; label: string }) {
+export function LinkTabs({ tabs, label }: { tabs: { to: string; label: string; /** How many are in it. */ n?: number; end?: boolean; /** Another address of the same page. */ also?: string }[]; label: string }) {
   const { pathname } = useLocation();
   if (tabs.length < 2) return null;
   return (
     <TabStrip label={label} at={pathname + tabs.map((t) => t.label).join("|")}>
       {tabs.map((t) => (
-        <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => TAB(isActive)}>
+        <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => TAB(isActive || t.also === pathname)} {...(t.also === pathname ? { "aria-current": "page" as const } : {})}>
           {t.label}
-          {!!t.n && <span className="ml-1.5 tabular opacity-70">{t.n}</span>}
+          {!!t.n && <span className="ml-1.5 tabular opacity-80">{t.n}</span>}
         </NavLink>
       ))}
     </TabStrip>
@@ -208,7 +208,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRow, empty, fit, label }
             <tr className="label border-b border-edge text-left">
               {columns.map((c, i) => (
                 <th key={i} scope="col" title={c.title} className={`px-3 py-2 font-medium first:pl-5 last:pr-5 ${c.right ? "text-right" : ""}`}>
-                  {c.head}
+                  {c.head || <span className="sr-only">Actions</span>}
                 </th>
               ))}
             </tr>
@@ -293,8 +293,8 @@ export function Ring({ value, size = 20, width = 3, colour = "rgb(var(--status-g
 /** One setting: what it is and what it means on the left, the control on the right. */
 export function SettingRow({ title, note, children, id }: { title: ReactNode; note?: ReactNode; children?: ReactNode; id?: string }) {
   return (
-    <div id={id} className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 sm:flex-nowrap">
-      <div className="min-w-[min(100%,8.5rem)] flex-1 sm:min-w-0">
+    <div id={id} className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3">
+      <div className="min-w-[min(100%,8.5rem)] flex-1">
         <div className="text-[15px] font-medium">{title}</div>
         {note && <div className="text-[13px] text-fg-secondary">{note}</div>}
       </div>

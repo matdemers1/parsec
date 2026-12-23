@@ -5,17 +5,18 @@ import { inkOn } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 
 /** `edge`: the colour is a filament's, so it keeps its outline on any surface. */
+/** How far along. What it says is always written beside it, so a screen reader skips it. */
 export function Bar({ value, of, colour = "rgb(var(--status-good))", className = "h-1.5", edge }: { value: number; of: number; colour?: string; className?: string; edge?: boolean }) {
   const w = of > 0 ? Math.min(100, (100 * value) / of) : 0;
   return (
-    <div className={`w-full overflow-hidden rounded-full bg-surface-control ${className}`} role="progressbar" aria-valuenow={value} aria-valuemax={of}>
+    <div className={`w-full overflow-hidden rounded-full bg-surface-control ${className}`} aria-hidden>
       <div className={`h-full rounded-full transition-[width] duration-700 ${edge ? "filament-edge" : ""}`} style={{ width: `${w}%`, background: colour, minWidth: value > 0 ? 3 : 0 }} />
     </div>
   );
 }
 
 export function Swatch({ hex, label, size = "h-4 w-4" }: { hex: string; label?: string; size?: string }) {
-  return <span className={`inline-block shrink-0 rounded-full filament-edge ${size}`} style={{ background: hex }} title={label} aria-label={label} />;
+  return <span className={`inline-block shrink-0 rounded-full filament-edge ${size}`} style={{ background: hex }} title={label} {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })} />;
 }
 
 export function FilamentTag({ name, hex }: { name: string; hex: string }) {
@@ -78,6 +79,13 @@ export function Empty({ title, children, action }: { title?: string; children?: 
 
 /** Something didn't load: say so and offer another go, so a failure never looks like "still loading" or "nothing here". */
 export function LoadError({ what, error, retry, inline }: { what: string; error: unknown; retry: () => void; inline?: boolean }) {
+  // Gone, not failed: another go won't bring it back.
+  if (!inline && (error as { status?: number } | null)?.status === 404)
+    return (
+      <Empty title="There's nothing here" action={<Link className="btn-ghost" to="/">Go to Today</Link>}>
+        It was removed, or the link is old.
+      </Empty>
+    );
   return (
     <div className={`flex flex-col items-center gap-3 px-6 py-10 text-center text-sm ${inline ? "" : "card"}`} role="alert">
       <div className="max-w-md space-y-1">

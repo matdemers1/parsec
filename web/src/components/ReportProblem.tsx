@@ -7,7 +7,7 @@ import { Dialog, DialogActions } from "./dialog.tsx";
 /**
  * Report a problem (PARSEC-T-21.2): what went wrong in the person's words, plus what the browser saw (the last failed
  * calls with their Problem IDs, the last errors, the page and screen size). The owner gets a notification and reads
- * it beside the server's events in Admin → Diagnostics.
+ * it beside the server's events in Admin → Reports.
  */
 export function ReportProblemDialog({ onClose, prefill = "" }: { onClose: () => void; prefill?: string }) {
   const [note, setNote] = useState(prefill);

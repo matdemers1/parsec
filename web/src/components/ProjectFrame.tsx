@@ -49,7 +49,7 @@ export function ProjectFrame() {
   const nf = r ? new Set(r.plates.flatMap((p) => p.filaments)).size : 0;
   const n = (word: string, x: number | undefined) => (x ? `${word} ${int(x)}` : word);
   const tabs = [
-    { to: to("/"), label: n("Plates", r?.plates.length), end: true },
+    { to: to("/"), label: n("Plates", r?.plates.length), end: true, also: to("/queues") },
     { to: to("/parts"), label: n("Pieces", r?.of) },
     { to: to("/stock"), label: n("Filament", nf) },
     { to: to(falcon ? "/build" : "/steps"), label: "Build steps" },

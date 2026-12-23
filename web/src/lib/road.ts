@@ -62,7 +62,7 @@ export function finishLine(road: Road, due: string | null, opts: { paused?: bool
 }
 
 /** Whether there's room for a panel beside the list. */
-const WIDE = "(min-width: 1120px)";
+const WIDE = "(min-width: 1280px)";
 export function useWide() {
   return useSyncExternalStore(
     (cb) => {

@@ -262,7 +262,7 @@ function AppShell() {
   }, [loc.hash, loc.pathname]);
   return (
     <div className="min-h-screen lg:flex">
-      <aside className={`sticky top-0 z-30 hidden h-screen shrink-0 lg:block ${rail ? "w-[76px]" : "w-[248px]"}`}>
+      <aside aria-label="Menu" className={`sticky top-0 z-30 hidden h-screen shrink-0 lg:block ${rail ? "w-[76px]" : "w-[248px]"}`}>
         <Sidebar rail={rail} onRail={toggleRail} onFind={() => setFinding(true)} />
       </aside>
       <div className="min-w-0 flex-1 pb-24 lg:pb-10">

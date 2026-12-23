@@ -44,7 +44,7 @@ export function ScheduleBoard({ sched }: { sched: ScheduleView }) {
   return (
     <div>
       <Lanes sched={sched} days={days} setDays={setDays} now={now} pick={pick} />
-      <div className="mt-10 grid items-start gap-x-11 gap-y-8 xl:grid-cols-[minmax(0,1fr)_348px]">
+      <div className="mt-10 grid items-start gap-x-11 gap-y-8 min-[1440px]:grid-cols-[minmax(0,1fr)_348px]">
         <DayByDay sched={sched} days={days} now={now} pick={pick} filter={planned.length > 1 && <FilterSelect label="Project" value={project} onChange={setProject} options={[{ id: "", label: "Every project" }, ...planned.map((p) => ({ id: String(p.id), label: p.name }))]} />} />
         {mine.length > 0 && (
           <div className="max-xl:-order-1">
@@ -173,7 +173,7 @@ function LaneRow({ lane: p, now, until, x, width, pick, show, measure }: { lane:
         </div>
         <div className="relative h-[26px] rounded-lg bg-surface-sunken">
           {gaps.map((g) => (
-            <button key={g.from} type="button" className="absolute inset-y-0 overflow-hidden whitespace-nowrap rounded-lg bg-status-good/25 text-xs font-semibold text-status-good hover:bg-status-good/35" style={{ left: `calc(${x(g.from)}% + 2px)`, width: `calc(${x(g.to) - x(g.from)}% - 4px)` }} onClick={(e) => show({ at: e.currentTarget, what: { gap: g, lane: p } })} aria-label={`${p.name} is free from ${atWhen(g.from)}, ${g.open ? "nothing planned after" : long(g.to - g.from)}`}>
+            <button key={g.from} type="button" className="absolute inset-y-0 overflow-hidden whitespace-nowrap rounded-lg bg-status-good/25 text-xs font-semibold text-fg hover:bg-status-good/35" style={{ left: `calc(${x(g.from)}% + 2px)`, width: `calc(${x(g.to) - x(g.from)}% - 4px)` }} onClick={(e) => show({ at: e.currentTarget, what: { gap: g, lane: p } })} aria-label={`${p.name} is free from ${atWhen(g.from)}, ${g.open ? "nothing planned after" : long(g.to - g.from)}`}>
               {g.open && px(g.from, g.to) > 150 ? "Free, nothing planned" : px(g.from, g.to) > 88 ? long(g.to - g.from) : px(g.from, g.to) > 40 ? `${Math.floor((g.to - g.from) / 3600_000)} h` : ""}
             </button>
           ))}

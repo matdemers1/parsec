@@ -221,7 +221,7 @@ export function Rows<T>({ cols, rows, rowKey, label, empty, head = true, fixed, 
               )}
               {cols.map((c, i) => (
                 <th key={i} scope="col" className={`whitespace-nowrap px-2 py-1.5 font-medium first:pl-3.5 last:pr-3.5 ${c.right ? "text-right" : ""} ${c.from ? FROM[c.from] : ""}`}>
-                  {c.head}
+                  {c.head || <span className="sr-only">Actions</span>}
                 </th>
               ))}
             </tr>

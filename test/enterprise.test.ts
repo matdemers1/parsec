@@ -153,6 +153,18 @@ describe("the audit log (PARSEC-T-34.1, T-34.2)", () => {
     await expect(sql`delete from audit_log where id = (select max(id) from audit_log)`).rejects.toThrow(/can't be changed/);
   });
 
+  it("says how many entries match and how far back they go, and who's still without two-step", async () => {
+    const [n] = await sql<{ n: number; all: number }[]>`select count(*) filter (where action = 'role.created')::int as n, count(*)::int as all from audit_log`;
+    expect((await j(req("/api/admin/audit?action=role.created&limit=1", { cookie: admin }))).total).toBe(n.n);
+    const all = await j(req("/api/admin/audit", { cookie: admin }));
+    expect(all.total).toBeGreaterThanOrEqual(n.all);
+    expect(Date.parse(all.oldest)).toBeLessThanOrEqual(Date.now());
+    const s = await j(req("/api/admin/security", { cookie: admin }));
+    expect(s.without).toHaveLength(s.without2fa);
+    expect(s.without.some((p: { admin: boolean }) => p.admin)).toBe(true);
+    expect(s.endlessTokens).toBe((await sql<{ n: number }[]>`select count(*)::int as n from api_tokens where revoked_at is null and expires_at is null`)[0].n);
+  });
+
   it("filters by action, person and words, and exports to CSV and JSON", async () => {
     const page = await j(req("/api/admin/audit?action=role.created", { cookie: admin }));
     expect(page.entries.length).toBeGreaterThan(0);

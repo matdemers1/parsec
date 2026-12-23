@@ -157,7 +157,7 @@ export function Today() {
               </Link>
             </div>
           </div>
-          <aside className="space-y-4 max-lg:order-first">
+          <aside aria-label="Also today" className="space-y-4 max-lg:order-first">
             {d.buy.length > 0 && <Ready buy={d.buy} now={now} />}
             {d.trip && <SaveTrip trip={d.trip} />}
             {d.held.map((h) => (

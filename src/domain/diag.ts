@@ -5,7 +5,7 @@ import { scrub, scrubString } from "../obs/redact.ts";
 
 /**
  * Diagnostics (PARSEC-T-21.2): what happened, to whom, on which printer and in which request, kept 30 days in
- * `diag_events` and also written to the server log. Admin → Diagnostics reads it, and a problem report attaches the
+ * `diag_events` and also written to the server log. Admin → Reports reads it, and a problem report attaches the
  * reporter's recent events.
  *
  * Kinds in use:

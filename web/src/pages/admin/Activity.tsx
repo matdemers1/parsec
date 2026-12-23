@@ -260,7 +260,7 @@ export function ActivityPage() {
           )}
         </section>
 
-        <aside className="space-y-3 min-[1120px]:sticky min-[1120px]:top-4">
+        <aside aria-label="Details" className="space-y-3 min-[1120px]:sticky min-[1120px]:top-4">
           {wide && open && (
             <Block
               title={<span className="line-clamp-2">{plain(open)}</span>}

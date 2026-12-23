@@ -32,7 +32,7 @@ export function Outside({ title, note, children, status }: { title: string; note
           {following && <p className="text-sm lg:hidden">{following}</p>}
         </div>
       </main>
-      <aside className="m-5 hidden flex-1 flex-col items-center justify-center gap-6 rounded-[36px] bg-surface-raised p-10 lg:flex">
+      <aside aria-label="What it does" className="m-5 hidden flex-1 flex-col items-center justify-center gap-6 rounded-[36px] bg-surface-raised p-10 lg:flex">
         <div className="relative aspect-square w-full max-w-[min(616px,64vh)]" aria-hidden>
           <div className="absolute inset-0 grid grid-cols-5 grid-rows-5 gap-[2.3%]">
             {TODO.map((toCome, i) => (

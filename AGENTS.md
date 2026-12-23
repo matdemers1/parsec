@@ -139,7 +139,7 @@ no entry.
   (`main.ts`, bundled whole into `dist/relay.js` by `npm run build:relay`), image in `relay/Dockerfile`, Pi install
   script `relay/install.sh`. It must never import from `src/domain/`, `src/db/` or `src/config.ts` (it runs on a
   customer's machine with none of that); `test/relayApp.test.ts` runs it end to end against a stand-in printer.
-- `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Diagnostics → Storage,
+- `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Server,
   `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
   README section lists, and never turn it on by default.
 - `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–067 so far).
