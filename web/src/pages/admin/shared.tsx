@@ -117,6 +117,41 @@ export function Key({ children }: { children: ReactNode }) {
   return <kbd className="inline-grid h-[18px] min-w-[18px] place-items-center rounded border border-edge-strong px-1 font-sans text-[11px] font-semibold leading-none text-fg-muted">{children}</kbd>;
 }
 
+/** The small search field over a table. */
+export function Find({ value, onChange, label, placeholder = label, className = "w-full sm:w-[230px]", mono }: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; className?: string; mono?: boolean }) {
+  return (
+    <div className={`relative ${className}`}>
+      <Icon name="search" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted" />
+      <input className={`input input-sm pl-8 ${mono ? "font-mono" : ""}`} type="search" maxLength={100} placeholder={placeholder} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+/** A small select. A value that isn't one of the choices (set before, or through the API) is offered as itself. */
+export function Pick({ label, value, onChange, options, other, disabled, className = "w-auto max-w-[180px]" }: { label: string; value: string; onChange: (v: string) => void; options: (readonly [value: string, label: string])[]; other?: (v: string) => string; disabled?: boolean; className?: string }) {
+  return (
+    <select className={`input input-sm ${className}`} aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      {!options.some(([v]) => v === value) && <option value={value}>{other ? other(value) : value}</option>}
+      {options.map(([v, l]) => (
+        <option key={v} value={v}>
+          {l}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Days from the browser's own clock, as headings: "Today", "Yesterday", "Friday, December 19". */
+export function dayName(iso: string): string {
+  const d = new Date(iso), now = new Date();
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const back = Math.round((day(now) - day(d)) / 86_400_000);
+  return back === 0 ? "Today" : back === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
+export const timeOf = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const bytes = (b: number | null | undefined) => (b == null ? "unknown" : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(b >= 10 * 1024 ** 3 ? 0 : 1)} GB` : b >= 1024 ** 2 ? `${Math.round(b / 1024 ** 2)} MB` : b ? `${Math.max(1, Math.round(b / 1024))} KB` : "0");
+
 // ---------- tables ----------
 
 /** A titled block of rows. */

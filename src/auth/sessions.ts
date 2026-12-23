@@ -93,11 +93,11 @@ export interface SessionRow {
 }
 
 /** Live sessions: one person's, or everyone's (PARSEC-T-34.3). */
-export async function listSessions(sql: Sql, userId?: string): Promise<(SessionRow & { email: string; name: string })[]> {
+export async function listSessions(sql: Sql, userId?: string): Promise<(SessionRow & { email: string; name: string; totp: boolean })[]> {
   return sql`
     select s.id, s.user_id as "userId", s.method, s.ip, s.user_agent as "userAgent", s.created_at as "createdAt", s.last_seen_at as "lastSeenAt", s.expires_at as "expiresAt",
-      u.email, coalesce(nullif(u.display_name, ''), u.email) as name
-    from sessions s join users u on u.id = s.user_id cross join (select * from site_settings limit 1) st
+      u.email, coalesce(nullif(u.display_name, ''), u.email) as name, c.totp_confirmed_at is not null as totp
+    from sessions s join users u on u.id = s.user_id left join credentials c on c.user_id = u.id cross join (select * from site_settings limit 1) st
     where s.revoked_at is null and s.expires_at > now() and u.status = 'active'
       and s.last_seen_at > now() - make_interval(mins => st.idle_minutes)
       and (st.session_max_days is null or s.created_at > now() - make_interval(days => st.session_max_days))

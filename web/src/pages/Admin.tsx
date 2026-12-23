@@ -9,11 +9,13 @@ import { api } from "../lib/api.ts";
 import { openFind } from "../lib/find.ts";
 import { useSession } from "../lib/session.tsx";
 import type { Permission } from "../../../src/shared/access.ts";
-import { Diagnostics } from "./Diagnostics.tsx";
-import { AuditTab, SessionsTab } from "./admin/Activity.tsx";
 import { AccessPage } from "./admin/Access.tsx";
-import { BackupsTab, HealthTab, MaintenanceTab, SecurityTab } from "./admin/Instance.tsx";
+import { ActivityPage } from "./admin/Activity.tsx";
 import { PeoplePage } from "./admin/People.tsx";
+import { ReportsPage } from "./admin/Reports.tsx";
+import { RulesPage } from "./admin/Rules.tsx";
+import { ServerPage } from "./admin/Server.tsx";
+import { SigninsPage } from "./admin/Signins.tsx";
 import { Todo } from "./admin/Todo.tsx";
 import { Key } from "./admin/shared.tsx";
 
@@ -32,11 +34,11 @@ const PAGES: Page[] = [
   { id: "", label: "To do", need: ["admin.users", "admin.audit"], page: () => <Todo /> },
   { id: "people", label: "People", need: ["admin.users"], page: () => <PeoplePage /> },
   { id: "access", label: "Access", need: ["admin.roles"], page: () => <AccessPage /> },
-  { id: "activity", label: "Activity", need: ["admin.audit"], page: () => <AuditTab /> },
-  { id: "signins", label: "Sign-ins", need: ["admin.security"], page: () => <SessionsTab /> },
-  { id: "rules", label: "Rules", need: ["admin.settings", "admin.security"], page: () => <SecurityTab /> },
-  { id: "server", label: "Server", need: ["admin.system"], page: () => (<><HealthTab /><BackupsTab /><MaintenanceTab /></>) },
-  { id: "reports", label: "Reports", need: ["admin.diagnostics"], page: () => <Diagnostics /> },
+  { id: "activity", label: "Activity", need: ["admin.audit"], page: () => <ActivityPage /> },
+  { id: "signins", label: "Sign-ins", need: ["admin.security"], page: () => <SigninsPage /> },
+  { id: "rules", label: "Rules", need: ["admin.settings", "admin.security"], page: () => <RulesPage /> },
+  { id: "server", label: "Server", need: ["admin.system"], page: () => <ServerPage /> },
+  { id: "reports", label: "Reports", need: ["admin.diagnostics"], page: () => <ReportsPage /> },
 ];
 /** Where the pages before 1.22 went, so links in old alerts and bookmarks still land. */
 const MOVED: Record<string, string> = {

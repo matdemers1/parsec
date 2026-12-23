@@ -51,9 +51,12 @@ describe("storage report", () => {
     expect(samples.bytes).toBeGreaterThan(0);
     expect(samples.perPrinterDay).toBe(Math.round(samples.bytes / 2));
     expect(r.database.bytes).toBeGreaterThan(samples.bytes);
-    const res = await app.request("/api/admin/diag/storage", { headers: { Cookie: cookie, Origin: "http://localhost:5183" } });
+    const res = await app.request("/api/admin/storage", { headers: { Cookie: cookie, Origin: "http://localhost:5183" } });
     expect(res.status).toBe(200);
-    expect((await app.request("/api/admin/diag/storage")).status).toBe(401);
+    const room = (await res.json()) as { room: { id: string; bytes: number }[]; biggest: unknown[] };
+    expect(room.room.map((r) => r.id).sort()).toEqual(["backups", "database", "history", "library", "pictures", "projects"]);
+    expect(room.room.find((r) => r.id === "database")!.bytes).toBeGreaterThan(0);
+    expect((await app.request("/api/admin/storage")).status).toBe(401);
   });
 });
 

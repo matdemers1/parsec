@@ -281,7 +281,11 @@ const AUDIT_FROM = (sql: Sql) => sql`
 export async function auditLog(sql: Sql, f: AuditFilter = {}) {
   const limit = Math.min(Math.max(f.limit ?? 50, 1), 200);
   const rows = await sql<AuditEntry[]>`select ${AUDIT_COLUMNS(sql)} from ${AUDIT_FROM(sql)} where ${auditWhere(sql, f)} order by a.id desc limit ${limit + 1}`;
-  return { entries: rows.slice(0, limit), more: rows.length > limit };
+  // How many there are in all, with the first page only: turning a page needn't count them again.
+  if (f.before) return { entries: rows.slice(0, limit), more: rows.length > limit };
+  const [{ total }] = await sql<{ total: number }[]>`select count(*)::int as total from ${AUDIT_FROM(sql)} where ${auditWhere(sql, f)}`;
+  const [{ oldest }] = await sql<{ oldest: Date | null }[]>`select min(at) as oldest from audit_log`;
+  return { entries: rows.slice(0, limit), more: rows.length > limit, total, oldest };
 }
 
 /** Everything that matches, oldest first, in pages, for an export. */

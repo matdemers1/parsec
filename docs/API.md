@@ -328,7 +328,7 @@ right password gets a `403` with `status: "pending" | "disabled"`. `POST /api/au
 | `GET /api/admin/signin-help`, `DELETE …/signin-help/:id` | People who asked for help signing in: `{ requests: [{ id, userId, name, email, kind, askedAt }] }`; close one |
 | `GET`/`PUT /api/admin/settings` | `{ signupMode: "approval" \| "closed", defaultRole }`; `turnstile` says whether the human check is set up |
 | `GET /api/admin/roles` | Each role's permissions |
-| `GET /api/admin/audit?…` | The audit log, newest first: `{ entries, more, keepDays }`. Filters: `before`, `limit`, `q`, `user`, `group`, `action`, `project`, `printer`, `from`, `to` |
+| `GET /api/admin/audit?…` | The audit log, newest first: `{ entries, more, keepDays, total, oldest }` (`total` and `oldest` with the first page only). Filters: `before`, `limit`, `q`, `user`, `group`, `action`, `project`, `printer`, `from`, `to` |
 | `GET /api/admin/audit/filters` | The people, action groups and projects the filters offer |
 | `GET /api/admin/audit/export?format=csv\|json&…` | The matching entries, streamed (the export is itself logged) |
 | `PUT /api/admin/audit/settings` | `{ keepDays: 30…3650 \| null }` (null keeps everything) |
@@ -347,11 +347,12 @@ roles (Admin, Maker, Member, Viewer) can't be changed; custom roles can.
 | `POST /api/admin/users/:id/reset-link`, `DELETE …/totp`, `POST …/unlock` | Password reset link, turn two-step off, end a lockout |
 | `GET …/users/:id/holdings`, `POST …/hand-over`, `DELETE /api/admin/users/:id`, `GET …/users/:id/export` | Offboarding: what they own, give it to someone (`{ to }`), delete (`{ confirm: email, deleteOwned? }`), their data as a zip |
 | `GET /api/admin/invites`, `DELETE …/invites/:id` | Open site invite links |
-| `GET`/`PUT /api/admin/security` | `{ require2fa: "off"\|"admins"\|"everyone", graceDays, passwordMin, idleMinutes, sessionMaxDays, tokenMaxDays, lockoutAfter, lockoutMinutes }` (null: no limit) |
+| `GET`/`PUT /api/admin/security` | `{ require2fa: "off"\|"admins"\|"everyone", graceDays, passwordMin, idleMinutes, sessionMaxDays, tokenMaxDays, lockoutAfter, lockoutMinutes }` (null: no limit). `GET` adds `without` (people with no two-step sign-in) and `endlessTokens` |
 | `GET /api/admin/sessions`, `DELETE …/sessions/:id`, `POST …/sessions/end-all` | Everyone's sessions |
 | `GET /api/admin/tokens`, `DELETE …/tokens/:id`, `POST …/tokens/revoke-all` | Everyone's API tokens |
 | `GET /api/admin/alerts`, `POST …/alerts/seen`, `PUT …/alerts/settings` | Admin alerts (new requests, failed sign-ins, lockouts, admin grants, printer tokens, new printers) and which you mute. `person` and `token` say who or which token one is about. Requests aren't listed for someone who can answer them |
 | `GET /api/admin/health` | Checks (database, disk, backups, slicing, errors, imports, printers) with `ok`/`warn`/`bad` |
+| `GET /api/admin/storage` | What's taking up room: `room` (projects, library, history, pictures, backups, database), `biggest` projects, and what printer data costs per printer per day |
 | `PUT /api/admin/maintenance` | `{ on, message? }`. While on, writes from anyone but admins get `503`; the session carries `maintenance` |
 | `GET`/`POST /api/admin/backups`, `PUT …/backups/settings` | Backup status and recent runs; ask for one now; `{ everyHours, keepDays }` |
 

@@ -72,7 +72,7 @@ export async function healthReport(sql: Sql) {
       title: `Disk: ${d.label.toLowerCase()}`,
       level: share < 0.05 ? "bad" : share < 0.15 ? "warn" : "ok",
       summary: `${size(d.free)} free of ${size(d.total)} (${Math.round(share * 100)}%)`,
-      todo: share < 0.15 ? "Make room: Admin → Diagnostics → Storage shows what printer data costs to keep; old timelapses and finished projects' files are the usual space." : undefined,
+      todo: share < 0.15 ? "Make room: Taking up room, on this page, says what fills it; old timelapses and finished projects' files are the usual space." : undefined,
     });
   }
 
@@ -112,7 +112,7 @@ export async function healthReport(sql: Sql) {
     title: "Printers",
     level: printers.length && down.length === printers.length ? "bad" : down.length ? "warn" : "ok",
     summary: printers.length ? `${printers.length - down.length} of ${printers.length} connected${down.length ? `; not connected: ${down.map((p) => p.name).join(", ")}` : ""}` : "no printers are connected to watch",
-    todo: down.length ? "Check the printer is on and on the network; Admin → Diagnostics shows its connection history and the last error." : undefined,
+    todo: down.length ? "Check the printer is on and on the network; Reports shows its connection history and the last error." : undefined,
   });
 
   // ---------- errors ----------
@@ -122,7 +122,7 @@ export async function healthReport(sql: Sql) {
     title: "Errors",
     level: e.n > 50 ? "bad" : e.n > 0 ? "warn" : "ok",
     summary: e.n ? `${e.n} in the last 24 hours` : "none in the last 24 hours",
-    todo: e.n ? "Admin → Diagnostics lists them with the request each came from." : undefined,
+    todo: e.n ? "Reports lists them with the request each came from." : undefined,
   });
 
   // ---------- backups ----------
@@ -137,7 +137,7 @@ export async function healthReport(sql: Sql) {
 
   // ---------- maintenance ----------
   const m = await maintenanceState(sql);
-  if (m.on) checks.push({ id: "maintenance", title: "Maintenance mode", level: "warn", summary: `on since ${m.since?.toISOString().slice(0, 16).replace("T", " ")}: people can look but not change anything`, todo: "Turn it off under Admin → Maintenance once the work is done." });
+  if (m.on) checks.push({ id: "maintenance", title: "Maintenance mode", level: "warn", summary: `on since ${m.since?.toISOString().slice(0, 16).replace("T", " ")}: people can look but not change anything`, todo: "Turn it off once the work is done." });
 
   const worst: Level = checks.some((c) => c.level === "bad") ? "bad" : checks.some((c) => c.level === "warn") ? "warn" : "ok";
   return { level: worst, version: VERSION, upSince: new Date(Date.now() - process.uptime() * 1000), checks, dbSizes: samples };

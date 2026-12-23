@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Empty } from "../../components/bits.tsx";
 import { Menu, MenuItem, Switch, useAsk } from "../../components/dialog.tsx";
@@ -11,6 +11,7 @@ import { date, kg } from "../../lib/format.ts";
 import { usePrintersLive } from "../../lib/printers.ts";
 import { inShort } from "../../lib/road.ts";
 import { byColour, byKind, coloursOf, FAMILIES, familyOf, finds, fullness, inAmount, inColour, kindAndMaker, liveSpools, madeBy, placeSpools, spoolsOf, standing, useShelfActs, whereLoaded, type Amount, type Family, type ShelfFilter, type Where } from "../../lib/shelf.ts";
+import { useAfterTyping } from "../../lib/typing.ts";
 import { familyWord } from "../../../../src/shared/colour.ts";
 
 export type Group = "kind" | "maker" | "colour";
@@ -69,10 +70,7 @@ export function ShelfTab({ shelf, canEdit, group }: { shelf: Shelf; canEdit: boo
       { replace: true },
     );
   // The address follows the search, so coming back from a project finds the same list.
-  useEffect(() => {
-    const t = setTimeout(() => (params.get("q") ?? "") !== find && set({ q: find || null }), 300);
-    return () => clearTimeout(t);
-  }, [find]);
+  useAfterTyping(find, () => (params.get("q") ?? "") !== find && set({ q: find || null }));
   const clear = () => {
     setFind("");
     setParams({}, { replace: true });

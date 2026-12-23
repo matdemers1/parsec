@@ -245,8 +245,8 @@ export const ROUTES: Record<string, RouteRule> = {
   ...reads("admin.security", "/api/admin/security", "/api/admin/sessions", "/api/admin/tokens"),
   ...reads("admin.settings", "/api/admin/settings"),
   ...reads("admin.audit", "/api/admin/audit", "/api/admin/audit/filters", "/api/admin/alerts"),
-  ...reads("admin.diagnostics", "/api/admin/diag/events", "/api/admin/diag/health", "/api/admin/diag/reports", "/api/admin/diag/reports/:id", "/api/admin/diag/storage", "/api/admin/diag/summary"),
-  ...reads("admin.system", "/api/admin/health", "/api/admin/backups"),
+  ...reads("admin.diagnostics", "/api/admin/diag/events", "/api/admin/diag/health", "/api/admin/diag/reports", "/api/admin/diag/reports/:id", "/api/admin/diag/summary"),
+  ...reads("admin.system", "/api/admin/health", "/api/admin/storage", "/api/admin/backups"),
   // A role change needs admin.roles too, checked inside. Each change writes its own entry; nothing changed, nothing logged.
   "PATCH /api/admin/users/:id": quiet("admin.users", "each change it makes writes its own entry"),
   "POST /api/admin/users/:id/approve": on("admin.users", "signup.approved"),

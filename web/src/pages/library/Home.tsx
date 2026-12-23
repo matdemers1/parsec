@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Empty, Loading, PlatePicture, Spinner } from "../../components/bits.tsx";
 import { useFlow } from "../../components/CheckIn.tsx";
@@ -19,6 +19,7 @@ import { useSession } from "../../lib/session.tsx";
 import { FAMILIES, familyOf, type Family } from "../../lib/shelf.ts";
 import { soft } from "../../lib/today.ts";
 import { useSchedule } from "../../lib/workspace.ts";
+import { useAfterTyping } from "../../lib/typing.ts";
 import { Fold, PrintPicture, Thumb, useFolds } from "./bits.tsx";
 import { costLine, estimateOf, printedLine, PrintPanel, shortMaterial } from "./PrintPanel.tsx";
 import { ModelWindow } from "./ModelWindow.tsx";
@@ -52,10 +53,7 @@ export function LibraryHome() {
       },
       { replace: true },
     );
-  useEffect(() => {
-    const t = setTimeout(() => (params.get("q") ?? "") !== find && set({ q: find || null }), 300);
-    return () => clearTimeout(t);
-  }, [find]);
+  useAfterTyping(find, () => (params.get("q") ?? "") !== find && set({ q: find || null }));
 
   if (!signedIn) return <Empty title="Library">Sign in to see your library.</Empty>;
   // Links from before common prints were part of the Library.

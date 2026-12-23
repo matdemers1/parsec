@@ -44,7 +44,7 @@ import { bad, body, param } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
 import { BRAND } from "../brand.ts";
 import { join } from "node:path";
-import { storageReport } from "../domain/storage.ts";
+import { roomTaken, storageReport } from "../domain/storage.ts";
 import { addGroupMember, createGroup, createRole, deleteGroup, deleteRole, explainPerson, explainPrinter, explainProject, listGroups, listRoles, removeGroupMember, updateGroup, updateRole, Invalid } from "../domain/access.ts";
 import { saveSecuritySettings, securitySettings } from "../domain/security.ts";
 import { listSessions, revoke as revokeSession, revokeAllBut } from "../auth/sessions.ts";
@@ -283,10 +283,15 @@ export function adminRoutes() {
   // ---------- security (PARSEC-T-34.3, T-34.4) ----------
   r.get("/security", async (c) => {
     const s = await securitySettings(sql);
-    const [n] = await sql<{ missing: number; total: number }[]>`
-      select count(*) filter (where c.password_hash is not null and c.totp_confirmed_at is null)::int as missing, count(*)::int as total
-      from users u left join credentials c on c.user_id = u.id where u.status = 'active'`;
-    return c.json({ ...s, without2fa: n.missing, people: n.total });
+    const [n] = await sql<{ total: number; endless: number }[]>`
+      select (select count(*)::int from users where status = 'active') as total,
+        (select count(*)::int from api_tokens where revoked_at is null and expires_at is null) as endless`;
+    // Who a rule would ask: people who sign in with a password and have no two-step sign-in.
+    const without = await sql<{ name: string; admin: boolean }[]>`
+      select coalesce(nullif(u.display_name, ''), u.email) as name, exists (select 1 from unnest(user_permissions(u.id)) p where p like 'admin.%') as admin
+      from users u join credentials c on c.user_id = u.id
+      where u.status = 'active' and c.password_hash is not null and c.totp_confirmed_at is null order by 1`;
+    return c.json({ ...s, without2fa: without.length, without, people: n.total, endlessTokens: n.endless });
   });
 
   r.put("/security", async (c) => {
@@ -441,6 +446,12 @@ export function adminRoutes() {
     return c.json(m);
   });
 
+  r.get("/storage", async (c) => {
+    const report = await storageReport(sql, join(config.dataDir, "printer-history"));
+    const names = new Map((await sql<{ id: number; name: string }[]>`select id, name from printers`).map((p) => [p.id, p.name]));
+    return c.json({ ...report, raw: report.raw.map((r) => ({ ...r, name: names.get(r.printerId) ?? null })), ...(await roomTaken(sql, config)) });
+  });
+
   r.get("/backups", async (c) => c.json(await backupStatus(sql)));
   r.post("/backups", async (c) => c.json(await requestBackup(sql, me(c))));
   r.put("/backups/settings", async (c) => {
@@ -469,7 +480,6 @@ export function adminRoutes() {
   });
   r.get("/diag/health", async (c) => c.json({ printers: await connectionHealth(sql) }));
   // What printer data costs to keep, per printer per day (PARSEC-T-24.5).
-  r.get("/diag/storage", async (c) => c.json(await storageReport(sql, join(config.dataDir, "printer-history"))));
   r.get("/diag/summary", async (c) => {
     const [row] = await sql<{ errors: number; drops: number }[]>`
       select count(*) filter (where level = 'error')::int as errors, count(*) filter (where kind = 'conn.down')::int as drops

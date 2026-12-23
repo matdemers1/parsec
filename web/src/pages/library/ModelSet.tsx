@@ -8,6 +8,7 @@ import { PageHead, SearchField, Segmented } from "../../components/ui.tsx";
 import { int, kg } from "../../lib/format.ts";
 import { bareItems, count, FAMILY_ORDER, groupModels, highOf, isInsert, mb, modelFinds, partWords, printersFor, rawOf, sizeMm, useKitActs, useKits, useLibrary, whereFits, zipOf, type LibFile, type LibraryData, type PartGroup } from "../../lib/library.ts";
 import { useSession } from "../../lib/session.tsx";
+import { useAfterTyping } from "../../lib/typing.ts";
 import { Fold, Thumb, useFolds } from "./bits.tsx";
 import { Kits } from "./Home.tsx";
 import { KitColours } from "./KitParts.tsx";
@@ -51,11 +52,8 @@ function Page({ lib }: { lib: LibraryData }) {
       },
       { replace: true },
     );
-  useEffect(() => {
-    setShown(SOME);
-    const t = setTimeout(() => (params.get("q") ?? "") !== find && set({ q: find || null }), 300);
-    return () => clearTimeout(t);
-  }, [find]);
+  useEffect(() => setShown(SOME), [find]);
+  useAfterTyping(find, () => (params.get("q") ?? "") !== find && set({ q: find || null }));
 
   const models = useMemo(() => lib.files.filter((f) => f.type === "stl"), [lib.files]);
   const manuals = lib.files.filter((f) => f.type === "doc");
