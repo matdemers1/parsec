@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import sharp from "sharp";
 import { chromium, type BrowserContext } from "@playwright/test";
 import { newPage, opensAs, owner, settled } from "./helpers.ts";
 import { everyPage } from "./pages.ts";
@@ -12,7 +13,7 @@ const base = process.env.BASE ?? "http://localhost:8899";
 const at = new Date(process.env.FROZEN ?? Date.now());
 mkdirSync(out, { recursive: true });
 
-const browser = await chromium.launch({ channel: process.env.CI ? undefined : "chrome" });
+const browser = await chromium.launch({ channel: process.env.CI ? undefined : "chrome", args: ["--disable-checker-imaging"] });
 const me = await owner(browser, base);
 const state = await me.storageState();
 const { inside: PAGES, outside: OUT } = await everyPage(me);
@@ -24,11 +25,12 @@ const contextFor = async (look: keyof typeof LOOKS, inside: boolean): Promise<Br
   const c = await browser.newContext({ baseURL: base, viewport: LOOKS[look], isMobile: look === "phone", hasTouch: look === "phone", timezoneId: "UTC", locale: "en-US", reducedMotion: "reduce", ...(inside ? { storageState: state } : {}) });
   await c.clock.setFixedTime(at);
   await c.addInitScript(opensAs(look === "light" ? "light" : "dark"));
-  // What changes by itself: how long the server has run, tokens' first letters, how long a request took.
+  // What changes by itself: how long the server has run and how it's doing (this
+  // machine's disk, today's database size), tokens' first letters, how long a request took.
   await c.route("**/api/admin/health", async (route) => {
     const r = await route.fetch();
-    const body = (await r.json()) as { upSince: string; checks: unknown[] };
-    await route.fulfill({ json: { ...body, upSince: at.toISOString(), checks: body.checks.slice(0, 0) } });
+    const body = (await r.json()) as { upSince: string; checks: unknown[]; dbSizes: { day: string }[] };
+    await route.fulfill({ json: { ...body, upSince: at.toISOString(), level: "warn", checks: [], dbSizes: body.dbSizes.slice(0, -1) } });
   });
   await c.route("**/api/admin/storage", (route) => route.fulfill({ json: { room: [{ id: "database", bytes: 2e7 }, { id: "projects", bytes: 1e7 }], biggest: [], measuredAt: at.toISOString(), printerDays: 0, tables: [], walBytes: null, raw: [] } }));
   // The human check's box comes from Cloudflare and spins.
@@ -36,6 +38,14 @@ const contextFor = async (look: keyof typeof LOOKS, inside: boolean): Promise<Br
   // No camera service here: its errors would fill Reports in whatever order they came.
   await c.route("**/api/diag/client", (route) => route.fulfill({ status: 204 }));
   return c;
+};
+/** The same picture, as scripts/pictures.mjs counts it: edges come out a shade different now and then. */
+const same = async (a: Buffer, b: Buffer) => {
+  const [x, y] = await Promise.all([a, b].map((f) => sharp(f).ensureAlpha().raw().toBuffer()));
+  if (x.length !== y.length) return false;
+  let n = 0;
+  for (let i = 0; i < x.length && n < 40; i += 4) if ([0, 1, 2, 3].some((k) => Math.abs(x[i + k] - y[i + k]) > 12)) n++;
+  return n < 40;
 };
 const slow: string[] = [], lost: string[] = [];
 await Promise.all(
@@ -48,7 +58,18 @@ await Promise.all(
       // Random every run: the start of each API token.
       await page.evaluate(`{ const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) w.currentNode.data = w.currentNode.data.replace(/pst_[\\w-]+/, "pst_0000"); }`);
       if (await page.getByText("There's nothing here", { exact: true }).count()) lost.push(`${j.n} (${j.path})`);
-      else await page.screenshot({ path: `${out}/${j.n}.${j.look}.png`, fullPage: true, animations: "disabled", caret: "hide" });
+      else {
+        // The same twice in a row: what's still being painted isn't a change.
+        const take = () => page.screenshot({ fullPage: true, animations: "disabled", caret: "hide" });
+        let shot = await take(), steady = false;
+        for (let i = 0; i < 8 && !steady; i++) {
+          const next = await take();
+          steady = next.equals(shot) || (await same(next, shot));
+          shot = next;
+        }
+        if (!steady) slow.push(`${j.n} ${j.look} (never the same twice)`);
+        writeFileSync(`${out}/${j.n}.${j.look}.png`, shot);
+      }
       await context.close();
     }
   }),
