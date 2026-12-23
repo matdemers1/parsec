@@ -9,7 +9,9 @@ export default defineConfig({
   testDir: "test/browser",
   testMatch: "*.spec.ts",
   outputDir: "tmp/browser/results",
-  timeout: 45_000,
+  timeout: 90_000,
+  // GitHub's machines are several times slower than a Mac: the wait ends as soon as it's there.
+  expect: { timeout: 15_000 },
   retries: process.env.CI ? 1 : 0,
   // One server and one set of data, but each file keeps to a project of its own.
   workers: 3,

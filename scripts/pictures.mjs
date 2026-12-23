@@ -54,7 +54,7 @@ now.setUTCHours(15, 0, 0, 0);
 const FROZEN = now.toISOString();
 
 async function pictures(cwd, name, port) {
-  const env = { FROZEN, TZ: "UTC", PORT: String(port), BASE: `http://localhost:${port}`, BROWSER_DB: `parsec_browser_${name}`, BROWSER_ACCOUNT: `./tmp/browser/${name}.json`, LOG_LEVEL: "error" };
+  const env = { FROZEN, TZ: "UTC", PORT: String(port), BASE: `http://localhost:${port}`, BROWSER_DB: `parsec_browser_${name}`, BROWSER_ACCOUNT: resolve(cwd, `tmp/browser/${name}.json`), LOG_LEVEL: "error" };
   await run(cwd, "npx", ["vite", "build", "--config", "web/vite.config.ts"], { PARSEC_BUILD: "pictures" });
   mkdirSync(join(cwd, "tmp/browser"), { recursive: true });
   const server = spawn("npx", ["tsx", "test/browser/server.ts"], { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "inherit"], detached: true });
@@ -64,7 +64,8 @@ async function pictures(cwd, name, port) {
     if (i > 60 || server.exitCode !== null) throw new Error(`the ${name} server didn't start`);
     await new Promise((r) => setTimeout(r, 1000));
   }
-  await run(cwd, "npx", ["tsx", "test/browser/pictures.ts", join(root, `${name}-pictures`)], env);
+  // This version's camera for both, so only the app can differ. A page the version before didn't have is left out.
+  await run(process.cwd(), "npx", ["tsx", "test/browser/pictures.ts", join(root, `${name}-pictures`)], { ...env, ...(name === "before" ? { MAY_BE_MISSING: "1" } : {}) });
 }
 
 try {

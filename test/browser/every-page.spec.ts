@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { expect, test } from "@playwright/test";
-import { owner } from "./helpers.ts";
+import { newPage, opensAs, owner, settled } from "./helpers.ts";
 import { everyPage } from "./pages.ts";
 
 /**
@@ -20,7 +20,7 @@ interface Found { id: string; impact: string; nodes: string[] }
 
 for (const [look, viewport] of Object.entries(LOOKS))
   test(`every page, ${look}`, async ({ browser, baseURL }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     const me = await owner(browser, baseURL!);
     const state = await me.storageState();
     const { inside, outside } = await everyPage(me);
@@ -31,12 +31,12 @@ for (const [look, viewport] of Object.entries(LOOKS))
       for (let j = jobs.shift(); j; j = jobs.shift()) {
         const { n } = j;
         const c = await browser.newContext({ baseURL, viewport, isMobile: look === "phone", hasTouch: look === "phone", bypassCSP: true, reducedMotion: "reduce", ...(j.state ? { storageState: j.state } : {}) });
-        await c.addInitScript(`localStorage.setItem("parsec-theme", "${look === "light" ? "light" : "dark"}"); localStorage.setItem("parsec.checkin.later", JSON.stringify({ until: 9e15, ids: Array.from({ length: 5000 }, (_, i) => i) }));`);
+        await c.addInitScript(opensAs(look === "light" ? "light" : "dark"));
         await c.route("https://challenges.cloudflare.com/**", (route) => route.abort());
-        const page = await c.newPage();
+        const page = await newPage(c);
         page.on("pageerror", (e) => wrong.push(`${n}: ${e.message}`));
         await page.goto(j.path);
-        await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+        if (!(await settled(page))) wrong.push(`${n}: never finished loading`);
         const kb = await page.evaluate<number>(`performance.getEntriesByType("resource").filter((r) => /\\.(js|css)$/.test(new URL(r.name).pathname)).reduce((n, r) => n + r.encodedBodySize, 0) / 1024`);
         most = Math.max(most, kb);
         if (kb > BUDGET_KB) wrong.push(`${n}: ${Math.round(kb)} KB of scripts and styles, the budget is ${BUDGET_KB}`);

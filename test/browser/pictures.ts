@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { chromium, type BrowserContext } from "@playwright/test";
-import { owner } from "./helpers.ts";
+import { newPage, opensAs, owner, settled } from "./helpers.ts";
 import { everyPage } from "./pages.ts";
 
 /**
@@ -23,8 +23,7 @@ const jobs = Object.keys(LOOKS).flatMap((look) => [...Object.entries(PAGES).map(
 const contextFor = async (look: keyof typeof LOOKS, inside: boolean): Promise<BrowserContext> => {
   const c = await browser.newContext({ baseURL: base, viewport: LOOKS[look], isMobile: look === "phone", hasTouch: look === "phone", timezoneId: "UTC", locale: "en-US", reducedMotion: "reduce", ...(inside ? { storageState: state } : {}) });
   await c.clock.setFixedTime(at);
-  // The check that opens by itself would cover every page.
-  await c.addInitScript(`localStorage.setItem("parsec-theme", "${look === "light" ? "light" : "dark"}"); localStorage.setItem("parsec.seenVersion", "0.0.1"); localStorage.setItem("parsec.checkin.later", JSON.stringify({ until: 9e15, ids: Array.from({ length: 5000 }, (_, i) => i) }));`);
+  await c.addInitScript(opensAs(look === "light" ? "light" : "dark"));
   // What changes by itself: how long the server has run, tokens' first letters, how long a request took.
   await c.route("**/api/admin/health", async (route) => {
     const r = await route.fetch();
@@ -43,19 +42,18 @@ await Promise.all(
   Array.from({ length: 5 }, async () => {
     for (let j = jobs.shift(); j; j = jobs.shift()) {
       const context = await contextFor(j.look, j.inside);
-      const page = await context.newPage();
+      const page = await newPage(context);
       await page.goto(j.path);
-      await page.waitForLoadState("networkidle", { timeout: 6000 }).catch(() => slow.push(`${j!.n} ${j!.look}`));
-      await page.evaluate("document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 150)))");
+      if (!(await settled(page))) slow.push(`${j.n} ${j.look}`);
       // Random every run: the start of each API token.
       await page.evaluate(`{ const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) w.currentNode.data = w.currentNode.data.replace(/pst_[\\w-]+/, "pst_0000"); }`);
       if (await page.getByText("There's nothing here", { exact: true }).count()) lost.push(`${j.n} (${j.path})`);
-      await page.screenshot({ path: `${out}/${j.n}.${j.look}.png`, fullPage: true, animations: "disabled", caret: "hide" });
+      else await page.screenshot({ path: `${out}/${j.n}.${j.look}.png`, fullPage: true, animations: "disabled", caret: "hide" });
       await context.close();
     }
   }),
 );
 await browser.close();
-if (slow.length) console.log(`never went quiet: ${slow.join(", ")}`);
+if (slow.length) console.error(`never finished loading: ${slow.join(", ")}`);
 if (lost.length) console.error(`not found: ${lost.join(", ")}`);
-process.exit(lost.length ? 1 : 0);
+process.exit(slow.length || (lost.length && !process.env.MAY_BE_MISSING) ? 1 : 0);
