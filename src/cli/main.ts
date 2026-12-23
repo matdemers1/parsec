@@ -239,7 +239,7 @@ async function main() {
       } else if (sub === "summarize") {
         const jobs = a1 ? [{ id: Number(a1) }] : await sql<{ id: number }[]>`select id from printer_jobs where source = 'watcher' and ended_at is not null order by id`;
         for (const j of jobs) await summarizeJob(sql, j.id);
-        console.log(`${jobs.length} jobs summarised`);
+        console.log(`${jobs.length} jobs summarized`);
       } else throw new Error("history sync|rebuild|summarize");
       break;
     }

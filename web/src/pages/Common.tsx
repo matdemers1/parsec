@@ -318,7 +318,7 @@ function Runout({ d, away, onAway }: { d: CommonView; away: string[]; onAway: (s
   return (
     <div className="space-y-4">
       <p className="text-sm text-fg-muted">
-        Every spool in your AMS units. One at {d.threshold} % or less gets the biggest common print it can still finish, so it's used up before it comes out for a material change or a colour swap.
+        Every spool in your AMS units. One at {d.threshold} % or less gets the biggest common print it can still finish, so it's used up before it comes out for a material change or a color swap.
       </p>
       {printers.map(([id, name]) => (
         <section key={id} className="card overflow-hidden">

@@ -69,7 +69,7 @@ const TOOLS: Tool[] = [
   {
     name: "create_project",
     description:
-      "Make a new project. It gets all your printers unless you name printer ids (from list_printers). material is what it prints in: pla-basic (the default) or petg-hf (Bambu PETG HF); it picks the colours, slicer profiles and 3MF settings.",
+      "Make a new project. It gets all your printers unless you name printer ids (from list_printers). material is what it prints in: pla-basic (the default) or petg-hf (Bambu PETG HF); it picks the colors, slicer profiles and 3MF settings.",
     write: true,
     schema: {
       type: "object",
@@ -294,7 +294,7 @@ const TOOLS: Tool[] = [
   {
     name: "list_filaments",
     description:
-      "Bambu filament codes and names with their material (pla-basic: PLA Basic, petg-hf: PETG HF), for edit_import_part and manifests. A project only takes colours of its own material.",
+      "Bambu filament codes and names with their material (pla-basic: PLA Basic, petg-hf: PETG HF), for edit_import_part and manifests. A project only takes colors of its own material.",
     schema: { type: "object", properties: { search: { type: "string" }, material: { type: "string", enum: ["pla-basic", "petg-hf"] } } },
     run: async (a, call) => {
       const fs = (await call("GET", `/api/filaments${a.material ? `?material=${enc(String(a.material))}` : ""}`)) as Json[];

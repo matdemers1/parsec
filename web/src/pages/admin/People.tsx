@@ -502,7 +502,7 @@ function Offboard({ u, people, onClose }: { u: AdminUser; people: AdminUser[]; o
         [h.counts.libraries, "library", "libraries"],
         [h.counts.kits, "kit", "kits"],
         [h.counts.spools, "spool on the shelf", "spools on the shelf"],
-        [h.counts.filaments, "own colour", "own colours"],
+        [h.counts.filaments, "own color", "own colors"],
         [h.counts.relays, "relay", "relays"],
       ]
         .filter(([n]) => (n as number) > 0)

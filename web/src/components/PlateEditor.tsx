@@ -193,7 +193,7 @@ export function PlateEditor({ plate }: { plate: Plate }) {
             <span className="text-fg-muted">{sel.size ? `${sel.size} selected` : "Nothing selected"}</span>
             <span className="flex-1" />
             {/* Angles count anticlockwise seen from above, as in the 3MF. */}
-            <button className="btn-ghost btn-sm" disabled={!sel.size} onClick={() => turn(15)} aria-label="Turn 15° anticlockwise">
+            <button className="btn-ghost btn-sm" disabled={!sel.size} onClick={() => turn(15)} aria-label="Turn 15° counterclockwise">
               ⟲ 15°
             </button>
             <button className="btn-ghost btn-sm" disabled={!sel.size} onClick={() => turn(-15)} aria-label="Turn 15° clockwise">

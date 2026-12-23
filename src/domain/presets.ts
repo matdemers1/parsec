@@ -33,7 +33,7 @@ export function classifyPreset(size: number[], f: Partial<Features>): PresetRule
   if (slope >= 0.5) return { preset: "standard", rule: `slope or curve, no studs (slope share ${slope.toFixed(2)})` };
   if (dims[2] <= 10 && vol < 250) return { preset: "standard", rule: "small greeble (under 10 mm, no studs)" };
   // Plate height plus a stud, but no stud ring found: a jumper plate's hollow centre stud.
-  if (near(y, 4.85, 0.1) && (f.studBaseShare ?? 0) >= 0.5) return { preset: "strength", rule: "jumper plate: plate with a hollow centre stud" };
+  if (near(y, 4.85, 0.1) && (f.studBaseShare ?? 0) >= 0.5) return { preset: "strength", rule: "jumper plate: plate with a hollow center stud" };
   if (near(y, 3.2) || near(y, 4.8)) return { preset: "standard", rule: "thin smooth part, no studs" };
   return { preset: "strength", rule: "unsure: defaulted to Strength" };
 }

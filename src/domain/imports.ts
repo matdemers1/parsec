@@ -179,7 +179,7 @@ export async function editDraftPart(sql: Sql, project: Project, importId: number
   if (e.down && !DOWNS.includes(e.down)) throw new Forbidden("bad orientation");
   if (e.filament) {
     const f = await scopedColour(sql, e.filament, { projectId: project.id }, project.material);
-    if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
+    if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} color code`);
   }
   await sql`
     update parts set

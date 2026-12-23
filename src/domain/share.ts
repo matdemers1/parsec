@@ -100,7 +100,7 @@ export async function sendFiles(sql: Sql, link: ShareLink, project: Project, sen
   if (paths.some((p) => !SHARE_ACCEPTED.test(p))) throw new Forbidden("send .stl, .3mf or .zip files");
   if (send.filament) {
     const f = await scopedColour(sql, send.filament, { projectId: project.id }, project.material);
-    if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
+    if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} color code`);
   }
   const clamp = (n: number | undefined) => Math.max(1, Math.min(MAX_COPIES, Math.trunc(n ?? 1)));
   const copiesOf = (path: string) => clamp(send.perFile?.[path] ?? send.copies);

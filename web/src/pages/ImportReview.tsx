@@ -40,7 +40,7 @@ interface Draft {
 }
 
 const DOWNS: [string, string][] = [
-  ["-z", "as modelled (−Z down)"],
+  ["-z", "as modeled (−Z down)"],
   ["+z", "upside down (+Z down)"],
   ["-y", "on its front (−Y down)"],
   ["+y", "on its back (+Y down)"],
@@ -184,8 +184,8 @@ export default function ImportReview() {
                         ))}
                       </select>
                       {p.palette && (
-                        <span className="col-span-2 flex flex-wrap items-center gap-1 text-xs text-fg-muted" title="Its other colours; change them on the Materials page once it's in">
-                          {p.palette.length} colours:
+                        <span className="col-span-2 flex flex-wrap items-center gap-1 text-xs text-fg-muted" title="Its other colors; change them on the Materials page once it's in">
+                          {p.palette.length} colors:
                           {p.palette.map((f, i) => (
                             <span key={i} className="h-3 w-3 rounded-full border border-edge" style={{ background: f.hex }} title={`${i + 1}. ${f.name}`} />
                           ))}

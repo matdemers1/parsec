@@ -123,7 +123,7 @@ export async function approve(sql: Sql, who: Who, userId: string, role: SiteRole
   const u = await target(sql, userId);
   if (u.status !== "pending") throw new Forbidden(`${u.email} isn't waiting for approval`);
   const r = await roleById(sql, role);
-  if (r.permissions.some((p) => p.startsWith("admin."))) throw new Forbidden("let them in with a role without admin permissions; you can change it afterwards");
+  if (r.permissions.some((p) => p.startsWith("admin."))) throw new Forbidden("let them in with a role without admin permissions; you can change it afterward");
   await assertHolds(sql, who.actorId, r.permissions, `the ${r.name} role`);
   await sql`update users set status = 'active', role = ${role}, reviewed_by = ${who.actorId}, reviewed_at = now() where id = ${userId}`;
   await audit(sql, { actorId: who.actorId, ip: who.ip, action: "signup.approved", targetUserId: userId, detail: { email: u.email, role } });

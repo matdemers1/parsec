@@ -23,7 +23,7 @@ export async function bootstrap(seedDir: string) {
   const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from parts where project_id = ${falcon.id}`;
   if (n === 0) {
     if (!existsSync(join(config.filesDir, "Print Order.md"))) {
-      console.warn(`[boot] no Print Order.md in ${config.filesDir}; catalogue left empty`);
+      console.warn(`[boot] no Print Order.md in ${config.filesDir}; catalog left empty`);
       return;
     }
     await importCatalogue(sql, falcon.id, config.filesDir, seedDir);

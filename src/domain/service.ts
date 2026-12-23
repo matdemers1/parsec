@@ -72,7 +72,7 @@ export async function ensureColourMap(sql: Sql, projectId: number, all: PartView
 export async function setProjectMaterial(sql: Sql, projectId: number, material: Material, userId: string | null): Promise<ReplanResult | null> {
   const project = await projectById(sql, projectId);
   if (!project) throw new NotFound("no such project");
-  if (project.kind === "falcon") throw new Forbidden("the v1 build maps LEGO colours to PLA Basic; it stays PLA");
+  if (project.kind === "falcon") throw new Forbidden("the v1 build maps LEGO colors to PLA Basic; it stays PLA");
   if (project.material === material) return null;
   if (!knownMaterial(material)) throw new Forbidden(`${BRAND.name} doesn't know the filament ${material}`);
   const palette = await materialFilaments(sql, material, { projectId });

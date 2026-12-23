@@ -146,7 +146,7 @@ export function NewProjectStart() {
       <Steps at="Name" reached={0} />
       <PageHead
         title="New project"
-        sub="Name it, drop in a Bambu Studio 3MF (or STLs), check the plates and colours, then create it. Nothing shows up anywhere until you do."
+        sub="Name it, drop in a Bambu Studio 3MF (or STLs), check the plates and colors, then create it. Nothing shows up anywhere until you do."
       />
       {held.length > 0 && (
         <p className="flex items-center gap-2 rounded-lg border border-edge bg-surface-raised px-3 py-2 text-sm">
@@ -169,7 +169,7 @@ export function NewProjectStart() {
             <span className={label}>Name</span>
             <input
               className="input"
-              placeholder="e.g. Desk organiser"
+              placeholder="e.g. Desk organizer"
               value={name}
               maxLength={80}
               onChange={(e) => setName(e.target.value)}
@@ -191,8 +191,8 @@ export function NewProjectStart() {
             )}
             <p className="mt-1.5 text-xs text-fg-muted">
               {MATERIALS.some((m) => m.id === material)
-                ? "The file's colours are matched to your nearest filament in this material."
-                : "The file's colours become colours of yours in this filament, named after the nearest PLA colour."}
+                ? "The file's colors are matched to your nearest filament in this material."
+                : "The file's colors become colors of yours in this filament, named after the nearest PLA color."}
             </p>
           </div>
           <div>
@@ -341,7 +341,7 @@ export default function ProjectSetup() {
   if (missing)
     return (
       <p className="text-sm text-fg-muted">
-        No such project. It may have been cancelled.
+        No such project. It may have been canceled.
       </p>
     );
   if (!info) return <Spinner />;
@@ -519,7 +519,7 @@ function FileStep({
             <span className="font-medium">
               {phase === "upload"
                 ? `Uploading ${rows.length === 1 ? rows[0].path : `${rows.length} files`}…`
-                : "Reading the pieces, their colours and plates…"}
+                : "Reading the pieces, their colors and plates…"}
             </span>
             <span className="tabular text-xs text-fg-muted">
               {phase === "upload"
@@ -563,7 +563,7 @@ function FileStep({
         </div>
         <p className="max-w-md text-sm text-fg-muted">
           Every piece comes in the way the designer laid it on the plate, with
-          its colour, supports and which plate it was on. STLs or a zip work
+          its color, supports and which plate it was on. STLs or a zip work
           too.
         </p>
         <button className="btn-primary" onClick={() => input.current?.click()}>
@@ -645,7 +645,7 @@ function Totals({ plan, extra }: { plan: ImportPlan; extra?: ReactNode }) {
         [
           "Filament",
           kg(grams),
-          ((n) => `${n} ${n === 1 ? "colour" : "colours"}`)(new Set(plan.plates.map((p) => p.filament.code)).size),
+          ((n) => `${n} ${n === 1 ? "color" : "colors"}`)(new Set(plan.plates.map((p) => p.filament.code)).size),
         ],
         [
           "Printing",
@@ -698,7 +698,7 @@ function PlatesStep({
         <p className="px-5 pt-3 text-sm text-fg-muted">
           The file had {sections.length} plate{sections.length === 1 ? "" : "s"}{" "}
           for its own printer. {BRAND.name} keeps them as groups in build order and
-          packs the pieces onto your printers: one colour per plate, colour runs
+          packs the pieces onto your printers: one color per plate, color runs
           to save swaps.
         </p>
         <ul className="flex flex-wrap gap-2 p-5">
@@ -955,7 +955,7 @@ function MaterialsStep({
     );
   }, [draft.data]);
   const materials = useMaterials();
-  if (!draft.data || !filaments.data) return <Loading q={[draft, filaments]} what="the colours" />;
+  if (!draft.data || !filaments.data) return <Loading q={[draft, filaments]} what="the colors" />;
   const fil = filaments.data;
   const name = (code: string | null) =>
     fil.find((f) => f.code === code)?.name ?? "—";
@@ -963,7 +963,7 @@ function MaterialsStep({
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="min-w-0 space-y-4">
         <Panel
-          title="Colours in the file"
+          title="Colors in the file"
           right={
             <span className="text-xs text-fg-muted">
               {materialLabel(material, materials.list)}
@@ -971,7 +971,7 @@ function MaterialsStep({
           }
         >
           <p className="px-5 pt-3 text-sm text-fg-muted">
-            Each colour the designer used, matched to your nearest filament.
+            Each color the designer used, matched to your nearest filament.
             Change one and every piece in it follows; open a row to change
             single pieces.
           </p>
@@ -991,14 +991,14 @@ function MaterialsStep({
                           colour ||
                           "repeating-linear-gradient(45deg, transparent 0 4px, rgb(var(--border-default)) 4px 6px)",
                       }}
-                      title={colour || "No colour in the file"}
+                      title={colour || "No color in the file"}
                     />
                     <div className="min-w-[9rem] flex-1">
                       <div className="font-medium">
                         {colour ? (
                           <span className="font-mono">{colour}</span>
                         ) : (
-                          "No colour in the file"
+                          "No color in the file"
                         )}
                       </div>
                       <div className="text-xs text-fg-muted">
@@ -1011,7 +1011,7 @@ function MaterialsStep({
                       <FilamentPick
                         value={mixed ? null : codes[0]}
                         filaments={fil}
-                        label={`Filament for ${colour || "pieces with no colour"}`}
+                        label={`Filament for ${colour || "pieces with no color"}`}
                         onChange={(code) =>
                           code &&
                           setMany.mutate({

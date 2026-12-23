@@ -284,7 +284,7 @@ export async function* readPieces(zip: ZipSource, budget = PIECE_TRIS): AsyncGen
     const before = mesh.t.length / 3;
     // Thinning loses which triangle is which, so a painted piece keeps its triangles unless it's far too big.
     const keepPaint = tris.length > 0 && before <= budget * 2;
-    if (tris.length && !keepPaint) notes.push(`too detailed to keep its ${slots.length} colours; printed in its main one`);
+    if (tris.length && !keepPaint) notes.push(`too detailed to keep its ${slots.length} colors; printed in its main one`);
     const thinned = keepPaint ? { mesh, cell: null, error: null } : thin(mesh, budget);
     mesh = thinned.mesh;
     if (thinned.cell)
@@ -295,7 +295,7 @@ export async function* readPieces(zip: ZipSource, budget = PIECE_TRIS): AsyncGen
     const hexOf = (e: number) => (colours[e - 1] ?? "#808080").slice(0, 7).toUpperCase();
     const colour = extruder && colours[extruder - 1] ? hexOf(extruder) : null;
     const palette = keepPaint ? slots.map(hexOf) : null;
-    if (palette) notes.push(`prints in ${palette.length} colours`);
+    if (palette) notes.push(`prints in ${palette.length} colors`);
     const sup = info?.meta.enable_support;
     yield {
       id,

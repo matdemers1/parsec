@@ -82,7 +82,7 @@ export const AUDIT_ACTIONS: Record<string, { group: AuditGroup; text: string }> 
   "printer.removed": a("printers", "removed the printer {printer}"),
   "printer.renamed": a("printers", "renamed the printer {printer}"),
   "printer.nozzle": a("printers", "changed the nozzle on {printer}"),
-  "printer.focus": a("printers", "changed the colour {printer} sticks to"),
+  "printer.focus": a("printers", "changed the color {printer} sticks to"),
   "printer.lan_saved": a("printers", "saved LAN settings for {printer}"),
   "printer.lan_removed": a("printers", "removed LAN settings from {printer}"),
   "printer.connection": a("printers", "switched {printer} from {from} to {to}"),
@@ -137,7 +137,7 @@ export const AUDIT_ACTIONS: Record<string, { group: AuditGroup; text: string }> 
 
   // Filament and library
   "shelf.changed": a("workshop", "changed the filament shelf"),
-  "filament.changed": a("workshop", "changed their filament colours"),
+  "filament.changed": a("workshop", "changed their filament colors"),
   "common.changed": a("workshop", "changed the common prints"),
   "common.printed": a("workshop", "printed a common print"),
   "library.changed": a("workshop", "changed a model library"),

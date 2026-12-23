@@ -22,17 +22,17 @@ export default function Colours() {
     mutationFn: () => api(`${base}/colours/confirm`, { method: "POST" }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: [base, "colours"] }),
   });
-  if (info && !falcon) return <p className="text-sm text-fg-muted">This project picks filament per part, not by LEGO colour.</p>;
-  if (!q.data) return <Loading q={q} what="the colours" />;
+  if (info && !falcon) return <p className="text-sm text-fg-muted">This project picks filament per part, not by LEGO color.</p>;
+  if (!q.data) return <Loading q={q} what="the colors" />;
   const r = q.data;
   const fil = new Map(r.filaments.map((f) => [f.code, f]));
   const totalSpools = r.used.reduce((a, u) => a + u.spools, 0);
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="title-tab">Colours</h2>
+        <h2 className="title-tab">Colors</h2>
         <p className="mt-1 max-w-3xl text-sm text-fg-muted">
-          Every LEGO colour maps to one Bambu PLA Basic filament, nearest by CIEDE2000. Colours under 0.3 kg join a filament that's already being bought. Plates and stock use this mapping.
+          Every LEGO color maps to one Bambu PLA Basic filament, nearest by CIEDE2000. Colors under 0.3 kg join a filament that's already being bought. Plates and stock use this mapping.
         </p>
       </div>
       <section className="card p-4">
@@ -95,7 +95,7 @@ export default function Colours() {
           {!r.confirmed && <span className="text-sm text-fg-muted">Plates already use it; confirming just marks it reviewed.</span>}
         </div>
       )}
-      <p className="text-xs text-fg-muted">Palette source: Bambu Studio's PLA Basic colour list (product codes shown), single-colour spools only.</p>
+      <p className="text-xs text-fg-muted">Palette source: Bambu Studio's PLA Basic color list (product codes shown), single-color spools only.</p>
     </div>
   );
 }

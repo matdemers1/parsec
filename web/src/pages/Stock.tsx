@@ -22,7 +22,7 @@ export default function Stock() {
         <h2 className="title-tab">Filament</h2>
         <p className="mt-1 max-w-3xl text-sm text-fg-muted">
           What this project needs, against {isOwner ? "your" : "the owner's"} filament shelf, which every project {isOwner ? "you own" : "of theirs"} prints from. Finished
-          plates come off the shelf. A colour turns red when the next 8 queued plates of it, in every project, need more than is on hand, or there are no spools of it at all.
+          plates come off the shelf. A color turns red when the next 8 queued plates of it, in every project, need more than is on hand, or there are no spools of it at all.
         </p>
         {isOwner && (
           <Link className="btn-ghost mt-3" to="/filament">

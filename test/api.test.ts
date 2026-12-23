@@ -1804,7 +1804,7 @@ describe("materials: PLA Basic or PETG HF per project (P-13: PARSEC-T-13.1)", ()
     expect(fil).toEqual({ rail: "33103", clip: "33300", panel: "33100", chute: "33102", foot: "33101" });
     const warnings = draft.warnings.join("\n");
     expect(warnings).toMatch(/'10101' is PLA Basic Black; this project prints PETG HF, so PETG HF Black \(33102\)/);
-    expect(warnings).toMatch(/'10104' is PLA Basic Light Gray; .* PETG HF Gray \(33101\), the nearest colour/);
+    expect(warnings).toMatch(/'10104' is PLA Basic Light Gray; .* PETG HF Gray \(33101\), the nearest color/);
     expect(warnings).not.toMatch(/no Bambu PLA Basic/);
     // Only PETG HF colours can be picked for a PETG HF project.
     expect((await req(`${P}/imports/${d.id}/parts/${draft.parts[0].elem}`, { method: "PATCH", cookie: owner, json: { filament: "10101" } })).status).toBe(403);

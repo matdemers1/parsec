@@ -34,7 +34,7 @@ export function ProjectFrame() {
     { to: to("/queues"), label: "Plates" },
     falcon ? { to: to("/build"), label: "Build" } : { to: to("/steps"), label: "Steps" },
     { to: to("/parts"), label: "Parts" },
-    falcon ? { to: to("/colours"), label: "Colours" } : { to: to("/materials"), label: "Materials" },
+    falcon ? { to: to("/colours"), label: "Colors" } : { to: to("/materials"), label: "Materials" },
     { to: to("/stock"), label: "Filament" },
     { to: to("/log"), label: "Activity" },
     ...(isOwner ? [{ to: to("/settings"), label: "Settings" }] : []),

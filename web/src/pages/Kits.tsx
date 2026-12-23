@@ -291,7 +291,7 @@ export function ItemList({ slug, items, files, colours, filaments, edit }: { slu
                 </div>
               </div>
               {edit ? (
-                <select className="input input-sm w-auto text-xs" value={i.role} onChange={(e) => edit.role(i.fileId, e.target.value as Role)} aria-label="Colour role">
+                <select className="input input-sm w-auto text-xs" value={i.role} onChange={(e) => edit.role(i.fileId, e.target.value as Role)} aria-label="Color role">
                   {ROLES.map(([r, label]) => (
                     <option key={r} value={r}>
                       {label}
@@ -356,8 +356,8 @@ function ColoursCard({ lib }: { lib: LibraryData }) {
   });
   return (
     <section className="card space-y-2 p-4 text-sm">
-      <h2 className="text-base font-semibold">Kit colours</h2>
-      <p className="text-fg-muted">Each kit part has a colour role; printing a kit uses these filaments (PLA Basic; a PETG HF project takes the same colour in PETG HF). The defaults are the designer's.</p>
+      <h2 className="text-base font-semibold">Kit colors</h2>
+      <p className="text-fg-muted">Each kit part has a color role; printing a kit uses these filaments (PLA Basic; a PETG HF project takes the same color in PETG HF). The defaults are the designer's.</p>
       <div className="grid gap-2 sm:grid-cols-3">
         {ROLES.map(([role, label]) => (
           <label key={role} className="space-y-1">

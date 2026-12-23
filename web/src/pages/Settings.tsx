@@ -144,13 +144,13 @@ function ProjectCard() {
           onChange={async (id, m) => {
             const name = m?.name ?? id;
             const colours = m?.seeded || m?.bambuColours
-              ? `Every part takes the same colour in ${name}`
-              : `${name} has no colour list of Bambu's, so every colour carries across as a colour of yours`;
+              ? `Every part takes the same color in ${name}`
+              : `${name} has no color list of Bambu's, so every color carries across as a color of yours`;
             if (await confirm({ title: `Print this project in ${name}?`, body: `${colours}, is sliced again with its profiles, and the queue re-plans. Printed plates stay as they were.`, action: "Change material" })) save.mutate({ material: id });
           }}
         />
         <span className="text-xs text-fg-muted">
-          {info!.kind === "falcon" ? "The v1 build maps LEGO colours to PLA Basic." : "Colours, slicer profiles and the 3MFs' filament settings follow it."}
+          {info!.kind === "falcon" ? "The v1 build maps LEGO colors to PLA Basic." : "Colors, slicer profiles and the 3MFs' filament settings follow it."}
         </span>
       </label>
     </section>
@@ -442,7 +442,7 @@ export function DropOffLinks({ base, bare = false }: { base: string; bare?: bool
         <div>
           <h2 className="text-base font-semibold">Drop-off links</h2>
           <p className="text-sm text-fg-muted">
-            A link for someone without an account: they send .stl and .3mf files, pick a colour and how many, and the parts go straight into this project's queue
+            A link for someone without an account: they send .stl and .3mf files, pick a color and how many, and the parts go straight into this project's queue
             under a step with their name. The same link shows them what has printed. You can change or remove their parts like any others.
           </p>
         </div>
@@ -521,7 +521,7 @@ function Build() {
       <div className="grid gap-4 sm:grid-cols-2">
         {num("scale", "Scale (1 = 100%)", 0.05, "Changes fit, splits, weight and time everywhere.")}
         {num("nozzle", "Nozzle (mm)", 0.1)}
-        {num("lookaheadPages", falcon ? "Look-ahead (booklet pages)" : "Look-ahead (steps)", 1, "How far ahead a plate may pull same-colour pieces.")}
+        {num("lookaheadPages", falcon ? "Look-ahead (booklet pages)" : "Look-ahead (steps)", 1, "How far ahead a plate may pull same-color pieces.")}
         {num("targetPlateHours", "Target plate length (hours)", 0.5)}
         {num("spacingMm", "Gap between pieces (mm)", 0.5)}
         {num("utilisation", "Printer busy share for the ETA", 0.05, "Only for printers that aren't yours: finish dates on your own printers follow your hands-on hours (Settings).")}
@@ -536,14 +536,14 @@ function Build() {
         <label className="block space-y-1">
           <span className="label">Plate order</span>
           <select className="input" value={draft.colourRuns ? "runs" : "build"} onChange={(e) => setDraft({ ...draft, colourRuns: e.target.value === "runs" })}>
-            <option value="runs">Colour runs: fewer filament swaps</option>
+            <option value="runs">Color runs: fewer filament swaps</option>
             <option value="build">Build order: as the steps go</option>
           </select>
           <span className="block text-xs text-fg-muted">
-            Colour runs keep each printer on one filament for about a spool, pulling that colour from anywhere in the build, then move to whatever is needed soonest.
+            Color runs keep each printer on one filament for about a spool, pulling that color from anywhere in the build, then move to whatever is needed soonest.
           </span>
         </label>
-        {draft.colourRuns && num("spoolGrams", "Spool size (grams)", 50, "How long a colour run lasts before the next colour: 1000 for a Bambu 1 kg spool.")}
+        {draft.colourRuns && num("spoolGrams", "Spool size (grams)", 50, "How long a color run lasts before the next color: 1000 for a Bambu 1 kg spool.")}
         <label className="block space-y-1">
           <span className="label">Plate contents</span>
           <select

@@ -188,7 +188,7 @@ function sendFile(c: Context, path: string, type: string, filename?: string, cac
 
 // The booklet and LEGO colours are the v1 build's, which only a self-hosted install has (PARSEC-T-24.2).
 const falconOnly = async (c: Context<Env>, next: Next) => {
-  if (c.get("project").kind !== "falcon" || edition() !== "self") return c.json({ error: "this project has no booklet or LEGO colours" }, 404);
+  if (c.get("project").kind !== "falcon" || edition() !== "self") return c.json({ error: "this project has no booklet or LEGO colors" }, 404);
   await next();
 };
 
@@ -752,8 +752,8 @@ function projectRoutes() {
     const f = await scopedColour(sql, b.data.code, { projectId: pid(c) });
     if (!f) return c.json({ error: "unknown filament" }, 400);
     const r1 = await sql`update colour_map set code = ${b.data.code}, confirmed = true where project_id = ${pid(c)} and lego = ${param(c, "lego")}`;
-    if (r1.count === 0) return c.json({ error: "no such colour" }, 404);
-    return c.json(await replan(sql, pid(c), uid(c), `colour ${param(c, "lego")} -> ${b.data.code}`));
+    if (r1.count === 0) return c.json({ error: "no such color" }, 404);
+    return c.json(await replan(sql, pid(c), uid(c), `color ${param(c, "lego")} -> ${b.data.code}`));
   });
 
   r.post("/colours/confirm", edit, falconOnly, async (c) => {
@@ -974,11 +974,11 @@ function projectRoutes() {
 
   /** Filament for some parts, or a whole section (PARSEC-T-6.5). The v1 build maps LEGO colours instead. */
   r.put("/materials", edit, async (c) => {
-    if (c.get("project").kind === "falcon") return c.json({ error: "the v1 build maps LEGO colours on the Colours page" }, 400);
+    if (c.get("project").kind === "falcon") return c.json({ error: "the v1 build maps LEGO colors on the Colors page" }, 400);
     const b = z.object({ code: z.string().min(1).max(20), elems: z.array(z.string()).max(5000).optional(), section: z.string().max(80).optional() }).safeParse(await body(c));
     if (!b.success || (!b.data.elems && b.data.section === undefined)) return c.json({ error: "a filament code and either elems or a section" }, 400);
     const f = await scopedColour(sql, b.data.code, { projectId: pid(c) }, c.get("project").material);
-    if (!f) return c.json({ error: `unknown filament: not a ${materialName(c.get("project").material)} colour code` }, 400);
+    if (!f) return c.json({ error: `unknown filament: not a ${materialName(c.get("project").material)} color code` }, 400);
     // A multi-colour part's filament is its slot 1 (PARSEC-T-22.4).
     const r1 = b.data.elems
       ? await sql<{ elem: string }[]>`update parts set filament_code = ${b.data.code}, colour = ${f.name}, palette = case when palette is null then null else array_cat(array[${b.data.code}]::text[], palette[2:]) end
@@ -997,9 +997,9 @@ function projectRoutes() {
     const elem = param(c, "elem");
     const [part] = await sql<{ palette: string[] | null }[]>`select palette from parts where project_id = ${pid(c)} and elem = ${elem}`;
     if (!part) return c.json({ error: "no such part" }, 404);
-    if (!part.palette || b.data.slot > part.palette.length) return c.json({ error: `that part prints in ${part.palette?.length ?? 1} colour${(part.palette?.length ?? 1) === 1 ? "" : "s"}` }, 400);
+    if (!part.palette || b.data.slot > part.palette.length) return c.json({ error: `that part prints in ${part.palette?.length ?? 1} color${(part.palette?.length ?? 1) === 1 ? "" : "s"}` }, 400);
     const f = await scopedColour(sql, b.data.code, { projectId: pid(c) }, c.get("project").material);
-    if (!f) return c.json({ error: `unknown filament: not a ${materialName(c.get("project").material)} colour code` }, 400);
+    if (!f) return c.json({ error: `unknown filament: not a ${materialName(c.get("project").material)} color code` }, 400);
     const palette = part.palette.map((x, i) => (i === b.data.slot - 1 ? b.data.code : x));
     if (b.data.slot === 1) await sql`update parts set palette = ${palette}, filament_code = ${b.data.code}, colour = ${f.name} where project_id = ${pid(c)} and elem = ${elem}`;
     else await sql`update parts set palette = ${palette} where project_id = ${pid(c)} and elem = ${elem}`;
@@ -1629,7 +1629,7 @@ function accountRoutes() {
     if (!b.success) return bad(c, b.error);
     const { changed, projects } = await setFocus(sql, c.get("userId")!, b.data.printers);
     for (const id of changed) await audit(sql, { actorId: c.get("userId"), action: "printer.focus", ip: clientIp(c), detail: { printerId: id, code: b.data.printers.find((p) => p.id === id)!.code } });
-    for (const id of projects) await replan(sql, id, c.get("userId")!, "printer colours");
+    for (const id of projects) await replan(sql, id, c.get("userId")!, "printer colors");
     return c.json({ changed: changed.length, replanned: projects.length, ...(await focusView(sql, c.get("userId")!)) });
   });
 

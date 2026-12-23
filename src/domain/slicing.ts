@@ -115,7 +115,7 @@ export function httpBackend(urls: string, opts: { pollMs?: number; fetch?: typeo
     },
     async catalog() {
       const res = await f(new URL("/catalog", url), { signal: AbortSignal.timeout(60_000) });
-      if (!res.ok) throw new Error(`slicer catalogue: ${res.status}`);
+      if (!res.ok) throw new Error(`slicer catalog: ${res.status}`);
       return (await res.json()) as Awaited<ReturnType<ProfileSource["catalog"]>>;
     },
     async template(req) {

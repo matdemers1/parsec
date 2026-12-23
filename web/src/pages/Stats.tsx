@@ -557,7 +557,7 @@ function Filament({ jobs, shelf }: { jobs: StatsJob[]; shelf: StatsResponse["she
   const shelfTop = Math.max(0, ...shelf.map((s) => s.charged));
   return (
     <div className="grid gap-3 xl:grid-cols-2">
-      <Panel title="Filament used, by colour" right={<span className="text-xs text-fg-muted">from print files, else {BRAND.name}'s plan</span>}>
+      <Panel title="Filament used, by color" right={<span className="text-xs text-fg-muted">from print files, else {BRAND.name}'s plan</span>}>
         <div className="space-y-2 p-5">
           {rows.length ? (
             rows.slice(0, 14).map((r) => (
@@ -578,7 +578,7 @@ function Filament({ jobs, shelf }: { jobs: StatsJob[]; shelf: StatsResponse["she
           ) : (
             <p className="text-sm text-fg-muted">No filament recorded in this range.</p>
           )}
-          {rows.length > 14 && <p className="text-xs text-fg-muted">and {rows.length - 14} more colours</p>}
+          {rows.length > 14 && <p className="text-xs text-fg-muted">and {rows.length - 14} more colors</p>}
         </div>
       </Panel>
       <Panel title={`Spools charged by ${BRAND.name}`} right={<span className="text-xs text-fg-muted">all time</span>}>

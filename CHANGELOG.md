@@ -7,18 +7,24 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.21.1 — 2026-12-23
+
+### Better
+
+- Parsec uses American spelling everywhere: color, gray, organize.
+
 ## 1.21.0 — 2026-12-23
 
 ### New
 
-- **Colour per printer** (Printers): give a printer one colour to print until it's finished. It prints that colour first,
-  from every project, and your other printers leave the colour to it, so you can fill an AMS with rolls of one filament
-  and let it run from one to the next. Two printers can share a colour. When a printer has no plates left in its
-  colour, it goes back to your usual order.
+- **Color per printer** (Printers): give a printer one color to print until it's finished. It prints that color first,
+  from every project, and your other printers leave the color to it, so you can fill an AMS with rolls of one filament
+  and let it run from one to the next. Two printers can share a color. When a printer has no plates left in its
+  color, it goes back to your usual order.
 
 ### Better
 
-- A printer set to a colour keeps printing it while the filament you have left covers the next plate, so part-used rolls
+- A printer set to a color keeps printing it while the filament you have left covers the next plate, so part-used rolls
   get finished instead of waiting for more.
 
 ## 1.19.1 — 2026-12-22
@@ -32,11 +38,11 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 
 ### New
 
-- Every Bambu filament now comes with Bambu's own colours: PLA Matte, Silk, Silk+, Tough+, Translucent, PETG Basic,
-  PETG Matte, ABS, ASA, TPU and the rest, about 320 colours across 48 filaments, named as Bambu sells them. Pick them
-  in a part's colour list, and a model you import matches its colours to them. Before, only PLA Basic and PETG HF had
-  Bambu's colours and every other filament needed its colours added by hand. Gradient and multi-colour spools aren't
-  in the list yet; add those as your own colours.
+- Every Bambu filament now comes with Bambu's own colors: PLA Matte, Silk, Silk+, Tough+, Translucent, PETG Basic,
+  PETG Matte, ABS, ASA, TPU and the rest, about 320 colors across 48 filaments, named as Bambu sells them. Pick them
+  in a part's color list, and a model you import matches its colors to them. Before, only PLA Basic and PETG HF had
+  Bambu's colors and every other filament needed its colors added by hand. Gradient and multi-color spools aren't
+  in the list yet; add those as your own colors.
 
 ### Fixed
 
@@ -121,7 +127,7 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 
 ### Behind the scenes
 
-- Dialogs, menus, tables, tabs, empty and error states are shared pieces, and the old colour names are gone.
+- Dialogs, menus, tables, tabs, empty and error states are shared pieces, and the old color names are gone.
 - Every route's permission and audit entry come from one table, checked by a test. Migrations 054–056.
 - New commands: `parsec backup run|loop|list|restore`, `parsec 2fa reset <email>` and `parsec unlock <email>`.
 
@@ -133,7 +139,7 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
   content starts on the first screen. The tab you're on is always in view, and the strip fades where there's more.
 - On a phone, Projects is a list of cards with status, progress, finish and due date, instead of a table that ran off
   the screen. The Schedule's jobs and the Materials list show full names too.
-- The shopping list includes colours you have none of, with a link to add spools if they're already on your shelf.
+- The shopping list includes colors you have none of, with a link to add spools if they're already on your shelf.
 - "Start" on a plate is now "Mark started": it never started the printer, it only notes that you did. Send is still the
   button that prints.
 - A plate's pieces are listed by name, not by their internal id.
@@ -143,8 +149,8 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 
 ### Fixed
 
-- Filament: a colour with no spools on the shelf now turns red when the next plates need it. Before, it was the one
-  case the page didn't warn about. Plates are only held back for colours you keep on the shelf, as before.
+- Filament: a color with no spools on the shelf now turns red when the next plates need it. Before, it was the one
+  case the page didn't warn about. Plates are only held back for colors you keep on the shelf, as before.
 - Schedule: the hands-on jobs give the time a plate is planned to start, the same as the timeline. They used to say
   "now" for plates planned for the morning.
 - A link to a plate that was re-planned or removed says so, instead of loading forever.
@@ -220,7 +226,7 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 ### Fixed
 
 - Adding a model library under a name someone else already uses is refused, instead of taking over their library.
-- Hosted Parsec now has Bambu's filament colours from its first start.
+- Hosted Parsec now has Bambu's filament colors from its first start.
 
 ### Behind the scenes
 
@@ -273,7 +279,7 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 
 ### Fixed
 
-- Colours you add are yours and your projects': nobody else's project, drop-off page or spool matching picks them
+- Colors you add are yours and your projects': nobody else's project, drop-off page or spool matching picks them
   up, and their codes don't work on anyone else's shelf.
 - A public project's queues say a printer is busy with "another project" unless you can open that project.
 
@@ -354,19 +360,19 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 
 - Any Bambu filament, not just PLA Basic: a filament picker with every line Bambu Studio knows, grouped by maker and
   type.
-- Your own colours, with a price per kg, on the Materials page.
+- Your own colors, with a price per kg, on the Materials page.
 - Nozzles per printer (size and type). A printer that can't take a project's filament sits it out, and the Plates page
   says why.
-- Multi-colour models keep their colours: painted and multi-part 3MFs slice in all their filaments, go on plates with
+- Multi-color models keep their colors: painted and multi-part 3MFs slice in all their filaments, go on plates with
   the same filaments, send with an AMS tray per filament and charge each spool its own grams.
 - Two-nozzle printers with two AMS units: Parsec works out which nozzle each AMS feeds and keeps the prime tower's
   corner free.
-- Plates open in 3D, in their colours, on the printer's bed.
+- Plates open in 3D, in their colors, on the printer's bed.
 
 ### Fixed
 
 - Multi-filament files the slicer refused ("Flush volumes matrix do not match").
-- Material totals that counted only a multi-colour part's first filament.
+- Material totals that counted only a multi-color part's first filament.
 
 ## 1.0.0 — 2026-12-16
 

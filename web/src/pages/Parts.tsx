@@ -55,7 +55,7 @@ export default function Parts() {
       <div className="flex flex-col gap-2 sm:flex-row">
         <input className="input sm:max-w-xs" inputMode={falcon ? "numeric" : "text"} placeholder={falcon ? "Element ID" : "Part name"} value={search} onChange={(e) => setParams(e.target.value ? { q: e.target.value } : {})} />
         <select className="input sm:max-w-xs" value={colour} onChange={(e) => setColour(e.target.value)}>
-          <option value="">All colours</option>
+          <option value="">All colors</option>
           {colours.map((c) => (
             <option key={c}>{c}</option>
           ))}

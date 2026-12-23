@@ -308,7 +308,7 @@ function PrinterNow({ printer, live }: { printer: WorkspacePrinter; live: Printe
               <PlateLink plate={printer.next[0]} className="text-accent-teal hover:underline">
                 {printer.next[0].project} #{printer.next[0].seq}
               </PlateLink>{" "}
-              · {printer.next[0].slots && printer.next[0].slots.length > 1 ? `${printer.next[0].slots.length} colours` : printer.next[0].filament} · {hours(printer.next[0].hours)}
+              · {printer.next[0].slots && printer.next[0].slots.length > 1 ? `${printer.next[0].slots.length} colors` : printer.next[0].filament} · {hours(printer.next[0].hours)}
             </div>
           )}
         </div>
@@ -397,7 +397,7 @@ const WHY: Record<ScheduleSlot["why"], string> = {
   order: "next in your project order",
   loaded: "uses the filament already loaded",
   "common print": "a common print you asked for next",
-  focus: "is in the colour this printer sticks to",
+  focus: "is in the color this printer sticks to",
 };
 
 function Marker({ kind }: { kind: "swap" | "material" }) {
@@ -625,7 +625,7 @@ export function DropOffs() {
   const owned = projects.data.filter((p) => p.role === "owner" && !p.archivedAt && p.kind !== "falcon");
   return (
     <div className="space-y-6">
-      <PageHead title="Drop-offs" sub="Links for people without an account: they send .stl and .3mf files, pick a colour and how many, and the parts go into that project's queue under a step with their name. The same link shows them what has printed." />
+      <PageHead title="Drop-offs" sub="Links for people without an account: they send .stl and .3mf files, pick a color and how many, and the parts go into that project's queue under a step with their name. The same link shows them what has printed." />
       {owned.length === 0 ? (
         <Empty title="No project to drop off into" action={<Link className="btn-primary" to="/projects">Projects</Link>}>
           Drop-off links belong to a project you own. Start one, and make its links here.

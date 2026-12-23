@@ -56,7 +56,7 @@ export default function Shelf() {
   const s = q.data;
   return (
     <div className="space-y-5">
-      <PageHead title="Filament shelf" sub="Every spool you have, shared by all your projects, against what their queued plates need. A finished plate takes its grams off an open spool of its colour; weigh a spool to correct it." />
+      <PageHead title="Filament shelf" sub="Every spool you have, shared by all your projects, against what their queued plates need. A finished plate takes its grams off an open spool of its color; weigh a spool to correct it." />
       {!s.started && <StartShelf shelf={s} />}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-5">
@@ -91,7 +91,7 @@ function ShoppingList({ filaments, onAdd }: { filaments: ShelfData["filaments"];
     <section className="card overflow-hidden lg:sticky lg:top-20">
       <div className="flex items-center gap-2 border-b border-edge px-5 py-3.5">
         <h2 className="min-w-0 flex-1 font-semibold">Shopping list</h2>
-        {rows.length > 0 && <span className="rounded-md bg-status-bad/10 px-2 py-0.5 text-xs font-medium text-status-bad">{rows.length} {rows.length === 1 ? "colour" : "colours"}</span>}
+        {rows.length > 0 && <span className="rounded-md bg-status-bad/10 px-2 py-0.5 text-xs font-medium text-status-bad">{rows.length} {rows.length === 1 ? "color" : "colors"}</span>}
       </div>
       <div className="space-y-4 p-5">
         <Segmented
@@ -140,7 +140,7 @@ function ShoppingList({ filaments, onAdd }: { filaments: ShelfData["filaments"];
           </div>
         )}
         <p className="text-xs text-fg-muted">
-          Rounded up to whole 1 kg spools.{unlogged && ` Until a colour is on your shelf, ${BRAND.name} can't hold its plates back when it runs low.`}
+          Rounded up to whole 1 kg spools.{unlogged && ` Until a color is on your shelf, ${BRAND.name} can't hold its plates back when it runs low.`}
         </p>
       </div>
     </section>

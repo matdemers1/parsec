@@ -20,7 +20,7 @@ export default function Materials() {
     onSuccess: (r) => {
       const pinned = r.recoloured ? ` ${r.recoloured} pinned plate${r.recoloured === 1 ? "" : "s"} switched too.` : "";
       const split = r.unpinned ? ` ${r.unpinned} pinned plate${r.unpinned === 1 ? " now mixes" : "s now mix"} filaments, so ${r.unpinned === 1 ? "it was" : "they were"} unpinned and re-planned.` : "";
-      const printed = r.printed.length ? ` Already printed or printing in the old colour: ${r.printed.join(", ")}; reprint from the plate to get the new one.` : "";
+      const printed = r.printed.length ? ` Already printed or printing in the old color: ${r.printed.join(", ")}; reprint from the plate to get the new one.` : "";
       toast({ text: `${r.changed} parts changed; re-planned into ${r.plates} plates.${pinned}${split}${printed}`, tone: "good" }, printed ? 15_000 : undefined);
       void qc.invalidateQueries();
     },
@@ -30,12 +30,12 @@ export default function Materials() {
   const slot = useMutation({
     mutationFn: (b: { elem: string; slot: number; code: string }) => api<{ plates: number }>(`${base}/parts/${encodeURIComponent(b.elem)}/palette`, { method: "PUT", json: { slot: b.slot, code: b.code } }),
     onSuccess: (r) => {
-      toast({ text: `Colour changed; re-planned into ${r.plates} plates.`, tone: "good" });
+      toast({ text: `Color changed; re-planned into ${r.plates} plates.`, tone: "good" });
       void qc.invalidateQueries();
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  if (info && falcon) return <p className="text-sm text-fg-muted">The v1 build maps LEGO colours on the Colours page.</p>;
+  if (info && falcon) return <p className="text-sm text-fg-muted">The v1 build maps LEGO colors on the Colors page.</p>;
   if (!parts.data || !fil.data) return <Loading q={[parts, fil]} what="the materials" />;
   const byCode = new Map(fil.data.map((f) => [f.code, f]));
   const sections = [...new Set(parts.data.parts.map((p) => p.steps))];
@@ -60,7 +60,7 @@ export default function Materials() {
       <div>
         <h2 className="title-tab">Materials</h2>
         <p className="mt-1 text-sm text-fg-muted">
-          Each plate is one filament, or one set of them for multi-colour parts. Set a whole section (as arranged on the Steps board), or any part on its own; the queue re-plans.
+          Each plate is one filament, or one set of them for multi-color parts. Set a whole section (as arranged on the Steps board), or any part on its own; the queue re-plans.
         </p>
       </div>
       <section className="card flex flex-wrap gap-2 p-4">
@@ -94,7 +94,7 @@ export default function Materials() {
                     {p.palette.map((f, i) => (
                       <span key={i} className="flex items-center gap-1">
                         <span className="text-xs text-fg-muted">{i + 1}</span>
-                        {select(f.code, (code) => slot.mutate({ elem: p.elem, slot: i + 1, code }), `Colour ${i + 1} of ${p.name}`)}
+                        {select(f.code, (code) => slot.mutate({ elem: p.elem, slot: i + 1, code }), `Color ${i + 1} of ${p.name}`)}
                       </span>
                     ))}
                   </span>
@@ -147,7 +147,7 @@ function Colours({ material, materialName }: { material: string; materialName: s
   });
   const remove = useMutation({
     mutationFn: (code: string) => api(`/api/filament-colours/${encodeURIComponent(code)}`, { method: "DELETE" }),
-    onSuccess: () => done("Colour removed."),
+    onSuccess: () => done("Color removed."),
     onError: fail,
   });
   const mine = (list.data ?? []).filter((c) => c.mine);
@@ -155,7 +155,7 @@ function Colours({ material, materialName }: { material: string; materialName: s
   return (
     <section className="card space-y-3 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-base font-semibold">{materialName} colours</h2>
+        <h2 className="text-base font-semibold">{materialName} colors</h2>
         <span className="text-xs text-fg-muted">
           {bambu ? `${bambu} of Bambu's` : "Bambu's list doesn't come with this filament"}
           {mine.length ? ` · ${mine.length} of yours` : ""}
@@ -182,8 +182,8 @@ function Colours({ material, materialName }: { material: string; materialName: s
         }}
       >
         <label className="flex flex-col gap-1 text-xs text-fg-muted">
-          Colour
-          <input type="color" className="h-9 w-12 cursor-pointer rounded-lg border border-edge bg-surface p-1" value={hex} onChange={(e) => setHex(e.target.value.toUpperCase())} aria-label="Colour" />
+          Color
+          <input type="color" className="h-9 w-12 cursor-pointer rounded-lg border border-edge bg-surface p-1" value={hex} onChange={(e) => setHex(e.target.value.toUpperCase())} aria-label="Color" />
         </label>
         <label className="flex flex-col gap-1 text-xs text-fg-muted">
           Name
@@ -194,7 +194,7 @@ function Colours({ material, materialName }: { material: string; materialName: s
           <input className="input input-sm w-28" inputMode="decimal" value={cost} placeholder="19.99" onChange={(e) => setCost(e.target.value.replace(/[^\d.]/g, ""))} />
         </label>
         <button type="submit" className="btn-primary" disabled={!name.trim() || add.isPending}>
-          Add colour
+          Add color
         </button>
       </form>
     </section>

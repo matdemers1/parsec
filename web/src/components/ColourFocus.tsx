@@ -19,7 +19,7 @@ export function FocusButton() {
     <>
       <button type="button" className="btn-ghost" onClick={() => setOpen(true)}>
         <Icon name="filament" className="h-4 w-4" />
-        Colour per printer
+        Color per printer
       </button>
       {open && <FocusDialog onClose={() => setOpen(false)} />}
     </>
@@ -59,13 +59,13 @@ function FocusDialog({ onClose }: { onClose: () => void }) {
   const changes = d?.printers.filter((p) => valueOf(p) !== p.focus).map((p) => ({ id: p.id, code: valueOf(p) })) ?? [];
   return (
     <Dialog
-      title="Colour per printer"
-      sub="A printer prints everything in its colour first, from every project, and the others leave that colour to it. When it's finished, it goes back to your usual order."
+      title="Color per printer"
+      sub="A printer prints everything in its color first, from every project, and the others leave that color to it. When it's finished, it goes back to your usual order."
       busy={save.isPending}
       onClose={onClose}
     >
       {!d ? (
-        <Loading q={q} what="the colours" inline />
+        <Loading q={q} what="the colors" inline />
       ) : (
         <>
           <ul className="space-y-4">
@@ -80,7 +80,7 @@ function FocusDialog({ onClose }: { onClose: () => void }) {
                     </label>
                     <span className={`h-4 w-4 shrink-0 rounded-full ${c ? "filament-edge" : "border border-dashed border-edge-strong"}`} style={c && { background: c.hex }} />
                     <select id={`focus-${p.id}`} className="input min-w-0 flex-1" value={valueOf(p) ?? ""} disabled={save.isPending} onChange={(e) => setPicked({ ...picked, [p.id]: e.target.value || null })}>
-                      <option value="">Any colour</option>
+                      <option value="">Any color</option>
                       {d.colours.map((x) => (
                         <option key={x.code} value={x.code}>
                           {x.name} ({x.material === "petg-hf" ? "PETG HF" : x.material === "pla-basic" ? "PLA Basic" : x.material}), {gramsText(Math.round(x.needGrams))} to print
@@ -98,7 +98,7 @@ function FocusDialog({ onClose }: { onClose: () => void }) {
             })}
           </ul>
           <p className="text-sm text-fg-secondary">
-            To run from one roll to the next, load rolls of the same filament and colour, and turn on AMS filament backup on the printer or in Bambu Studio.
+            To run from one roll to the next, load rolls of the same filament and color, and turn on AMS filament backup on the printer or in Bambu Studio.
           </p>
           <DialogActions note={save.isPending ? "Re-planning. A big project can take a minute." : undefined}>
             <button type="button" className="btn-ghost" disabled={save.isPending} onClick={onClose}>

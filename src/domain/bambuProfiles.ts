@@ -196,10 +196,10 @@ export async function loadCatalogue(src: ProfileSource | null, dataDir: string, 
       renameSync(part, saved);
       use(cat);
     } catch (e) {
-      console.error("[profiles] slicer catalogue", (e as Error).message);
+      console.error("[profiles] slicer catalog", (e as Error).message);
     }
   }
-  console.log(`[profiles] ${current.source} catalogue ${current.version}: ${Object.keys(current.machines).length} printer/nozzle profiles, ${Object.keys(current.lines).length} filament lines`);
+  console.log(`[profiles] ${current.source} catalog ${current.version}: ${Object.keys(current.machines).length} printer/nozzle profiles, ${Object.keys(current.lines).length} filament lines`);
   return current;
 }
 

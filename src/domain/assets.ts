@@ -123,7 +123,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
     .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : []), ...(r.cutter_stl ? [r.cutter_stl] : []), ...(r.fit_zones?.length ? [["zones", r.fit_zones]] : [])]), 6, ...generic, ...more]))
     .digest("hex")
     .slice(0, 16);
-  const name = plateFilename(plate, printer.code, fils.length > 1 ? `${filament.name} ${fils.length} colour` : filament.name, project?.kind === "falcon" ? undefined : project?.slug);
+  const name = plateFilename(plate, printer.code, fils.length > 1 ? `${filament.name} ${fils.length} color` : filament.name, project?.kind === "falcon" ? undefined : project?.slug);
   const dir = join(opts.dataDir, "plates");
   const path = join(dir, `${plate.id}-${key}.3mf`);
   if (!existsSync(path)) {
