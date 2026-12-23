@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { compress } from "hono/compress";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { secureHeaders } from "hono/secure-headers";
 import { sql } from "./db/index.ts";
@@ -81,6 +82,8 @@ export function createApp(oidc: () => OidcClient | null) {
     app.get("/", page);
     app.get("/index.html", page);
     if (rawManifest) app.get("/manifest.webmanifest", (c) => c.body(brandManifest(rawManifest), 200, { "Content-Type": "application/manifest+json", "Cache-Control": "no-cache" }));
+    // Only the app's own files: API answers can hold secrets next to what someone typed, which compression can leak.
+    app.use("/assets/*", compress());
     app.use("/assets/*", serveStatic({ root: webDir, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }));
     app.use("*", serveStatic({ root: webDir }));
     // A public project's link says how it's going in the preview a chat shows (PARSEC-T-45.2).
