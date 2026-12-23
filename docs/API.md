@@ -39,6 +39,8 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `POST /api/filament-colours` | `{ material, name, hex: "#RRGGBB", costPerKg? }`: a colour of your own (code `c…`), seen by you and the projects you're in. A name you already have in that material is refused |
 | `PATCH /api/filament-colours/:code` · `DELETE` | Change one of yours (`name`, `hex`, `costPerKg`, `null` clears the price), or remove one no part, plate or spool uses |
 | `GET /api/printer-library` | Models Parsec knows, with `bed` and the `nozzles` Bambu Studio has profiles for |
+| `GET /api/printers/focus` | (owner) `{ printers: [{ id, name, model, focus, plates, grams }], colours: [{ code, name, hex, material, needGrams, onHand, tracked }] }`: the filament each of your printers sticks to until it's finished, what's left of it there, and the colours your queued plates need |
+| `PUT /api/printers/focus` | (owner) `{ printers: [{ id, code: string \| null }] }`. Re-plans the projects that print there, once each, and returns the same as GET plus `changed` and `replanned` |
 | `PATCH /api/printers/:id` | (owner) `{ name?, nozzle?, nozzleType?: "stainless_steel" \| "hardened_steel" \| "tungsten_carbide" \| null }` (PARSEC-T-22.3). A new nozzle re-slices for it and re-plans the projects it's in; one that can't take a project's filament is left out of its plan |
 | `GET /api/me/storage` | Your upload quota and what's used |
 | `GET /api/shelf` | Your filament shelf: per filament `onHand`, `spools`, `needNext`/`needAll` over every project you own that isn't archived, `short`, `unassigned`; every spool (`grams` at its last weigh-in, `left`, `status`, `plates`); the `barcodes` you've named; `starting` counts until it's set up |

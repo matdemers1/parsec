@@ -17,6 +17,8 @@
  *     everything else on its printer, due dates included.
  * 10. A shared printer is its owner's first (PARSEC-P-19, 8 Dec 2026): projects of people it's shared with ("guests")
  *     queue after every project of the owner's, late or not; among themselves rules 2-6 apply.
+ * 11. A printer can stick to a colour (23 Dec 2026, focus.ts): plates in it go before every other one of the owner's, late
+ *     projects and each project's own order included, until none are left. Only common prints still go first.
  *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
@@ -62,11 +64,13 @@ export interface DispatchInput {
   horizonHours: number;
   maxPlates: number;
   spoolGrams: number;
+  /** The filament this printer sticks to until it's finished (rule 11). */
+  focus?: string | null;
   /** The earliest a plate can start at or after a moment (hands-on hours); every moment when left out. */
   startable?: (t: number) => number;
 }
 
-export type Why = "due date" | "order" | "loaded" | "common print";
+export type Why = "due date" | "order" | "loaded" | "common print" | "focus";
 
 export interface Slot {
   plate: DPlate;
@@ -84,7 +88,10 @@ export interface Slot {
 }
 
 export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plate: DPlate; projectId: number; slug: string; project: string }[] } {
-  const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.first ? -1 : (l.guest ? 2 : 0) + (l.late ? 0 : 1) }));
+  // Rule 11: a plate of only the printer's colour (a multi-colour plate still needs the others loaded).
+  const inFocus = (p: DPlate) => !!input.focus && p.filamentCode === input.focus && (p.slots?.length ?? 1) < 2;
+  const ordered = (l: Lane): Lane => (input.focus && !l.first ? { ...l, plates: [...l.plates.filter(inFocus), ...l.plates.filter((p) => !inFocus(p))] } : l);
+  const lanes = input.lanes.map(ordered).map((l) => ({ l, i: 0, eff: l.first ? -1 : (l.guest ? 2 : 0) + (l.late ? 0 : 1) }));
   const head = (h: (typeof lanes)[number]) => {
     while (h.i < h.l.plates.length && h.l.plates[h.i].short) h.i++;
     return h.l.plates[h.i];
@@ -104,7 +111,11 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     let why: Why = pick.l.first ? "common print" : tier.length < cands.length ? "due date" : "order";
     // Rule 4: prefer the filament already loaded, up to about a spool of it.
     const next = head(pick);
-    if (!pick.l.first && filament && next.filamentCode !== filament && filamentRun < input.spoolGrams) {
+    const mine = pick.l.first ? [] : cands.filter((h) => !!h.l.guest === !!pick.l.guest && inFocus(head(h))).sort((a, b) => a.eff - b.eff || a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
+    if (mine.length) {
+      pick = mine[0];
+      why = "focus";
+    } else if (!pick.l.first && filament && next.filamentCode !== filament && filamentRun < input.spoolGrams) {
       const loaded = tier.find((h) => h.l.material === pick.l.material && head(h).filamentCode === filament);
       if (loaded) {
         pick = loaded;

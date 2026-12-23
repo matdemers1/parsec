@@ -7,6 +7,20 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.21.0 — 2026-12-23
+
+### New
+
+- **Colour per printer** (Printers): give a printer one colour to print until it's finished. It prints that colour first,
+  from every project, and your other printers leave the colour to it, so you can fill an AMS with rolls of one filament
+  and let it run from one to the next. Two printers can share a colour. When a printer has no plates left in its
+  colour, it goes back to your usual order.
+
+### Better
+
+- A printer set to a colour keeps printing it while the filament you have left covers the next plate, so part-used rolls
+  get finished instead of waiting for more.
+
 ## 1.19.1 — 2026-12-22
 
 ### Fixed

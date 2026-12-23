@@ -397,6 +397,7 @@ const WHY: Record<ScheduleSlot["why"], string> = {
   order: "next in your project order",
   loaded: "uses the filament already loaded",
   "common print": "a common print you asked for next",
+  focus: "is in the colour this printer sticks to",
 };
 
 function Marker({ kind }: { kind: "swap" | "material" }) {

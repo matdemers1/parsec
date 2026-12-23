@@ -452,6 +452,13 @@ export interface LibraryPrinter {
   presets: { machine: string; strength: string; standard: string; filament: string };
 }
 
+/** Which colour each of your printers sticks to: GET /api/printers/focus. */
+export interface PrinterFocus {
+  /** `plates` and `grams`: what's left on it in that colour. */
+  printers: { id: number; name: string; model: string; focus: string | null; plates: number; grams: number }[];
+  colours: { code: string; name: string; hex: string; material: Material; needGrams: number; onHand: number; tracked: boolean }[];
+}
+
 export interface MyPrinter extends PrinterProfile {
   projects: string[];
   access: PrinterAccess;
@@ -700,6 +707,8 @@ export interface WorkspacePrinter {
   connected: boolean;
   printing: (PlateBrief & { startedAt: string | null; finishAt: string | null; progress: number | null; overdue: boolean }) | null;
   next: ScheduleSlot[];
+  /** The filament it sticks to until it's finished; null for none. */
+  focus: string | null;
   pausedFor: { id: number; slug: string; name: string }[];
 }
 
@@ -731,7 +740,7 @@ export interface ScheduleSlot extends PlateBrief {
   materialChange: boolean;
   material: Material;
   /** Why it goes here (PARSEC-T-16.5 rules). */
-  why: "due date" | "order" | "loaded" | "common print";
+  why: "due date" | "order" | "loaded" | "common print" | "focus";
 }
 
 export interface ScheduleJob {

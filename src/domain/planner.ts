@@ -29,6 +29,10 @@ import type { Down } from "./stl.ts";
  * Own plates (`soloMin`, with like parts together): a part with at least this many pieces to print (in its kit group)
  * keeps its plates to itself: it takes no other parts and is never used to fill another part's plate. Smaller parts
  * still share. 1 is one part per plate, always; 0 is off.
+ *
+ * A printer that sticks to a colour (`printer.focus`, focus.ts) takes that colour's pieces first, from anywhere in the
+ * build and any kit group, whatever the spool length. The other printers leave them alone, unless a piece fits only
+ * them. Printers with none left, and printers with no colour, share out the rest as usual.
  */
 
 export interface LayoutItem {
@@ -172,14 +176,47 @@ export function plan(input: PlanInput): Plan {
     return null;
   };
 
+  // Printers sticking to a colour. Each keeps its own carried-over part, as their plates are planned turn about.
+  const focused = printers.some((p) => p.focus);
+  const carryBy = new Map<number, string | null>();
+  const nextFocused = (): { at: number; printer: PrinterProfile } | null => {
+    const byHours = [...printers].sort((a, b) => hours.get(a.id)! - hours.get(b.id)! || printers.indexOf(a) - printers.indexOf(b));
+    for (const pr of byHours) {
+      const carried = s.likeParts ? carryBy.get(pr.id) : null;
+      const run = runs.get(pr.id)!;
+      const runCode = s.colourRuns && run.grams < s.spoolGrams ? run.code : null;
+      let own = -1, ownCarry = -1, first = -1, inRun = -1, carry_ = -1;
+      for (let i = cursor; i < pieces.length; i++) {
+        const pc = pieces[i];
+        if (planned[i] || !pc.part.fit.on[pr.id]) continue;
+        const code = codeOf(pc);
+        if (code === pr.focus) {
+          if (own < 0) own = i;
+          if (pc.part.elem === carried) ownCarry = i;
+          if (ownCarry >= 0 || !carried) break;
+          continue;
+        }
+        // Another printer's colour, on a part that printer takes: left to it.
+        if (printers.some((o) => o.id !== pr.id && o.focus === code && pc.part.fit.on[o.id])) continue;
+        if (first < 0) first = i;
+        if (pc.batch !== pieces[first].batch) continue;
+        if (carry_ < 0 && pc.part.elem === carried) carry_ = i;
+        if (inRun < 0 && code === runCode) inRun = i;
+      }
+      const at = [ownCarry, own, carry_, inRun, first].find((i) => i >= 0);
+      if (at !== undefined) return { at, printer: pr };
+    }
+    return null;
+  };
+
   while (true) {
     while (cursor < pieces.length && planned[cursor]) cursor++;
     if (cursor >= pieces.length) break;
     let carryAt = -1;
     if (carry) for (let i = cursor; i < pieces.length && carryAt < 0; i++) if (!planned[i] && pieces[i].part.elem === carry) carryAt = i;
     carry = null;
-    const pick = carryAt < 0 && s.colourRuns ? nextInRun() : null;
-    const seedAt = carryAt >= 0 ? carryAt : (pick?.at ?? cursor);
+    const pick = focused ? nextFocused() : carryAt < 0 && s.colourRuns ? nextInRun() : null;
+    const seedAt = pick?.at ?? (carryAt >= 0 ? carryAt : cursor);
     const seed = pieces[seedAt];
     const printer =
       pick?.printer ??
@@ -194,7 +231,7 @@ export function plan(input: PlanInput): Plan {
     const nest = s.nesting === "outline" ? new RasterNest(bed.x, bed.y, exclude, { spacing: s.spacingMm, res: NEST_RES }) : null;
     const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.at, layout: [], items: new Map() };
     // In colour runs, and with like parts together, a plate fills with its filament from anywhere in the build (within its kit group).
-    const maxPage = s.colourRuns || s.likeParts ? Infinity : seed.at + s.lookaheadPages;
+    const maxPage = s.colourRuns || s.likeParts || code === printer.focus ? Infinity : seed.at + s.lookaheadPages;
 
     /** Put piece i on the plate; false when it doesn't fit there. */
     const place = (i: number): boolean => {
@@ -287,6 +324,7 @@ export function plan(input: PlanInput): Plan {
       plate.legoColours = [seed.part.colour];
       planned[seedAt] = 1;
     }
+    if (focused) carryBy.set(printer.id, carry);
     hours.set(printer.id, hours.get(printer.id)! + plate.seconds / 3600);
     const run = runs.get(printer.id)!;
     if (run.code === plate.filamentCode && run.grams < s.spoolGrams) run.grams += plate.grams;

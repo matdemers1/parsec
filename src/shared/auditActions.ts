@@ -82,6 +82,7 @@ export const AUDIT_ACTIONS: Record<string, { group: AuditGroup; text: string }> 
   "printer.removed": a("printers", "removed the printer {printer}"),
   "printer.renamed": a("printers", "renamed the printer {printer}"),
   "printer.nozzle": a("printers", "changed the nozzle on {printer}"),
+  "printer.focus": a("printers", "changed the colour {printer} sticks to"),
   "printer.lan_saved": a("printers", "saved LAN settings for {printer}"),
   "printer.lan_removed": a("printers", "removed LAN settings from {printer}"),
   "printer.connection": a("printers", "switched {printer} from {from} to {to}"),

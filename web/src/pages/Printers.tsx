@@ -15,6 +15,7 @@ import { PrinterManager } from "./Account.tsx";
 import { CloudCamera, CloudPrintButton, ConnectionBadge, HostedPrintersNote } from "../components/printerConnection.tsx";
 import { ACCESS_INFO, YOUR_ACCESS } from "../components/sharing.tsx";
 import { useSession } from "../lib/session.tsx";
+import { FocusButton, FocusNote } from "../components/ColourFocus.tsx";
 import { NozzleCard } from "../components/NozzleCard.tsx";
 import { BRAND } from "../lib/brand.ts";
 
@@ -44,6 +45,7 @@ export function Printers() {
           <Icon name="bell" className="h-4 w-4" />
           Alerts
         </Link>
+        {can("printers.manage") && printers.some((p) => p.access === "owner") && <FocusButton />}
         {can("printers.manage") && (
           <a href="#manage" className="btn-ghost">
             <Icon name="printer" className="h-4 w-4" />
@@ -378,6 +380,7 @@ function PrinterCard({ printer, live, waiting }: { printer: WorkspacePrinter; li
         )}
         <div className="space-y-1.5 border-t border-edge pt-4">
           <div className="label">Next on the shared queue</div>
+          {printer.focus && printer.access === "owner" && <FocusNote printerId={printer.id} />}
           {printer.next.length === 0 ? (
             <div className="text-sm text-fg-muted">Nothing queued.</div>
           ) : (
