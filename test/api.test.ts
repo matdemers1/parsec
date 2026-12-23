@@ -874,6 +874,31 @@ describe("the workshop: due dates, order, archive, workspace and schedule (PARSE
     expect(s.projects.map((p: { slug: string }) => p.slug)).toContain("freighter");
   });
 
+  it("a printer sticks to a colour until it's finished", async () => {
+    expect((await req("/api/printers/focus")).status).toBe(401);
+    const before = await j(req("/api/printers/focus", { cookie: owner }));
+    const [x1c, h2s] = before.printers;
+    expect(x1c.focus).toBe(null);
+    const black = before.colours.find((c: { code: string }) => c.code === "10101").code;
+    const put = (printers: unknown) => req("/api/printers/focus", { method: "PUT", cookie: owner, json: { printers } });
+    expect((await put([{ id: x1c.id, code: "nope" }])).status).toBe(404);
+    expect((await put([{ id: 999_999, code: black }])).status).toBe(404);
+    const set = await j(put([{ id: x1c.id, code: null }, { id: h2s.id, code: black }]));
+    expect(set).toMatchObject({ changed: 1, replanned: expect.any(Number) });
+    expect(set.replanned).toBeGreaterThan(0);
+    expect(set.printers[1]).toMatchObject({ focus: black, plates: expect.any(Number) });
+    expect(set.printers[1].plates).toBeGreaterThan(0);
+    const s = await j(req("/api/schedule?days=2", { cookie: owner }));
+    expect(s.printers[1].slots[0]).toMatchObject({ filamentCode: black, why: "focus" });
+    // Its last plate in the colour done: back to the usual order.
+    await sql`update plates set status = 'printing', started_at = now() where id = ${s.printers[1].slots[0].id}`;
+    const rest = await sql<{ id: number }[]>`
+      update plates set filament_code = '10100' where printer_id = ${h2s.id} and status in ('queued', 'printing') and filament_code = ${black} and id <> ${s.printers[1].slots[0].id} returning id`;
+    expect((await req(`/api/p/freighter/plates/${s.printers[1].slots[0].id}/done`, { method: "POST", cookie: owner })).status).toBe(200);
+    expect((await j(req("/api/printers/focus", { cookie: owner }))).printers[1].focus).toBe(null);
+    await sql`update plates set filament_code = ${black} where id = any(${rest.map((r) => r.id)}::int[])`;
+  });
+
   it("a project moved to the top of the list still lets one with plates print", async () => {
     const plain = await j(req("/api/schedule?days=2", { cookie: owner }));
     expect(plain.printers[0].slots[0].slug).toBe("freighter");
@@ -1911,7 +1936,7 @@ describe("materials: PLA Basic or PETG HF per project (P-13: PARSEC-T-13.1)", ()
     expect(fil).toEqual({ rail: "33103", clip: "33300", panel: "33100", chute: "33102", foot: "33101" });
     const warnings = draft.warnings.join("\n");
     expect(warnings).toMatch(/'10101' is PLA Basic Black; this project prints PETG HF, so PETG HF Black \(33102\)/);
-    expect(warnings).toMatch(/'10104' is PLA Basic Light Gray; .* PETG HF Gray \(33101\), the nearest colour/);
+    expect(warnings).toMatch(/'10104' is PLA Basic Light Gray; .* PETG HF Gray \(33101\), the nearest color/);
     expect(warnings).not.toMatch(/no Bambu PLA Basic/);
     // Only PETG HF colours can be picked for a PETG HF project.
     expect((await req(`${P}/imports/${d.id}/parts/${draft.parts[0].elem}`, { method: "PATCH", cookie: owner, json: { filament: "10101" } })).status).toBe(403);

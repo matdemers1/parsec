@@ -171,7 +171,7 @@ function Editor({ plate: p }: { plate: Plate }) {
             })}
           </ul>
           <dl className="mt-3 space-y-2 border-t border-edge pt-3.5 text-sm">
-            {[[p.filaments?.length ? `${p.filaments.length} colours` : p.filament.name, kg(p.grams)], ["Time", hours(p.hours)], ["Supports", p.items.filter((i) => i.supports).map((i) => names.get(i.elem)).join(", ") || "None"]].map(([k, v]) => (
+            {[[p.filaments?.length ? `${p.filaments.length} colors` : p.filament.name, kg(p.grams)], ["Time", hours(p.hours)], ["Supports", p.items.filter((i) => i.supports).map((i) => names.get(i.elem)).join(", ") || "None"]].map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3">
                 <dt className="shrink-0 text-fg-secondary">{k}</dt>
                 <dd className="text-right font-medium">{v}</dd>
@@ -248,7 +248,7 @@ function Editor({ plate: p }: { plate: Plate }) {
                   <button className="btn-ghost" aria-label="Turn 15° clockwise" onClick={() => turn(-15)}>
                     −15°
                   </button>
-                  <button className="btn-ghost" aria-label="Turn 15° anticlockwise" onClick={() => turn(15)}>
+                  <button className="btn-ghost" aria-label="Turn 15° counterclockwise" onClick={() => turn(15)}>
                     +15°
                   </button>
                   {one !== null && (

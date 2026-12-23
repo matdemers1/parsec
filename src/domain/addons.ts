@@ -107,7 +107,7 @@ export function readShape(t: Triangles): { shape: Shape; mesh: Triangles } {
     [w, d] = box as [number, number];
     how = `no feet found; ${b.size[0].toFixed(1)} × ${b.size[1].toFixed(1)} mm is ${w}×${d} cells`;
   } else how = `no Gridfinity feet, and ${b.size[0].toFixed(1)} × ${b.size[1].toFixed(1)} mm isn't a whole number of 42 mm cells`;
-  if (flipped) how += "; it was modelled upside down, so it's been turned over";
+  if (flipped) how += "; it was modeled upside down, so it's been turned over";
   return { shape: { w, d, feet: feet.length, flipped, height, units, how }, mesh };
 }
 

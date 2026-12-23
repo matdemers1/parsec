@@ -29,7 +29,7 @@ describe("multi-colour imports (PARSEC-T-22.4)", () => {
       expect(badge.palette).toEqual(["#000000", "#9D432C", "#FF0000"]);
       // Body triangles 0 and 1 painted filament 3; the badge part's 12 triangles (after the body's 12) whole in slot 2.
       expect(badge.paint).toEqual({ v: 1, base: 1, slots: 3, tris: [[0, "0C"], [1, "0C"], ...Array.from({ length: 12 }, (_, i) => [12 + i, "8"])] });
-      expect(badge.notes).toContain("prints in 3 colours");
+      expect(badge.notes).toContain("prints in 3 colors");
       // The one-colour cube stays one colour.
       const cube = ps.find((p) => p.id === "5")!;
       expect(cube).toMatchObject({ colour: "#9D432C", palette: null, paint: null });
@@ -40,7 +40,7 @@ describe("multi-colour imports (PARSEC-T-22.4)", () => {
     const { pieces: ps } = await pieces(paintedProject(), 8);
     const badge = ps.find((p) => p.id === "3")!;
     expect(badge.palette).toBeNull();
-    expect(badge.notes.join()).toMatch(/too detailed to keep its 3 colours/);
+    expect(badge.notes.join()).toMatch(/too detailed to keep its 3 colors/);
   });
 });
 

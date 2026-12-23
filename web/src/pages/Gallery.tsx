@@ -121,7 +121,7 @@ function Pieces() {
           rowKey={(r) => r.n}
         />
       </Panel>
-      <SettingsCard title="Settings" note="Labelled rows: what it is on the left, the choice on the right.">
+      <SettingsCard title="Settings" note="Labeled rows: what it is on the left, the choice on the right.">
         <SettingRow title="Alerts" note="Only what needs your hands">
           <Switch on={on} onChange={setOn} label="Alerts" />
         </SettingRow>
@@ -131,7 +131,7 @@ function Pieces() {
       </SettingsCard>
       <Group name="Empty, loading and broken">
         <Empty title="No spools yet" action={<button className="btn-primary">Add a spool</button>}>
-          Scan a box or pick a colour.
+          Scan a box or pick a color.
         </Empty>
         <Spinner inline />
         <LoadError inline what="the plates" error={new Error("The server didn't answer")} retry={() => {}} />

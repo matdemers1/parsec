@@ -18,7 +18,7 @@ A device per printer, with:
 | Stage | What it's doing within the job, in words ("Heating the bed", "Paused: filament ran out") |
 | Progress, Time left, Finishes at, Layer, Job | The print in progress |
 | Nozzle, Bed, Chamber | Temperatures, with the target as an attribute |
-| Filament | The spool feeding now, with its colour (`rgb_color`) and how much is left |
+| Filament | The spool feeding now, with its color (`rgb_color`) and how much is left |
 | Speed, Error | Speed level; the first printer error in words, with every one in the `issues` attribute |
 | Needs attention | On for an error, a failed print, or a stage that wants a hand (filament ran out, say) |
 | Door, Connected | Door open; whether Parsec is connected to the printer |
@@ -44,8 +44,8 @@ If the token is revoked later, Home Assistant asks for a new one.
 
 | Status | Light |
 |---|---|
-| Printing | A progress bar in the printing colour (WLED's Percent effect); a plain colour if you leave the intensity entity empty |
-| Preparing | Breathes in the printing colour |
+| Printing | A progress bar in the printing color (WLED's Percent effect); a plain color if you leave the intensity entity empty |
+| Preparing | Breathes in the printing color |
 | Paused | Breathes amber |
 | Error, failed | Blinks red |
 | Finished | Green for 20 minutes (you choose), then idle |
@@ -53,7 +53,7 @@ If the token is revoked later, Home Assistant asks for a new one.
 | Offline for two minutes | Off. Shorter drops (a Parsec restart) leave the light as it was |
 
 For the progress bar, pick the **Intensity** number of each light or segment you chose, and set each segment's
-background colour (colour 2 in WLED) to black once.
+background color (color 2 in WLED) to black once.
 
 To share one strip between printers, split it into segments in WLED (one per printer, or more); Home Assistant's
 WLED integration then has a light and an intensity number per segment. A printer's part of the strip can be in

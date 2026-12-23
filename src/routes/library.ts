@@ -501,7 +501,7 @@ export function libraryRoutes() {
   /** The library owner's filament for each colour role. */
   r.put("/libraries/:lib/colours", requireUser, async (c) => {
     const l = await lib(c);
-    if (l.owner_id !== c.get("userId")) return c.json({ error: "only the library's owner sets its colours" }, 403);
+    if (l.owner_id !== c.get("userId")) return c.json({ error: "only the library's owner sets its colors" }, 403);
     const b = z.object({ body: z.string().max(20), dark: z.string().max(20), accent: z.string().max(20) }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const known = await sql`select code from filaments where code in ${sql(Object.values(b.data))} and (owner_id is null or owner_id = ${c.get("userId")!})`;

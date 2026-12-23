@@ -67,7 +67,7 @@ export function PiecesTab({ draft, plan, colours, filaments }: { draft: Draft; p
       {(big || colour || show) && (
         <div className="flex flex-wrap items-center gap-2">
           <SearchField value={find} onChange={(v) => (setFind(v), setN(STEP))} placeholder="Find a piece" className="w-full sm:w-64" />
-          <FilterSelect label="Colour" value={colour} onChange={(v) => set({ colour: v })} options={[{ id: "", label: "Any colour" }, ...colours.map((c) => ({ id: c.hex ?? "none", label: c.name }))]} />
+          <FilterSelect label="Color" value={colour} onChange={(v) => set({ colour: v })} options={[{ id: "", label: "Any color" }, ...colours.map((c) => ({ id: c.hex ?? "none", label: c.name }))]} />
           {sections.length > 1 && <FilterSelect label="Group" value={section} onChange={(v) => set({ section: v })} options={[{ id: "", label: "Any group" }, ...sections.map((s) => ({ id: s, label: s }))]} />}
           <FilterSelect
             label="How it prints"
@@ -145,7 +145,7 @@ function Filaments({ p, filaments }: { p: DraftPart; filaments: Filament[] }) {
             <Swatch key={i} hex={f.hex} label={f.name} size="h-3 w-3" />
           ))}
         </span>
-        <span className="truncate">{p.palette.length} colours</span>
+        <span className="truncate">{p.palette.length} colors</span>
       </>
     );
   const f = filaments.find((x) => x.code === p.filament);
@@ -268,10 +268,10 @@ function PieceSheet({ p, draft, filaments, shelf, sections, fits, asked, onClose
           ])}
           .
         </div>
-        <PanelLabel>{slots.length > 1 ? `Its ${slots.length} colours` : "Filament"}</PanelLabel>
+        <PanelLabel>{slots.length > 1 ? `Its ${slots.length} colors` : "Filament"}</PanelLabel>
         <div className="space-y-1.5">
           {slots.map((s, i) => (
-            <ColourPick key={i} label={slots.length > 1 ? `Colour ${i + 1} prints in` : "Prints in"} code={s.code} hex={s.hex} filaments={filaments} shelf={shelf} disabled={acts.busy} onPick={(code) => acts.patch.mutate({ filaments: [{ elems: [p.elem], slot: i + 1, code }] })} />
+            <ColourPick key={i} label={slots.length > 1 ? `Color ${i + 1} prints in` : "Prints in"} code={s.code} hex={s.hex} filaments={filaments} shelf={shelf} disabled={acts.busy} onPick={(code) => acts.patch.mutate({ filaments: [{ elems: [p.elem], slot: i + 1, code }] })} />
           ))}
         </div>
         <PanelLabel>Part of the project</PanelLabel>

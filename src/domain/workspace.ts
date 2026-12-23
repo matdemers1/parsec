@@ -1,3 +1,4 @@
+import { focusCovered } from "./focus.ts";
 import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
@@ -182,6 +183,16 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
         plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, slots: q.slots, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: !opts.ignoreShort && !x.p.runout && short.has(q.filamentCode), notBefore: q.holdUntil?.getTime() ?? null, downloadedAt: q.downloadedAt?.toISOString() ?? null })),
       });
     }
+    const focus = pr.focus ?? null;
+    if (focus) {
+      // Its colour keeps going while the shelf covers the next plate, so part-used rolls get finished (focus.ts).
+      const mine = lanes.filter((l) => !l.guest && !l.first);
+      const stock = mine.map((l) => all.get(l.projectId)!.short.find((s) => s.code === focus)).find((s) => s);
+      if (stock) {
+        const covered = await focusCovered(sql, pr.ownerId, focus, stock.onHand);
+        for (const l of mine) for (const p of l.plates) if (covered.has(p.id)) p.short = false;
+      }
+    }
     const spoolGrams = Math.max(1000, ...[...all.values()].map((x) => x.o.settings.spoolGrams ?? 1000));
     const input: DispatchInput = {
       startAt,
@@ -191,6 +202,7 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
       horizonHours: opts.horizonHours,
       maxPlates: opts.maxPlates,
       spoolGrams,
+      focus,
       startable: startableBy.get(pr.ownerId),
       blocked: blocks.get(pr.id)?.map((b) => ({ from: b.from.getTime(), to: b.to.getTime() })),
       countWaiting: opts.countWaiting,
@@ -364,6 +376,7 @@ export async function workspace(sql: Sql, userId: string) {
     connected: t.live?.connected ?? false,
     printing: t.printing,
     next: t.slots.slice(0, 3),
+    focus: t.printer.focus ?? null,
     pausedFor: [] as { id: number; slug: string; name: string }[],
   }));
   const pausedRows = tl.length

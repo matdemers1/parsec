@@ -109,7 +109,7 @@ export function StartWindow({ printer, plate, bedClear: said, live, onClose }: {
           </select>
         </label>
       ))}
-      {want.length > 1 && new Set(picks).size !== picks.length && <p className="text-xs text-status-bad">Each colour needs its own spool.</p>}
+      {want.length > 1 && new Set(picks).size !== picks.length && <p className="text-xs text-status-bad">Each color needs its own spool.</p>}
     </div>
   );
   const change = loaded.length > 0 && (
@@ -132,7 +132,7 @@ export function StartWindow({ printer, plate, bedClear: said, live, onClose }: {
     ...(t
       ? [
           right
-            ? { key: "spool", ok: enough ? true : ("wait" as const), title: want.length > 1 ? `All ${want.length} colours are in` : mine && !guess[0].right ? `Printing with ${chosen[0].t.brand ?? chosen[0].t.type ?? "what's loaded"}` : `${plate.filament} is in ${chosen[0].label.replace(/^External/, "the external")}`, sub: grams != null && plate.grams ? `${grams} g left, it needs ${Math.round(plate.grams)} g${enough ? "" : ". It may run out"}` : undefined, side: change, more: picking && trays }
+            ? { key: "spool", ok: enough ? true : ("wait" as const), title: want.length > 1 ? `All ${want.length} colors are in` : mine && !guess[0].right ? `Printing with ${chosen[0].t.brand ?? chosen[0].t.type ?? "what's loaded"}` : `${plate.filament} is in ${chosen[0].label.replace(/^External/, "the external")}`, sub: grams != null && plate.grams ? `${grams} g left, it needs ${Math.round(plate.grams)} g${enough ? "" : ". It may run out"}` : undefined, side: change, more: picking && trays }
             : { key: "spool", ok: "bad" as const, title: loaded.length === 0 ? `Nothing is loaded in ${printer.name}` : `${wrong.name} isn't loaded`, sub: loaded.length === 0 ? `Load ${soft(wrong.name)}` : `Put it in ${loaded.find((l) => l.t.active)?.label ?? "any slot"}. This turns green by itself`, side: change, more: picking && trays },
         ]
       : []),

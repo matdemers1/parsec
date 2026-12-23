@@ -61,18 +61,18 @@ export function ColourList({ code, hex, filaments, shelf, onPick }: { code: stri
   const off = cut(rest, 4);
   return (
     <div>
-      {all && filaments.length > 10 && <SearchField className="mb-1 w-full" value={find} onChange={setFind} placeholder="Find a colour" />}
+      {all && filaments.length > 10 && <SearchField className="mb-1 w-full" value={find} onChange={setFind} placeholder="Find a color" />}
       <div className="max-h-[min(24rem,55vh)] overflow-y-auto">
         {on.length > 0 && <h3 className="px-3 pb-1 pt-2 text-[13px] text-fg-muted">On your shelf</h3>}
         {on.map(row)}
         {off.length > 0 && on.length > 0 && <h3 className="px-3 pb-1 pt-3 text-[13px] text-fg-muted">Not on your shelf</h3>}
         {off.map(row)}
-        {!on.length && !off.length && <p className="px-3 py-4 text-sm text-fg-muted">No colour of that name.</p>}
+        {!on.length && !off.length && <p className="px-3 py-4 text-sm text-fg-muted">No color of that name.</p>}
       </div>
       {!all && (
         <button type="button" className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-fg-secondary hover:bg-surface-control" onClick={() => setAll(true)}>
           <Icon name="search" className="h-4 w-4" />
-          All {info?.materialName} colours
+          All {info?.materialName} colors
         </button>
       )}
     </div>

@@ -116,7 +116,7 @@ export default function Pieces() {
             Filter
           </button>
           <div className={`${filters || colour || printer || how || order ? "flex" : "hidden"} w-full flex-wrap gap-2.5 sm:contents`}>
-            {colours.length > 1 && <FilterSelect label="Colour" value={colour} onChange={(v) => set({ colour: v })} options={[{ id: "", label: "Any colour" }, ...colours.map((c) => ({ id: c, label: c }))]} />}
+            {colours.length > 1 && <FilterSelect label="Color" value={colour} onChange={(v) => set({ colour: v })} options={[{ id: "", label: "Any color" }, ...colours.map((c) => ({ id: c, label: c }))]} />}
             {q.data.printers.length > 1 && <FilterSelect label="Printer" value={printer} onChange={(v) => set({ printer: v })} options={[{ id: "", label: "Any printer" }, ...q.data.printers.map((p) => ({ id: p.code, label: p.name }))]} />}
             {hows.length > 0 && <FilterSelect label="How it prints" value={how} onChange={(v) => set({ how: v })} options={[{ id: "", label: "However it prints" }, ...hows.map((h) => ({ id: h.id, label: h.label }))]} />}
             <FilterSelect label="Order" value={order} onChange={(v) => set({ order: v })} options={[{ id: "", label: "In build order" }, ...ORDERS.map((o) => ({ id: o.id, label: o.label }))]} />
@@ -192,7 +192,7 @@ const Colours = ({ p }: { p: Part }) => (
         <Swatch key={i} hex={f.hex} label={f.name} size="h-3 w-3" />
       ))}
     </span>
-    <span className="truncate text-sm">{p.palette ? `${p.palette.length} colours` : p.colour}</span>
+    <span className="truncate text-sm">{p.palette ? `${p.palette.length} colors` : p.colour}</span>
   </span>
 );
 
@@ -606,7 +606,7 @@ function PieceSheet({ part: p, data, plates, asked, onClose }: { part: Part; dat
             </button>
             <button className="btn-ghost" onClick={() => setWin("colour")}>
               <Icon name="swap" className="h-4 w-4" />
-              Colour
+              Color
             </button>
           </div>
           <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-fg-secondary">

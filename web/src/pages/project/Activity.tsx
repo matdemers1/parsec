@@ -272,7 +272,7 @@ function Summary({ days }: { days: Day[] }) {
           </ul>
           {colours.length > 8 && !every && (
             <button className="mt-3 text-sm text-fg-secondary hover:text-fg" onClick={() => setEvery(true)}>
-              {colours.length - 8} more colours
+              {colours.length - 8} more colors
             </button>
           )}
         </section>

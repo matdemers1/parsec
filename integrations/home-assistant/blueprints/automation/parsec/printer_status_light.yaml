@@ -4,7 +4,7 @@ blueprint:
     Shows a Parsec printer's status on a light, made for a WLED strip or some of its segments (PARSEC-T-32.2).
     Printing fills the strip as a progress bar; paused breathes amber; finished stays green for a while, then goes
     back to idle; an error or a failed print blinks red; offline for two minutes turns the light off.
-    For the progress bar, WLED needs the segment's background colour (colour 2 in WLED) set to black once.
+    For the progress bar, WLED needs the segment's background color (color 2 in WLED) set to black once.
   domain: automation
   source_url: https://github.com/matdemers1/parsec/blob/main/integrations/home-assistant/blueprints/automation/parsec/printer_status_light.yaml
   input:
@@ -39,7 +39,7 @@ blueprint:
       name: Effect intensity (for the progress bar)
       description: >-
         WLED's Intensity number for each of the lights or segments above. Leave empty to show printing as a plain
-        colour instead of a progress bar.
+        color instead of a progress bar.
       default: []
       selector:
         entity:
@@ -66,22 +66,22 @@ blueprint:
       selector:
         number: { min: 0, max: 240, unit_of_measurement: min }
     printing_colour:
-      name: Printing colour
+      name: Printing color
       default: [40, 110, 255]
       selector:
         color_rgb: {}
     finished_colour:
-      name: Finished colour
+      name: Finished color
       default: [0, 220, 70]
       selector:
         color_rgb: {}
     paused_colour:
-      name: Paused colour
+      name: Paused color
       default: [255, 150, 0]
       selector:
         color_rgb: {}
     error_colour:
-      name: Error colour
+      name: Error color
       default: [255, 0, 0]
       selector:
         color_rgb: {}

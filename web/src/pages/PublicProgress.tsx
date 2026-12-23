@@ -145,7 +145,7 @@ function Colours({ o }: { o: StagedOverview }) {
   if (!total) return null;
   const hex = (h: string) => (h === "#05131D" ? "#4a4f57" : h);
   return (
-    <Panel title="Colours">
+    <Panel title="Colors">
       <div className="space-y-4 p-5">
         <div className="flex h-3 overflow-hidden rounded-full bg-surface-sunken" aria-hidden>
           {o.byColour.map((c) => (

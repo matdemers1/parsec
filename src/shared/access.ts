@@ -20,7 +20,7 @@ export const PERMISSION_GROUPS = {
     "printers.share": "Share their printers with people and groups",
   },
   Workshop: {
-    "filament.edit": "Keep a filament shelf, colours and barcodes",
+    "filament.edit": "Keep a filament shelf, colors and barcodes",
     "common.print": "Keep and print common prints",
     "library.edit": "Add to model libraries and generate bins",
     "kits.edit": "Make, change and print kits",

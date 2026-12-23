@@ -96,7 +96,7 @@ function download(plate: { id: number; slug: string }) {
 function LoadNote({ next, live }: { next: Next; live: PrinterLive | undefined }) {
   const l = loadOf(next.plate, live);
   const ok = l.state === "in" || (l.state === "guess" && l.same);
-  const name = next.plate.slots?.length ? "Every colour" : next.plate.filament;
+  const name = next.plate.slots?.length ? "Every color" : next.plate.filament;
   const enough = l.state === "in" && l.grams !== null ? (l.grams >= next.plate.grams ? `, with enough for plate ${next.plate.seq}` : `, but only ${l.grams} g of the ${Math.round(next.plate.grams)} g it needs`) : "";
   return (
     <span className="flex items-center gap-2 text-fg-secondary">

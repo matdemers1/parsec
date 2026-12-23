@@ -32,7 +32,7 @@ const paint = (s: Pick<ScheduleSlot, "hex" | "slots">) => {
   const c = s.slots && s.slots.length > 1 ? s.slots.map((x) => x.hex) : null;
   return c ? `linear-gradient(90deg, ${c.flatMap((h, i) => [`${h} ${(100 * i) / c.length}%`, `${h} ${(100 * (i + 1)) / c.length}%`]).join(", ")})` : s.hex;
 };
-const filamentOf = (s: Pick<ScheduleSlot, "filament" | "slots">) => (s.slots && s.slots.length > 1 ? `${s.slots.length} colours` : s.filament);
+const filamentOf = (s: Pick<ScheduleSlot, "filament" | "slots">) => (s.slots && s.slots.length > 1 ? `${s.slots.length} colors` : s.filament);
 
 export function ScheduleBoard({ sched }: { sched: ScheduleView }) {
   const [days, setDays] = useState<7 | 14>(7);
@@ -209,6 +209,7 @@ const WHY: Record<ScheduleSlot["why"], string> = {
   order: "it's next in your project order",
   loaded: "it uses the filament already loaded",
   "common print": "it's a common print you asked for next",
+  focus: "it's in the color this printer is sticking to",
 };
 
 /** Why a plate is where it is, and when: what pressing it opens. */

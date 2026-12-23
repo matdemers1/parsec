@@ -1,3 +1,4 @@
+import { endFocus, focusHours } from "./focus.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
@@ -77,7 +78,7 @@ export async function ensureColourMap(sql: Sql, projectId: number, all: PartView
 export async function setProjectMaterial(sql: Sql, projectId: number, material: Material, userId: string | null): Promise<ReplanResult | null> {
   const project = await projectById(sql, projectId);
   if (!project) throw new NotFound("no such project");
-  if (project.kind === "falcon") throw new Forbidden("the v1 build maps LEGO colours to PLA Basic; it stays PLA");
+  if (project.kind === "falcon") throw new Forbidden("the v1 build maps LEGO colors to PLA Basic; it stays PLA");
   if (project.material === material) return null;
   if (!knownMaterial(material)) throw new Forbidden(`${BRAND.name} doesn't know the filament ${material}`);
   const palette = await materialFilaments(sql, material, { projectId });
@@ -281,6 +282,8 @@ async function planKept(t: Sql, projectId: number, s: Settings, printers: Printe
   // A printer whose nozzle can't take the project's filament (PARSEC-T-22.3) sits out like a paused one.
   const [{ material }] = await t<{ material: Material }[]>`select material from projects where id = ${projectId}`;
   const active = printers.filter((p) => !p.paused && !cannotPrint(sliceSeedDir(), p, material));
+  // A printer sticking to a colour prints every project's plates in it before anything else (focus.ts).
+  for (const [id, hours] of await focusHours(t, projectId, active)) startHours.set(id, (startHours.get(id) ?? 0) + hours);
   const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
   const result = active.length
     ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
@@ -351,6 +354,7 @@ export async function plateAction(sql: Sql, projectId: number, id: number, actio
       // A fresh plate off the bed: the check-in asks how it went (PARSEC: print check-in).
       await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now(), checked_at = null, outcome = null, failed_at = null, fail_reason = null where id = ${id}`;
       await chargePlate(tx as unknown as Sql, id);
+      await endFocus(tx as unknown as Sql, p.printer_id);
     } else {
       if (p.status !== "printing") throw new ConflictError("only a printing plate can fail");
       // Back to the front of the same queue.

@@ -98,7 +98,7 @@ export function sendRefusal(plate: Pick<PlateRow, "status" | "filaments">, t: Te
   const trays = traysOf(input);
   const need = plate.filaments?.length || 1;
   if (trays.length !== need) return `that plate prints in ${need} filament${need === 1 ? "" : "s"}: pick a tray for each`;
-  if (need > 1 && trays.includes("external")) return "a multi-colour plate prints from the AMS: pick an AMS tray for each filament";
+  if (need > 1 && trays.includes("external")) return "a multi-color plate prints from the AMS: pick an AMS tray for each filament";
   const seen = new Set(trays.map((x) => JSON.stringify(x)));
   if (seen.size !== trays.length) return "each filament needs its own tray";
   for (const tr of trays) {

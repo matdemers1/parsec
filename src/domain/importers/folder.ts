@@ -98,7 +98,7 @@ export function resolveFilament(cell: string, filaments: ManifestFilament[], mat
       const exact = same.name.toLowerCase() === hit.name.toLowerCase();
       return {
         code: same.code,
-        warning: `'${cell}' is ${materialName(mat(hit))} ${hit.name}; this project prints ${label}, so ${label} ${same.name} (${same.code})${exact ? "" : ", the nearest colour"}`,
+        warning: `'${cell}' is ${materialName(mat(hit))} ${hit.name}; this project prints ${label}, so ${label} ${same.name} (${same.code})${exact ? "" : ", the nearest color"}`,
       };
     }
   }

@@ -159,7 +159,7 @@ export function useFileColours(draft: Draft | undefined, filaments: Filament[]):
       .sort((a, b) => b[1].pieces - a[1].pieces)
       .map(([hex, g]) => {
         const code = g.codes.size === 1 ? [...g.codes][0] : null;
-        const base = hex ? shade(hex) : "No colour";
+        const base = hex ? shade(hex) : "No color";
         const n = (used.get(base) ?? 0) + 1;
         used.set(base, n);
         const to = code ? hexOf.get(code) : undefined;

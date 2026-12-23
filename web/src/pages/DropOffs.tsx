@@ -11,7 +11,7 @@ export function DropOffs() {
   const owned = projects.data.filter((p) => p.role === "owner" && !p.archivedAt && p.kind !== "falcon");
   return (
     <div className="space-y-6">
-      <PageHead title="Drop-offs" sub="Links for people without an account: they send .stl and .3mf files, pick a colour and how many, and the parts go into that project's queue under a step with their name. The same link shows them what has printed." />
+      <PageHead title="Drop-offs" sub="Links for people without an account: they send .stl and .3mf files, pick a color and how many, and the parts go into that project's queue under a step with their name. The same link shows them what has printed." />
       {owned.length === 0 ? (
         <Empty title="No project to drop off into" action={<Link className="btn-primary" to="/projects">Projects</Link>}>
           Drop-off links belong to a project you own. Start one, and make its links here.

@@ -69,7 +69,7 @@ describe("materials (PARSEC-T-13.1)", () => {
     expect(black.code).toBe("33102");
     expect(black.warning).toMatch(/is PLA Basic Black; this project prints PETG HF, so PETG HF Black \(33102\)$/);
     expect(resolveFilament("PETG HF Black", ALL, "pla-basic")).toMatchObject({ code: "10101" });
-    expect(resolveFilament("PLA Basic Light Gray", ALL, "petg-hf")).toMatchObject({ code: "33101", warning: expect.stringMatching(/the nearest colour/) });
+    expect(resolveFilament("PLA Basic Light Gray", ALL, "petg-hf")).toMatchObject({ code: "33101", warning: expect.stringMatching(/the nearest color/) });
     // Nothing of that name anywhere.
     expect(resolveFilament("Chartreuse", ALL, "petg-hf")).toEqual({ warning: "no Bambu PETG HF filament called 'Chartreuse'" });
     expect(resolveFilament("Chartreuse", ALL, "pla-basic")).toEqual({ warning: "no Bambu PLA Basic filament called 'Chartreuse'" });

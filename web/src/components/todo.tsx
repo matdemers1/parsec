@@ -47,7 +47,7 @@ export interface Card {
 }
 
 const spoolStep = (l: Load, slots: number): Step => {
-  if (l.state === "in") return { title: slots > 1 ? "Every colour is already loaded" : "It's already loaded", sub: `${l.where}${l.grams !== null ? `, ${l.grams} g left` : ""}`, done: true };
+  if (l.state === "in") return { title: slots > 1 ? "Every color is already loaded" : "It's already loaded", sub: `${l.where}${l.grams !== null ? `, ${l.grams} g left` : ""}`, done: true };
   if (l.state === "guess" && l.same) return { title: "Its spool should still be in", sub: "The last plate here used it", done: true };
   return { title: `Load ${soft(l.name)}`, sub: l.state === "swap" ? (l.instead ? `${l.instead} is in ${l.where} now` : "It isn't in the printer") : "The last plate here used another spool" };
 };

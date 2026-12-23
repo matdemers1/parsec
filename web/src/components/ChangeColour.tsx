@@ -65,8 +65,8 @@ export function ChangeColour({ part, code, onClose }: { /** The piece it's about
     onSuccess: (r, to) => {
       const bits = [`Now in ${to.name}. ${int(r.plates)} plates left.`];
       if (r.recoloured) bits.push(`${r.recoloured} plate${r.recoloured === 1 ? "" : "s"} you kept changed too.`);
-      if (r.unpinned) bits.push(`${r.unpinned} plate${r.unpinned === 1 ? "" : "s"} you kept would have mixed colours, so ${r.unpinned === 1 ? "it was" : "they were"} planned again.`);
-      if (r.printed?.length) bits.push(`Printed already in the old colour: ${r.printed.join(", ")}. Reprint them from their plate if you want them to match.`);
+      if (r.unpinned) bits.push(`${r.unpinned} plate${r.unpinned === 1 ? "" : "s"} you kept would have mixed colors, so ${r.unpinned === 1 ? "it was" : "they were"} planned again.`);
+      if (r.printed?.length) bits.push(`Printed already in the old color: ${r.printed.join(", ")}. Reprint them from their plate if you want them to match.`);
       toast({ text: bits.join(" "), tone: "good" }, r.printed?.length ? 15_000 : undefined);
       void qc.invalidateQueries();
       onClose();
@@ -74,9 +74,9 @@ export function ChangeColour({ part, code, onClose }: { /** The piece it's about
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
 
-  const name = part ? partName(part) : (report.data?.filaments.find((f) => f.code === code)?.name ?? "this colour");
+  const name = part ? partName(part) : (report.data?.filaments.find((f) => f.code === code)?.name ?? "this color");
   return (
-    <Dialog title={part ? `Change the colour of ${name}` : `Use another colour instead of ${name}`} sub="The plates are planned again. What's printed stays as it is." width="md" busy={put.isPending} onClose={onClose}>
+    <Dialog title={part ? `Change the color of ${name}` : `Use another color instead of ${name}`} sub="The plates are planned again. What's printed stays as it is." width="md" busy={put.isPending} onClose={onClose}>
       <div className="space-y-4">
         {scopes.length > 1 && (
           <div className="space-y-1.5">
@@ -137,7 +137,7 @@ function PickFilament({ value, suggested, busy, onPick }: { value: string | null
   );
   return (
     <div className="space-y-3">
-      {list.length > 8 && <SearchField className="w-full" value={find} onChange={setFind} placeholder="Find a colour" />}
+      {list.length > 8 && <SearchField className="w-full" value={find} onChange={setFind} placeholder="Find a color" />}
       <div className="max-h-[45vh] space-y-3 overflow-y-auto">
         {on.length > 0 && (
           <section>
@@ -151,7 +151,7 @@ function PickFilament({ value, suggested, busy, onPick }: { value: string | null
             <div className="grid gap-1.5 sm:grid-cols-2">{off.map(row)}</div>
           </section>
         )}
-        {!shown.length && <p className="py-3 text-sm text-fg-muted">{list.length ? "No colour of that name." : "No colours yet. Add yours below."}</p>}
+        {!shown.length && <p className="py-3 text-sm text-fg-muted">{list.length ? "No color of that name." : "No colors yet. Add yours below."}</p>}
       </div>
     </div>
   );

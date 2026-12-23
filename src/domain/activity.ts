@@ -95,7 +95,7 @@ export function sentence(r: Pick<Row, "action" | "after" | "before" | "printer" 
     case "part_delete":
       return did(`deleted ${name(str("elem"))}`, Number(a["kept"]) ? `${pieces(Number(a["kept"]))} already printed` : "");
     case "colours_confirmed":
-      return did("looked over the colours");
+      return did("looked over the colors");
     case "libraries":
       return did("changed which libraries it uses");
     case "kit_print":

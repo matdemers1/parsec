@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { Bar, Empty, Loading, PlateLink, PlatePicture } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
 import { useAsk } from "../components/dialog.tsx";
+import { FocusNote } from "../components/ColourFocus.tsx";
 import { FilamentBlock, LoadedRow } from "../components/FilamentBlocks.tsx";
 import { Icon } from "../components/icons.tsx";
 import { LanSettings } from "../components/LanSettings.tsx";
@@ -209,6 +210,7 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
       </div>
       <div className="space-y-3">
         {((t && (t.ams.units.length > 0 || t.ams.external)) || lane?.loaded) && <Loaded live={l} loaded={lane?.loaded ?? null} />}
+        {lane?.access === "owner" && <FocusNote printerId={lane.id} />}
         {t && (
           <section className="card grid grid-cols-4 gap-2 p-5" aria-label="Temperatures">
             {(
@@ -248,7 +250,7 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
                       </span>
                       <span className={`block truncate text-[13px] ${s.waits ? "text-status-warn" : "text-fg-secondary"}`}>
                         {s.waits ? "Waiting for " : ""}
-                        {s.slots && s.slots.length > 1 ? `${s.slots.length} colours` : s.filament}, {hours(s.hours)}
+                        {s.slots && s.slots.length > 1 ? `${s.slots.length} colors` : s.filament}, {hours(s.hours)}
                       </span>
                     </span>
                     <span className="shrink-0 text-sm text-fg-secondary tabular">{Date.parse(s.start) - now < 10 * 60_000 ? "Next" : clockDay(new Date(s.start))}</span>
@@ -741,7 +743,7 @@ function Setup({ printer, reported, firmware }: { printer: WorkspacePrinter; rep
             ))}
           </select>
         </SettingRow>
-        <SettingRow title="Nozzle material" note="Carbon and glass fibre filaments need hardened steel">
+        <SettingRow title="Nozzle material" note="Carbon and glass fiber filaments need hardened steel">
           <select className="input w-52" aria-label="Nozzle material" value={type ?? ""} disabled={save.isPending} onChange={(e) => save.mutate({ nozzleType: (e.target.value || null) as NozzleType | null })}>
             <option value="">Stainless steel (default)</option>
             {NOZZLE_TYPES.filter((n) => n.id !== "stainless_steel" || type === n.id).map((n) => (

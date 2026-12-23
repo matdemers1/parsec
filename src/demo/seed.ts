@@ -131,7 +131,7 @@ interface ProjectSpec {
 const PROJECTS: ProjectSpec[] = [
   {
     key: "desk",
-    name: "Desk organiser",
+    name: "Desk organizer",
     owner: "alex",
     material: "pla-basic",
     done: 0.6,
@@ -139,7 +139,7 @@ const PROJECTS: ProjectSpec[] = [
     due: 5,
     endedAgo: 2 * HOUR,
     public: true,
-    source: { url: "https://example.com/models/desk-organiser", title: "Modular desk organiser", designer: "Example Designs", license: "CC BY 4.0" },
+    source: { url: "https://example.com/models/desk-organizer", title: "Modular desk organizer", designer: "Example Designs", license: "CC BY 4.0" },
     parts: [
       { file: "drawer-bin-2x3.stl", shape: { tray: [84, 126, 42, 1.6] }, qty: 12, colour: "Jade White" },
       { file: "drawer-bin-1x1.stl", shape: { tray: [42, 42, 42, 1.6] }, qty: 24, colour: "Jade White" },
@@ -535,7 +535,7 @@ export async function seedDemo(sql: Sql, o: DemoOptions): Promise<DemoResult> {
 
   // The project log, a drop-off link, invites, an API token.
   await sql`insert into posts (project_id, at, title, body, photos) values
-    (${project.desk.id}, ${new Date(now - 9 * DAY)}, 'Drawer bins are in', 'The first six 2×3 bins came off the X1C overnight. They fit the drawer with a millimetre to spare.', '[]'),
+    (${project.desk.id}, ${new Date(now - 9 * DAY)}, 'Drawer bins are in', 'The first six 2×3 bins came off the X1C overnight. They fit the drawer with a millimeter to spare.', '[]'),
     (${project.desk.id}, ${new Date(now - 3 * DAY)}, 'Switched the clips to black', 'White showed every scuff. The rest of the clips print in black.', '[]'),
     (${project.garden.id}, ${new Date(now - 21 * DAY)}, 'Done and on the wall', 'All ten hooks hold a spade each. PETG was the right call outdoors.', '[]')`;
   // Events list in the order they went in, so what's made after the history happened lately.

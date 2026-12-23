@@ -235,7 +235,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
         <input ref={files} type="file" className="hidden" multiple accept=".stl,.3mf,.zip" onChange={(e) => e.target.files && add(filesFromInput(e.target.files))} />
         {biggest && (
           <p className="text-xs text-fg-muted">
-            The biggest bed here is the {biggest.name}: {biggest.bed.x} × {biggest.bed.y} × {biggest.bed.z} mm. Parts are printed at the size they're modelled.
+            The biggest bed here is the {biggest.name}: {biggest.bed.x} × {biggest.bed.y} × {biggest.bed.z} mm. Parts are printed at the size they're modeled.
           </p>
         )}
       </div>
@@ -276,7 +276,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
           {busy && <Bar value={sent} of={total} />}
           <div>
             <label className="block space-y-1">
-              <span className="label">Colour ({v.material})</span>
+              <span className="label">Color ({v.material})</span>
               <span className="flex items-center gap-2">
                 {chosen && <Swatch hex={chosen.hex} size="h-6 w-6" />}
                 <select className="input" value={filament} onChange={(e) => setFilament(e.target.value)}>
@@ -294,7 +294,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
             <input className="input" placeholder="Anything to know: what it's for, when you need it…" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
           <p className="text-xs text-fg-muted">
-            Set how many of each file with its ×1 box: ×3 prints everything in that file three times. All in {chosen?.name ?? "the colour above"}. A 3MF with several copies of a part already in it keeps them.
+            Set how many of each file with its ×1 box: ×3 prints everything in that file three times. All in {chosen?.name ?? "the color above"}. A 3MF with several copies of a part already in it keeps them.
           </p>
           {!pass &&
             (v.turnstileSiteKey ? (

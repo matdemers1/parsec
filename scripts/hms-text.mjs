@@ -4,6 +4,7 @@
 // The file keeps each text once: `common` holds what every family agrees on, `models[prefix]` only what differs.
 // Run: node scripts/hms-text.mjs
 import { writeFileSync } from "node:fs";
+import { american } from "./spelling.mjs";
 
 // Serial number prefix → printer family. The prefix is the first three characters of a printer's serial.
 const FAMILIES = { "00M": "X1 / X1C", "03W": "X1E", "01S": "P1P", "01P": "P1S", "22E": "P2S", "039": "A1", "030": "A1 mini", "093": "H2S", "094": "H2D" };
@@ -14,7 +15,7 @@ for (const prefix of Object.keys(FAMILIES)) {
   if (!res.ok) throw new Error(`${prefix}: HTTP ${res.status}`);
   const j = await res.json();
   if (j.result !== 0) throw new Error(`${prefix}: result ${j.result}`);
-  const pick = (list) => Object.fromEntries((list ?? []).filter((e) => e.intro?.trim()).map((e) => [e.ecode.toUpperCase(), e.intro.trim().replace(/\s+/g, " ")]));
+  const pick = (list) => Object.fromEntries((list ?? []).filter((e) => e.intro?.trim()).map((e) => [e.ecode.toUpperCase(), american(e.intro.trim().replace(/\s+/g, " "))]));
   tables[prefix] = { hms: pick(j.data?.device_hms?.en), error: pick(j.data?.device_error?.en) };
   console.log(prefix, Object.keys(tables[prefix].hms).length, "hms,", Object.keys(tables[prefix].error).length, "error");
 }

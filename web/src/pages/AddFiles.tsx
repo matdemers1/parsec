@@ -135,7 +135,7 @@ function ListWindow({ onClose, onFiles }: { onClose: () => void; onFiles: (f: Pi
     ["qty", "How many", "12"],
     ["name", "What to call it", "Side wall"],
     ["section", "Which part of the project", "Frame"],
-    ["filament", `A ${info?.materialName} colour, by name or code`, "Black"],
+    ["filament", `A ${info?.materialName} color, by name or code`, "Black"],
     ["preset", "strength or standard", "strength"],
   ];
   return (

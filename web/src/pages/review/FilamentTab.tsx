@@ -52,7 +52,7 @@ export function FilamentTab({ draft, plan, colours, filaments, onPieces }: { dra
           <Swatch hex={c.hex ?? "#808080"} size={`h-8 w-8 !rounded-[9px] ${c.hex ? "" : "opacity-40"}`} />
           <div className="min-w-0">
             <button className="block max-w-full truncate text-left text-[15px] font-semibold" aria-current={picked === c || undefined}>
-              {c.hex ? `${c.name} in the file` : "No colour in the file"}
+              {c.hex ? `${c.name} in the file` : "No color in the file"}
             </button>
             <div className="truncate text-[13px] text-fg-secondary tabular">
               {pieces(c.pieces)}, {kinds(c.parts.length)}
@@ -72,19 +72,19 @@ export function FilamentTab({ draft, plan, colours, filaments, onPieces }: { dra
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <p className="min-w-0 flex-1 basis-64 px-1 text-sm text-fg-secondary">{colours.length === 1 && !colours[0].hex ? "The files don't say a colour. Pick what it prints in." : "The closest colour is picked for each. Change one and all its pieces follow."}</p>
+        <p className="min-w-0 flex-1 basis-64 px-1 text-sm text-fg-secondary">{colours.length === 1 && !colours[0].hex ? "The files don't say a color. Pick what it prints in." : "The closest color is picked for each. Change one and all its pieces follow."}</p>
         {shelf.size > 0 && missing && (
-          <button className="btn-ghost" disabled={acts.busy} title="Each colour goes to the closest one you have" onClick={useShelf}>
+          <button className="btn-ghost" disabled={acts.busy} title="Each color goes to the closest one you have" onClick={useShelf}>
             Only use my shelf
           </button>
         )}
         {colours.length > 1 && (
           <button className="btn-ghost" disabled={acts.busy} aria-haspopup="dialog" onClick={(e) => setOne(one ? null : e.currentTarget)}>
-            Use one colour for all
+            Use one color for all
           </button>
         )}
         {one && (
-          <Popover at={one} label="One colour for all of it" width="w-80 max-w-[calc(100vw-2rem)] !p-2" onClose={() => setOne(null)}>
+          <Popover at={one} label="One color for all of it" width="w-80 max-w-[calc(100vw-2rem)] !p-2" onClose={() => setOne(null)}>
             <ColourList code={null} hex={null} filaments={filaments} shelf={shelf} onPick={(code) => (setOne(null), acts.patch.mutate({ filaments: [{ code }] }))} />
           </Popover>
         )}
@@ -92,7 +92,7 @@ export function FilamentTab({ draft, plan, colours, filaments, onPieces }: { dra
       <div className="flex items-start gap-5">
         <div className="min-w-0 flex-1 space-y-5">
           {far.length > 0 && (
-            <Group title={`${int(far.length)} ${far.length === 1 ? "colour has" : "colours have"} no close match`} sub="check these first" list={far} top={TOP} row={row} />
+            <Group title={`${int(far.length)} ${far.length === 1 ? "color has" : "colors have"} no close match`} sub="check these first" list={far} top={TOP} row={row} />
           )}
           {near.length > 0 && <Group title={far.length ? `${int(near.length)} close ${near.length === 1 ? "match" : "matches"}` : null} sub="change any that look wrong" list={near} top={TOP_CLOSE} row={row} />}
         </div>
@@ -129,7 +129,7 @@ function ColourSheet({ colour: c, asked, onClose, draft, filaments, shelf, onSet
   const { info } = useProject();
   const acts = useDraftActs(draft.id);
   const to = filaments.find((f) => f.code === c.code);
-  const title = c.hex ? `${c.name} pieces` : "Pieces with no colour";
+  const title = c.hex ? `${c.name} pieces` : "Pieces with no color";
   const near = c.hex ? nearest(c.hex, filaments, shelf) : null;
   const others = near ? [...near.have.slice(0, 3), ...near.rest].filter((f) => f.code !== c.code).slice(0, 3) : [];
   const list = [...c.parts].sort((a, b) => b.grams * b.qty - a.grams * a.qty);

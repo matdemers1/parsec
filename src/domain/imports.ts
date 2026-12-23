@@ -184,7 +184,7 @@ export async function editDraftPart(sql: Sql, project: Project, importId: number
   if (e.down && !DOWNS.includes(e.down)) throw new Forbidden("bad orientation");
   if (e.filament) {
     const f = await scopedColour(sql, e.filament, { projectId: project.id }, project.material);
-    if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
+    if (!f) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} color code`);
   }
   await sql`
     update parts set
@@ -224,7 +224,7 @@ export async function setDraftFilaments(sql: Sql, project: Project, importId: nu
   const names = new Map<string, string>();
   for (const { code } of changes) {
     const f = names.has(code) ? null : await scopedColour(sql, code, { projectId: project.id }, project.material);
-    if (!f && !names.has(code)) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
+    if (!f && !names.has(code)) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} color code`);
     if (f) names.set(code, f.name);
   }
   const recut = await sql.begin(async (tx) => {
@@ -243,7 +243,7 @@ export async function setDraftFilaments(sql: Sql, project: Project, importId: nu
           if (!c.elems.includes(r.elem)) continue;
           const at = (c.slot ?? 1) - 1;
           const next = at > 0 ? slots() : [...now];
-          if (at >= next.length) throw new Forbidden(`${r.elem} prints in ${next.length} colour${next.length === 1 ? "" : "s"}`);
+          if (at >= next.length) throw new Forbidden(`${r.elem} prints in ${next.length} color${next.length === 1 ? "" : "s"}`);
           next[at] = c.code;
           now = next;
         } else if (c.colour === undefined) now = [c.code];

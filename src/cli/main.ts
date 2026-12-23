@@ -60,7 +60,7 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   unlock <email>              unlock an account locked after too many wrong passwords
   demo [file] [--big]         fill a fresh install (no accounts yet) with made-up people, printers, projects and
                               history; the demo password is written to [file] (mode 600) or printed. --big adds a
-                              project of 7,500 pieces and 45 colours of filament`;
+                              project of 7,500 pieces and 45 colors of filament`;
 
 async function project(): Promise<Project> {
   const p = await projectBySlug(sql, process.env.PARSEC_PROJECT ?? config.defaultProject);
@@ -240,7 +240,7 @@ async function main() {
       } else if (sub === "summarize") {
         const jobs = a1 ? [{ id: Number(a1) }] : await sql<{ id: number }[]>`select id from printer_jobs where source = 'watcher' and ended_at is not null order by id`;
         for (const j of jobs) await summarizeJob(sql, j.id);
-        console.log(`${jobs.length} jobs summarised`);
+        console.log(`${jobs.length} jobs summarized`);
       } else throw new Error("history sync|rebuild|summarize");
       break;
     }

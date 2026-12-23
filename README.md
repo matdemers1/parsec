@@ -11,7 +11,7 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
 ## Projects, people and printers (P-5)
 
 - **Projects**: every part, plate, step, stock move, post and event belongs to one. The v1 build is project 1
-  (`freighter`, kind `falcon`: booklet, Print Order.md and LEGO colours); new projects are `generic`. The root shows
+  (`freighter`, kind `falcon`: booklet, Print Order.md and LEGO colors); new projects are `generic`. The root shows
   `DEFAULT_PROJECT`; any project is at `/p/<slug>`, API at `/api/p/<slug>/…` (plain `/api/…` is the default project).
 - **Roles**: owner (settings, printers, people), edit (runs the build), view (reads a private project). A public
   project's progress is open to anyone; a private one is a 404 to non-members.
@@ -22,6 +22,9 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   nozzle profile for (15 as of 2.09), with bed, height, no-print zones and presets. A project prints on some of its
   owner's printers; fit, planner and 3MF templates read the profiles. The four dual-nozzle models (H2C, H2D, H2D Pro,
   X2D) aren't verified headless: the CLI wants a nozzle count, so Bambu Studio may ask for it when a plate opens.
+- **Color per printer** (`src/domain/focus.ts`): a printer can stick to one filament until it's finished. The planner
+  gives it that filament's pieces first and keeps them off the other printers (unless a piece fits only them); the
+  shared queue prints those plates first (dispatch rule 11). It ends when the printer has no plates left in it.
 - **Storage**: each non-v1 project gets `PROJECTS_DIR/<id>/{source,data}` (`/tank/parsec/projects` on Nebula); uploads
   count against a per-user quota (10 GiB default).
 
@@ -39,28 +42,28 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   internal network, behind a tiny HTTP wrapper; the app queues jobs per part × printer model × preset (`slice_jobs`),
   runs two at a time, retries, and re-plans when a project's queue drains. On the Mac, `BAMBU_CLI` slices locally.
   Build the image on Nebula with `slicer/build.sh`.
-- **Materials** (`/materials`): filament per section or per part; the v1 build keeps its LEGO colour mapping.
+- **Materials** (`/materials`): filament per section or per part; the v1 build keeps its LEGO color mapping.
 
-## Filaments, nozzles and multi-colour (P-22)
+## Filaments, nozzles and multi-color (P-22)
 
 - **Any filament**: a project prints in any filament line Bambu Studio has a profile for (PLA Matte, PETG Basic,
   PLA-CF, Polymaker, eSUN…), picked in New project or project Settings. The slicer service lists them (`/catalog`) and
   writes the project settings for each printer, nozzle and filament count (`/template`); Parsec caches both in
   `DATA_DIR`. Without the slicer service it offers PLA Basic and PETG HF from the seed.
-- **Your own colours**: every Bambu filament comes with Bambu's colour list (`seed/bambu-colours.json`, made from
-  Bambu Studio's own list by `tools/profiles/colours.py`). For any filament you can add colours
+- **Your own colors**: every Bambu filament comes with Bambu's color list (`seed/bambu-colours.json`, made from
+  Bambu Studio's own list by `tools/profiles/colours.py`). For any filament you can add colors
   (name, hex, optional price per kg) on the project's Materials page; the price goes into the plate 3MFs, so printer
   history and Stats count it.
 - **Nozzles** (printer page): size and material per printer, or "use what it reports". Slices are per nozzle; a
-  printer whose nozzle can't take the filament (carbon or glass fibre needs hardened steel) is left out of the plan, and
+  printer whose nozzle can't take the filament (carbon or glass fiber needs hardened steel) is left out of the plan, and
   Queues says why.
-- **Multi-colour models**: a MakerWorld 3MF's painted colours and multi-part objects come through import. Each piece
+- **Multi-color models**: a MakerWorld 3MF's painted colors and multi-part objects come through import. Each piece
   keeps its palette, a plate holds pieces with the same palette, the plate 3MF carries the paint, and sending a plate
   asks for an AMS tray per filament. The shelf is charged per filament from the slicer's grams.
 - **Two nozzles, two AMS units (H2D, H2D Pro, H2C, X2D)**: Printers shows which nozzle each AMS feeds, and so does the
-  send dialog. A plate sent to one prints each filament from the nozzle its tray's AMS is on. Multi-colour plates keep
+  send dialog. A plate sent to one prints each filament from the nozzle its tray's AMS is on. Multi-color plates keep
   the back-left corner free for the prime tower, inside what both nozzles reach.
-- **Plates in 3D**: a plate's page opens on the plate in 3D, every piece in its colours where it will print on that
+- **Plates in 3D**: a plate's page opens on the plate in 3D, every piece in its colors where it will print on that
   printer's bed, with the prime tower's corner marked; Layout switches to the top-down editor.
 
 ## Steps and stages (P-7)
@@ -127,7 +130,7 @@ allowance (10 unless set). A printer goes by its owner's plan. An admin sets pla
 exists; Settings → Plan shows yours. Self-hosted Parsec has no plans.
 
 Many customers share one hosted server (T-23.3): project addresses get a short random ending, nobody sees a list of
-anyone else's projects, and the root has no project of its own. Colours you add are yours in either edition.
+anyone else's projects, and the root has no project of its own. Colors you add are yours in either edition.
 
 A **relay** (T-23.4, both editions) is a small program on your own network that holds your printers' access codes,
 talks to them over the LAN, and keeps one connection out to Parsec: pair it in Settings → Relays with a one-time code,
@@ -172,20 +175,20 @@ hand); pushes only check that it builds.
   roof or interior, baseplate, rails, dividers, and whole-or-halves for big parts. A 2F or 4F drawer module can hold
   shorter boxes (two 1F; or two 2F, a 2F and two 1F, or four 1F), each with its own front, lock and runners, plus the
   geared rails the designer says several boxes need. It shows exactly what one container
-  takes and why, its colour roles and hardware, and what the manuals leave open. Save it to edit counts, colours and
+  takes and why, its color roles and hardware, and what the manuals leave open. Save it to edit counts, colors and
   files, or build any grouping by hand. Recipes are in `src/domain/vault.ts`.
 - **Kit groups in a project** (a kit's "Add to a project" panel, or "Save and add to a project" when making one): N
   containers go into a project as a group, which can start printing now or wait. A project can hold every preset you
   plan; the Steps page's Kit groups card starts them, puts them back to waiting, or removes ones not yet printed.
   Started groups print in the order they were started, each on plates of its own. The panel can make a new project
   on the spot (at 100%, library attached), and the library's owner adding to a project they own attaches it on the
-  way. Each container gets a section on the Steps board; parts print as modelled, with supports where the file says so
-  and the kit's colours; the card totals the hardware for every group. Library parts are never copied: 3MFs stream
+  way. Each container gets a section on the Steps board; parts print as modeled, with supports where the file says so
+  and the kit's colors; the card totals the hardware for every group. Library parts are never copied: 3MFs stream
   from the library (`readStlIndexed` + `write3mfFile`), thumbnails and outlines come from the index, and parts over
   `SLICE_MAX_TRIS` (2M) are estimated from volume instead of sliced (the slicer has 3 GB; the biggest modules need
   about 4.5 GB).
 - **3D view** (the 3D button on a file, or a part's thumbnail on a kit): turn and zoom the part as it stands on the
-  bed, in the colour it'll print in on a kit. It draws a light copy (at most about 60k triangles, under 1 MB) made
+  bed, in the color it'll print in on a kit. It draws a light copy (at most about 60k triangles, under 1 MB) made
   by the indexer with quadric vertex clustering (`src/domain/preview.ts`), so edges stay sharp; the server only
   makes copies of small files itself. Plain WebGL, no 3D library (`web/src/components/ModelView.tsx`).
 - **Gridfinity** (P-11, a generated library): bins and baseplates made by
@@ -209,13 +212,13 @@ hand); pushes only check that it builds.
 
 ## What it does
 
-- **Catalogue**: 669 part types / 7,505 pieces from `Print Order.md` (booklet order, pages, confidence flags), every STL
+- **Catalog**: 669 part types / 7,505 pieces from `Print Order.md` (booklet order, pages, confidence flags), every STL
   measured, per-piece grams and print time from Bambu Studio's own slicer.
 - **Orientation**: STLs come in LDraw-style axes (+Y up). Parsec prints studs up, unless another face gives twice the
   bed contact (round pins, Technic beams lie flat).
 - **Presets**: each part is Strength (studs, Technic, pins, unsure) or Standard (tiles, slopes, small greebles) by a
   geometry rule; the owner can flip any part.
-- **Colours**: LEGO colours → Bambu PLA Basic by CIEDE2000; colours under 0.3 kg fold into a filament already bought.
+- **Colors**: LEGO colors → Bambu PLA Basic by CIEDE2000; colors under 0.3 kg fold into a filament already bought.
   Palette from Bambu Studio's `filaments_color_codes.json`.
 - **Planner**: single-filament, single-preset plates, walking the booklet with a 40-page look-ahead, MaxRects packing
   with 90° turns, H2S-only parts to the H2S, everything else to whichever printer has fewer hours queued. Parts that fit
@@ -253,7 +256,7 @@ projects and two months of printing history, including the awkward cases: a plat
 project short on filament, a printer that can't be reached, a failed backup, a locked account and two sign-up
 requests. Everyone is @example.com and shares one password, written to `[file]` (or printed); Alex Morgan is the
 admin. It refuses to run on an install that already has accounts, and no demo printer has a network address, so
-nothing reaches a real printer. Add `--big` for a project of 7,505 pieces and a shelf of 45 colours as well.
+nothing reaches a real printer. Add `--big` for a project of 7,505 pieces and a shelf of 45 colors as well.
 
 ### Bambu tooling (Mac, Bambu Studio installed)
 

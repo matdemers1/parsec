@@ -94,14 +94,14 @@ function FilamentWindow({ busy, onClose, onSave }: { busy: boolean; onClose: () 
   const { info } = useProject();
   const [id, setId] = useState(info!.material);
   return (
-    <Dialog title="What does it print in?" sub="The file's colours are matched again to what this filament comes in, and every piece is sliced for it." width="sm" busy={busy} onClose={onClose}>
+    <Dialog title="What does it print in?" sub="The file's colors are matched again to what this filament comes in, and every piece is sliced for it." width="sm" busy={busy} onClose={onClose}>
       <MaterialPicker value={id} onChange={setId} label="Filament" />
       <DialogActions>
         <button className="btn-ghost" onClick={onClose}>
           Cancel
         </button>
         <button className="btn-primary" disabled={busy || id === info!.material} onClick={() => onSave(id)}>
-          {busy ? "Matching colours" : "Use it"}
+          {busy ? "Matching colors" : "Use it"}
         </button>
       </DialogActions>
     </Dialog>
@@ -217,7 +217,7 @@ function CreditWindow({ draft, onClose }: { draft: Draft; onClose: () => void })
         {field("url", "Link", "https://makerworld.com/…")}
         {field("title", "What it's called", "Six-axis robot arm")}
         {field("designer", "Who made it", "Their name on the site")}
-        {field("license", "Licence", "CC BY 4.0")}
+        {field("license", "License", "CC BY 4.0")}
         <DialogActions>
           {s && (
             <button type="button" className="btn-quiet mr-auto" disabled={patch.isPending} onClick={() => save(null)}>

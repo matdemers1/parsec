@@ -46,7 +46,7 @@ export function DropOffLinks({ base, bare = false }: { base: string; bare?: bool
         <div>
           <h2 className="text-base font-semibold">Drop-off links</h2>
           <p className="text-sm text-fg-muted">
-            A link for someone without an account: they send .stl and .3mf files, pick a colour and how many, and the parts go straight into this project's queue
+            A link for someone without an account: they send .stl and .3mf files, pick a color and how many, and the parts go straight into this project's queue
             under a step with their name. The same link shows them what has printed. You can change or remove their parts like any others.
           </p>
         </div>

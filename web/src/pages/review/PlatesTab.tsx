@@ -94,7 +94,7 @@ function Column({ name, paused, plates, picked, onOpen }: { name: string; paused
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-semibold">{contents(p)}</span>
                 <span className="block truncate text-[13px] text-fg-secondary">
-                  {p.filaments ? `${p.filaments.length} colours` : p.filament.name}, {kg(p.grams)}
+                  {p.filaments ? `${p.filaments.length} colors` : p.filament.name}, {kg(p.grams)}
                 </span>
               </span>
               <span className="shrink-0 text-sm tabular text-fg-secondary">{hours(p.hours)}</span>

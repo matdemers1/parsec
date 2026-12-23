@@ -80,7 +80,7 @@ export function ReadingCard({ reading: r }: { reading: Reading }) {
         <h2 className="break-words text-2xl font-semibold sm:text-[30px]">
           {up ? "Uploading" : "Reading"} {r.name}
         </h2>
-        <p className="mt-2.5 text-base text-fg-secondary">{up ? "Then its pieces are found, with their colours and which plate each one was on." : "Finding the pieces, their colours and which plate each one was on."}</p>
+        <p className="mt-2.5 text-base text-fg-secondary">{up ? "Then its pieces are found, with their colors and which plate each one was on." : "Finding the pieces, their colors and which plate each one was on."}</p>
         <Bar value={up ? r.sent : 1} of={up ? Math.max(1, r.total) : 1} className={`mt-7 h-2.5 ${up ? "" : "animate-pulse"}`} />
         <div className="mt-3 flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm text-fg-secondary">
           {up ? (

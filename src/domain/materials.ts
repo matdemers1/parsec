@@ -168,15 +168,15 @@ const newCode = () => `c${Math.random().toString(36).slice(2, 9)}`;
 /** Add a colour of a material (PARSEC-T-22.2). Its code is made up ('c…'); Bambu's are its product codes. */
 export async function addColour(sql: Sql, userId: string, input: { material: Material; name: string; hex: string; costPerKg?: number | null; maker?: string | null }): Promise<Colour> {
   if (!knownMaterial(input.material)) throw new Error(`${BRAND.name} doesn't know the filament ${input.material}`);
-  if (!HEX.test(input.hex)) throw new Error("a colour is #RRGGBB");
+  if (!HEX.test(input.hex)) throw new Error("a color is #RRGGBB");
   const name = input.name.trim().slice(0, 60);
-  if (!name) throw new Error("give the colour a name");
+  if (!name) throw new Error("give the color a name");
   const maker = input.maker?.trim().slice(0, 40) || null;
   // Two makers can both call one White; one maker can't, and Bambu's list is Bambu Lab's.
   const [dupe] = await sql`
     select 1 from filaments where material = ${input.material} and lower(name) = lower(${name}) and (owner_id is null or owner_id = ${userId})
       and coalesce(lower(maker), ${materialMaker(input.material).toLowerCase()}) = ${(maker ?? materialMaker(input.material)).toLowerCase()}`;
-  if (dupe) throw new Error(`${materialName(input.material)} already has a colour called ${name}`);
+  if (dupe) throw new Error(`${materialName(input.material)} already has a color called ${name}`);
   const code = newCode();
   await sql`insert into filaments (code, name, hex, material, owner_id, cost_per_kg, maker) values (${code}, ${name}, ${input.hex.toUpperCase()}, ${input.material}, ${userId}, ${input.costPerKg ?? null}, ${maker})`;
   return { code, name, hex: input.hex.toUpperCase(), material: input.material, custom: true, mine: true, costPerKg: input.costPerKg ?? null, ...described(input.material, maker) };
@@ -184,13 +184,13 @@ export async function addColour(sql: Sql, userId: string, input: { material: Mat
 
 /** Change a colour you added. Bambu's own can't be changed. */
 export async function updateColour(sql: Sql, userId: string, code: string, patch: { name?: string; hex?: string; costPerKg?: number | null; maker?: string | null }) {
-  if (patch.hex !== undefined && !HEX.test(patch.hex)) throw new Error("a colour is #RRGGBB");
+  if (patch.hex !== undefined && !HEX.test(patch.hex)) throw new Error("a color is #RRGGBB");
   const r = await sql`
     update filaments set name = coalesce(${patch.name?.trim().slice(0, 60) || null}, name), hex = coalesce(${patch.hex?.toUpperCase() ?? null}, hex),
       cost_per_kg = ${patch.costPerKg === undefined ? sql`cost_per_kg` : patch.costPerKg},
       maker = ${patch.maker === undefined ? sql`maker` : patch.maker?.trim().slice(0, 40) || null}
     where code = ${code} and owner_id = ${userId}`;
-  if (r.count === 0) throw new Error("that isn't a colour you added");
+  if (r.count === 0) throw new Error("that isn't a color you added");
   // Parts are named by their filament's colour.
   if (patch.name) await sql`update parts set colour = ${patch.name.trim().slice(0, 60)} where filament_code = ${code}`;
 }
@@ -198,13 +198,13 @@ export async function updateColour(sql: Sql, userId: string, code: string, patch
 /** Remove a colour you added that nothing uses yet. */
 export async function deleteColour(sql: Sql, userId: string, code: string) {
   const [f] = await sql`select 1 from filaments where code = ${code} and owner_id = ${userId}`;
-  if (!f) throw new Error("that isn't a colour you added");
+  if (!f) throw new Error("that isn't a color you added");
   const [used] = await sql`
     select 1 where exists (select 1 from parts where filament_code = ${code} or ${code} = any(palette))
       or exists (select 1 from plates where filament_code = ${code} or ${code} = any(filaments))
       or exists (select 1 from spools where code = ${code}) or exists (select 1 from spool_orders where code = ${code})
       or exists (select 1 from barcodes where code = ${code})`;
-  if (used) throw new Error("parts, plates, spools or barcodes use that colour; change them first");
+  if (used) throw new Error("parts, plates, spools or barcodes use that color; change them first");
   await sql`delete from filaments where code = ${code} and owner_id = ${userId}`;
 }
 

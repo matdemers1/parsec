@@ -96,14 +96,14 @@ function ProjectCard() {
       <SettingRow title="Name">
         <input className="input w-60 max-w-full" aria-label="Project name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
       </SettingRow>
-      <SettingRow title="Filament type" note={info!.kind === "falcon" ? "This one follows its booklet's colours" : undefined}>
+      <SettingRow title="Filament type" note={info!.kind === "falcon" ? "This one follows its booklet's colors" : undefined}>
         <MaterialPicker
           label="Filament type"
           value={info!.material}
           disabled={info!.kind === "falcon" || save.isPending}
           onChange={async (id, m) => {
             const to = m?.name ?? id;
-            const colours = m?.seeded || m?.bambuColours ? `Every piece takes the same colour in ${to}` : `${to} has no colour list, so each colour carries across as one of yours`;
+            const colours = m?.seeded || m?.bambuColours ? `Every piece takes the same color in ${to}` : `${to} has no color list, so each color carries across as one of yours`;
             if (await confirm({ title: `Print this project in ${to}?`, body: `${colours}, is sliced again, and the waiting plates are planned again. Printed plates stay as they are.`, action: `Print in ${to}` })) save.mutate({ path: "/project", method: "PATCH", json: { material: id }, say: `Printing in ${to} now.` });
           }}
         />
@@ -274,7 +274,7 @@ function Planning() {
           ]}
         />
       </SettingRow>
-      {s.colourRuns && <SettingRow title="Filament on a spool" note="How long it stays on one colour">{num("spoolGrams", "Filament on a spool", "g", { min: 100, max: 10000, step: 50 })}</SettingRow>}
+      {s.colourRuns && <SettingRow title="Filament on a spool" note="How long it stays on one color">{num("spoolGrams", "Filament on a spool", "g", { min: 100, max: 10000, step: 50 })}</SettingRow>}
       <SettingRow title="Gap between pieces">{num("spacingMm", "Gap between pieces", "mm", { min: 1, max: 30, step: 0.5 })}</SettingRow>
       <SettingRow title="Packing" note={s.nesting === "outline" ? "Follows each piece's outline. Slower to plan" : "Fits pieces by their boxes"}>
         <FilterSelect setting

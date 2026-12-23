@@ -80,7 +80,7 @@ export function NewProjectStart() {
       <Back to="/projects">Projects</Back>
       <PageHead title="New project" sub={SUB} />
       <FileDrop title="Drop your Bambu Studio 3MF here" onFiles={begin}>
-        Every piece comes in the way the designer laid it out, with its colour and supports. STLs, a folder or a zip work too.
+        Every piece comes in the way the designer laid it out, with its color and supports. STLs, a folder or a zip work too.
       </FileDrop>
       <BeingSetUp />
       <section className="space-y-3">
@@ -96,7 +96,7 @@ export function NewProjectStart() {
           {grid && can("projects.create") && (
             <li>
               <Link to={`/library/${grid.slug}?tab=plan`} className={OTHER_WAY}>
-                <OtherWay icon="grid" title="A drawer organiser" sub="Measure and fill it" />
+                <OtherWay icon="grid" title="A drawer organizer" sub="Measure and fill it" />
               </Link>
             </li>
           )}
@@ -136,7 +136,7 @@ function EmptyProject({ material: usual, onClose }: { material: string; onClose:
     <Dialog title="A project with nothing in it yet" sub="Add files, or models from your library, whenever you have them. Its printers and the rest are in its settings." width="sm" busy={create.isPending} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => (e.preventDefault(), name.trim() && create.mutate())}>
         <Field label="Name">
-          <input className="input" autoFocus maxLength={80} placeholder="Desk organiser" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className="input" autoFocus maxLength={80} placeholder="Desk organizer" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Prints in">
           <MaterialPicker value={material} onChange={setMaterial} label="Filament" />

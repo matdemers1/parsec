@@ -70,6 +70,8 @@ export interface PrinterProfile {
   nozzleType?: string | null;
   /** Paused for this project (PARSEC-T-13.2): it keeps its plates, but new ones are planned onto the others. */
   paused?: boolean;
+  /** The filament it sticks to until that colour is finished (focus.ts); null for none. */
+  focus?: string | null;
 }
 
 /**
@@ -145,6 +147,7 @@ interface PrinterRow {
   nozzle: number;
   nozzle_type?: string | null;
   paused?: boolean;
+  focus_filament?: string | null;
 }
 
 export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
@@ -156,6 +159,7 @@ export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
   exclude: r.exclude,
   nozzle: r.nozzle,
   nozzleType: r.nozzle_type ?? null,
+  focus: r.focus_filament ?? null,
   ...(r.paused === undefined ? {} : { paused: r.paused }),
 });
 

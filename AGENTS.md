@@ -140,6 +140,8 @@ no entry.
   `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
   README section lists, and never turn it on by default.
 - `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–063 so far).
+- `src/domain/focus.ts` a printer sticking to one color until it's finished: read by the planner (`printer.focus`), the
+  shared queue (dispatch rule 11) and the stock hold (`focusCovered`). Change all three together.
 - `src/work/jobs.ts` the job queue between the web and the worker; `src/worker.ts` the worker's entry
   (`dist/worker.js`). `src/net/trustedProxy.ts` who may set the visitor's address. `src/domain/reconcile.ts`
   `parsec files reconcile`, for after a restore.
@@ -192,7 +194,9 @@ no entry.
 - Tests: integration tests run against real Postgres (they recreate the schema) and call the app with
   `createApp(...).request()`; MQTT brokers are faked with `aedes` (plus a local TLS server in `test/cloud.test.ts`). No STL files needed:
   `test/fixtures/parts.json` and `seed/*.json` stand in for the catalogue.
-- Docs and UI copy: plain English, short sentences.
+- Docs and UI copy: plain English, short sentences. **American spelling** in everything people read (color, gray,
+  center, organize): screens, errors, notifications, docs, changelog. Names already in code, SQL, routes and JSON keep theirs
+  (`colour`, `/filament-colours`). `test/spelling.test.ts` checks it; `node scripts/spelling.mjs --fix` corrects it.
 - Commits: one-line subject in plain English, often prefixed by area or task (`Watcher: …`, `P-21 T-21.9: …`,
   `Stats: …`); body says what broke and why. Deploys are logged on the server, not in commits.
 

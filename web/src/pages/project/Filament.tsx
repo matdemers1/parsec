@@ -95,7 +95,7 @@ export default function Filament() {
               {enough.length < rest.length && (
                 <button className="flex items-center gap-2 px-4 py-3.5 text-sm text-fg-secondary hover:text-fg" onClick={() => setMore(true)}>
                   <Icon name="chevron" className="h-4 w-4" />
-                  {rest.length - enough.length} more colours
+                  {rest.length - enough.length} more colors
                 </button>
               )}
             </section>
@@ -228,7 +228,7 @@ function Sheet({ row: r, asked, onClose }: { row: Row; asked: boolean; onClose: 
       {others > 0.5 && <p className="mt-3 text-[13px] text-fg-secondary">Other projects need {kg(others)} of it too.</p>}
       {falcon && lego.length > 0 && (
         <>
-          <PanelLabel>Prints these LEGO colours</PanelLabel>
+          <PanelLabel>Prints these LEGO colors</PanelLabel>
           <div className="flex flex-wrap gap-1.5">
             {lego.map((l) => (
               <span key={l} className="flex items-center gap-2 rounded-lg bg-surface-sunken px-2.5 py-1 text-[13px]">
@@ -243,7 +243,7 @@ function Sheet({ row: r, asked, onClose }: { row: Row; asked: boolean; onClose: 
         <>
           <PanelLabel>If it doesn't come</PanelLabel>
           <p className="text-sm text-fg-secondary">
-            {r.plates.length === 1 ? "Its plate waits" : "These plates wait"} and the printers skip to other colours. The project can't finish without {r.plates.length === 1 ? "it" : "them"}.
+            {r.plates.length === 1 ? "Its plate waits" : "These plates wait"} and the printers skip to other colors. The project can't finish without {r.plates.length === 1 ? "it" : "them"}.
           </p>
         </>
       )}
@@ -258,7 +258,7 @@ function Sheet({ row: r, asked, onClose }: { row: Row; asked: boolean; onClose: 
           )}
           <button className="btn-ghost flex-1" onClick={() => setChange(true)}>
             <Icon name="swap" className="h-4 w-4" />
-            Use another colour
+            Use another color
           </button>
           {isOwner && (
             <Link className="btn-ghost flex-1" to={`/filament?add=${encodeURIComponent(r.code)}`}>
@@ -287,14 +287,14 @@ function ConfirmColours() {
   if (!report || report.confirmed) return null;
   return (
     <Callout
-      title="Look over the colours once"
+      title="Look over the colors once"
       action={
         <button className="btn-ghost" disabled={ok.isPending} onClick={() => ok.mutate()}>
           They're right
         </button>
       }
     >
-      Every LEGO colour prints in the closest filament. Pick one below to see which go in it, and change what's off.
+      Every LEGO color prints in the closest filament. Pick one below to see which go in it, and change what's off.
     </Callout>
   );
 }

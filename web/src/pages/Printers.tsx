@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Bar, Empty, Loading, PlateLink, PlatePicture } from "../components/bits.tsx";
+import { FocusButton, FocusNote } from "../components/ColourFocus.tsx";
 import { LoadedRow, wanted } from "../components/FilamentBlocks.tsx";
 import { Icon } from "../components/icons.tsx";
 import { clockDay, needsYou, usePrinterCards, type PrinterCard } from "../components/PrinterCards.tsx";
@@ -67,6 +68,7 @@ export function Printers() {
           value={view}
           onChange={(v) => setParams(v === "schedule" ? { view: "schedule" } : {}, { replace: true })}
         />
+        {can("printers.manage") && cards.some((c) => c.printer.access === "owner") && <FocusButton />}
         {add}
       </PageHead>
       {view === "schedule" ? sched.data ? <ScheduleBoard sched={sched.data} /> : <Loading q={sched} what="the schedule" /> : <Now cards={cards} lanes={sched.data?.printers} />}
@@ -194,6 +196,11 @@ function Column({ card: c, job, first, lane, now }: { card: PrinterCard; job: Ca
       <div className="mt-6 max-sm:hidden">
         <LoadedRow live={c.live} loaded={lane?.loaded ?? null} want={want} />
       </div>
+      {c.printer.focus && c.printer.access === "owner" && (
+        <div className="mt-4 max-sm:mt-3">
+          <FocusNote printerId={c.id} />
+        </div>
+      )}
       <div className="mt-3 flex items-end justify-between gap-3 sm:hidden">
         <LoadedRow live={c.live} loaded={lane?.loaded ?? null} want={want} small />
         {free && (

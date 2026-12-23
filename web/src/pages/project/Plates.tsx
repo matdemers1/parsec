@@ -209,7 +209,7 @@ function Callouts() {
           action={
             <>
               <Link className="btn-ghost" to={to(missing.length === 1 ? `/stock?filament=${encodeURIComponent(missing[0].code)}` : "/stock")}>
-                Use another colour
+                Use another color
               </Link>
               {isOwner && (
                 <Link className="btn-ghost" to="/filament/buy">
@@ -363,7 +363,7 @@ export function Rows({ plates, at, words, one, picked, onPick, printers, first: 
               </div>
               <div className="hidden w-28 shrink-0 items-center gap-2 lg:flex">
                 <Colours p={p} />
-                <span className="truncate text-sm">{p.filaments && p.filaments.length > 1 ? `${p.filaments.length} colours` : p.filament.name}</span>
+                <span className="truncate text-sm">{p.filaments && p.filaments.length > 1 ? `${p.filaments.length} colors` : p.filament.name}</span>
               </div>
               <div className="hidden w-14 shrink-0 text-sm tabular text-fg-secondary md:block lg:hidden 2xl:block">{kg(p.grams)}</div>
               <div className="hidden w-[72px] shrink-0 text-sm font-medium tabular sm:block">{hours(p.hours)}</div>
