@@ -31,6 +31,8 @@ function useWidth() {
   return [ref, width] as const;
 }
 
+const markKey = (m: Mark) => m.milestone ?? m.plates.map((x) => x.id).join(" ");
+
 export function Road({ road, slug, lit, filaments, printers }: { road: RoadData; slug: string; lit: Lit | null; /** Filament names by code, for a plate that waits. */ filaments: ReadonlyMap<string, string>; /** The printers' codes by id: each numbers its own plates. */ printers: ReadonlyMap<number, string> }) {
   const [ref, width] = useWidth();
   // Each printer numbers its own plates, so two can both have a plate 5.
@@ -79,7 +81,8 @@ export function Road({ road, slug, lit, filaments, printers }: { road: RoadData;
             const waits = each && p.items.some((m) => m.plates.some((x) => x.waits));
             const needs = waits ? [...new Set(p.items.flatMap((m) => m.plates.filter((x) => x.waits).flatMap((x) => x.filaments.map((c) => filaments.get(c) ?? c))))] : [];
             return (
-              <span key={p.px}>
+              // By what it marks, not where it is: else every change of width loads its pictures again.
+              <span key={markKey(p.items.at(-1)!)}>
                 {each && (
                   <span className="absolute flex items-end justify-center" style={{ left: p.px - 50, top: 0, width: 100, height: above - 6 }}>
                     {ids.slice(0, small ? 1 : 2).map((id, i) => (
@@ -98,7 +101,7 @@ export function Road({ road, slug, lit, filaments, printers }: { road: RoadData;
             );
           })}
           {outs.map((p) => (
-            <Out key={p.px} p={p} small={small} top={above} />
+            <Out key={`${p.items.at(-1)!.at} ${p.items.at(-1)!.code}`} p={p} small={small} top={above} />
           ))}
         </>
       )}

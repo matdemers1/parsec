@@ -54,6 +54,13 @@ await Promise.all(
       const context = await contextFor(j.look, j.inside);
       const page = await newPage(context);
       await page.goto(j.path);
+      // The window as tall as the page. For a picture of more than fits (fullPage), Chrome makes the window 1 by 1 for a
+      // moment: the page builds its narrow layout, then this one again, and the picture may be taken in between.
+      for (let i = 0; i < 4 && (await settled(page)); i++) {
+        const tall = await page.evaluate<number>("document.documentElement.scrollHeight");
+        if (tall <= page.viewportSize()!.height) break;
+        await page.setViewportSize({ width: LOOKS[j.look].width, height: tall });
+      }
       if (!(await settled(page))) slow.push(`${j.n} ${j.look}`);
       const gone = await missingPictures(page);
       if (gone.length) empty.push(`${j.n} ${j.look}: ${[...new Set(gone)].join("; ")}`);
@@ -62,7 +69,7 @@ await Promise.all(
       if (await page.getByText("There's nothing here", { exact: true }).count()) lost.push(`${j.n} (${j.path})`);
       else {
         // The same twice in a row: what's still being painted isn't a change.
-        const take = () => page.screenshot({ fullPage: true, animations: "disabled", caret: "hide" });
+        const take = () => page.screenshot({ animations: "disabled", caret: "hide" });
         let shot = await take(), steady = false;
         for (let i = 0; i < 8 && !steady; i++) {
           const next = await take();

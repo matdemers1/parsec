@@ -13,8 +13,13 @@ export default defineConfig({
   // GitHub's machines are several times slower than a Mac: the wait ends as soon as it's there.
   expect: { timeout: 15_000 },
   retries: process.env.CI ? 1 : 0,
-  // One server and one set of data, but each file keeps to a project of its own.
+  // One server and one set of data. Every page is looked at first, while nothing changes under it; then the tests that do
+  // things, each file in a project of its own. One file by itself: npx playwright test signin --no-deps
   workers: 3,
+  projects: [
+    { name: "every page", testMatch: "every-page.spec.ts" },
+    { name: "doing things", testIgnore: "every-page.spec.ts", dependencies: ["every page"] },
+  ],
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
   use: { ...devices["Desktop Chrome"], channel: process.env.CI ? undefined : "chrome", baseURL: `http://localhost:${PORT}`, colorScheme: "dark", trace: "retain-on-failure", actionTimeout: 10_000 },
   webServer: {

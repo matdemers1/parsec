@@ -357,7 +357,8 @@ no entry.
   `arr[1]` makes `{NULL}`; rebuild the array (`array_cat(array[x]::text[], arr[2:])`) and keep NULL as NULL. A
   `{NULL}` palette once unpinned plates in a re-plan.
 - Browser checks: GitHub's machines are several times slower than a Mac. Wait with `settled()` (`test/browser/helpers.ts`),
-  never Playwright's `networkidle`: it fires once, before a slow machine has drawn. Try a change with
+  never Playwright's `networkidle`: it fires once, before a slow machine has drawn. No `fullPage` pictures: Chrome makes
+  the window 1 by 1 for a moment, and the page rebuilds itself. Try a change with
   `taskpolicy -b npm run test:browser` (a Mac at background speed) before pushing.
 - CI runs `npm test` before `npm run build`, so tests there see no `dist/web`: a page route in `src/server.ts` doesn't
   exist yet (`test/routes.test.ts` lists them). Try with `dist` moved away.
