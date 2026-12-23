@@ -11,7 +11,6 @@ import { ROUTES } from "../src/auth/routes.ts";
 const SHARE = "the drop-off page calls it through its own base, /api/share/<token>";
 const API = "for API tokens and scripts; no page has ever called it";
 const NOT_FROM_A_PAGE: Record<string, string> = {
-  "GET /api/progress/pages": API,
   "GET /api/slicing": API,
   "POST /api/slicing/retry": API,
   "GET /api/public/stats": "for a status page or widget elsewhere",

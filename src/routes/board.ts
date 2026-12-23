@@ -13,6 +13,7 @@ import {
   markStep,
   moveParts,
   NeedsConfirm,
+  noteStep,
   removeUnassigned,
   renameSection,
   renameStep,
@@ -50,7 +51,7 @@ export function boardRoutes() {
     const bySection = new Map(sections.map((s) => [s.id, [] as unknown[]]));
     for (const st of steps) {
       const p = report.byStep.get(st.id)!;
-      bySection.get(st.sectionId)!.push({ id: st.id, name: st.name, bookletStep: st.bookletStep, page: st.page, parts: p.parts, complete: p.complete, marks: p.marks });
+      bySection.get(st.sectionId)!.push({ id: st.id, name: st.name, bookletStep: st.bookletStep, page: st.page, note: c.get("role") ? st.note : "", parts: p.parts, complete: p.complete, marks: p.marks });
     }
     return c.json({
       editable: c.get("project").kind !== "falcon",
@@ -88,9 +89,10 @@ export function boardRoutes() {
   });
 
   r.patch("/board/steps/:id", edit, generic, async (c) => {
-    const b = z.object({ name }).safeParse(await body(c));
+    const b = z.object({ name: name.optional(), note: z.string().trim().max(1000).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    await renameStep(sql, pid(c), Number(param(c, "id")), b.data.name);
+    if (b.data.name !== undefined) await renameStep(sql, pid(c), Number(param(c, "id")), b.data.name);
+    if (b.data.note !== undefined) await noteStep(sql, pid(c), Number(param(c, "id")), b.data.note);
     return c.json({ ok: true });
   });
 

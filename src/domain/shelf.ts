@@ -69,7 +69,7 @@ export async function listSpools(sql: Sql, ownerId: string): Promise<Spool[]> {
  * A plate's filaments with the grams of each (PARSEC-T-22.5), for `cross join lateral`: its one filament on most plates;
  * on a multi-colour plate each slot, its grams split evenly until its parts are sliced.
  */
-const PLATE_USE = (sql: Sql) => sql`(
+export const PLATE_USE = (sql: Sql) => sql`(
   select u.code, u.grams from unnest(
     coalesce(p.filaments, array[p.filament_code]),
     coalesce(p.filament_grams, array_fill((p.grams / coalesce(cardinality(p.filaments), 1))::float8, array[coalesce(cardinality(p.filaments), 1)]))

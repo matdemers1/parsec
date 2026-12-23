@@ -122,7 +122,8 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
   // The pieces rest the way that printer takes them.
   const downs = moving.map((l) => {
     const o = part.get(l.elem)?.fit.on[printerId];
-    if (!o) throw new Forbidden(`${part.get(l.elem)?.name || l.elem} doesn't fit the ${pr.name}`);
+    const only = part.get(l.elem)?.onlyPrinter;
+    if (!o) throw new Forbidden(only && only !== printerId ? `${part.get(l.elem)?.name || l.elem} is set to print on another printer` : `${part.get(l.elem)?.name || l.elem} doesn't fit the ${pr.name}`);
     return o.down;
   });
   const keep = dst?.layout ?? [];
@@ -185,6 +186,19 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
   });
 }
 
+/** First or last of this project's queue on the printer it's on (PARSEC-T-41.2), and kept there through re-plans. */
+async function reorder(sql: Sql, project: Project, p: PlateRow, at: "next" | "last", userId: string | null) {
+  return sql.begin(async (tx) => {
+    const [{ name, lo, hi }] = await tx<{ name: string; lo: number; hi: number }[]>`
+      select pr.name, min(q.position)::float as lo, max(q.position)::float as hi from plates q join printers pr on pr.id = q.printer_id
+      where q.project_id = ${project.id} and q.printer_id = ${p.printer_id} and q.status = 'queued' group by pr.name`;
+    await tx`update plates set position = ${at === "next" ? lo - 1 : hi + 1}, pinned = true where id = ${p.id}`;
+    await tx`insert into events (user_id, project_id, action, plate_id, before, after) values (${userId}, ${project.id}, 'plate_printer', ${p.id},
+      ${tx.json({ printerId: p.printer_id, seq: p.seq } as never)}, ${tx.json({ printerId: p.printer_id, seq: p.seq, at } as never)})`;
+    return { id: p.id, printerId: p.printer_id, printer: name, seq: p.seq };
+  });
+}
+
 /**
  * Move a whole queued plate to another of the project's printers (PARSEC-T-8.5): say a small black-and-white plate
  * is queued on the X1C while the H2S has both colours loaded. Its pieces are laid out afresh on that printer's bed,
@@ -194,7 +208,7 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
  */
 export async function movePlate(sql: Sql, project: Project, plateId: number, printerId: number, at: "next" | "last", userId: string | null) {
   const p = await plateFor(sql, project, plateId);
-  if (p.printer_id === printerId) throw new Forbidden("the plate is already on that printer");
+  if (p.printer_id === printerId) return reorder(sql, project, p, at, userId);
   const [link] = await sql<{ paused: boolean }[]>`select paused from project_printers where project_id = ${project.id} and printer_id = ${printerId}`;
   if (!link) throw new Forbidden("that printer isn't one of this project's");
   const pr = await printerOf(sql, printerId, p);

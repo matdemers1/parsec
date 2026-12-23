@@ -8,6 +8,7 @@ export interface FilterPlate {
   /** A multi-colour plate's filaments in slot order, with grams when known. */
   filaments?: { code: string; grams: number | null }[] | null;
   grams: number;
+  hours?: number;
 }
 
 export interface Spool {
@@ -21,6 +22,8 @@ export interface PlateFilter {
   filament?: string | null;
   /** Only plates of at most this many grams in all. */
   maxGrams?: number | null;
+  /** Only plates that print in at most this many hours. */
+  maxHours?: number | null;
   /** Only plates the printer's loaded spools cover (with SPARE to go). */
   fitsLoaded?: boolean;
 }
@@ -50,6 +53,7 @@ export function coverage(p: FilterPlate, spools: Spool[]): "yes" | "unknown" | "
 export function plateMatches(p: FilterPlate, f: PlateFilter, spools: Spool[] | null): boolean {
   if (f.filament && p.filament.code !== f.filament && !p.filaments?.some((x) => x.code === f.filament)) return false;
   if (f.maxGrams != null && p.grams > f.maxGrams) return false;
+  if (f.maxHours != null && (p.hours ?? 0) > f.maxHours) return false;
   if (f.fitsLoaded && (!spools || coverage(p, spools) === "no")) return false;
   return true;
 }

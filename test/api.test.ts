@@ -1061,6 +1061,10 @@ describe("steps board and stage pipelines (P-7: PARSEC-T-7.1..7.4)", () => {
     // Printed is counted from plates, not by hand.
     expect((await req(`${P}/progress/advance`, { method: "POST", cookie: owner, json: { stageId: saved[0].id, items: [{ stepId: bits.id, elem: pipe }] } })).status).toBe(403);
     // A whole step at once; skipping stages needs confirming.
+    // A step's note is for people on the project.
+    expect((await req(`${P}/board/steps/${towers.id}`, { method: "PATCH", cookie: owner, json: { note: "Two screws" } })).status).toBe(200);
+    const noted = (await j(req(`${P}/board`, { cookie: owner }))).sections.flatMap((s: { steps: unknown[] }) => s.steps).find((s: { id: number }) => s.id === towers.id);
+    expect(noted).toMatchObject({ note: "Two screws", name: towers.name });
     expect((await req(`${P}/board/steps/${towers.id}/mark`, { method: "POST", cookie: owner, json: { stageId: placed, on: true } })).status).toBe(409);
     expect((await req(`${P}/board/steps/${towers.id}/mark`, { method: "POST", cookie: owner, json: { stageId: placed, on: true, confirm: true } })).status).toBe(200);
     expect((await stepIn("Towers")).parts.find((p) => p.elem === tower)!.reached).toEqual([2, 2, 2, 2, 2]);
@@ -1212,7 +1216,12 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     expect(others.length).toBeGreaterThan(0);
     const to = others[0];
     const pieces = (await plate(b)).pieces;
-    expect((await req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: pr.printer_id } })).status).toBe(403);
+    // On the printer it's on already, it only changes place (PARSEC-T-41.2).
+    const order = async () => (await sql<{ id: number }[]>`select id from plates where project_id = (select project_id from plates where id = ${b}) and printer_id = ${pr.printer_id} and status = 'queued' order by position`).map((x) => x.id);
+    expect((await req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: pr.printer_id, at: "last" } })).status).toBe(200);
+    expect((await order()).at(-1)).toBe(b);
+    expect((await req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: pr.printer_id } })).status).toBe(200);
+    expect((await order())[0]).toBe(b);
     expect((await req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: 99999 } })).status).toBe(403);
     const r = await j(req(`${P}/plates/${b}/printer`, { method: "POST", cookie: owner, json: { printerId: to.printer_id, at: "next" } }));
     expect(r).toMatchObject({ id: b, printerId: to.printer_id, seq: expect.any(Number) });
@@ -2324,6 +2333,56 @@ describe("deleting a part", () => {
     expect((await req("/api/parts/4121715", { method: "DELETE", cookie: owner })).status).toBe(403);
     expect((await req(`${P}/parts/nope`, { method: "DELETE", cookie: owner })).status).toBe(404);
     expect((await req(`${P}/parts/nope`, { method: "DELETE" })).status).toBe(401);
+  });
+
+  it("how many of a part: more join its last step and get planned, fewer come out, never below what's printed", async () => {
+    const [wall] = await sql<{ elem: string; qty: number }[]>`select elem, qty from parts where project_id = (${project}) and name = 'Trench wall'`;
+    const set = (qty: number) => req(`${P}/parts/${wall.elem}`, { method: "PATCH", cookie: owner, json: { qty } });
+    const pieces = async () => (await sql<{ n: number }[]>`select coalesce(sum(i.count - i.scrapped), 0)::int as n from plate_items i where i.project_id = (${project}) and i.elem = ${wall.elem}`)[0].n;
+    const steps = await inSteps(wall.elem);
+    expect((await set(wall.qty + 3)).status).toBe(200);
+    expect((await part(wall.elem)).qty).toBe(wall.qty + 3);
+    expect(await inSteps(wall.elem)).toBe(steps + 3);
+    expect(await pieces()).toBe(wall.qty + 3);
+    // Back down, even off a pinned plate.
+    await sql`update plates set pinned = true where project_id = (${project}) and status = 'queued'`;
+    expect((await set(wall.qty)).status).toBe(200);
+    expect(await inSteps(wall.elem)).toBe(steps);
+    expect(await pieces()).toBe(wall.qty);
+    await sql`update plates set pinned = false where project_id = (${project})`;
+    const [plate] = await sql<{ id: number; count: number }[]>`select p.id, i.count from plates p join plate_items i on i.plate_id = p.id where p.project_id = (${project}) and i.elem = ${wall.elem} order by p.id limit 1`;
+    await sql`update plates set status = 'done', started_at = now(), done_at = now() where id = ${plate.id}`;
+    if (plate.count > 1) expect((await set(plate.count - 1)).status).toBe(403);
+    await sql`update plates set status = 'queued', started_at = null, done_at = null where id = ${plate.id}`;
+    expect((await set(0)).status).toBe(400);
+    // The booklet says how many its build needs: only more, and back to that.
+    const n = (await j(req("/api/parts"))).parts.find((p: { elem: string }) => p.elem === "4121715").qty as number;
+    const falcon = (qty: number) => req("/api/parts/4121715", { method: "PATCH", cookie: owner, json: { qty } });
+    expect((await falcon(n - 1)).status).toBe(403);
+    expect((await falcon(n + 2)).status).toBe(200);
+    expect((await falcon(n - 1)).status).toBe(403);
+    expect((await falcon(n)).status).toBe(200);
+  });
+
+  it("which side goes on the bed, and the one printer to use", async () => {
+    type V = { elem: string; name: string; down: string; printer: string | null; printers: string[] };
+    const view = async () => (await j(req(`${P}/parts`, { cookie: owner }))) as { printers: { id: number; code: string }[]; parts: V[] };
+    const before = await view();
+    const wall = before.parts.find((p) => p.name === "Trench wall")!;
+    const patch = (json: unknown) => req(`${P}/parts/${wall.elem}`, { method: "PATCH", cookie: owner, json });
+    const side = wall.down === "+z" ? "-z" : "+z";
+    expect((await patch({ down: side })).status).toBe(200);
+    expect((await patch({ down: "sideways" })).status).toBe(400);
+    const now = (await view()).parts.find((p) => p.elem === wall.elem)!;
+    expect(now).toMatchObject({ down: side, printer: null });
+    const only = before.printers.find((p) => now.printers.includes(p.code))!;
+    expect((await patch({ printerId: only.id })).status).toBe(200);
+    expect((await view()).parts.find((p) => p.elem === wall.elem)).toMatchObject({ printer: only.code, printers: [only.code] });
+    const on = await sql<{ printer_id: number }[]>`select distinct p.printer_id from plates p join plate_items i on i.plate_id = p.id where p.project_id = (${project}) and i.elem = ${wall.elem} and p.status = 'queued'`;
+    expect(on.map((x) => x.printer_id)).toEqual([only.id]);
+    expect((await patch({ printerId: 9999 })).status).toBe(400);
+    expect((await patch({ printerId: null, down: wall.down })).status).toBe(200);
+    expect((await view()).parts.find((p) => p.elem === wall.elem)).toMatchObject({ printer: null, down: wall.down });
   });
 
   it("a part with some printed keeps just those; the rest leave its steps and the queue", async () => {

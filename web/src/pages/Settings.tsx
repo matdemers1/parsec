@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Loading, Spinner } from "../components/bits.tsx";
-import { PauseButton, ReplanButton } from "../components/plates.tsx";
 import { api, type Material, type Member, type MyPrinter, type Role, type Settings as S } from "../lib/api.ts";
 import { MaterialPicker } from "../components/MaterialPicker.tsx";
 import { ago, date, plateNo } from "../lib/format.ts";
@@ -201,7 +200,6 @@ function PrintersCard() {
                   </span>
                 </span>
               </label>
-              {on && <PauseButton printerId={p.id} />}
             </li>
           );
         })}
@@ -582,7 +580,6 @@ function Build() {
         <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(draft)}>
           {save.isPending ? "Re-planning…" : "Save and re-plan"}
         </button>
-        <ReplanButton />
       </div>
       <p className="text-xs text-fg-muted">Re-planning only touches plates that haven't started. Printing and done plates stay as they are.</p>
     </section>

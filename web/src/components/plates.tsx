@@ -1,231 +1,228 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import { api, type Plate, type PlateLive, type Queue, type ReplanResult } from "../lib/api.ts";
-import { hours, kg, plateName, plateNo } from "../lib/format.ts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { api, type Plate, type ReplanResult } from "../lib/api.ts";
+import { hours, kg } from "../lib/format.ts";
+import { planPlate, taken, usePlates } from "../lib/plates.ts";
+import { usePrintersLive } from "../lib/printers.ts";
 import { useProject } from "../lib/project.tsx";
+import { useRoadPlates } from "../lib/road.ts";
 import { useToast } from "../lib/toast.tsx";
-import { PartThumb, PlateFilaments } from "./bits.tsx";
+import { Spinner } from "./bits.tsx";
+import { asCheck, useFlow } from "./CheckIn.tsx";
 import { Dialog, DialogActions, Menu, MenuItem } from "./dialog.tsx";
+import { Icon } from "./icons.tsx";
+import { canSend } from "./StartPlate.tsx";
 import { DataTable } from "./ui.tsx";
-import { Icon } from "./Layout.tsx";
 
-export function usePlateAction() {
-  const { base } = useProject();
+/** What can be done to a plate, wherever it's listed (PARSEC-T-41.2). */
+export function usePlateActs() {
+  const { base, info } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
-  return useMutation({
-    mutationFn: ({ plate, action }: { plate: Plate; action: "start" | "done" | "failed" }) =>
-      api<{ plate: Plate; eventId: number }>(`${base}/plates/${plate.id}/${action}`, { method: "POST" }).then((r) => ({ ...r, action })),
+  const flow = useFlow();
+  const at = useRoadPlates();
+  const refresh = () => qc.invalidateQueries();
+  const fail = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
+  const mark = useMutation({
+    mutationFn: ({ plate, action }: { plate: Plate; action: "start" | "done" | "failed" }) => api<{ plate: Plate; eventId: number }>(`${base}/plates/${plate.id}/${action}`, { method: "POST" }).then((r) => ({ ...r, action })),
     onSuccess: ({ plate, eventId, action }) => {
-      void qc.invalidateQueries();
-      const verb = action === "start" ? "started" : action === "done" ? `done — ${plate.pieces} pieces credited` : "failed — back to the front of the queue";
+      void refresh();
       toast(
         {
-          text: `${plateName(plate)} ${verb}`,
-          tone: action === "failed" ? "bad" : "good",
+          text: action === "start" ? `Plate ${plate.seq} is printing on ${plate.printerName}.` : action === "done" ? `Plate ${plate.seq} is done.` : `Plate ${plate.seq} is back at the front of the line.`,
+          tone: "good",
           action: {
             label: "Undo",
             run: async () => {
-              try {
-                await api(`${base}/events/${eventId}/undo`, { method: "POST" });
-                toast({ text: "Undone", tone: "info" });
-              } catch (e) {
-                toast({ text: (e as Error).message, tone: "bad" });
-              }
-              void qc.invalidateQueries();
+              await api(`${base}/events/${eventId}/undo`, { method: "POST" }).then(() => toast({ text: "Undone.", tone: "info" }), fail);
+              void refresh();
             },
           },
         },
         30_000,
       );
     },
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+    onError: fail,
   });
+  const move = useMutation({
+    mutationFn: (v: { plate: Plate; printerId: number; at: "next" | "last" }) => api<{ printer: string; seq: number }>(`${base}/plates/${v.plate.id}/printer`, { method: "POST", json: v }),
+    onSuccess: (r, v) => {
+      void refresh();
+      toast({ text: v.printerId === v.plate.printerId ? `Plate ${r.seq} is ${v.at === "next" ? "next in line" : "last in line"} on ${r.printer}.` : `Plate ${v.plate.seq} moved to ${r.printer} as plate ${r.seq}, ${v.at === "next" ? "next in line" : "last in line"}.`, tone: "good" });
+    },
+    onError: fail,
+  });
+  const pin = useMutation({
+    mutationFn: (v: { plate: Plate; pinned: boolean }) => api(`${base}/plates/${v.plate.id}/pin`, { method: "POST", json: { pinned: v.pinned } }),
+    onSuccess: (_r, v) => (void refresh(), toast({ text: v.pinned ? `Plate ${v.plate.seq} stays as it is when plates are planned again.` : `Plate ${v.plate.seq} can change when plates are planned again.`, tone: "good" })),
+    onError: fail,
+  });
+  const next = (p: Plate) => ({ printer: { id: p.printerId, name: p.printerName }, plate: planPlate(p, info!, at.get(p.id)) });
+  return {
+    busy: mark.isPending || move.isPending || pin.isPending,
+    mark: (plate: Plate, action: "start" | "done" | "failed") => mark.mutate({ plate, action }),
+    move: (plate: Plate, printerId: number, where: "next" | "last") => move.mutate({ plate, printerId, at: where }),
+    pin: (plate: Plate, pinned: boolean) => pin.mutate({ plate, pinned }),
+    /** Its file, to print from Bambu Studio. */
+    file: (p: Plate) => (p.status === "queued" ? flow.go(next(p), { from: "studio" }) : void (location.href = `${base}/plates/${p.id}/3mf`)),
+    /** The window that sends and starts it from here. */
+    start: (p: Plate) => flow.go(next(p), { from: "app" }),
+    /** Its file or the window, whichever this person prints with. */
+    go: (p: Plate) => flow.go(next(p)),
+    starts: (p: Plate) => flow.starts(p.printerId),
+    check: (p: Plate) => {
+      const mine = flow.pending.find((x) => x.id === p.id);
+      flow.check([mine ? asCheck(mine) : { id: p.id, slug: info!.slug, seq: p.seq, project: info!.name, printer: p.printerName, pieces: p.pieces, doneAt: p.doneAt }], null);
+    },
+    pending: (p: Plate) => flow.pending.some((x) => x.id === p.id),
+  };
+}
+export type PlateActs = ReturnType<typeof usePlateActs>;
+
+/** The next plate to take: the first one planned whose filament is here and whose file nobody has taken yet. */
+export function useNextPlate(): { plate: Plate; label: string; title: string; starts: boolean; go: () => void } | null {
+  const { canEdit } = useProject();
+  const plates = usePlates(canEdit);
+  const at = useRoadPlates();
+  const acts = usePlateActs();
+  if (!canEdit || !plates.data) return null;
+  const queue = plates.data.printers
+    .filter((p) => !p.paused)
+    .flatMap((p) => p.queued)
+    .filter((p) => at.get(p.id)?.start && !at.get(p.id)!.waits)
+    .sort((a, b) => at.get(a.id)!.start!.localeCompare(at.get(b.id)!.start!));
+  const plate = queue.find((p) => !taken(p)) ?? queue[0];
+  if (!plate) return null;
+  const starts = acts.starts(plate);
+  return { plate, starts, label: starts ? "Start next plate" : "Get next 3MF", title: `Plate ${plate.seq} in ${plate.filament.name}, on ${plate.printerName}`, go: () => acts.go(plate) };
 }
 
-/** Move a whole queued plate to another of the project's printers (PARSEC-T-8.5). */
-function MoveToPrinter({ plate, printers, cls }: { plate: Plate; printers: { id: number; name: string }[]; cls: string }) {
-  const { base } = useProject();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const move = useMutation({
-    mutationFn: (v: { printerId: number; at: "next" | "last" }) => api<{ printer: string; seq: number }>(`${base}/plates/${plate.id}/printer`, { method: "POST", json: v }),
-    onSuccess: (r, v) => {
-      void qc.invalidateQueries();
-      toast({ text: `${plateName(plate)} moved to ${r.printer} as ${plateNo(r.seq)}, ${v.at === "next" ? "next in line" : "at the back of the queue"}. It's pinned there.`, tone: "good" });
-    },
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
+/** Everything a plate's row has no room for. `printers`: the project's, to move it to. `inside`: the panel or page of this plate already. */
+export function PlateMenu({ plate: p, printers, inside, className = "icon-btn" }: { plate: Plate; printers: { id: number; name: string; paused?: boolean }[]; inside?: "panel" | "page"; className?: string }) {
+  const { to, canEdit } = useProject();
+  const nav = useNavigate();
+  const acts = usePlateActs();
+  const live = usePrintersLive(canEdit).data?.find((l) => l.id === p.printerId);
+  if (!canEdit) return null;
+  const others = printers.filter((x) => x.id !== p.printerId && !x.paused);
+  const queued = p.status === "queued";
   return (
-    <Menu
-      label={`Move ${plateName(plate)} to another printer`}
-      className={`btn-ghost whitespace-nowrap ${cls}`}
-      trigger={
+    <Menu label={`More for plate ${p.seq}`} className={className} trigger={<Icon name="more" className="h-[18px] w-[18px]" />} width="w-64">
+      {inside !== "page" && <MenuItem onClick={() => nav(to(`/plates/${p.id}`))}>Open plate {p.seq}</MenuItem>}
+      {queued && canSend(live) && <MenuItem onClick={() => acts.start(p)}>Start it from here…</MenuItem>}
+      {queued && (
+        <MenuItem disabled={acts.busy} hint="You started it at the printer yourself" onClick={() => acts.mark(p, "start")}>
+          It's already printing
+        </MenuItem>
+      )}
+      {p.status === "printing" && (
         <>
-          {move.isPending ? "Moving…" : "Move to"} <Icon name="down" className="h-3.5 w-3.5" />
+          <MenuItem disabled={acts.busy} onClick={() => acts.mark(p, "done")}>
+            It's finished
+          </MenuItem>
+          <MenuItem disabled={acts.busy} onClick={() => acts.mark(p, "failed")}>
+            It failed
+          </MenuItem>
+          {inside !== "page" && <MenuItem onClick={() => nav(to(`/plates/${p.id}`))} hint="While the rest goes on">Print some pieces again</MenuItem>}
         </>
-      }
-    >
-      {printers.flatMap((pr) => [
-        <MenuItem key={`${pr.id}n`} disabled={move.isPending} hint="Prints next" onClick={() => move.mutate({ printerId: pr.id, at: "next" })}>
-          {pr.name}
-        </MenuItem>,
-        <MenuItem key={`${pr.id}l`} disabled={move.isPending} hint="End of the queue" onClick={() => move.mutate({ printerId: pr.id, at: "last" })}>
-          {pr.name}
-        </MenuItem>,
-      ])}
+      )}
+      {queued && (
+        <>
+          <MenuItem disabled={acts.busy} onClick={() => acts.move(p, p.printerId, "next")}>
+            Print it next
+          </MenuItem>
+          <MenuItem disabled={acts.busy} onClick={() => acts.move(p, p.printerId, "last")}>
+            Print it last
+          </MenuItem>
+          {others.map((o) => (
+            <MenuItem key={o.id} disabled={acts.busy} hint="Next in line there" onClick={() => acts.move(p, o.id, "next")}>
+              Move to {o.name}
+            </MenuItem>
+          ))}
+          {others.map((o) => (
+            <MenuItem key={`${o.id}l`} disabled={acts.busy} hint="Last in line there" onClick={() => acts.move(p, o.id, "last")}>
+              Move to {o.name}
+            </MenuItem>
+          ))}
+          {inside !== "panel" && <MenuItem onClick={() => nav(to(`/plates/${p.id}/arrange`))}>Rearrange</MenuItem>}
+          <MenuItem disabled={acts.busy} hint={p.pinned ? "It stays as it is now" : "When the plates are planned again"} onClick={() => acts.pin(p, !p.pinned)}>
+            {p.pinned ? "Let it change again" : "Keep it as it is"}
+          </MenuItem>
+        </>
+      )}
+      {p.status === "done" && (
+        <>
+          <MenuItem onClick={() => acts.check(p)}>{acts.pending(p) ? "Check the pieces" : "Something failed"}</MenuItem>
+          <MenuItem onClick={() => acts.file(p)}>Get its 3MF again</MenuItem>
+        </>
+      )}
     </Menu>
   );
 }
 
-/** Nothing here starts a printer: Send does that (PlateSendPanel). A plate started at the printer is marked started. */
-export function PlateActions({ plate, big = false, moveTo = [] }: { plate: Plate; big?: boolean; moveTo?: { id: number; name: string }[] }) {
-  const { canEdit, base } = useProject();
-  const act = usePlateAction();
-  if (!canEdit) return null;
-  const cls = big ? "flex-1" : "btn-sm flex-1";
-  return (
-    <div className="flex flex-wrap gap-2">
-      <a className={`btn-ghost ${cls} whitespace-nowrap`} href={`${base}/plates/${plate.id}/3mf`} download>
-        ⤓ 3MF
-      </a>
-      {plate.status === "queued" && moveTo.length > 0 && <MoveToPrinter plate={plate} printers={moveTo} cls={big ? "" : "btn-sm"} />}
-      {plate.status === "queued" && (
-        <button
-          className={`btn-ghost ${cls} whitespace-nowrap`}
-          disabled={act.isPending}
-          title="You started it on the printer yourself (from Bambu Studio, Handy or an SD card): mark it printing"
-          onClick={() => act.mutate({ plate, action: "start" })}
-        >
-          Mark started
-        </button>
-      )}
-      {plate.status === "printing" && (
-        <>
-          <button className={`btn-bad ${cls}`} disabled={act.isPending} onClick={() => act.mutate({ plate, action: "failed" })}>
-            Failed
-          </button>
-          <button className={`btn-good ${cls}`} disabled={act.isPending} onClick={() => act.mutate({ plate, action: "done" })}>
-            Done ✓
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-export function PlateSummary({ plate, compact = false }: { plate: Plate; compact?: boolean }) {
-  const { to, falcon } = useProject();
-  return (
-    <div className="min-w-0">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link to={to(`/plates/${plate.id}`)} className="tabular text-sm font-semibold hover:text-accent-teal">
-          {plateName(plate)}
-        </Link>
-        <PlateFilaments filament={plate.filament} filaments={plate.filaments} />
-        <span className="chip">{plate.preset === "strength" ? "Strength" : "Standard"}</span>
-        {plate.failCount > 0 && <span className="chip border-status-bad/50 text-status-bad">retry ×{plate.failCount}</span>}
-        {plate.pinned && plate.status === "queued" && (
-          <span className="chip border-accent-teal/50 text-accent-teal" title={plate.editedAt ? "Edited by hand; re-planning leaves it as it is" : "Re-planning leaves it as it is"}>
-            pinned
-          </span>
-        )}
-      </div>
-      <div className="mt-1 text-xs text-fg-muted tabular">
-        {plate.pieces} pcs · {kg(plate.grams)} · {hours(plate.hours)}
-        {falcon && ` · needed by p.${plate.minPage}`}
-        {plate.step && ` · for ${plate.step.section} › ${plate.step.name}`}
-      </div>
-      {!compact && (
-        <div className="mt-2 flex gap-1.5 overflow-hidden">
-          {plate.items.slice(0, 6).map((i) => (
-            <div key={i.elem} className="relative">
-              <PartThumb elem={i.elem} size={44} />
-              <span className="absolute -bottom-1 -right-1 rounded-full bg-surface-canvas px-1 text-[10px] font-semibold tabular">×{i.count}</span>
-            </div>
-          ))}
-          {plate.items.length > 6 && <span className="self-center text-xs text-fg-muted">+{plate.items.length - 6}</span>}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /**
- * Re-plan, after seeing what it changes (PARSEC-T-8.3): the plates that would be replaced and what replaces them, in
- * plates, kilograms and hours. Printed, printing and pinned plates are never touched.
+ * Pause a printer for this project, or bring it back (PARSEC-T-13.2): its plates move to the other printers, and back
+ * again when it resumes. For the owner, who sets the project's printers.
  */
-/**
- * Pause a printer for this project, or bring it back (PARSEC-T-13.2): its queued plates move to the other printers, and
- * back again when it resumes. For the owner, who sets the project's printers.
- */
-export function PauseButton({ printerId, className = "text-xs text-accent-teal" }: { printerId: number; className?: string }) {
-  const { base, info, isOwner } = useProject();
+export function usePausePrinter() {
+  const { base, info } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
   const printers = info?.printers ?? [];
-  const me = printers.find((p) => p.id === printerId);
-  const set = useMutation({
-    mutationFn: (pause: boolean) =>
-      api<ReplanResult>(`${base}/project/printers`, {
-        method: "PUT",
-        json: { printerIds: printers.map((p) => p.id), paused: printers.filter((p) => (p.id === printerId ? pause : p.paused)).map((p) => p.id) },
-      }),
-    onSuccess: (r, pause) => {
-      const wait = r.waiting?.length ? `; ${r.waiting.length} part types only it takes wait for it` : "";
-      toast({ text: `${me?.name} ${pause ? "paused here" : "back on this project"}. Re-planned: ${r.plates} plates${wait}`, tone: "good" });
+  return useMutation({
+    mutationFn: ({ id, pause }: { id: number; pause: boolean }) =>
+      api<ReplanResult>(`${base}/project/printers`, { method: "PUT", json: { printerIds: printers.map((p) => p.id), paused: printers.filter((p) => (p.id === id ? pause : p.paused)).map((p) => p.id) } }),
+    onSuccess: (r, { id, pause }) => {
+      const name = printers.find((p) => p.id === id)?.name;
+      const wait = r.waiting?.length ? ` ${r.waiting.length} kinds of piece only it takes wait for it.` : "";
+      toast({ text: `${name} ${pause ? "sits this project out" : "is back on this project"}. ${r.plates} plates planned again.${wait}`, tone: "good" });
       void qc.invalidateQueries();
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  if (!isOwner || !me) return null;
-  return (
-    <button className={className} disabled={set.isPending} onClick={() => set.mutate(!me.paused)}>
-      {set.isPending ? "Re-planning…" : me.paused ? "Resume here" : "Pause here"}
-    </button>
-  );
 }
 
-export function ReplanButton({ className = "btn-ghost" }: { className?: string }) {
+/** Plan again, after seeing what it changes (PARSEC-T-8.3). Printed, printing and kept plates are never touched. */
+export function ReplanDialog({ onClose }: { onClose: () => void }) {
   const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
-  const [preview, setPreview] = useState<ReplanResult | null>(null);
-  const dry = useMutation({
-    mutationFn: () => api<ReplanResult>(`${base}/plan`, { method: "POST", json: { dryRun: true } }),
-    onSuccess: setPreview,
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
+  const dry = useQuery({ queryKey: [base, "dry-plan"], queryFn: () => api<ReplanResult>(`${base}/plan`, { method: "POST", json: { dryRun: true } }), gcTime: 0, staleTime: Infinity, retry: false, refetchOnWindowFocus: false });
+  useEffect(() => {
+    if (!dry.error) return;
+    toast({ text: (dry.error as Error).message, tone: "bad" });
+    onClose();
+  }, [dry.error, toast, onClose]);
   const apply = useMutation({
     mutationFn: () => api<ReplanResult>(`${base}/plan`, { method: "POST", json: {} }),
     onSuccess: (r) => {
-      setPreview(null);
-      toast({ text: `Re-planned: ${r.plates} new plates${r.kept ? `, ${r.kept} pinned kept` : ""}`, tone: "good" });
-      void qc.invalidateQueries({ queryKey: [base] });
+      onClose();
+      toast({ text: `${r.plates} new plates planned${r.kept ? `. ${r.kept} stayed as they were` : ""}.`, tone: "good" });
+      void qc.invalidateQueries();
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
+  const p = dry.data;
   const delta = (a: number, b: number, f: (v: number) => string) => {
     const d = b - a;
-    return <span className={d > 0.005 ? "text-status-bad" : d < -0.005 ? "text-status-good" : "text-fg-muted"}>{Math.abs(d) < 0.005 ? "no change" : `${d > 0 ? "+" : "−"}${f(Math.abs(d))}`}</span>;
+    return <span className={d > 0.005 ? "text-status-bad" : d < -0.005 ? "text-status-good" : "text-fg-muted"}>{Math.abs(d) < 0.005 ? "No change" : `${f(Math.abs(d))} ${d > 0 ? "more" : "less"}`}</span>;
   };
   return (
-    <>
-      <button className={className} disabled={dry.isPending} onClick={() => dry.mutate()}>
-        {dry.isPending ? "Working it out…" : "Re-plan…"}
-      </button>
-      {preview && (
-        <Dialog title="Re-plan the queue?" sub={`${preview.before.plates} queued plates are replaced. Printing, printed${preview.kept ? ` and ${preview.kept} pinned` : " and pinned"} plates stay as they are.`} width="sm" busy={apply.isPending} onClose={() => setPreview(null)}>
+    <Dialog title="Plan the plates again?" sub={p ? `${p.before.plates} waiting plates are replaced. Printed and printing plates${p.kept ? `, and ${p.kept} you kept,` : ""} stay as they are.` : "Working out what would change."} width="sm" busy={apply.isPending} onClose={onClose}>
+      {!p ? (
+        <Spinner inline />
+      ) : (
+        <>
           <div className="-mx-5">
             <DataTable
               fit
               label="What changes"
               rowKey={(r) => r.label}
               rows={[
-                { label: "Plates", a: preview.before.plates, b: preview.after.plates, f: (v: number) => String(Math.round(v)) },
-                { label: "Plastic", a: preview.before.grams, b: preview.after.grams, f: kg },
-                { label: "Printer time", a: preview.before.hours, b: preview.after.hours, f: hours },
+                { label: "Plates", a: p.before.plates, b: p.after.plates, f: (v: number) => String(Math.round(v)) },
+                { label: "Filament", a: p.before.grams, b: p.after.grams, f: kg },
+                { label: "Printing time", a: p.before.hours, b: p.after.hours, f: hours },
               ]}
               columns={[
                 { head: "", cell: (r) => r.label },
@@ -235,111 +232,17 @@ export function ReplanButton({ className = "btn-ghost" }: { className?: string }
               ]}
             />
           </div>
-          {preview.needsSplit.length > 0 && <p className="text-xs text-fg-muted">{preview.needsSplit.length} part types fit no printer and stay out of the plan.</p>}
-          <DialogActions>
-            <button className="btn-ghost" disabled={apply.isPending} onClick={() => setPreview(null)}>
-              Cancel
-            </button>
-            <button className="btn-primary" disabled={apply.isPending} onClick={() => apply.mutate()}>
-              {apply.isPending ? "Re-planning…" : "Re-plan"}
-            </button>
-          </DialogActions>
-        </Dialog>
-      )}
-    </>
-  );
-}
-
-/**
- * A printing plate: which printer it's on and, when that printer is watched and its job is this plate, how far along
- * it is. Without a report it still says where it is.
- */
-export function PlatePrinting({ printerName, live }: { printerName: string; live: PlateLive | null }) {
-  const fresh = !!live?.connected && Date.now() - new Date(live.at).getTime() < 10 * 60_000;
-  const pct = fresh && live!.percent !== null ? Math.max(0, Math.min(100, live!.percent)) : null;
-  const what = fresh && live!.state && live!.state !== "RUNNING" ? STATE[live!.state] ?? live!.state.toLowerCase() : null;
-  return (
-    <div className="space-y-1.5 rounded-xl border border-status-good/40 bg-status-good/5 px-3 py-2">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        <span className="font-semibold text-status-good">● Printing</span>
-        <span className="text-fg-muted">on {printerName}</span>
-        {what && <span className="text-xs text-fg-muted">· {what}</span>}
-      </div>
-      {pct !== null && (
-        <>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="h-full rounded-full bg-status-good transition-[width]" style={{ width: `${pct}%` }} />
-          </div>
-          <div className="flex flex-wrap gap-x-3 text-xs text-fg-muted tabular">
-            <span className="font-medium text-fg">{pct}%</span>
-            {live!.layers ? (
-              <span>
-                layer {live!.layer ?? 0}/{live!.layers}
-              </span>
-            ) : null}
-            {live!.remainingMin !== null && live!.remainingMin > 0 && <span>{hours(live!.remainingMin / 60)} left</span>}
-          </div>
+          {p.needsSplit.length > 0 && <p className="text-xs text-fg-muted">{p.needsSplit.length} kinds of piece are too big for every printer and stay out of the plan.</p>}
         </>
       )}
-    </div>
-  );
-}
-
-const STATE: Record<string, string> = { RUNNING: "printing", PREPARE: "getting ready", SLICING: "getting ready", PAUSE: "paused", FINISH: "finished", FAILED: "stopped", IDLE: "idle" };
-
-/**
- * What a watched printer says right now (PARSEC-T-9.2), and when a print stops early, the question: did the plate fail?
- * Parsec never marks a plate failed by itself.
- */
-export function PrinterLive({ queue }: { queue: Queue }) {
-  const { base, canEdit } = useProject();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const act = usePlateAction();
-  const dismiss = useMutation({
-    mutationFn: (id: number) => api(`${base}/plates/${id}/dismiss`, { method: "POST" }),
-    onSettled: () => qc.invalidateQueries({ queryKey: [base] }),
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  const l = queue.live;
-  if (!l) return null;
-  const stale = Date.now() - new Date(l.at).getTime() > 10 * 60_000;
-  const plate = l.ask ? queue.printing.find((p) => p.id === l.ask!.plateId) : undefined;
-  return (
-    <div className="space-y-2 text-xs">
-      <div className="flex flex-wrap items-center gap-2 text-fg-muted tabular">
-        <span className={l.connected && !stale ? "text-status-good" : ""}>{l.connected && !stale ? "● watching" : "○ not connected"}</span>
-        {l.connected && l.state && <span>{STATE[l.state] ?? l.state.toLowerCase()}</span>}
-        {l.connected && l.state === "RUNNING" && l.percent !== null && <span>{l.percent}%</span>}
-        {l.connected && l.state === "RUNNING" && l.remainingMin !== null && <span>{hours(l.remainingMin / 60)} left</span>}
-        {l.connected && l.state === "RUNNING" && l.layers ? (
-          <span>
-            layer {l.layer}/{l.layers}
-          </span>
-        ) : null}
-      </div>
-      {l.connected && l.state === "RUNNING" && l.percent !== null && (
-        <div className="h-1 w-full overflow-hidden rounded-full bg-surface-sunken">
-          <div className="h-full rounded-full bg-status-good" style={{ width: `${l.percent}%` }} />
-        </div>
-      )}
-      {l.ask && (
-        <div className="space-y-2 rounded-xl border border-status-bad/50 bg-status-bad/10 p-2 text-sm">
-          <div>
-            The print of plate {plateNo(l.ask.seq)} stopped before it finished. Did it fail?
-          </div>
-          {canEdit && plate && (
-            <div className="flex gap-2">
-              <button className="btn-bad btn-sm flex-1" disabled={act.isPending} onClick={() => act.mutate({ plate, action: "failed" })}>
-                Yes, mark failed
-              </button>
-              <button className="btn-ghost btn-sm flex-1" disabled={dismiss.isPending} onClick={() => dismiss.mutate(plate.id)}>
-                No, leave it
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      <DialogActions>
+        <button className="btn-ghost" disabled={apply.isPending} onClick={onClose}>
+          Leave them
+        </button>
+        <button className="btn-primary" disabled={!p || apply.isPending} onClick={() => apply.mutate()}>
+          {apply.isPending ? "Planning…" : "Plan again"}
+        </button>
+      </DialogActions>
+    </Dialog>
   );
 }

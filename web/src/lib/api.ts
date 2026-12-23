@@ -343,6 +343,10 @@ export interface Part {
   /** Codes of the project's printers that take it. */
   printers: string[];
   needsSplit: boolean;
+  /** Which side of the model goes on the bed, the one printer picked for it (its code), and whether it's a library file. */
+  down: string;
+  printer: string | null;
+  library: boolean;
   grams: number;
   hours: number;
   estSource: string;
@@ -647,6 +651,8 @@ export interface BoardStep {
   parts: BoardPart[];
   complete: boolean[];
   marks: Record<number, string>;
+  /** What to remember when building it, for people on the project. */
+  note: string;
 }
 
 export interface BoardSection {

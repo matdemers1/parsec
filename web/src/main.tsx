@@ -10,23 +10,22 @@ import { AskProvider } from "./components/dialog.tsx";
 import { ToastProvider } from "./lib/toast.tsx";
 import { installDiagnostics } from "./lib/diag.ts";
 import Account from "./pages/Account.tsx";
-import Board from "./pages/Board.tsx";
+import Steps from "./pages/project/Steps.tsx";
 import Changes from "./pages/Changes.tsx";
-import Build from "./pages/Build.tsx";
-import Colours from "./pages/Colours.tsx";
-import ProjectOverview from "./pages/ProjectOverview.tsx";
+import Booklet from "./pages/project/Booklet.tsx";
 import Import from "./pages/Import.tsx";
 import ImportReview from "./pages/ImportReview.tsx";
 import Invite from "./pages/Invite.tsx";
 import ResetPassword from "./pages/ResetPassword.tsx";
 import { KitPage } from "./pages/Kits.tsx";
 import Library, { LibraryIndex } from "./pages/Library.tsx";
-import Materials from "./pages/Materials.tsx";
-import Parts from "./pages/Parts.tsx";
-import PlatePage from "./pages/PlatePage.tsx";
+import Pieces from "./pages/project/Pieces.tsx";
+import Arrange from "./pages/project/Arrange.tsx";
+import PlatePage from "./pages/project/PlatePage.tsx";
+import Plates from "./pages/project/Plates.tsx";
+import { ProjectHome } from "./pages/project/Home.tsx";
 import ProjectSetup, { NewProjectStart } from "./pages/NewProject.tsx";
 import Projects from "./pages/Projects.tsx";
-import Queues from "./pages/Queues.tsx";
 import Settings from "./pages/Settings.tsx";
 import Share from "./pages/Share.tsx";
 import Shelf from "./pages/Shelf.tsx";
@@ -35,7 +34,7 @@ import SignIn from "./pages/SignIn.tsx";
 import SignUp from "./pages/SignUp.tsx";
 import Admin from "./pages/Admin.tsx";
 import NotFound from "./pages/NotFound.tsx";
-import Stock from "./pages/Stock.tsx";
+import Filament from "./pages/project/Filament.tsx";
 import Timeline from "./pages/Timeline.tsx";
 import { Today } from "./pages/Today.tsx";
 import { DropOffs } from "./pages/DropOffs.tsx";
@@ -57,18 +56,19 @@ const gate = (page: ReactNode) => <ProjectGate>{page}</ProjectGate>;
 /** One project's pages, under /p/<slug> inside its header and tabs (PARSEC-T-5.4, T-16.2). */
 const projectPages = (
   <>
-    <Route index element={gate(<ProjectOverview />)} />
-    <Route path="queues" element={gate(<Queues />)} />
+    <Route index element={gate(<ProjectHome />)} />
+    <Route path="queues" element={gate(<Plates />)} />
     <Route path="plates/:id" element={gate(<PlatePage />)} />
-    <Route path="parts" element={gate(<Parts />)} />
-    <Route path="colours" element={gate(<Colours />)} />
-    <Route path="materials" element={gate(<Materials />)} />
+    <Route path="plates/:id/arrange" element={gate(<Arrange />)} />
+    <Route path="parts" element={gate(<Pieces />)} />
+    <Route path="colours" element={<Navigate to="../stock" replace />} />
+    <Route path="materials" element={<Navigate to="../stock" replace />} />
     <Route path="import" element={gate(<Import />)} />
     <Route path="import/:id" element={gate(<ImportReview />)} />
-    <Route path="stock" element={gate(<Stock />)} />
+    <Route path="stock" element={gate(<Filament />)} />
     <Route path="log" element={gate(<Timeline />)} />
-    <Route path="build" element={gate(<Build />)} />
-    <Route path="steps" element={gate(<Board />)} />
+    <Route path="build" element={gate(<Booklet />)} />
+    <Route path="steps" element={gate(<Steps />)} />
     <Route path="settings" element={gate(<Settings />)} />
   </>
 );

@@ -11,6 +11,8 @@ describe("Plates page filters", () => {
     expect(plateMatches(twoColour, { filament: "10100" }, null)).toBe(true);
     expect(plateMatches(black(150), { maxGrams: 180 }, null)).toBe(true);
     expect(plateMatches(black(190), { maxGrams: 180 }, null)).toBe(false);
+    expect(plateMatches({ ...black(190), hours: 2 }, { maxHours: 3 }, null)).toBe(true);
+    expect(plateMatches({ ...black(190), hours: 4 }, { maxHours: 3 }, null)).toBe(false);
   });
   it("fits what's loaded: a spool of each filament with 10% to spare", () => {
     const spools = [{ filamentCode: "10101", grams: 180 }];

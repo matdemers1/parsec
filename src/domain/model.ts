@@ -39,6 +39,8 @@ export interface PartView {
   fitZones: FitZones;
   /** Printed only on its modelled side (library parts); the fit check and planner don't try others. */
   fixedDown: boolean;
+  /** The one printer it should print on, picked by hand (PARSEC-T-41.3); null is any that takes it. */
+  onlyPrinter: number | null;
   /** Printed with supports on (library files marked "Turn On Supports"). */
   supports: boolean;
   /** Read from a model library rather than the project's own files (PARSEC-T-10.3). */
@@ -85,6 +87,7 @@ interface PartRow {
   no_brim?: boolean;
   hole_mm?: number;
   fixed_down?: boolean;
+  printer_id?: number | null;
   supports?: boolean;
   library_file_id?: number | null;
 }
@@ -119,7 +122,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string; gra
     const size = fitSize([r.size_x, r.size_y, r.size_z], fitScale);
     const vol = fitScale ? r.vol_mm3 * fitScale[0] * fitScale[1] * fitScale[2] : r.vol_mm3;
     const preset = r.preset_override ?? r.preset_auto;
-    const fit = fitPart(size, r.down, s.scale, printers, r.fixed_down ?? false);
+    const fit = fitPart(size, r.down, s.scale, printers, r.fixed_down ?? false, r.printer_id ?? null);
     const first = printers.find((p) => p.id === fit.printers[0]);
     const sl = slicesFor(byElem.get(r.elem) ?? [], first ? sliceKey(first) : undefined);
     const estBoth = {
@@ -145,6 +148,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string; gra
       fitScale,
       fitZones: r.fit_zones?.length ? r.fit_zones : null,
       fixedDown: r.fixed_down ?? false,
+      onlyPrinter: r.printer_id ?? null,
       supports: r.supports ?? false,
       libraryFileId: r.library_file_id ?? null,
       fitNote: r.fit_note ?? "",

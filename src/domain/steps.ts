@@ -19,6 +19,7 @@ export interface StepRow {
   page: number | null;
   x: number | null;
   y: number | null;
+  note: string;
 }
 
 export interface SectionRow {
@@ -36,7 +37,7 @@ export interface Stage {
 export async function stepOrder(sql: Sql, projectId: number): Promise<{ sections: SectionRow[]; steps: StepRow[] }> {
   const sections = await sql<SectionRow[]>`select id, name from sections where project_id = ${projectId} order by position, id`;
   const steps = await sql<StepRow[]>`
-    select b.id, b.section_id as "sectionId", b.name, b.booklet_step as "bookletStep", b.page, b.x, b.y
+    select b.id, b.section_id as "sectionId", b.name, b.booklet_step as "bookletStep", b.page, b.x, b.y, b.note
     from build_steps b join sections s on s.id = b.section_id
     where b.project_id = ${projectId} order by s.position, s.id, b.position, b.id`;
   return { sections, steps };
@@ -145,6 +146,11 @@ export async function renameStep(sql: Sql, projectId: number, id: number, name: 
   await sql`update build_steps set name = ${name} where id = ${id}`;
 }
 
+export async function noteStep(sql: Sql, projectId: number, id: number, note: string) {
+  await ensureStep(sql, projectId, id);
+  await sql`update build_steps set note = ${note} where id = ${id}`;
+}
+
 export async function deleteStep(sql: Sql, projectId: number, id: number) {
   await ensureStep(sql, projectId, id);
   await sql`delete from build_steps where id = ${id}`;
@@ -220,6 +226,48 @@ export async function removeUnassigned(sql: Sql, projectId: number, elem: string
     if (part.qty <= keep) throw new Forbidden(part.qty > part.assigned ? `the unassigned ${elem} are already printing or printed` : `${elem} has no unassigned pieces`);
     await tx`update parts set qty = ${keep} where project_id = ${projectId} and elem = ${elem}`;
     return part.qty - keep;
+  });
+}
+
+/**
+ * How many of a part to print (PARSEC-T-41.3). More go to the last step that uses it, or stay unassigned if none does.
+ * Fewer come out of the unassigned first, then the last steps, and never below what's printing or printed; queued
+ * plates holding it stop being kept, so the caller's re-plan takes the pieces out. The v1 booklet says how many its
+ * build needs, so that project only goes up, and back down to the booklet's count.
+ */
+export async function setQuantity(sql: Sql, projectId: number, elem: string, qty: number, falcon: boolean): Promise<{ from: number }> {
+  return sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(4242, ${projectId})`;
+    const [part] = await tx<{ qty: number; started: number; first: number | null }[]>`
+      select p.qty,
+        (select coalesce(sum(i.count - i.scrapped), 0)::int from plate_items i join plates pl on pl.id = i.plate_id
+          where i.project_id = ${projectId} and i.elem = ${elem} and pl.status <> 'queued') as started,
+        (select (e.before->>'qty')::int from events e where e.project_id = ${projectId} and e.action = 'part_qty' and e.after->>'elem' = ${elem} order by e.id limit 1) as first
+      from parts p where p.project_id = ${projectId} and p.elem = ${elem} and p.import_id is null`;
+    if (!part) throw new NotFound(`no part ${elem}`);
+    if (qty === part.qty) return { from: part.qty };
+    if (qty < part.started) throw new Forbidden(`${part.started} are already printing or printed`);
+    if (falcon && qty < (part.first ?? part.qty)) throw new Forbidden(`the booklet needs ${part.first ?? part.qty}`);
+    const steps = await tx<{ step_id: number; qty: number }[]>`
+      select sp.step_id, sp.qty from step_parts sp join build_steps b on b.id = sp.step_id join sections s on s.id = b.section_id
+      where sp.project_id = ${projectId} and sp.elem = ${elem} order by s.position desc, b.position desc, b.id desc`;
+    if (qty > part.qty) {
+      if (steps.length) await tx`update step_parts set qty = qty + ${qty - part.qty} where step_id = ${steps[0].step_id} and elem = ${elem}`;
+    } else {
+      let out = steps.reduce((a, s) => a + s.qty, 0) - qty;
+      for (const s of steps) {
+        if (out <= 0) break;
+        const n = Math.min(s.qty, out);
+        out -= n;
+        if (n === s.qty) await tx`delete from step_parts where step_id = ${s.step_id} and elem = ${elem}`;
+        else await tx`update step_parts set qty = qty - ${n} where step_id = ${s.step_id} and elem = ${elem}`;
+      }
+      await tx`update parts set pinned = false where project_id = ${projectId} and elem = ${elem}`;
+      await tx`update plates pl set pinned = false, downloaded_at = null, hold_until = null where pl.project_id = ${projectId} and pl.status = 'queued'
+        and exists (select 1 from plate_items i where i.plate_id = pl.id and i.elem = ${elem})`;
+    }
+    await tx`update parts set qty = ${qty} where project_id = ${projectId} and elem = ${elem}`;
+    return { from: part.qty };
   });
 }
 

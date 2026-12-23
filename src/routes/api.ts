@@ -75,9 +75,11 @@ import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, mo
 import type { Slice } from "../domain/estimate.ts";
 import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, loadedSpools, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
-import type { Down } from "../domain/stl.ts";
+import { DOWNS, type Down } from "../domain/stl.ts";
+import { orientationFor } from "../domain/fit.ts";
 import { bad, body, edit, editOrHost, owner, param, pid, pub, uid } from "./access.ts";
 import { requireUser, type Env, clientIp } from "./auth.ts";
+import { projectRoad } from "../domain/road.ts";
 import { overviewWithFinish, schedule, workspace } from "../domain/workspace.ts";
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
@@ -98,7 +100,7 @@ import { statsRoutes } from "./stats.ts";
 import { disposition, libraryRoutes, zipStream } from "./library.ts";
 import { libraryFilePath, thumbPath } from "../domain/library.ts";
 import { dropEmptyParts, kitGroups, printKit, projectHardware, removeGroup, setGroupStatus } from "../domain/kitprint.ts";
-import { deletePart, markStep, NeedsConfirm } from "../domain/steps.ts";
+import { deletePart, markStep, NeedsConfirm, setQuantity } from "../domain/steps.ts";
 import { addColour, allMaterials, deleteColour, materialName, parseMaterial, scopedColour, updateColour, userColours } from "../domain/materials.ts";
 import { cannotPrint, catalogue, nozzlesFor } from "../domain/bambuProfiles.ts";
 import { createShareLink, listShareLinks, myShareLinks, revokeShareLink } from "../domain/share.ts";
@@ -247,6 +249,8 @@ function projectRoutes() {
 
   r.get("/overview", pub, async (c) => c.json(await overviewWithFinish(sql, pid(c))));
 
+  r.get("/road", pub, async (c) => c.json(await projectRoad(sql, pid(c))));
+
   r.get("/parts", pub, async (c) => {
     const { s, printers, parts } = await projectModel(sql, pid(c));
     const printed = await printedByElem(sql, pid(c));
@@ -294,6 +298,9 @@ function projectRoutes() {
         holeMm: p.holeMm,
         printers: p.fit.printers.map((id) => code.get(id)!),
         needsSplit: p.fit.needsSplit,
+        down: p.down,
+        printer: p.onlyPrinter && p.fit.on[p.onlyPrinter] ? code.get(p.onlyPrinter)! : null,
+        library: p.libraryFileId !== null,
         grams: p.est.grams,
         hours: p.est.seconds / 3600,
         estSource: p.est.source,
@@ -305,7 +312,8 @@ function projectRoutes() {
   });
 
   r.get("/queues", pub, async (c) => {
-    const limit = Math.min(Number(c.req.query("limit") ?? 12), 500);
+    const limit = Math.min(Number(c.req.query("limit") ?? 12), 1000);
+    const done = Math.min(Number(c.req.query("done") ?? 3), 1000);
     const [filaments, names, steps] = [await filamentMap(), await printerNames(), await stepNames(pid(c))];
     // What each printer has loaded, for the "fits what's loaded" filter: only for someone signed in who can see the printer.
     const loaded = c.get("userId") ? await loadedSpools(sql, c.get("userId")!) : new Map();
@@ -313,7 +321,7 @@ function projectRoutes() {
     for (const pr of await projectPrinters(sql, pid(c))) {
       const printing = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'printing'`;
       const queued = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'queued' order by position limit ${limit}`;
-      const recent = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'done' order by done_at desc limit 3`;
+      const recent = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'done' order by done_at desc limit ${done}`;
       // Is the printer busy with another project's plate? Named only if the visitor could open that project (PARSEC-T-23.3).
       const [elsewhere] = await sql<{ project: string; seq: number | null }[]>`
         select case when visible then pj.name else 'another project' end as project, case when visible then p.seq end as seq
@@ -435,7 +443,10 @@ function projectRoutes() {
     }
     const dirs = projectDirs(c.get("project"));
     const generic = c.get("project").kind !== "falcon";
-    const path = ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", generic ? { down: p.down } : undefined);
+    // ?down= shows it on another side, to pick which way up it prints (PARSEC-T-41.3).
+    const asked = c.req.query("down");
+    const down = DOWNS.find((d) => d === asked);
+    const path = ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", generic || down ? { down: down ?? p.down } : undefined);
     if (!path) return c.json({ error: "no STL" }, 404);
     // Generic renders change with orientation and filament, so they're cached briefly.
     return sendFile(c, path, "image/png", undefined, `${c.get("project").public ? "public" : "private"}, max-age=${generic ? 60 : 86400}`);
@@ -727,29 +738,53 @@ function projectRoutes() {
         holeMm: z.number().min(-1).max(1).optional(),
         // Bambu's tree supports on this part, placed by the slicer where it overhangs.
         supports: z.boolean().optional(),
+        // How many to print in all, which side goes on the bed, and the one printer to use (null: any that takes it).
+        qty: z.number().int().min(1).max(10_000).optional(),
+        down: z.enum(DOWNS).optional(),
+        printerId: z.number().int().nullable().optional(),
       })
-      .refine((v) => v.preset !== undefined || v.fitScale !== undefined || v.fitZones !== undefined || v.fitNote !== undefined || v.noBrim !== undefined || v.holeMm !== undefined || v.supports !== undefined)
+      .refine((v) => Object.values(v).some((x) => x !== undefined))
       .safeParse(await body(c));
-    if (!b.success) return c.json({ error: "send preset (strength, standard or null), fitScale (three multipliers 0.5–1.5, or null), fitZones (cylinders that print smaller across, or null), noBrim (true or false), holeMm (-1 to 1) or supports (true or false)" }, 400);
-    const { preset, fitScale, fitZones, fitNote, noBrim, holeMm, supports } = b.data;
+    if (!b.success) return c.json({ error: "send preset (strength, standard or null), fitScale (three multipliers 0.5–1.5, or null), fitZones (cylinders that print smaller across, or null), noBrim (true or false), holeMm (-1 to 1), supports (true or false), qty (how many in all), down (the side on the bed) or printerId (a printer, or null for any)" }, 400);
+    const { preset, fitScale, fitZones, fitNote, noBrim, holeMm, supports, qty, down, printerId } = b.data;
     const elem = param(c, "elem");
-    const [part] = await sql<{ fit_scale: number[] | null }[]>`select fit_scale from parts where project_id = ${pid(c)} and elem = ${elem}`;
+    const falcon = c.get("project").kind === "falcon";
+    const [part] = await sql<{ fit_scale: number[] | null; name: string }[]>`select fit_scale, name from parts where project_id = ${pid(c)} and elem = ${elem}`;
     if (!part) return c.json({ error: "no such part" }, 404);
+    if (qty !== undefined || down !== undefined || printerId !== undefined) {
+      const view = (await projectModel(sql, pid(c))).parts.find((p) => p.elem === elem);
+      if (!view) return c.json({ error: "no such part" }, 404);
+      if (printerId !== undefined && printerId !== null) {
+        const pr = (await projectPrinters(sql, pid(c))).find((p) => p.id === printerId);
+        if (!pr) return c.json({ error: "that printer isn't one of this project's" }, 400);
+        const { s } = await projectModel(sql, pid(c));
+        if (!orientationFor(view.size, down ?? view.down, s.scale, pr.bed, down !== undefined || view.fixedDown)) return c.json({ error: `it doesn't fit ${pr.name}` }, 409);
+      }
+      if (qty !== undefined) {
+        const { from } = await setQuantity(sql, pid(c), elem, qty, falcon);
+        if (from !== qty) await sql`insert into events (user_id, project_id, action, before, after) values (${uid(c)}, ${pid(c)}, 'part_qty', ${sql.json({ qty: from })}, ${sql.json({ elem, qty })})`;
+      }
+      if (down !== undefined) {
+        await sql`update parts set down = ${down}, fixed_down = true where project_id = ${pid(c)} and elem = ${elem}`;
+        if (!falcon) await forgetSlices(sql, pid(c), elem);
+      }
+      if (printerId !== undefined) await sql`update parts set printer_id = ${printerId} where project_id = ${pid(c)} and elem = ${elem}`;
+    }
     if (supports !== undefined) {
       // Supports change what the plate's file prints, not where pieces sit: no re-plan, so queued plates (and the one
       // you're looking at) stay. The part's numbers are sliced again at the next re-plan, supports included.
       await sql`update parts set supports = ${supports} where project_id = ${pid(c)} and elem = ${elem}`;
       if (c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
       await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${pid(c)}, 'part_supports', ${sql.json({ elem, supports })})`;
-      if (preset === undefined && fitScale === undefined && fitZones === undefined && fitNote === undefined && noBrim === undefined && holeMm === undefined) return c.json({ ok: true, supports });
+      if (Object.entries(b.data).every(([k, v]) => k === "supports" || v === undefined)) return c.json({ ok: true, supports });
     }
     if (preset !== undefined) await sql`update parts set preset_override = ${preset} where project_id = ${pid(c)} and elem = ${elem}`;
     if (noBrim !== undefined || holeMm !== undefined) {
       if (noBrim !== undefined) await sql`update parts set no_brim = ${noBrim} where project_id = ${pid(c)} and elem = ${elem}`;
       if (holeMm !== undefined) await sql`update parts set hole_mm = ${holeMm} where project_id = ${pid(c)} and elem = ${elem}`;
       // A Falcon part's brim or holes change only its 3MFs, never the plan. A generic part re-slices (replan queues it).
-      if (c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
-      else if (preset === undefined && fitScale === undefined && fitZones === undefined && fitNote === undefined) return c.json({ ok: true, noBrim, holeMm });
+      if (!falcon) await forgetSlices(sql, pid(c), elem);
+      else if (Object.entries(b.data).every(([k, v]) => k === "noBrim" || k === "holeMm" || v === undefined)) return c.json({ ok: true, noBrim, holeMm });
     }
     if (fitScale !== undefined || fitNote !== undefined) {
       const note = fitScale === null ? "" : (fitNote ?? null);
@@ -765,6 +800,9 @@ function projectRoutes() {
       if (c.get("project").kind !== "falcon") await forgetSlices(sql, pid(c), elem);
     }
     const what = [
+      qty !== undefined && `${qty} × ${elem}`,
+      down !== undefined && `${elem} on its ${down} side`,
+      printerId !== undefined && `printer ${elem} -> ${printerId ?? "any"}`,
       preset !== undefined && `preset ${elem} -> ${preset ?? "auto"}`,
       fitScale !== undefined && `fit ${elem} -> ${fitScale ? fitScale.join("/") : "1/1/1"}`,
       fitZones !== undefined && `fit zones ${elem} -> ${fitZones?.length ? fitZones.map((z) => `${Math.round(z.across * 1000) / 10}% across`).join(", ") : "none"}`,

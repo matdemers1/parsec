@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { AmsTray, PrinterLive } from "../../../src/shared/telemetry.ts";
 import { api } from "./api.ts";
@@ -14,16 +14,29 @@ const KEY = ["printers", "live"];
 export function usePrintersLive(enabled = true) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: KEY, queryFn: () => api<PrinterLive[]>("/api/printers/live"), refetchInterval: 60_000, enabled });
-  useEffect(() => {
-    if (!enabled || typeof EventSource === "undefined") return;
+  useEffect(() => (enabled ? follow(qc) : undefined), [qc, enabled]);
+  return q;
+}
+
+/** One stream for the whole page however many components follow it: a browser opens only six connections to a server. */
+let stream: { es: EventSource; users: number } | null = null;
+function follow(qc: QueryClient) {
+  if (typeof EventSource === "undefined") return;
+  if (!stream) {
     const es = new EventSource("/api/printers/live/stream");
     es.addEventListener("printer", (e) => {
       const p = JSON.parse((e as MessageEvent<string>).data) as PrinterLive;
       qc.setQueryData<PrinterLive[]>(KEY, (old) => (old ? (old.some((x) => x.id === p.id) ? old.map((x) => (x.id === p.id ? p : x)) : [...old, p]) : [p]));
     });
-    return () => es.close();
-  }, [qc, enabled]);
-  return q;
+    stream = { es, users: 0 };
+  }
+  const mine = stream;
+  mine.users++;
+  return () => {
+    if (--mine.users) return;
+    mine.es.close();
+    if (stream === mine) stream = null;
+  };
 }
 
 /**
