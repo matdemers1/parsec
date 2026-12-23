@@ -14,7 +14,9 @@ function code(secret: string, at = Date.now()) {
 }
 
 /** PARSEC-T-46.2: an invite, two-step sign-in, a forgotten password and the link an admin makes, all by keyboard. */
-test("a new person gets in, sets up two-step sign-in, forgets their password and gets back in", async ({ browser, baseURL }) => {
+test("a new person gets in, sets up two-step sign-in, forgets their password and gets back in", async ({ browser, baseURL }, { retry }) => {
+  // A second try is a new person: the first may have got as far as having an account.
+  const email = `kai${retry || ""}@example.com`;
   const admin = await owner(browser, baseURL!);
   const origin = { origin: baseURL! };
   const made = await admin.request.post("/api/invites", { data: { role: "maker" }, headers: origin });
@@ -28,7 +30,7 @@ test("a new person gets in, sets up two-step sign-in, forgets their password and
   await expect(page.getByLabel("Your name")).toBeFocused();
   await page.keyboard.type("Kai");
   await page.keyboard.press("Tab");
-  await page.keyboard.type("kai@example.com");
+  await page.keyboard.type(email);
   await page.keyboard.press("Tab");
   await page.keyboard.type("a-first-password-1");
   await expect(page.getByRole("button", { name: "Make my account" })).toBeEnabled();
@@ -42,13 +44,13 @@ test("a new person gets in, sets up two-step sign-in, forgets their password and
 
   // Signed out, and the password is gone from their head.
   await them.request.post("/api/auth/logout", { headers: origin });
-  await page.goto("/signin?email=kai@example.com");
+  await page.goto(`/signin?email=${email}`);
   await page.getByRole("button", { name: "Forgot your password?" }).click();
   await page.getByRole("button", { name: "Ask an admin" }).click();
   await expect(page.getByRole("heading", { name: "Asked. Now an admin helps." })).toBeVisible();
 
   const people = (await (await admin.request.get("/api/admin/users")).json()) as { users: { id: string; email: string }[] };
-  const kai = people.users.find((u) => u.email === "kai@example.com")!;
+  const kai = people.users.find((u) => u.email === email)!;
   const reset = (await (await admin.request.post(`/api/admin/users/${kai.id}/reset-link`, { headers: origin })).json()) as { url: string };
   await page.goto(new URL(reset.url).pathname);
   await expect(page.getByLabel(/^New password/)).toBeFocused();

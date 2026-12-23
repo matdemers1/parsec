@@ -44,6 +44,8 @@ export const opensAs = (look: "dark" | "light") =>
 
 /** Requests under way in each page: Playwright's own "networkidle" fires once, before a slow machine has drawn anything. */
 const underWay = new WeakMap<Page, Set<unknown>>();
+/** What went wrong while a page loaded, for the message when it isn't as it should be. */
+const trouble = new WeakMap<Page, string[]>();
 
 /** A page that settled() can wait for. Live updates never end, so they don't count. */
 export async function newPage(context: BrowserContext): Promise<Page> {
@@ -52,7 +54,15 @@ export async function newPage(context: BrowserContext): Promise<Page> {
   underWay.set(page, now);
   page.on("request", (r) => void (r.resourceType() !== "eventsource" && now.add(r)));
   page.on("requestfinished", (r) => void now.delete(r));
-  page.on("requestfailed", (r) => void now.delete(r));
+  const bad: string[] = [];
+  trouble.set(page, bad);
+  page.on("requestfailed", (r) => {
+    now.delete(r);
+    if (r.resourceType() === "image") bad.push(`${new URL(r.url()).pathname} failed: ${r.failure()?.errorText}`);
+  });
+  page.on("response", (r) => {
+    if (r.request().resourceType() === "image" && r.status() >= 400) bad.push(`${new URL(r.url()).pathname}: ${r.status()}`);
+  });
   return page;
 }
 
@@ -80,4 +90,10 @@ export async function settled(page: Page): Promise<boolean> {
     await new Promise((r) => setTimeout(r, 150));
   }
   return false;
+}
+
+/** Pictures that have a place on the page but nothing in it, and what failed on the way: empty when all is well. */
+export async function missingPictures(page: Page): Promise<string[]> {
+  const empty = await page.evaluate<string[]>(`[...document.images].filter((m) => m.getClientRects().length && !m.naturalWidth).map((m) => new URL(m.src).pathname + " is empty" + (m.complete ? "" : ", still loading"))`);
+  return [...empty, ...(trouble.get(page) ?? [])];
 }

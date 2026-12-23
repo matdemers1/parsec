@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { expect, test } from "@playwright/test";
-import { newPage, opensAs, owner, settled } from "./helpers.ts";
+import { missingPictures, newPage, opensAs, owner, settled } from "./helpers.ts";
 import { everyPage } from "./pages.ts";
 
 /**
@@ -37,6 +37,7 @@ for (const [look, viewport] of Object.entries(LOOKS))
         page.on("pageerror", (e) => wrong.push(`${n}: ${e.message}`));
         await page.goto(j.path);
         if (!(await settled(page))) wrong.push(`${n}: never finished loading`);
+        for (const m of new Set(await missingPictures(page))) wrong.push(`${n}: ${m}`);
         const kb = await page.evaluate<number>(`performance.getEntriesByType("resource").filter((r) => /\\.(js|css)$/.test(new URL(r.name).pathname)).reduce((n, r) => n + r.encodedBodySize, 0) / 1024`);
         most = Math.max(most, kb);
         if (kb > BUDGET_KB) wrong.push(`${n}: ${Math.round(kb)} KB of scripts and styles, the budget is ${BUDGET_KB}`);

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import sharp from "sharp";
 import { chromium, type BrowserContext } from "@playwright/test";
-import { newPage, opensAs, owner, settled } from "./helpers.ts";
+import { missingPictures, newPage, opensAs, owner, settled } from "./helpers.ts";
 import { everyPage } from "./pages.ts";
 
 /**
@@ -47,7 +47,7 @@ const same = async (a: Buffer, b: Buffer) => {
   for (let i = 0; i < x.length && n < 40; i += 4) if ([0, 1, 2, 3].some((k) => Math.abs(x[i + k] - y[i + k]) > 12)) n++;
   return n < 40;
 };
-const slow: string[] = [], lost: string[] = [];
+const slow: string[] = [], lost: string[] = [], empty: string[] = [];
 await Promise.all(
   Array.from({ length: 5 }, async () => {
     for (let j = jobs.shift(); j; j = jobs.shift()) {
@@ -55,6 +55,8 @@ await Promise.all(
       const page = await newPage(context);
       await page.goto(j.path);
       if (!(await settled(page))) slow.push(`${j.n} ${j.look}`);
+      const gone = await missingPictures(page);
+      if (gone.length) empty.push(`${j.n} ${j.look}: ${[...new Set(gone)].join("; ")}`);
       // Random every run: the start of each API token.
       await page.evaluate(`{ const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) w.currentNode.data = w.currentNode.data.replace(/pst_[\\w-]+/, "pst_0000"); }`);
       if (await page.getByText("There's nothing here", { exact: true }).count()) lost.push(`${j.n} (${j.path})`);
@@ -76,5 +78,6 @@ await Promise.all(
 );
 await browser.close();
 if (slow.length) console.error(`never finished loading: ${slow.join(", ")}`);
+if (empty.length) console.error(`pictures missing:\n  ${empty.join("\n  ")}`);
 if (lost.length) console.error(`not found: ${lost.join(", ")}`);
 process.exit(slow.length || (lost.length && !process.env.MAY_BE_MISSING) ? 1 : 0);

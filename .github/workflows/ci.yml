@@ -47,6 +47,10 @@ jobs:
       # The app in a real browser, on made-up data (test/browser).
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+      # What the page looked like, step by step, when a browser test failed: npx playwright show-trace <file>
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: browser-tests-failed, path: tmp/browser/results, if-no-files-found: ignore }
 
   # Every page, dark, light and on a phone, against the version before (PARSEC-T-38.5). A change that's meant is named in
   # its commit message: "Looks-changed: today" (scripts/pictures.mjs).
