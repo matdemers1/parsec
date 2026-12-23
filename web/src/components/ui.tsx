@@ -208,7 +208,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRow, empty, fit, label }
             <tr className="label border-b border-edge text-left">
               {columns.map((c, i) => (
                 <th key={i} scope="col" title={c.title} className={`px-3 py-2 font-medium first:pl-5 last:pr-5 ${c.right ? "text-right" : ""}`}>
-                  {c.head || <span className="sr-only">Actions</span>}
+                  {c.head || <span className="sr-only">{i === columns.length - 1 ? "Actions" : "What"}</span>}
                 </th>
               ))}
             </tr>

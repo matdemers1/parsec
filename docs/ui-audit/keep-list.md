@@ -32,7 +32,8 @@ Routes only scripts, relays or Home Assistant use are listed in that test, each 
 | ✓ | Everything the printer sent | Printers | Printer page | `last full report` | `components/printerControls.tsx` |
 | ✓ | Longest run of days | Stats | Stats | `Longest run of days` | `pages/stats/About.tsx` |
 | ✓ | Estimates against what happened | Stats | Stats | `Against the slicer` | `pages/stats/About.tsx` |
-| ✓ | Card to share | Stats | Stats | `Share it` | `pages/stats/Month.tsx` |
+| ✓ | Copy the printer's storage card now | Stats | Printer page | `Copy the card now` | `pages/PrinterPage.tsx` |
+| ✓ | Your month in a few lines, to send | New | Stats › Your month | `Share it` | `pages/stats/Month.tsx` |
 | ✓ | The settings a print was sliced with | Stats | Stats › One print | `meta?.settings` | `pages/stats/Print.tsx` |
 | ✓ | Scan a box, take a photo or type the number | Filament shelf | Filament › Add spools | `Scan or type a barcode` | `components/Scanner.tsx` |
 | ✓ | Magnet holes, refined holes, none | Bin maker | Library › Make a bin | `Magnet holes, 6 × 2 mm` | `lib/bins.ts` |
