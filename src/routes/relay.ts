@@ -22,7 +22,7 @@ export function relayRoutes() {
     const b = z
       .object({ code: z.string().min(4).max(20), name: z.string().max(60).optional(), version: z.string().max(40).optional() })
       .safeParse(await c.req.json().catch(() => null));
-    if (!b.success) return c.json({ error: `send the pairing code from ${BRAND.name}'s Settings → Relays` }, 400);
+    if (!b.success) return c.json({ error: `send the pairing code from ${BRAND.name}'s Settings → Connections` }, 400);
     const ip = clientIp(c);
     const keys = { account: `relay-pair:${ip}`, ip };
     const t = await check(sql, keys);
@@ -34,7 +34,7 @@ export function relayRoutes() {
     const paired = await pairRelay(sql, b.data.code, b.data);
     if (!paired) {
       await recordFailure(sql, keys);
-      return c.json({ error: "that pairing code isn't valid: it may have expired (15 minutes) or been used. Make a new one in Settings → Relays" }, 401);
+      return c.json({ error: "that pairing code isn't valid: it may have expired (15 minutes) or been used. Make a new one in Settings → Connections" }, 401);
     }
     await clear(sql, keys);
     void diag(sql, "relay.paired", { message: `relay ${paired.name} paired`, detail: { relayId: paired.relayId } });

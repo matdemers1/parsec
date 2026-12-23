@@ -44,4 +44,4 @@ export function capabilities(e: Edition = current): Capabilities {
 
 /** What a refused printer connection says on hosted Parsec. */
 export const HOSTED_PRINTERS =
-  `On hosted ${BRAND.name}, printers connect through a ${BRAND.name} relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Relays, or download a plate and print it from Bambu Studio or Handy, then tick it off here.`;
+  `On hosted ${BRAND.name}, printers connect through a ${BRAND.name} relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Connections, or download a plate and print it from Bambu Studio or Handy, then tick it off here.`;

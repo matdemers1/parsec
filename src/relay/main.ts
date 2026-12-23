@@ -7,7 +7,7 @@ import { Store } from "./store.ts";
  * parsec-relay (PARSEC-T-23.5).
  *
  *   parsec-relay                         run the relay and its setup page (port 8796)
- *   parsec-relay pair <parsec> <code>    pair with a Parsec: the code is from its Settings → Relays
+ *   parsec-relay pair <parsec> <code>    pair with a Parsec: the code is from its Settings → Connections
  *   parsec-relay add <address> <code>    add a printer by address and access code
  *   parsec-relay remove <serial>         remove a printer
  *   parsec-relay status                  what it's connected to

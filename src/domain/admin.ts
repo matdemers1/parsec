@@ -6,7 +6,7 @@ import { revokeAllForUser } from "../auth/sessions.ts";
 import { config } from "../config.ts";
 import { historyDir } from "./printerArchive.ts";
 import { AUDIT_ACTIONS, AUDIT_GROUPS, type AuditGroup } from "../shared/auditActions.ts";
-import { alertSettings, sendBark, sendWeb } from "./alerts.ts";
+import { notifyUser } from "./alerts.ts";
 import { Forbidden, NotFound } from "./projects.ts";
 import { maskEmail } from "../bambu/cloud.ts";
 import { BRAND } from "../brand.ts";
@@ -450,17 +450,5 @@ export async function deleteAccount(sql: Sql, who: Who, userId: string, opts: { 
 /** A push to every admin on the channels they set up for printer alerts (Bark, browser). Never throws. */
 export async function notifyAdmins(sql: Sql, secretKey: string, baseUrl: string, a: { title: string; body: string; key: string }, path: string) {
   const admins = await sql<{ id: string }[]>`select id from users where status = 'active' and user_can(id, 'admin.users')`;
-  for (const { id } of admins) await notifyUser(sql, secretKey, baseUrl, id, a, path);
-}
-
-/** Tell one person, by Bark and browser notification, whichever they've turned on. Never throws. */
-export async function notifyUser(sql: Sql, secretKey: string, baseUrl: string, userId: string, a: { title: string; body: string; key: string }, path: string) {
-  const link = new URL(path, baseUrl).toString();
-  try {
-    const s = await alertSettings(sql, secretKey, userId);
-    if (s.barkUrl) await sendBark(s.barkUrl, { ...a, kind: "finished" }, link).catch((e) => console.warn("[notify] Bark:", (e as Error).message));
-    await sendWeb(sql, secretKey, baseUrl, userId, a, link).catch((e) => console.warn("[notify] browser:", (e as Error).message));
-  } catch (e) {
-    console.warn("[notify]", (e as Error).message);
-  }
+  for (const { id } of admins) await notifyUser(sql, { secretKey, baseUrl }, id, a, path);
 }

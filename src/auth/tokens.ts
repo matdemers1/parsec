@@ -17,6 +17,8 @@ export interface TokenRow {
   scope: Scope;
   createdAt: Date;
   lastUsedAt: Date | null;
+  /** What it was last used by, as that program calls itself. Only in your own list. */
+  lastAgent?: string | null;
   expiresAt: Date | null;
 }
 
@@ -39,7 +41,7 @@ export async function createToken(sql: Sql, userId: string, input: { name: strin
 
 export async function listTokens(sql: Sql, userId: string): Promise<TokenRow[]> {
   return sql<TokenRow[]>`
-    select id, name, prefix, scope, created_at as "createdAt", last_used_at as "lastUsedAt", expires_at as "expiresAt"
+    select id, name, prefix, scope, created_at as "createdAt", last_used_at as "lastUsedAt", expires_at as "expiresAt", last_agent as "lastAgent"
     from api_tokens where user_id = ${userId} and revoked_at is null order by created_at desc`;
 }
 
@@ -76,7 +78,7 @@ export interface ResolvedToken {
  * The user and scope behind a bearer token, or null. Notes the use at most once a minute. A token older than the
  * security rules allow stops, whatever it was made with.
  */
-export async function resolveToken(sql: Sql, token: string): Promise<ResolvedToken | null> {
+export async function resolveToken(sql: Sql, token: string, agent: string | null = null): Promise<ResolvedToken | null> {
   if (!token.startsWith(TOKEN_PREFIX) || token.length > 100) return null;
   const [t] = await sql<{ id: number; user_id: string; scope: Scope; name: string; last_used_at: Date | null; perms: string[]; missing: boolean; from: Date | null }[]>`
     select t.id, t.user_id, t.scope, t.name, t.last_used_at, x.perms, (${sql.unsafe(missingTwoFactor)} and not exists (select 1 from identities i where i.user_id = u.id)) as missing,
@@ -86,6 +88,6 @@ export async function resolveToken(sql: Sql, token: string): Promise<ResolvedTok
     where t.token_hash = ${hashToken(token)} and t.revoked_at is null and (t.expires_at is null or t.expires_at > now()) and u.status = 'active'
       and (st.token_max_days is null or t.created_at > now() - make_interval(days => st.token_max_days))`;
   if (!t) return null;
-  if (!t.last_used_at || Date.now() - t.last_used_at.getTime() > 60_000) await sql`update api_tokens set last_used_at = now() where id = ${t.id}`;
+  if (!t.last_used_at || Date.now() - t.last_used_at.getTime() > 60_000) await sql`update api_tokens set last_used_at = now(), last_agent = ${agent?.slice(0, 120) ?? null} where id = ${t.id}`;
   return { id: t.id, userId: t.user_id, scope: t.scope, name: t.name, permissions: t.perms, twoFactorDue: t.missing ? (t.from ?? new Date(0)) : null };
 }

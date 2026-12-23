@@ -1,6 +1,6 @@
 import type { Sql } from "../db/index.ts";
 import { audit } from "../auth/rbac.ts";
-import { alertSettings, sendBark, sendWeb } from "./alerts.ts";
+import { notifyUser } from "./alerts.ts";
 import { Forbidden, NotFound, type Role } from "./projects.ts";
 import { replan } from "./service.ts";
 import { BRAND } from "../brand.ts";
@@ -85,18 +85,6 @@ export async function people(sql: Sql, userId: string, opts: { q?: string; every
 }
 
 const nameOf = (p: { displayName: string; email: string }) => p.displayName || p.email;
-
-/** A push to one person on the channels they set up for printer alerts. Never throws. */
-export async function notifyUser(sql: Sql, ctx: { secretKey: string; baseUrl: string }, userId: string, a: { title: string; body: string; key: string }, path: string) {
-  try {
-    const link = new URL(path, ctx.baseUrl).toString();
-    const s = await alertSettings(sql, ctx.secretKey, userId);
-    if (s.barkUrl) await sendBark(s.barkUrl, { ...a, kind: "finished" }, link).catch(() => {});
-    await sendWeb(sql, ctx.secretKey, ctx.baseUrl, userId, a, link).catch(() => {});
-  } catch (e) {
-    console.warn("[share] notify:", (e as Error).message);
-  }
-}
 
 type Ctx = { actorId: string; ip?: string; secretKey: string; baseUrl: string };
 

@@ -4,11 +4,13 @@ import { api, ApiError } from "../lib/api.ts";
 import { solveCaptcha, type CaptchaChallenge, type CaptchaSolution } from "../lib/geetest.ts";
 import { ago, date } from "../lib/format.ts";
 import { useToast } from "../lib/toast.tsx";
-import { Pill, Segmented } from "./ui.tsx";
+import { Dialog, Menu, MenuItem, useAsk } from "./dialog.tsx";
+import { Icon } from "./icons.tsx";
+import { FilterSelect, Pill, Segmented, SettingRow, SettingsCard } from "./ui.tsx";
 import { BRAND } from "../lib/brand.ts";
 
 /**
- * Settings → Bambu account (PARSEC-T-21.3): sign in to Bambu inside Parsec so it can watch printers through Bambu's
+ * Your Bambu account (PARSEC-T-21.3), under Settings, Connections and when adding a printer: sign in to Bambu inside Parsec so it can watch printers through Bambu's
  * cloud. The password goes to Bambu once and isn't kept; Parsec keeps the sign-in Bambu hands back (about 90 days).
  */
 
@@ -46,27 +48,63 @@ interface Device {
 
 const KEY = ["bambu", "account"];
 
-/** `embedded`: inside Printers → Add a printer, without its own card. */
-export function BambuAccount({ embedded = false }: { embedded?: boolean }) {
-  const q = useQuery({ queryKey: KEY, queryFn: () => api<State>("/api/bambu") });
+const useBambu = () => useQuery({ queryKey: KEY, queryFn: () => api<State>("/api/bambu") });
+
+/** Whichever step linking is at: how to sign in, or the code Bambu asked for. */
+function LinkIt({ s, onCancel, onDone }: { s: State; onCancel?: () => void; onDone: () => void }) {
+  if (s.pending) return <CodeStep pending={s.pending} onDone={onDone} />;
+  return <SignInArea key={`${s.account?.email ?? "new"}-${s.account?.status ?? ""}`} email={s.account?.email} region={s.account?.region} onCancel={onCancel} onDone={onDone} />;
+}
+
+const WHAT = `${BRAND.name} watches your printers through Bambu's cloud, wherever they are. No LAN Only or Developer Mode needed. It's watch-only: you start prints from Bambu Studio or Handy.`;
+
+/** Adding a printer: link the account right there, then pick from what's on it. */
+export function BambuAccount() {
+  const q = useBambu();
   const [relink, setRelink] = useState(false);
   const s = q.data;
-  const showForm = s && !s.pending && (!s.account || relink || s.account.status === "needs_signin");
   return (
-    <section id={embedded ? undefined : "bambu"} className={embedded ? "space-y-3" : "card scroll-mt-20 space-y-3 p-4"}>
+    <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        {embedded ? <h2 className="section flex-1">From your Bambu account</h2> : <h2 className="flex-1 text-base font-semibold">Bambu account</h2>}
+        <h2 className="section flex-1">From your Bambu account</h2>
         {s?.account && <StatusPill a={s.account} />}
       </div>
-      <p className="text-sm text-fg-muted">
-        Link your Bambu account and {BRAND.name} can watch your printers through Bambu's cloud, wherever they are. No LAN Only or Developer Mode needed. Bambu doesn't let other apps control
-        printers over the cloud, so they're watch-only: you start prints from Bambu Studio or Handy.
-      </p>
+      <p className="text-sm text-fg-secondary">{WHAT}</p>
       {q.isLoading && <p className="text-sm text-fg-muted">Loading…</p>}
-      {s?.account && !relink && <Linked a={s.account} onRelink={() => setRelink(true)} />}
-      {s?.pending && <CodeStep pending={s.pending} />}
-      {showForm && <SignInArea key={`${s.account?.email ?? "new"}-${s.account?.status ?? ""}`} email={s.account?.email} region={s.account?.region} onCancel={relink ? () => setRelink(false) : undefined} onDone={() => setRelink(false)} />}
+      {s?.account && !relink && (
+        <div className="divide-y divide-edge">
+          <Linked a={s.account} open onRelink={() => setRelink(true)} />
+        </div>
+      )}
+      {s && (s.pending || !s.account || relink || s.account.status === "needs_signin") && <LinkIt s={s} onCancel={relink ? () => setRelink(false) : undefined} onDone={() => setRelink(false)} />}
     </section>
+  );
+}
+
+/** Settings, Connections: the account in rows, with signing in as a window. */
+export function BambuCard() {
+  const q = useBambu();
+  const [linking, setLinking] = useState(false);
+  const s = q.data;
+  return (
+    <SettingsCard id="bambu" title="Bambu account" right={s?.account && <StatusPill a={s.account} />}>
+      {!s ? (
+        <p className="py-3 text-sm text-fg-muted">{q.error ? q.error.message : "Loading…"}</p>
+      ) : s.account ? (
+        <Linked a={s.account} onRelink={() => setLinking(true)} />
+      ) : (
+        <SettingRow title={s.pending ? "Waiting for a code" : "Not linked"} note={s.pending ? `Bambu sent one for ${s.pending.email}` : WHAT}>
+          <button className="btn-ghost" onClick={() => setLinking(true)}>
+            {s.pending ? "Enter it" : "Link it"}
+          </button>
+        </SettingRow>
+      )}
+      {linking && s && (
+        <Dialog title="Link your Bambu account" onClose={() => setLinking(false)}>
+          <LinkIt s={s} onCancel={() => setLinking(false)} onDone={() => setLinking(false)} />
+        </Dialog>
+      )}
+    </SettingsCard>
   );
 }
 
@@ -239,7 +277,7 @@ function TokenForm({ email: initial, region: initialRegion, onCancel, onDone }: 
   };
   return (
     <form className="space-y-3" onSubmit={submit}>
-      <div className="space-y-1.5 rounded-lg border border-border bg-surface-sunken px-3 py-2.5 text-sm">
+      <div className="space-y-1.5 rounded-xl bg-surface-sunken px-3 py-2.5 text-sm">
         <p className="font-medium">Get an access token from Bambu</p>
         <ol className="list-decimal space-y-1 pl-4 text-fg-secondary">
           <li>
@@ -297,7 +335,7 @@ function TokenForm({ email: initial, region: initialRegion, onCancel, onDone }: 
   );
 }
 
-function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
+function CodeStep({ pending, onDone }: { pending: NonNullable<State["pending"]>; onDone: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [code, setCode] = useState("");
@@ -324,6 +362,7 @@ function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
       setCaptcha(null);
       toast({ text: "Bambu account linked", tone: "good" });
       refresh();
+      onDone();
     },
     onError: (e) => {
       // Bambu's authenticator step can need a browser cookie Parsec can't get: switch to an emailed code.
@@ -382,10 +421,11 @@ function CodeStep({ pending }: { pending: NonNullable<State["pending"]> }) {
   );
 }
 
-function Linked({ a, onRelink }: { a: Account; onRelink: () => void }) {
+function Linked({ a, open = false, onRelink }: { a: Account; open?: boolean; onRelink: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [confirm, setConfirm] = useState(false);
+  const { confirm } = useAsk();
+  const [all, setAll] = useState(open);
   const devices = useQuery({
     queryKey: ["bambu", "devices"],
     queryFn: () => api<{ devices: Device[] }>("/api/bambu/devices"),
@@ -404,73 +444,71 @@ function Linked({ a, onRelink }: { a: Account; onRelink: () => void }) {
   const unlink = useMutation({
     mutationFn: () => api("/api/bambu", { method: "DELETE" }),
     onSuccess: () => {
-      toast({ text: `Bambu account unlinked; ${BRAND.name}'s copy of the sign-in is deleted`, tone: "good" });
-      setConfirm(false);
+      toast({ text: `Unlinked, and ${BRAND.name}'s copy of the sign-in is deleted`, tone: "good" });
       void qc.invalidateQueries({ queryKey: ["bambu"] });
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
+  const list = devices.data?.devices ?? [];
+  const missing = list.filter((d) => !d.attached && !d.sameSerial);
+  const dead = a.status === "needs_signin";
   return (
-    <div className="space-y-3">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-fg-muted">Account</dt>
-        <dd>
-          {a.email} <span className="text-fg-muted">· {a.region === "cn" ? "China" : "Global"}</span>
-        </dd>
-        <dt className="text-fg-muted">Linked</dt>
-        <dd>{date(a.linkedAt)}</dd>
-        {a.expiresAt && (
-          <>
-            <dt className="text-fg-muted">Sign-in lasts until</dt>
-            <dd>{date(a.expiresAt)}</dd>
-          </>
-        )}
-        <dt className="text-fg-muted">Last checked</dt>
-        <dd>{a.lastCheckedAt ? ago(a.lastCheckedAt) : "not yet"}</dd>
-      </dl>
-      {a.status === "needs_signin" && <p className="rounded-lg bg-status-warn/10 px-3 py-2 text-sm text-status-warn">Bambu stopped accepting {BRAND.name}'s sign-in. Sign in again below to keep your cloud printers watched.</p>}
-      {a.lastError && a.status === "linked" && <p className="text-xs text-fg-muted">Last problem: {a.lastError}</p>}
-      {a.status === "linked" && (
-        <div className="space-y-1.5">
-          <div className="label">Printers on this account</div>
-          {devices.isLoading && <p className="text-sm text-fg-muted">Asking Bambu…</p>}
-          {devices.error && <p className="text-sm text-status-bad">{(devices.error as Error).message}</p>}
-          {devices.data && !devices.data.devices.length && <p className="text-sm text-fg-muted">No printers are bound to this Bambu account.</p>}
-          {devices.data?.devices.map((d) => <DeviceRow key={d.serial} d={d} />)}
-          {!!devices.data?.devices.length && (
-            <p className="text-xs text-fg-muted">
-              Through the cloud {BRAND.name} watches: status, progress, the AMS, errors and print history. Controls, sending prints, the camera and the printer's storage need LAN Only with Developer Mode.
-            </p>
+    <>
+      <SettingRow
+        title={a.email}
+        note={
+          dead ? (
+            <span className="text-status-warn">Bambu stopped accepting {BRAND.name}'s sign-in, so your cloud printers aren't being watched</span>
+          ) : (
+            <>
+              {a.region === "cn" ? "China" : "Global"} region, linked {date(a.linkedAt)}
+              {a.expiresAt && `, lasts until ${date(a.expiresAt)}`}
+              <span className="block">
+                {a.lastCheckedAt ? `Checked ${ago(a.lastCheckedAt)}` : "Not checked yet"}
+                {a.lastError && `. Last problem: ${a.lastError}`}
+              </span>
+            </>
+          )
+        }
+      >
+        <button className={dead ? "btn-white" : "btn-ghost"} onClick={onRelink}>
+          Sign in again
+        </button>
+        <Menu label="More for your Bambu account" trigger={<Icon name="more" className="h-5 w-5" />} className="icon-btn">
+          {!dead && (
+            <MenuItem disabled={check.isPending} onClick={() => check.mutate()}>
+              Check it now
+            </MenuItem>
           )}
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {a.status === "linked" && (
-          <button className="btn-ghost" disabled={check.isPending} onClick={() => check.mutate()}>
-            {check.isPending ? "Checking…" : "Check now"}
-          </button>
-        )}
-        {a.status !== "needs_signin" && (
-          <button className="btn-ghost" onClick={onRelink}>
-            Sign in again
-          </button>
-        )}
-        {confirm ? (
-          <>
-            <button className="btn-bad" disabled={unlink.isPending} onClick={() => unlink.mutate()}>
-              Yes, unlink
-            </button>
-            <button className="btn-ghost" onClick={() => setConfirm(false)}>
-              Keep it
-            </button>
-          </>
-        ) : (
-          <button className="btn-bad" onClick={() => setConfirm(true)}>
+          <MenuItem
+            bad
+            onClick={async () => {
+              if (await confirm({ title: "Unlink your Bambu account?", body: `${BRAND.name} deletes its copy of the sign-in and stops watching your cloud printers. The printers and their history stay.`, action: "Unlink", bad: true })) unlink.mutate();
+            }}
+          >
             Unlink
-          </button>
-        )}
-      </div>
-    </div>
+          </MenuItem>
+        </Menu>
+      </SettingRow>
+      {a.status === "linked" && (
+        <>
+          <SettingRow
+            title={devices.data ? `${list.length} ${list.length === 1 ? "printer" : "printers"} on it` : "Printers on it"}
+            note={
+              devices.isLoading ? "Asking Bambu…" : devices.error ? <span className="text-status-bad">{devices.error.message}</span> : missing.length ? `${missing.map((d) => d.name).join(", ")} ${missing.length === 1 ? "isn't" : "aren't"} in ${BRAND.name} yet` : list.length ? `All of them are in ${BRAND.name}` : "None are bound to this account"
+            }
+          >
+            {list.length > 0 && !open && (
+              <button className="btn-ghost" aria-expanded={all} onClick={() => setAll(!all)}>
+                {all ? "Hide them" : "See them"}
+              </button>
+            )}
+          </SettingRow>
+          {all && list.map((d) => <DeviceRow key={d.serial} d={d} />)}
+          {all && list.length > 0 && <p className="py-3 text-[13px] text-fg-muted">Through the cloud {BRAND.name} sees status, progress, the AMS, errors and history. Controls, sending prints and the camera need LAN Only with Developer Mode.</p>}
+        </>
+      )}
+    </>
   );
 }
 
@@ -508,50 +546,38 @@ function DeviceRow({ d }: { d: Device }) {
   });
   const busy = attach.isPending || add.isPending || use.isPending || detach.isPending;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border px-3 py-2 text-sm">
-      <span className={`h-2 w-2 shrink-0 rounded-full ${d.online ? "bg-status-good" : "bg-fg-muted"}`} aria-label={d.online ? "online" : "offline"} title={d.online ? "Online" : "Offline"} />
-      <div className="min-w-0 flex-1">
-        <div className="font-medium">
-          {d.name} <span className="font-normal text-fg-muted">{d.productName ?? d.modelCode}</span>
-        </div>
-        <div className="text-xs text-fg-muted">
-          {d.attached ? (d.attached.using ? `Watched as ${d.attached.name}` : `Linked to ${d.attached.name}, not in use`) : d.sameSerial ? `Same printer as ${d.sameSerial.name} (on the LAN now)` : <span className="font-mono">{d.serial}</span>}
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {d.attached && !d.attached.using && (
-          <button className="btn-ghost" disabled={busy} onClick={() => use.mutate("cloud")}>
-            Watch through the cloud
+    <SettingRow
+      title={
+        <span className="flex flex-wrap items-center gap-x-2">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${d.online ? "bg-status-good" : "bg-fg-muted"}`} role="img" aria-label={d.online ? "Online" : "Offline"} />
+          {d.name}
+        </span>
+      }
+      note={`${d.productName ?? d.modelCode ?? "Printer"}, ${d.attached ? (d.attached.using ? `watched as ${d.attached.name}` : `linked to ${d.attached.name}, not in use`) : d.sameSerial ? `the same as ${d.sameSerial.name}, which is on your network now` : d.serial}`}
+    >
+      {d.attached && !d.attached.using && (
+        <button className="btn-ghost" disabled={busy} onClick={() => use.mutate("cloud")}>
+          Watch through the cloud
+        </button>
+      )}
+      {d.attached && (
+        <button className="btn-ghost" disabled={busy} onClick={() => detach.mutate()}>
+          Unlink
+        </button>
+      )}
+      {!d.attached && d.sameSerial && (
+        <button className="btn-ghost" disabled={busy} onClick={() => attach.mutate(d.sameSerial!.id)}>
+          Switch {d.sameSerial.name} to the cloud
+        </button>
+      )}
+      {!d.attached && !d.sameSerial && (
+        <>
+          {!d.libraryKey && <FilterSelect setting label="Printer model" value={model} onChange={setModel} options={[{ id: "", label: "Which model?" }, ...(lib.data ?? []).map((p) => ({ id: p.key, label: p.name }))]} />}
+          <button className="btn-white" disabled={busy || !model} onClick={() => add.mutate()}>
+            Add to {BRAND.name}
           </button>
-        )}
-        {d.attached && (
-          <button className="btn-ghost" disabled={busy} onClick={() => detach.mutate()}>
-            Unlink
-          </button>
-        )}
-        {!d.attached && d.sameSerial && (
-          <button className="btn-primary" disabled={busy} onClick={() => attach.mutate(d.sameSerial!.id)}>
-            Switch {d.sameSerial.name} to the cloud
-          </button>
-        )}
-        {!d.attached && !d.sameSerial && (
-          <>
-            {!d.libraryKey && (
-              <select className="input w-auto" value={model} onChange={(e) => setModel(e.target.value)} aria-label="Printer model">
-                <option value="">Which model?</option>
-                {lib.data?.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button className="btn-primary" disabled={busy || !model} onClick={() => add.mutate()}>
-              Add to {BRAND.name}
-            </button>
-          </>
-        )}
-      </div>
-    </div>
+        </>
+      )}
+    </SettingRow>
   );
 }

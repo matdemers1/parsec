@@ -614,7 +614,7 @@ export function RequestsTab() {
           </>
         ) : (
           <>
-            Anyone can ask at <span className="font-mono">/signup</span>. You'll get an alert here and on the channels set up under Settings → Alerts.
+            Anyone can ask at <span className="font-mono">/signup</span>. You'll get an alert here and on the channels set up under Settings → Messages.
           </>
         )}
       </Empty>

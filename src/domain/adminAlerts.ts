@@ -1,7 +1,7 @@
 import type { Sql } from "../db/index.ts";
 import { onAudit, type AuditInput } from "../auth/rbac.ts";
 import { ADMIN_ALERT_KINDS, type AdminAlertKind } from "../shared/alertKinds.ts";
-import { notifyUser } from "./admin.ts";
+import { notifyUser } from "./alerts.ts";
 import { BRAND } from "../brand.ts";
 
 /**
@@ -78,7 +78,7 @@ export function startAdminAlerts(deps: Deps) {
       const admins = await deps.sql<{ id: string }[]>`
         select u.id from users u where u.status = 'active' and user_can(u.id, 'admin.audit')
           and not exists (select 1 from admin_alert_mutes m where m.user_id = u.id and m.kind = ${a.kind})`;
-      for (const { id } of admins) await notifyUser(deps.sql, deps.secretKey, deps.baseUrl, id, { title: a.title, body: a.body, key: a.key }, `/admin/audit?entry=${e.id}`);
+      for (const { id } of admins) await notifyUser(deps.sql, deps, id, { title: a.title, body: a.body, key: a.key }, `/admin/audit?entry=${e.id}`);
     })().catch((err) => console.error("[admin alerts]", err));
   });
 }

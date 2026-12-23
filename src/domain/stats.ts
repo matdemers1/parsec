@@ -91,7 +91,7 @@ function energyOf(r: Record<string, unknown>): JobEnergy | null {
   return roughEnergy(s, String(r.model), material);
 }
 
-/** What electricity costs this person, $/kWh (Settings → Electricity), or the US average until they say. */
+/** What electricity costs this person, $/kWh (Settings → Costs), or the US average until they say. */
 export async function powerRate(sql: Sql, userId: string) {
   const [r] = await sql<{ power_rate: number | null }[]>`select power_rate from users where id = ${userId}`;
   return r?.power_rate != null ? { rate: Number(r.power_rate), set: true } : { rate: DEFAULT_POWER_RATE, set: false };

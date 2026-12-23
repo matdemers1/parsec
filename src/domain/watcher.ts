@@ -12,7 +12,7 @@ import { diag, Throttle } from "./diag.ts";
 import { hostsFor, maskEmail, type Region } from "../bambu/cloud.ts";
 import { config } from "../config.ts";
 import { capabilities, edition } from "../edition.ts";
-import { notifyUser } from "./admin.ts";
+import { notifyUser } from "./alerts.ts";
 import { accessToken, markNeedsSignIn } from "./bambuAccounts.ts";
 import { relayHub } from "./relay.ts";
 import { askForEverything, backoffMs, connectPrinter, isLanHost, lanError, peerFingerprint } from "../lan/bambu.ts";
@@ -298,7 +298,7 @@ export { lanError };
 
 /** The same for Bambu's cloud broker. */
 export function cloudError(message: string): string {
-  if (refusedLogin(message)) return `Bambu's cloud refused ${BRAND.name}'s sign-in: sign in to Bambu again in Settings → Bambu account`;
+  if (refusedLogin(message)) return `Bambu's cloud refused ${BRAND.name}'s sign-in: sign in to Bambu again in Settings → Connections`;
   if (/connack timeout|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/.test(message)) return `couldn't reach Bambu's cloud (${message}); ${BRAND.name} keeps trying`;
   return `Bambu's cloud: ${message}`;
 }
@@ -510,7 +510,7 @@ export function startWatcher(
     const token = accessToken({ access_token: a.access_token, status: a.status }, secretKey);
     const uid = a.bambu_uid;
     if (!token || !uid) {
-      for (const p of a.printers) void setStatus(p.printer_id, false, !token ? "sign in to Bambu again in Settings → Bambu account" : `${BRAND.name} doesn't know this Bambu account's id yet; it checks again within 6 hours`);
+      for (const p of a.printers) void setStatus(p.printer_id, false, !token ? "sign in to Bambu again in Settings → Connections" : `${BRAND.name} doesn't know this Bambu account's id yet; it checks again within 6 hours`);
       return null;
     }
     const target = opts.cloud ?? {};
@@ -560,7 +560,7 @@ export function startWatcher(
         c.ended = true;
         client.end(true);
         void markNeedsSignIn(sql, a.id, `Bambu's cloud refused ${BRAND.name}'s sign-in`)
-          .then(() => notifyUser(sql, secretKey, config.baseUrl, a.user_id, { title: "Sign in to Bambu again", body: `Bambu's cloud stopped accepting ${BRAND.name}'s sign-in, so your cloud printers aren't being watched.`, key: `bambu-signin:${a.id}` }, "/account#bambu"))
+          .then(() => notifyUser(sql, { secretKey, baseUrl: config.baseUrl }, a.user_id, { title: "Sign in to Bambu again", body: `Bambu's cloud stopped accepting ${BRAND.name}'s sign-in, so your cloud printers aren't being watched.`, key: `bambu-signin:${a.id}` }, "/account#bambu"))
           .catch((err) => log(`[watch] Bambu account ${a.id}: ${(err as Error).message}`));
       }
     });

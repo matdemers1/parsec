@@ -4,7 +4,8 @@ import { Link } from "react-router-dom";
 import { api, type RelayView } from "../lib/api.ts";
 import { ago } from "../lib/format.ts";
 import { useToast } from "../lib/toast.tsx";
-import { Pill } from "./ui.tsx";
+import { Icon } from "./icons.tsx";
+import { Pill, SettingRow, SettingsCard } from "./ui.tsx";
 import { BRAND } from "../lib/brand.ts";
 import { useAsk } from "./dialog.tsx";
 
@@ -30,7 +31,7 @@ function useLeft(until: string | null) {
   return until ? Math.max(0, Math.round((new Date(until).getTime() - now) / 1000)) : 0;
 }
 
-/** Settings → Relays: pair one with a one-time code, see whether each is connected and what it reaches, remove one. */
+/** Settings → Connections: pair one with a one-time code, see whether each is connected and what it reaches, remove one. */
 export function Relays() {
   const { confirm } = useAsk();
   const qc = useQueryClient();
@@ -63,75 +64,72 @@ export function Relays() {
     }
   }, [count, code, seen, relays.data, toast]);
   return (
-    <section id="relays" className="card scroll-mt-20 space-y-3 p-4">
-      <div>
-        <h2 className="text-base font-semibold">Relays</h2>
-        <p className="text-sm text-fg-muted">
-          A relay is a small program on a computer at home (a Raspberry Pi, a NAS, an always-on Mac) that talks to your printers over your own network and keeps one connection out to {BRAND.name}. Your printers' access codes stay on the relay; {BRAND.name} never sees them and never reaches into your network.
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="btn-primary" disabled={pair.isPending} onClick={() => pair.mutate()}>
+    <SettingsCard
+      id="relays"
+      title="Relays"
+      note={`A small program on a computer at home that reaches printers ${BRAND.name} can't. Their access codes stay on it.`}
+      right={
+        <button className="btn-ghost" disabled={pair.isPending} onClick={() => pair.mutate()}>
+          <Icon name="plus" className="h-4 w-4" />
           Pair a relay
         </button>
-        {code && left > 0 && (
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="rounded-lg border border-edge bg-surface-sunken px-3 py-1.5 font-mono text-lg tracking-widest" aria-label="Pairing code">
+      }
+    >
+      {code &&
+        (left > 0 ? (
+          <SettingRow title="Type this into the relay" note={`Works once, for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} more`}>
+            <span className="rounded-xl bg-surface-sunken px-4 py-2 font-mono text-lg tracking-widest" aria-label="Pairing code">
               {code.code}
             </span>
-            <span className="text-fg-muted">
-              Type it into the relay. Works once, for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} more.
+          </SettingRow>
+        ) : (
+          <SettingRow title="That code ran out" note="Pair again for a new one" />
+        ))}
+      {relays.data?.map((r) => (
+        <SettingRow
+          key={r.id}
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              {r.name}
+              <Pill tone={r.connected ? "good" : "bad"} dot>
+                {r.connected ? "Connected" : r.lastSeenAt ? `Last seen ${ago(r.lastSeenAt)}` : "Never connected"}
+              </Pill>
             </span>
-          </div>
-        )}
-        {code && left === 0 && <span className="text-sm text-fg-muted">That code ran out. Pair again for a new one.</span>}
-      </div>
-      {relays.data && relays.data.length > 0 && (
-        <ul className="divide-y divide-edge rounded-xl border border-edge text-sm">
-          {relays.data.map((r) => (
-            <li key={r.id} className="space-y-2 px-3 py-2.5">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${r.connected ? "bg-status-good" : "bg-status-bad"}`} aria-hidden />
-                <span className="font-semibold">{r.name}</span>
-                <span className="text-xs text-fg-muted">
-                  {r.connected ? "connected" : r.lastSeenAt ? `last seen ${ago(r.lastSeenAt)}` : "never connected"}
-                  {r.version && ` · version ${r.version}`}
+          }
+          note={
+            <span className="block space-y-0.5">
+              {r.version && <span className="block">Version {r.version}</span>}
+              {r.printers.length === 0 && <span className="block">It hasn't found any printers yet</span>}
+              {r.printers.map((p) => (
+                <span key={p.serial} className="block">
+                  {p.printerId ? (
+                    <>
+                      Reaches{" "}
+                      <Link className="link" to="/printers">
+                        {p.printerName}
+                      </Link>
+                    </>
+                  ) : (
+                    `Found ${p.name ?? modelLabel(p.model) ?? "a printer"} (${p.serial}). To use it, pick this relay under Connection on the printer's page.`
+                  )}
+                  {p.connected === false && <span className="text-status-warn">, {p.error ?? "but it can't reach it now"}</span>}
                 </span>
-                <button
-                  className="btn-ghost btn-sm ml-auto text-status-bad"
-                  disabled={remove.isPending}
-                  onClick={async () => {
-                    if (await confirm({ title: `Remove ${r.name}?`, body: "Its secret stops working at once, and the printers it carries go back to showing the plan.", action: "Remove relay", bad: true })) remove.mutate(r.id);
-                  }}
-                >
-                  Remove
-                </button>
-              </div>
-              {r.printers.length === 0 ? (
-                <p className="text-xs text-fg-muted">It hasn't listed any printers yet.</p>
-              ) : (
-                <ul className="space-y-1 pl-5 text-xs">
-                  {r.printers.map((p) => (
-                    <li key={p.serial} className="flex flex-wrap items-center gap-x-2">
-                      <span className="text-fg-secondary">{p.name ?? modelLabel(p.model) ?? "Printer"}</span>
-                      <span className="font-mono text-fg-muted">{p.serial}</span>
-                      {p.printerId ? (
-                        <Link className="text-accent-teal" to="/printers">
-                          is {p.printerName} in {BRAND.name}
-                        </Link>
-                      ) : (
-                        <span className="text-fg-muted">not in {BRAND.name} yet: pick this relay in a printer's connection settings</span>
-                      )}
-                      {p.connected === false && <span className="text-status-warn">· {p.error ?? "the relay can't reach it"}</span>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+              ))}
+            </span>
+          }
+        >
+          <button
+            className="btn-bad"
+            disabled={remove.isPending}
+            onClick={async () => {
+              if (await confirm({ title: `Remove ${r.name}?`, body: "Its secret stops working at once, and the printers it carries go back to showing the plan.", action: "Remove relay", bad: true })) remove.mutate(r.id);
+            }}
+          >
+            Remove
+          </button>
+        </SettingRow>
+      ))}
+    </SettingsCard>
   );
 }
 
@@ -170,8 +168,8 @@ export function RelayPicker({ printerId, name, current, onDone }: { printerId: n
     return (
       <p className="text-sm text-status-warn">
         Pair a relay first:{" "}
-        <Link className="underline" to="/account#relays">
-          Settings → Relays
+        <Link className="underline" to="/account/connections#relays">
+          Settings, Connections
         </Link>
         .
       </p>

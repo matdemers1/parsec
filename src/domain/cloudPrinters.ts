@@ -36,9 +36,9 @@ export function libraryKeyFor(d: Pick<Device, "productName" | "modelCode">, lib:
 
 async function linkedAccount(sql: Sql, secretKey: string, userId: string) {
   const a = await accountRow(sql, userId);
-  if (!a) throw new NotFound("link your Bambu account first (Settings → Bambu account)");
+  if (!a) throw new NotFound("link your Bambu account first (Settings → Connections)");
   const token = accessToken(a, secretKey);
-  if (!token) throw new Forbidden("sign in to Bambu again first (Settings → Bambu account)");
+  if (!token) throw new Forbidden("sign in to Bambu again first (Settings → Connections)");
   return { a, token };
 }
 

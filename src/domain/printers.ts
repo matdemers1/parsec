@@ -165,8 +165,8 @@ export async function setConnection(sql: Sql, userId: string, id: number, kind: 
   }
   if (kind === "cloud") {
     const [c] = await sql<{ status: string }[]>`select a.status from printer_cloud c join bambu_accounts a on a.id = c.bambu_account_id where c.printer_id = ${id}`;
-    if (!c) throw new Forbidden("attach it to a printer on your Bambu account first (Settings → Bambu account)");
-    if (c.status !== "linked") throw new Forbidden("sign in to Bambu again first (Settings → Bambu account)");
+    if (!c) throw new Forbidden("attach it to a printer on your Bambu account first (Settings → Connections)");
+    if (c.status !== "linked") throw new Forbidden("sign in to Bambu again first (Settings → Connections)");
   }
   if (kind === "relay") {
     const [r] = await sql`select 1 from printer_relay pr join relays y on y.id = pr.relay_id where pr.printer_id = ${id} and y.revoked_at is null`;

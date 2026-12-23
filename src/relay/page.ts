@@ -74,11 +74,11 @@ export function startPage(relay: Relay, discovery: Discovery, opts: { port: numb
       if (url.pathname === "/api/pair") {
         if (!b.server || !b.code) return done(null, "the Parsec address and the pairing code are both needed", 400);
         await relay.pair(b.server, b.code, b.name);
-        return done("Paired. Parsec now lists this relay in Settings → Relays.", null);
+        return done("Paired. Parsec now lists this relay in Settings → Connections.", null);
       }
       if (url.pathname === "/api/unpair") {
         relay.unpair();
-        return done("Unpaired. Remove it in Parsec's Settings → Relays too.", null);
+        return done("Unpaired. Remove it in Parsec's Settings → Connections too.", null);
       }
       if (url.pathname === "/api/printers") {
         const found = b.serial ? discovery.get(b.serial) : undefined;
@@ -114,7 +114,7 @@ function html(s: RelayStatus, d: Discovery, q: URLSearchParams): string {
        ${s.parsec.error && !s.parsec.connected ? `<p class="why">${esc(s.parsec.error)}</p>` : ""}
        <details><summary>Pair with another Parsec</summary>${pairForm(s.server)}</details>
        <form method="post" action="/api/unpair" onsubmit="return confirm('Unpair this relay? Parsec stops seeing its printers.')"><button class="quiet">Unpair</button></form>`
-    : `${s.parsec.error ? `<p class="why">${esc(s.parsec.error)}</p>` : ""}<p>In Parsec, open <b>Settings → Relays</b> and choose <b>Pair a relay</b>. Type the code it shows here.</p>${pairForm(null)}`;
+    : `${s.parsec.error ? `<p class="why">${esc(s.parsec.error)}</p>` : ""}<p>In Parsec, open <b>Settings → Connections</b> and choose <b>Pair a relay</b>. Type the code it shows here.</p>${pairForm(null)}`;
   const printers = s.printers.length
     ? `<table><tr><th>Printer</th><th>Address</th><th>Status</th><th></th></tr>${s.printers
         .map(

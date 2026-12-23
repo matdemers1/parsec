@@ -217,6 +217,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/me/sessions/end-others": on("signed-in", "session.others_revoked"),
   "PUT /api/me/alerts": on("signed-in", "me.settings_changed"),
   "POST /api/me/alerts/devices": on("signed-in", "me.settings_changed"),
+  "PATCH /api/me/alerts/devices/:id": on("signed-in", "me.settings_changed"),
   "DELETE /api/me/alerts/devices/:id": on("signed-in", "me.settings_changed"),
   "POST /api/me/alerts/test": quiet("signed-in", "sends a test alert to yourself"),
   "PUT /api/me/hands-on": on("signed-in", "me.settings_changed"),

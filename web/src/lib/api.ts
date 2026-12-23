@@ -370,6 +370,7 @@ export interface Session {
   authenticated: boolean;
   user?: { id: string; email: string; displayName: string };
   hasPassword?: boolean;
+  passwordChangedAt?: string | null;
   /** How they print (PARSEC-T-39.3): the plate's file from Bambu Studio, or started from here. */
   printFrom?: "studio" | "app";
   totpEnrolled?: boolean;

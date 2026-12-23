@@ -29,7 +29,7 @@ A device per printer, with:
 
 1. Copy `custom_components/parsec` into your Home Assistant `config/custom_components/` folder, and restart Home
    Assistant.
-2. In Parsec, make a token under **Account → API and Claude**. **Read only** is enough for everything but the chamber
+2. In Parsec, make a token under **Settings → Connections**, on the Home Assistant card. **Read only** is enough for everything but the chamber
    light.
 3. In Home Assistant, **Settings → Devices and services → Add integration → Parsec**, then enter Parsec's address and
    the token.

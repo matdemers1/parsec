@@ -182,7 +182,7 @@ function Cost({ data, jobs, printers, from, colourOf, onPick }: Props) {
       <section className="card grid grid-cols-2 gap-5 px-6 py-5 lg:grid-cols-4" aria-label="In figures">
         <Fig label="In all" value={money(t.cost)} note={t.each === null ? undefined : `${money(t.each)} a print`} />
         <Fig label="Filament" value={money(t.filament)} note={`${kg(t.grams)} of it`} />
-        <Fig label="Power" value={money(t.power)} note={<>{kwh(wh)} at ${rate.toFixed(2)}. <Link className="link" to="/account">Change it</Link></>} />
+        <Fig label="Power" value={money(t.power)} note={<>{kwh(wh)} at ${rate.toFixed(2)}. <Link className="link" to="/account#electricity">Change it</Link></>} />
         <Fig label="On prints that failed" value={money(wasted)} note="Not counted in the others" />
       </section>
       <Grid>

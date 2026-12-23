@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { isNewTo, markSeen, RELEASES, VERSION } from "../lib/whatsNew.ts";
-import { BRAND } from "../lib/brand.ts";
+import { PageHead, Segmented } from "../components/ui.tsx";
 
 /** `code` and **bold**, the only inline marks CHANGELOG.md uses. */
 function inline(text: string): ReactNode[] {
@@ -21,8 +21,12 @@ function inline(text: string): ReactNode[] {
 
 const day = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 
+const KINDS = { New: "text-status-good", Better: "text-fg", Fixed: "text-status-warn", "Behind the scenes": "text-fg-muted" } as const;
+type Kind = "All" | "New" | "Better" | "Fixed";
+
+/** What changed in each version, newest first (PARSEC-T-46.1), from CHANGELOG.md. */
 export default function Changes() {
-  // What this browser had seen before opening the page: those versions get a "New" mark, this visit only.
+  // What this browser had seen before opening the page: those versions get a "New to you", this visit only.
   const [seenBefore] = useState(() => {
     try {
       return localStorage.getItem("parsec.seenVersion");
@@ -31,37 +35,45 @@ export default function Changes() {
     }
   });
   useEffect(() => markSeen(), []);
+  const [kind, setKind] = useState<Kind>("All");
+  const [all, setAll] = useState(false);
+  const fits = RELEASES.map((r) => ({ ...r, sections: r.sections.filter((s) => kind === "All" || s.title === kind) })).filter((r) => r.sections.length || (kind === "All" && r.note));
+  const shown = all ? fits : fits.slice(0, 5);
   return (
-    <div className="max-w-3xl space-y-6">
-      <header className="space-y-1">
-        <h1 className="title">What's new</h1>
-        <p className="text-sm text-fg-muted">
-          You're on {BRAND.name} <span className="font-mono text-fg">{VERSION}</span>. Newest changes first.
-        </p>
-      </header>
-      {RELEASES.map((r) => (
-        <section key={r.version} className="card space-y-4 p-5" aria-labelledby={`v${r.version}`}>
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 id={`v${r.version}`} className="font-mono text-lg font-semibold">
-              {r.version}
-            </h2>
-            <span className="text-sm text-fg-muted">{day(r.date)}</span>
-            {r.version === VERSION && <span className="chip border-accent-teal/50 text-accent-teal">This version</span>}
-            {seenBefore && isNewTo(r.version, seenBefore) && <span className="chip border-accent-ginger/50 text-accent-ginger">New to you</span>}
-          </div>
-          {r.note && <p className="text-sm text-fg-secondary">{inline(r.note)}</p>}
-          {r.sections.map((s) => (
-            <div key={s.title} className="space-y-1.5">
-              <h3 className="label">{s.title}</h3>
-              <ul className="list-disc space-y-1.5 pl-5 text-sm text-fg-secondary marker:text-fg-muted">
-                {s.items.map((item, i) => (
-                  <li key={i}>{inline(item)}</li>
-                ))}
-              </ul>
+    <div className="space-y-5">
+      <PageHead title="What's new" sub={`You're on ${VERSION}.`} />
+      <Segmented label="Show" value={kind} onChange={setKind} options={(["All", "New", "Better", "Fixed"] as const).map((id) => ({ id, label: id }))} />
+      <div className="card divide-y divide-edge">
+        {shown.map((r) => (
+          <section key={r.version} aria-labelledby={`v${r.version}`} className="grid gap-x-8 gap-y-4 px-6 py-6 md:grid-cols-[9rem_minmax(0,1fr)]">
+            <div className="space-y-0.5">
+              <h2 id={`v${r.version}`} className="text-lg font-semibold tabular">
+                {r.version}
+              </h2>
+              <p className="text-[13px] text-fg-secondary">{day(r.date)}</p>
+              {seenBefore && isNewTo(r.version, seenBefore) && <p className="text-[13px] font-semibold text-status-good">New to you</p>}
             </div>
-          ))}
-        </section>
-      ))}
+            <div className="max-w-3xl space-y-4">
+              {r.note && kind === "All" && <p className="text-[15px] text-fg-secondary">{inline(r.note)}</p>}
+              {r.sections.map((s) => (
+                <div key={s.title} className="grid gap-x-4 gap-y-1.5 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
+                  <h3 className={`text-[13px] font-semibold leading-6 ${KINDS[s.title as keyof typeof KINDS] ?? ""}`}>{s.title === "Behind the scenes" ? "Behind" : s.title}</h3>
+                  <ul className="space-y-2 text-[15px] leading-6">
+                    {s.items.map((item, i) => (
+                      <li key={i}>{inline(item)}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+      {fits.length > shown.length && (
+        <button className="btn-quiet" onClick={() => setAll(true)}>
+          Older versions
+        </button>
+      )}
     </div>
   );
 }

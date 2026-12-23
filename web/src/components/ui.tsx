@@ -310,11 +310,9 @@ export function SettingsCard({ title, note, right, id, children }: { title?: Rea
     <section id={id} className="card scroll-mt-20 px-6 pb-3 pt-5">
       {(title || right) && (
         <div className="mb-1 flex flex-wrap items-center gap-3">
-          <div className="min-w-0 flex-1">
-            {title && <h2 className="section">{title}</h2>}
-            {note && <p className="text-[13px] text-fg-secondary">{note}</p>}
-          </div>
+          {title && <h2 className="section min-w-0 flex-1">{title}</h2>}
           {right}
+          {note && <p className="basis-full text-[13px] text-fg-secondary max-sm:-mt-1">{note}</p>}
         </div>
       )}
       <div className="divide-y divide-edge">{children}</div>

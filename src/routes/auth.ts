@@ -67,7 +67,7 @@ export async function attachAuth(c: Context<Env>, next: Next) {
   // A relay's secret (PARSEC-T-23.4) is never a user: only the relay routes read it, and only on /api/relay.
   if (bearer?.startsWith(RELAY_PREFIX)) return c.req.path.startsWith("/api/relay/") ? next() : c.json({ error: "a relay's secret only works for the relay itself" }, 401);
   if (bearer) {
-    const t = await resolveToken(sql, bearer);
+    const t = await resolveToken(sql, bearer, c.req.header("user-agent") ?? null);
     if (!t) return c.json({ error: "that API token isn't valid (revoked, expired or mistyped)" }, 401);
     // A token can't step around two-factor the rules require: once it's due, the account sets it up in the browser first.
     if (t.twoFactorDue && t.twoFactorDue.getTime() <= Date.now()) return c.json({ error: "this account has to set up two-factor sign-in in the browser before its API tokens work" }, 401);
@@ -290,8 +290,8 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const due = c.get("twoFactorDue") ?? null;
     const m = await maintenanceState(sql);
     const [roleRow] = await sql<{ name: string }[]>`select r.name from users u join roles r on r.id = u.role where u.id = ${userId}`;
-    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; role: SiteRole; print_from: "studio" | "app" }[]>`
-      select u.print_from, u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.role,
+    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; password_at: Date | null; linked: number; role: SiteRole; print_from: "studio" | "app" }[]>`
+      select u.print_from, u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, c.password_updated_at as password_at, u.role,
         (select count(*)::int from identities i where i.user_id = u.id) as linked
       from users u left join credentials c on c.user_id = u.id where u.id = ${userId}`;
     return c.json({
@@ -300,6 +300,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
       // How they like to print (PARSEC-T-39.3): the plate's file for Bambu Studio, or started from here.
       printFrom: u.print_from,
       hasPassword: u.has_password === true,
+      passwordChangedAt: u.has_password ? u.password_at : null,
       totpEnrolled: u.totp !== null,
       d3AuthLinked: u.linked > 0,
       role: u.role,

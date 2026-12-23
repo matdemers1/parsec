@@ -6,7 +6,7 @@ import { api, type ProjectInfo, type ProjectListItem } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 import { projectColour } from "../lib/projectColour.ts";
 import { seesAdmin, useSession } from "../lib/session.tsx";
-import { TwoStep } from "../pages/Account.tsx";
+import { TwoStep } from "./TwoStep.tsx";
 import { useToday } from "../lib/today.ts";
 import { AccountButton, Avatar, useWho } from "./Account.tsx";
 import { Dialog, dialogOpen } from "./dialog.tsx";
@@ -254,7 +254,7 @@ function AppShell() {
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, []);
-  // Links to a section (/dropoffs#trench-run, /account#security): scroll to it once the page has drawn it.
+  // Links to a section (/dropoffs#trench-run, /account/connections#bambu): scroll to it once the page has drawn it.
   useEffect(() => {
     if (!loc.hash) return;
     const id = decodeURIComponent(loc.hash.slice(1));

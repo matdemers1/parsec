@@ -23,7 +23,7 @@ export type ConnectionKind = "none" | "lan" | "cloud" | "relay";
 
 /** How printers connect on hosted Parsec (PARSEC-T-23.1): not directly, not through Bambu's cloud, but a relay. */
 export const HOSTED_PRINTERS =
-  `On hosted ${BRAND.name}, printers connect through a ${BRAND.name} relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Relays, or download a plate and print it from Bambu Studio or Handy, then tick it off here.`;
+  `On hosted ${BRAND.name}, printers connect through a ${BRAND.name} relay on your own network, not directly or through Bambu's cloud. Pair one in Settings → Connections, or download a plate and print it from Bambu Studio or Handy, then tick it off here.`;
 
 export function HostedPrintersNote({ className = "" }: { className?: string }) {
   return <p className={`text-sm text-fg-secondary ${className}`}>{HOSTED_PRINTERS}</p>;
@@ -283,8 +283,8 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
           {want === "cloud" && !c && (
             <p className="text-status-warn">
               First link {name} to its Bambu printer:{" "}
-              <Link className="underline" to="/account#bambu">
-                Settings → Bambu account
+              <Link className="underline" to="/account/connections#bambu">
+                Settings, Connections
               </Link>
               .
             </p>
@@ -324,7 +324,7 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
               {c.accountStatus !== "linked" && (
                 <>
                   {" · "}
-                  <Link className="text-status-warn underline" to="/account#bambu">
+                  <Link className="text-status-warn underline" to="/account/connections#bambu">
                     sign in to Bambu again
                   </Link>
                 </>
@@ -333,8 +333,8 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
           ) : (
             <p className="text-fg-muted">
               Not linked to a Bambu printer yet.{" "}
-              <Link className="text-accent-teal" to="/account#bambu">
-                Settings → Bambu account
+              <Link className="text-accent-teal" to="/account/connections#bambu">
+                Settings, Connections
               </Link>{" "}
               lists the printers on your account.
             </p>

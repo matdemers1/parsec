@@ -40,7 +40,7 @@ export default function Invite() {
       await api("/api/auth/signup", { method: "POST", json: { invite: token, email, password, displayName: name, human } });
       await qc.invalidateQueries();
       // Straight to two-factor: GL-001 wants password + TOTP.
-      nav("/account#security");
+      nav("/account/security");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong");
       setTries((t) => t + 1); // a Turnstile answer works once

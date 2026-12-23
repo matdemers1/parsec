@@ -14,7 +14,7 @@ import { replan } from "./domain/service.ts";
 import { backendFromEnv, setSliceSeedDir, startSliceWorker } from "./domain/slicing.ts";
 import { loadCatalogue } from "./domain/bambuProfiles.ts";
 import { checkInPath, printerEvents, startWatcher } from "./domain/watcher.ts";
-import { notify, type Alert } from "./domain/alerts.ts";
+import { notify, startQuietHours, type Alert } from "./domain/alerts.ts";
 import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
 import { RawArchive } from "./domain/history.ts";
 import { relayHub } from "./domain/relay.ts";
@@ -82,6 +82,8 @@ if (process.env.PARSEC_WATCH !== "off") {
 }
 // Alerts (PARSEC-T-17.6): what the watcher sees go to each printer's owner by Bark and browser notification.
 printerEvents.on("alerts", (printerId: number, alerts: Alert[]) => void notify(sql, config.secretKey, config.baseUrl, printerId, alerts, console.log, (job) => checkInPath(sql, printerId, job)));
+// What waited out someone's quiet hours goes to them when those end (PARSEC-T-46.1).
+startQuietHours(sql, { secretKey: config.secretKey, baseUrl: config.baseUrl });
 // Live camera (PARSEC-T-17.3): off unless GO2RTC_URL points at the camera service.
 if (caps.camera) startCameraSync(sql, config.secretKey);
 process.on("unhandledRejection", (e) => log.error({ component: "unhandled", err: e }, "unhandled rejection"));

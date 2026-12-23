@@ -121,7 +121,7 @@ export class Relay {
 
   // ---------- pairing ----------
 
-  /** Trade a one-time code from Parsec (Settings → Relays) for this relay's secret, and connect. */
+  /** Trade a one-time code from Parsec (Settings → Connections) for this relay's secret, and connect. */
   async pair(server: string, code: string, name?: string) {
     const origin = serverOrigin(server);
     const res = await fetch(`${origin}/api/relay/pair`, {

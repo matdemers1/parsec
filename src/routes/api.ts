@@ -2043,9 +2043,10 @@ function accountRoutes() {
     const userId = c.get("userId")!;
     const s2 = await alertSettings(sql, config.secretKey, userId);
     const b = s2.barkUrl ? parseBarkUrl(s2.barkUrl) : null;
-    const devices = await sql`select id, label, created_at as "createdAt", last_ok_at as "lastOkAt" from push_subscriptions where user_id = ${userId} order by id`;
+    // `mark` lets a browser find its own row: a fingerprint of the address only it knows.
+    const devices = await sql`select id, label, channels, left(encode(sha256(endpoint::bytea), 'hex'), 16) as mark, created_at as "createdAt", last_ok_at as "lastOkAt" from push_subscriptions where user_id = ${userId} order by id`;
     // The key never comes back: only which server it's on.
-    return c.json({ bark: { set: !!s2.barkUrl, server: b?.origin ?? null, ...s2.bark }, web: s2.web, devices, vapidPublicKey: (await vapidKeys(sql, config.secretKey)).publicKey });
+    return c.json({ bark: { set: !!s2.barkUrl, server: b?.origin ?? null, ...s2.bark }, quiet: s2.quiet, tz: (await handsOn(sql, userId)).tz, devices, vapidPublicKey: (await vapidKeys(sql, config.secretKey)).publicKey });
   });
 
   const Channels = z.object({ errors: z.boolean(), failed: z.boolean(), finished: z.boolean() });
@@ -2054,7 +2055,12 @@ function accountRoutes() {
       .object({
         barkUrl: z.union([z.null(), z.string().trim().max(500).refine((u) => parseBarkUrl(u) !== null, "paste the Bark push URL: https://your-bark-server/your-device-key")]).optional(),
         bark: Channels.optional(),
-        web: Channels.optional(),
+        // Quiet hours (PARSEC-T-46.1), in minutes after midnight in their own time zone; null turns them off.
+        quiet: z
+          .object({ from: z.number().int().min(0).max(1439), to: z.number().int().min(0).max(1439), through: z.array(z.enum(["errors", "failed", "finished"])).max(3) })
+          .refine((q) => q.from !== q.to, "quiet hours start and end at different times")
+          .nullable()
+          .optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
@@ -2072,6 +2078,16 @@ function accountRoutes() {
     return c.json({ ok: true });
   });
 
+  /** What one browser or phone hears about, or its name (PARSEC-T-46.1). */
+  r.patch("/me/alerts/devices/:id", requireUser, async (c) => {
+    const b = z.object({ channels: Channels.optional(), label: z.string().trim().min(1).max(80).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const [d] = await sql`
+      update push_subscriptions set channels = coalesce(${b.data.channels ? sql.json(b.data.channels) : null}, channels), label = coalesce(${b.data.label ?? null}, label)
+      where id = ${Number(param(c, "id"))} and user_id = ${c.get("userId")!} returning id`;
+    return d ? c.json({ ok: true }) : c.json({ error: "no such browser" }, 404);
+  });
+
   r.delete("/me/alerts/devices/:id", requireUser, async (c) => {
     await sql`delete from push_subscriptions where id = ${Number(param(c, "id"))} and user_id = ${c.get("userId")!}`;
     return c.json({ ok: true });
@@ -2079,7 +2095,7 @@ function accountRoutes() {
 
   /** A test alert on one channel, so you know it arrives. */
   r.post("/me/alerts/test", requireUser, async (c) => {
-    const b = z.object({ channel: z.enum(["bark", "web"]) }).safeParse(await body(c));
+    const b = z.object({ channel: z.enum(["bark", "web"]), device: z.number().int().optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     const userId = c.get("userId")!;
     const test = { kind: "errors" as const, title: `${BRAND.name}: test alert`, body: "Printer errors, failed prints and finished plates will look like this.", key: `test:${Date.now()}` };
@@ -2090,7 +2106,7 @@ function accountRoutes() {
         await sendBark(s2.barkUrl, test, `${config.baseUrl}/printers`);
         return c.json({ ok: true });
       }
-      const n = await sendWeb(sql, config.secretKey, config.baseUrl, userId, test, `${config.baseUrl}/printers`);
+      const n = await sendWeb(sql, config.secretKey, config.baseUrl, userId, test, `${config.baseUrl}/printers`, { device: b.data.device });
       return n ? c.json({ ok: true, devices: n }) : c.json({ error: "no browser took it: turn on notifications on this device first" }, 409);
     } catch (e) {
       return c.json({ error: `Not sent: ${(e as Error).message}` }, 502);

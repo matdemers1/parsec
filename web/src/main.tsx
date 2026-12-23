@@ -9,7 +9,9 @@ import { You } from "./components/Account.tsx";
 import { AskProvider } from "./components/dialog.tsx";
 import { ToastProvider } from "./lib/toast.tsx";
 import { installDiagnostics } from "./lib/diag.ts";
-import Account from "./pages/Account.tsx";
+import MySettings from "./pages/settings/Settings.tsx";
+import Hours from "./pages/settings/Hours.tsx";
+import Messages from "./pages/settings/Messages.tsx";
 import Steps from "./pages/project/Steps.tsx";
 import Changes from "./pages/Changes.tsx";
 import Booklet from "./pages/project/Booklet.tsx";
@@ -114,7 +116,10 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/printers/new" element={<AddPrinter />} />
                 <Route path="/printers/:code" element={<PrinterPage />} />
                 <Route path="/dropoffs" element={<DropOffs />} />
-                <Route path="/account" element={<Account />} />
+                <Route path="/account" element={<MySettings />} />
+                <Route path="/account/hours" element={<Hours />} />
+                <Route path="/account/messages" element={<Messages />} />
+                <Route path="/account/:tab" element={<MySettings />} />
                 <Route path="/you" element={<You />} />
                 <Route path="/changes" element={<Changes />} />
                 <Route path="/admin" element={<Admin />} />

@@ -29,7 +29,7 @@ export function AddPrinter() {
         <div className={`grid items-start gap-4 ${caps.bambuCloud ? "xl:grid-cols-[minmax(0,1.38fr)_minmax(0,1fr)]" : "max-w-2xl"}`}>
           {caps.bambuCloud && (
             <section className="card p-6">
-              <BambuAccount embedded />
+              <BambuAccount />
             </section>
           )}
           <div className="space-y-4">

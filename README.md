@@ -103,6 +103,9 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   through every waiting plate; failed pieces are queued to print again in one re-plan while the plate keeps them as
   printed. "Ask me in an hour" puts it off, with a banner until it's answered. Any finished plate also has "Print pieces
   again". `GET /api/check-ins`, `POST plates/:id/check-in`, MCP `check_in_plate`.
+- **Messages** (Settings → Messages): a stopped or failed print, a printer that needs you, a finished plate, by browser
+  notification or [Bark](https://bark.day.app). Each phone and browser picks its own. Quiet hours hold what isn't
+  urgent and send it as one message when they end.
 - **On the printer**: LAN Only mode plus Developer Mode (current firmware). That disconnects it from Bambu Cloud and the
   Handy app; prints go from Bambu Studio on the local network.
 
@@ -136,13 +139,13 @@ One codebase, two editions, picked per install by `PARSEC_EDITION`:
 
 Hosted accounts have a plan (P-23, T-23.2): **Basic** plans, slices and tracks; **Farm** adds live printers, up to an
 allowance (10 unless set). A printer goes by its owner's plan. An admin sets plans in Admin → People until billing
-exists; Settings → Plan shows yours. Self-hosted Parsec has no plans.
+exists; Settings → Sign-in shows yours. Self-hosted Parsec has no plans.
 
 Many customers share one hosted server (T-23.3): project addresses get a short random ending, nobody sees a list of
 anyone else's projects, and the root has no project of its own. Colors you add are yours in either edition.
 
 A **relay** (T-23.4, both editions) is a small program on your own network that holds your printers' access codes,
-talks to them over the LAN, and keeps one connection out to Parsec: pair it in Settings → Relays with a one-time code,
+talks to them over the LAN, and keeps one connection out to Parsec: pair it in Settings → Connections with a one-time code,
 then pick it in a printer's connection settings. Status, controls, sends, history and alerts work as over the LAN; the
 camera and the printer's storage don't come through yet. The protocol is in docs/API.md.
 
@@ -158,7 +161,7 @@ curl -fsSL https://raw.githubusercontent.com/matdemers1/parsec/main/relay/instal
 
 That installs Docker if it's missing and runs the relay with host networking (it hears printers announce themselves
 on UDP 2021), starting with the machine; running it again updates it. Then open `http://<the machine>:8796`, the
-relay's setup page: pair it with the code from Parsec's Settings → Relays, and add printers (the ones it found, or by
+relay's setup page: pair it with the code from Parsec's Settings → Connections, and add printers (the ones it found, or by
 address) with their access codes. The same from a shell: `docker exec parsec-relay parsec-relay pair|add|remove|status`.
 Without Docker: `node dist/relay.js` (Node 22). Its settings and the printers' access codes are in one file,
 `relay.json`, readable only by its user (`/data` in Docker, else `~/.parsec-relay`); `PARSEC_RELAY_PORT`,

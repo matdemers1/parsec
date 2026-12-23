@@ -158,7 +158,7 @@ export function StartWindow({ printer, plate, bedClear: said, live, onClose }: {
   };
 
   const doneAt = new Date(Date.now() + plate.hours * 3600_000);
-  const alerts = useQuery({ queryKey: ["me", "alerts"], queryFn: () => api<{ bark: { set: boolean }; web: Record<string, unknown>; devices: unknown[] }>("/api/me/alerts"), enabled: status === "sent", staleTime: 300_000 });
+  const alerts = useQuery({ queryKey: ["me", "alerts"], queryFn: () => api<{ bark: { set: boolean }; devices: unknown[] }>("/api/me/alerts"), enabled: status === "sent", staleTime: 300_000 });
   const told = !!alerts.data && (alerts.data.bark.set || alerts.data.devices.length > 0);
   const step = STEPS.findIndex(([s]) => s === status);
   const loadFirst = !!t && !right;
@@ -253,7 +253,7 @@ export function StartWindow({ printer, plate, bedClear: said, live, onClose }: {
               <div className="mt-auto space-y-2.5 pt-8">
                 {alerts.data && (
                   <ul>
-                    <Line row={told ? { ok: true, title: "You'll get a message", sub: "If it stops, and when it's done" } : { ok: "wait", title: "Messages are off", sub: <Link className="text-accent-teal" to="/account/alerts">Turn them on to hear when it's done</Link> }} />
+                    <Line row={told ? { ok: true, title: "You'll get a message", sub: "If it stops, and when it's done" } : { ok: "wait", title: "Messages are off", sub: <Link className="text-accent-teal" to="/account/messages">Turn them on to hear when it's done</Link> }} />
                   </ul>
                 )}
                 <button type="button" className="btn-white btn-lg w-full" onClick={onClose}>

@@ -11,6 +11,7 @@ import { TOTP, Secret } from "otpauth";
 import { migrate, sql } from "../src/db/index.ts";
 import { upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
+import { deliver, releaseHeld } from "../src/domain/alerts.ts";
 import { replan, seedFilaments } from "../src/domain/service.ts";
 import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
@@ -1714,10 +1715,49 @@ describe("printer watching over the LAN (P-9: PARSEC-T-9.1, PARSEC-T-9.2)", () =
     const sub = { endpoint: "https://push.example/abc123", keys: { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" }, label: "Mac" };
     expect((await req("/api/me/alerts/devices", { method: "POST", cookie: owner, json: sub })).status).toBe(200);
     const dev = (await j(req("/api/me/alerts", { cookie: owner }))).devices;
-    expect(dev).toHaveLength(1);
+    expect(dev).toMatchObject([{ label: "Mac", channels: { errors: true, failed: true, finished: true } }]);
+    // Each browser picks for itself, and only its owner can change it.
+    const only = { errors: true, failed: false, finished: false };
+    const [theirs] = await sql<{ id: string }[]>`
+      insert into push_subscriptions (user_id, endpoint, p256dh, auth) select id, 'https://push.example/theirs', 'k', 'a' from users where id <> (select owner_id from printers where id = 1) limit 1 returning id`;
+    expect((await req(`/api/me/alerts/devices/${theirs.id}`, { method: "PATCH", cookie: owner, json: { channels: only } })).status).toBe(404);
+    expect((await req(`/api/me/alerts/devices/${dev[0].id}`, { method: "PATCH", cookie: owner, json: { channels: only } })).status).toBe(200);
+    expect((await j(req("/api/me/alerts", { cookie: owner }))).devices[0].channels).toEqual(only);
     expect((await req(`/api/me/alerts/devices/${dev[0].id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
     expect((await req("/api/me/alerts/test", { method: "POST", cookie: owner, json: { channel: "web" } })).status).toBe(409);
     expect((await req("/api/me/alerts")).status).toBe(401);
+  });
+
+  it("quiet hours: what isn't let through waits, and comes as one message when they end (PARSEC-T-46.1)", async () => {
+    const [{ id: userId }] = await sql<{ id: string }[]>`select owner_id as id from printers where id = 1`;
+    const put = (quiet: unknown) => req("/api/me/alerts", { method: "PUT", cookie: owner, json: { quiet } });
+    expect((await put({ from: 60, to: 60, through: [] })).status).toBe(400);
+    expect((await put({ from: 23 * 60, to: 7 * 60, through: ["failed"] })).status).toBe(200);
+    expect(await j(req("/api/me/alerts", { cookie: owner }))).toMatchObject({ quiet: { from: 1380, to: 420, through: ["failed"] }, tz: "America/New_York" });
+    // Bark's own server is the only thing outside: what would have gone to it.
+    const sent: { title: string; body: string }[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (String(url).startsWith("https://bark.lab.example/") ? (sent.push(JSON.parse(String(init!.body))), new Response("{}")) : real(url, init));
+    try {
+      const ctx = { secretKey: config.secretKey, baseUrl: "http://localhost:5183" };
+      const [night, dawn, day] = ["2026-12-23T08:00:00Z", "2026-12-23T11:59:00Z", "2026-12-23T12:00:00Z"].map((x) => new Date(x));
+      const tell = (kind: "failed" | "finished" | "note", title: string, now: Date) => deliver(sql, ctx, userId, { kind, title, body: "b", key: title }, "http://localhost:5183/", now);
+      await tell("finished", "One", night);
+      await tell("failed", "Broken", night);
+      await tell("note", "Shared", night);
+      expect(sent.map((x) => x.title)).toEqual(["Broken"]);
+      await releaseHeld(sql, ctx, dawn);
+      expect(sent).toHaveLength(1);
+      await releaseHeld(sql, ctx, day);
+      await releaseHeld(sql, ctx, day);
+      expect(sent.slice(1)).toMatchObject([{ title: "While it was quiet: 1 finished, 1 message", body: "One\nShared" }]);
+      await tell("finished", "Two", day);
+      expect(sent.at(-1)!.title).toBe("Two");
+    } finally {
+      globalThis.fetch = real;
+      await put(null);
+    }
+    expect((await j(req("/api/me/alerts", { cookie: owner }))).quiet).toBeNull();
   });
 
   it("pins the printer's certificate, and says so when the code is wrong or the certificate changes", async () => {
