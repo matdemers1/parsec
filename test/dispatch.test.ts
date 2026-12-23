@@ -51,6 +51,16 @@ describe("cross-project dispatch (PARSEC-T-16.5)", () => {
     expect(order(r)).toEqual(["1:Beige", "2:Silver"]);
   });
 
+  it("counts the plates waiting for filament after the rest, for a finish date (PARSEC-T-38.4)", () => {
+    const lanes = [lane(1, [plate("Brown", 7, { short: true }), plate("Beige", 3), plate("Brown", 7, { short: true })]), lane(2, [plate("Silver")])];
+    const r = run(lanes, { countWaiting: true });
+    expect(order(r)).toEqual(["1:Beige", "2:Silver", "1:Brown", "1:Brown"]);
+    expect(r.slots.map((s) => !!s.waits)).toEqual([false, false, true, true]);
+    // Every plate is in the date: later than it looks when the ones waiting are left out.
+    expect(r.slots.at(-1)!.end).toBe(19 * 3600_000);
+    expect(run(lanes).slots.at(-1)!.end).toBe(5 * 3600_000);
+  });
+
   it("skips plates whose filament is short and lists them as waiting", () => {
     const brown = plate("Brown", 7, { short: true });
     const r = run([lane(1, [brown, plate("Beige", 3)]), lane(2, [plate("Silver")])]);

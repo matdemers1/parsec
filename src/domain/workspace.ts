@@ -97,13 +97,14 @@ const slotView = (s: Slot) => ({
   materialChange: s.materialChange,
   material: s.material,
   why: s.why,
+  ...(s.waits ? { waits: true } : {}),
 });
 
 /**
  * Each of the user's printers: what's on it, when it's free, and what it prints after that across projects, by the
  * agreed rules (dispatch.ts), out to `horizonHours`.
  */
-async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number }) {
+async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number; countWaiting?: boolean }) {
   const printers = await userPrinters(sql, userId);
   const ids = printers.map((p) => p.id);
   const now = Date.now();
@@ -185,6 +186,7 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
       maxPlates: opts.maxPlates,
       spoolGrams,
       startable: startableBy.get(pr.ownerId),
+      countWaiting: opts.countWaiting,
     });
     const started = now_?.startedAt ? now_.startedAt.getTime() : null;
     const progress = l?.connected && l.percent !== null ? l.percent / 100 : started && finishAt ? Math.min(0.99, Math.max(0, (now - started) / (finishAt - started))) : null;
@@ -211,21 +213,28 @@ const printerRef = (p: { id: number; code: string; access: string }) => (p.acces
  * printers, every project's plates in dispatch order and each started only in hands-on hours. Replaces the estimate in
  * each overview (printing hours over a busy share) where the project has plates on these printers. Being late moves a
  * project up the queues (dispatch rule 6), which moves dates, so a change in who's late is settled with one more pass.
+ *
+ * Plates waiting for filament count too (PARSEC-T-38.4), after everything that can print now, as if the filament had
+ * arrived by then; `needsFilament` says the date depends on it.
  */
 async function settleFinish(sql: Sql, userId: string, h: Health) {
   for (let pass = 0; pass < 2; pass++) {
-    const tl = await timelines(sql, userId, h, { horizonHours: 24 * 730, maxPlates: 5000 });
+    const tl = await timelines(sql, userId, h, { horizonHours: 24 * 730, maxPlates: 5000, countWaiting: true });
     const ends = new Map<number, number>();
+    const waiting = new Set<number>();
     const last = (id: number, at: number) => ends.set(id, Math.max(ends.get(id) ?? 0, at));
     for (const t of tl) {
       if (t.printing?.finishAt) last(t.printing.projectId, Date.parse(t.printing.finishAt));
-      for (const s of t.slots) last(s.projectId, Date.parse(s.end));
+      for (const s of t.slots) {
+        last(s.projectId, Date.parse(s.end));
+        if (s.waits) waiting.add(s.projectId);
+      }
     }
     let changed = false;
     for (const x of h.values()) {
       const end = ends.get(x.p.id);
       if (end === undefined || x.done) continue;
-      x.o.eta = { ...x.o.eta, date: new Date(end).toISOString(), days: Math.max(0, (end - Date.now()) / 86400_000), handsOn: true };
+      x.o.eta = { ...x.o.eta, date: new Date(end).toISOString(), days: Math.max(0, (end - Date.now()) / 86400_000), handsOn: true, needsFilament: waiting.has(x.p.id) };
       const late = lateFor(x.p.dueDate, x.o.eta.date);
       if (late !== x.late) changed = true;
       x.late = late;
@@ -318,6 +327,7 @@ export async function workspace(sql: Sql, userId: string) {
       late,
       progress: { pieces: o.progress.pieces, of: o.progress.of, percent: o.progress.percent },
       eta: o.progress.of > 0 && !done ? o.eta.date : null,
+      needsFilament: !done && !!o.eta.needsFilament,
       printerHoursLeft: o.eta.remainingPrinterHours,
       printers: o.printers.map((pr) => ({ id: pr.id, name: pr.name, paused: pr.paused, queued: pr.queued.n, printing: pr.printing.n, hours: (pr.queued.seconds + pr.printing.seconds) / 3600 })),
       pausedOn,

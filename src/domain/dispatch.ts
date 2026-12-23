@@ -64,6 +64,11 @@ export interface DispatchInput {
   spoolGrams: number;
   /** The earliest a plate can start at or after a moment (hands-on hours); every moment when left out. */
   startable?: (t: number) => number;
+  /**
+   * After every plate that can print, go on with the ones waiting for filament, as if it had arrived: what a finish
+   * date has to count (PARSEC-T-38.4).
+   */
+  countWaiting?: boolean;
 }
 
 export type Why = "due date" | "order" | "loaded" | "common print";
@@ -81,10 +86,14 @@ export interface Slot {
   /** A different material: clean the plate, load the other spools. */
   materialChange: boolean;
   why: Why;
+  /** Only prints once its filament is on the shelf (`countWaiting`). */
+  waits?: boolean;
 }
 
 export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plate: DPlate; projectId: number; slug: string; project: string }[] } {
-  const lanes = input.lanes.map((l) => ({ l, i: 0, eff: l.first ? -1 : (l.guest ? 2 : 0) + (l.late ? 0 : 1) }));
+  const queue = (ls: Lane[]) => ls.map((l) => ({ l, i: 0, eff: l.first ? -1 : (l.guest ? 2 : 0) + (l.late ? 0 : 1) }));
+  let lanes = queue(input.lanes);
+  let waits = false;
   const head = (h: (typeof lanes)[number]) => {
     while (h.i < h.l.plates.length && h.l.plates[h.i].short) h.i++;
     return h.l.plates[h.i];
@@ -97,7 +106,12 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
   const until = input.startAt + input.horizonHours * 3600_000;
   while (slots.length < input.maxPlates && t < until) {
     const cands = lanes.filter((h) => head(h));
-    if (!cands.length) break;
+    if (!cands.length) {
+      if (waits || !input.countWaiting) break;
+      waits = true;
+      lanes = queue(input.lanes.map((l) => ({ ...l, plates: l.plates.filter((p) => p.short).map((p) => ({ ...p, short: false })) })));
+      continue;
+    }
     const level = Math.min(...cands.map((h) => h.eff));
     const tier = cands.filter((h) => h.eff === level).sort((a, b) => a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
     let pick = tier[0];
@@ -119,7 +133,7 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     const materialChange = material !== null && pick.l.material !== material;
     if (swap) filamentRun = 0;
     const end = start + plate.seconds * 1000;
-    slots.push({ plate, projectId: pick.l.projectId, slug: pick.l.slug, project: pick.l.project, material: pick.l.material, start, end, swap, materialChange, why });
+    slots.push({ plate, projectId: pick.l.projectId, slug: pick.l.slug, project: pick.l.project, material: pick.l.material, start, end, swap, materialChange, why, ...(waits ? { waits } : {}) });
     t = end;
     filamentRun += plate.grams;
     filament = plate.filamentCode;
