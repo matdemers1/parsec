@@ -761,6 +761,9 @@ export interface ScheduleSlot extends PlateBrief {
   material: Material;
   /** Why it goes here (PARSEC-T-16.5 rules). */
   why: "due date" | "order" | "loaded" | "common print";
+  downloadedAt: string | null;
+  /** Planned as if its filament had arrived; until then it waits (PARSEC-T-40.2). */
+  waits?: boolean;
 }
 
 export interface ScheduleJob {
@@ -790,6 +793,12 @@ export interface ScheduleView {
     queued: number;
     slots: ScheduleSlot[];
     waiting: { id: number; seq: number; projectId: number; slug: string; project: string; filament: string; hex: string; hours: number }[];
+    /** What printed here last, for a printer nobody can see into. */
+    loaded: { name: string; hex: string } | null;
+    /** Times blocked out for maintenance (PARSEC-T-40.3). */
+    blocks: { id: number; from: string; to: string; note: string }[];
+    /** Its last clean and the hours printed since; null when nobody has said. */
+    cleaned: { at: string; hours: number } | null;
   }[];
   jobs: ScheduleJob[];
 }

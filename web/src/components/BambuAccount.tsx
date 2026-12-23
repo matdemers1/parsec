@@ -55,7 +55,7 @@ export function BambuAccount({ embedded = false }: { embedded?: boolean }) {
   return (
     <section id={embedded ? undefined : "bambu"} className={embedded ? "space-y-3" : "card scroll-mt-20 space-y-3 p-4"}>
       <div className="flex flex-wrap items-center gap-2">
-        {embedded ? <h3 className="flex-1 text-sm font-semibold">Your Bambu account</h3> : <h2 className="flex-1 text-base font-semibold">Bambu account</h2>}
+        {embedded ? <h2 className="section flex-1">From your Bambu account</h2> : <h2 className="flex-1 text-base font-semibold">Bambu account</h2>}
         {s?.account && <StatusPill a={s.account} />}
       </div>
       <p className="text-sm text-fg-muted">

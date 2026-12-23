@@ -83,6 +83,7 @@ import { printerForCommand, printerReport, printersLive } from "../domain/printe
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
 import { SendInput, sendRefusal, startSend, nozzleMapFor } from "../domain/sendPlate.ts";
 import { attachRelayPrinter, createPairing, detachRelayPrinter, listRelays, renameRelay, revokeRelay } from "../domain/relay.ts";
+import { addBlocks, addClean, removeBlock, removeClean } from "../domain/upkeep.ts";
 import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn } from "../domain/handsOn.ts";
 import { powerRate } from "../domain/stats.ts";
 import { holdPlate, today } from "../domain/today.ts";
@@ -1255,7 +1256,41 @@ function accountRoutes() {
   /** Your printers' shared queues across projects (PARSEC-T-16.5): a timeline per printer, swaps, waiting plates, jobs. */
   r.get("/schedule", requireUser, async (c) => {
     const days = Math.min(Math.max(Number(c.req.query("days") ?? 7) || 7, 1), 28);
-    return c.json(await schedule(sql, c.get("userId")!, days));
+    return c.json(await schedule(sql, c.get("userId")!, days, c.req.query("waiting") === "1"));
+  });
+
+  /** Block time out on printers of yours for maintenance: the plan keeps it clear (PARSEC-T-40.3). */
+  r.post("/printer-blocks", runPrinters, async (c) => {
+    const b = z
+      .object({ printerIds: z.array(z.number().int()).min(1).max(200), from: z.coerce.date(), to: z.coerce.date(), note: z.string().trim().max(200).default("") })
+      .refine((x) => x.to > x.from && x.to.getTime() - x.from.getTime() <= 14 * 86400_000, "up to two weeks, ending after it starts")
+      .refine((x) => x.to.getTime() > Date.now() && x.from.getTime() < Date.now() + 366 * 86400_000, "sometime in the next year")
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const made = await addBlocks(sql, c.get("userId")!, b.data);
+    if (!made) return c.json({ error: "no such printer" }, 404);
+    await audit(sql, { actorId: c.get("userId"), action: "printer.blocked", ip: clientIp(c), detail: { printerIds: b.data.printerIds, from: b.data.from, to: b.data.to } });
+    return c.json({ blocks: made });
+  });
+  r.delete("/printers/:id/blocks/:blockId", runPrinters, async (c) => {
+    const id = Number(param(c, "id"));
+    if (!(await removeBlock(sql, c.get("userId")!, id, Number(param(c, "blockId"))))) return c.json({ error: "no such time" }, 404);
+    await audit(sql, { actorId: c.get("userId"), action: "printer.unblocked", ip: clientIp(c), detail: { printerId: id } });
+    return c.json({ ok: true });
+  });
+  /** Note a clean: the hours printed count from now (PARSEC-T-40.3). */
+  r.post("/printers/:id/cleans", runPrinters, async (c) => {
+    const id = Number(param(c, "id"));
+    const clean = await addClean(sql, c.get("userId")!, id);
+    if (!clean) return c.json({ error: "no such printer" }, 404);
+    await audit(sql, { actorId: c.get("userId"), action: "printer.cleaned", ip: clientIp(c), detail: { printerId: id } });
+    return c.json({ id: clean });
+  });
+  r.delete("/printers/:id/cleans/:cleanId", runPrinters, async (c) => {
+    const id = Number(param(c, "id"));
+    if (!(await removeClean(sql, c.get("userId")!, id, Number(param(c, "cleanId"))))) return c.json({ error: "no such clean" }, 404);
+    await audit(sql, { actorId: c.get("userId"), action: "printer.clean_undone", ip: clientIp(c), detail: { printerId: id } });
+    return c.json({ ok: true });
   });
 
   r.post("/projects", requireUser, async (c) => {

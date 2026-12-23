@@ -1,12 +1,11 @@
 import { LAN_ONLY } from "./printerConnection.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../lib/api.ts";
-import { clock } from "./ui.tsx";
-import type { PrinterLive, Telemetry, Temp } from "../lib/printers.ts";
+import type { PrinterLive, Telemetry } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { Icon } from "./Layout.tsx";
-import { Panel } from "./ui.tsx";
+import { clock, dayMonth, Segmented } from "./ui.tsx";
 import { BRAND } from "../lib/brand.ts";
 import { plateNo } from "../lib/format.ts";
 import { Check, Dialog, DialogActions, Switch } from "./dialog.tsx";
@@ -135,110 +134,16 @@ export function PrintButtons({ printer, live, plate, small }: { printer: { id: n
   );
 }
 
+const SPEEDS = [
+  { id: "1", label: "Silent" },
+  { id: "2", label: "Standard" },
+  { id: "3", label: "Sport" },
+  { id: "4", label: "Ludicrous" },
+];
 export function SpeedControl({ printerId, t, disabled }: { printerId: number; t: Telemetry; disabled: boolean }) {
   const cmd = usePrinterCommand(printerId);
-  const levels = [
-    [1, "Silent"],
-    [2, "Standard"],
-    [3, "Sport"],
-    [4, "Ludicrous"],
-  ] as const;
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-xs text-fg-muted">Speed</span>
-      <div role="radiogroup" aria-label="Print speed" className="flex rounded-lg border border-edge bg-surface-sunken p-0.5">
-        {levels.map(([lvl, name]) => {
-          const on = t.speed?.level === lvl;
-          return (
-            <button
-              key={lvl}
-              role="radio"
-              aria-checked={on}
-              disabled={disabled || cmd.isPending}
-              onClick={() => !on && cmd.mutate({ kind: "speed", level: lvl })}
-              className={`whitespace-nowrap rounded-md px-2.5 py-1 text-xs disabled:opacity-60 ${on ? "bg-surface-control font-medium text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
-            >
-              {name}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-const PRESETS: { name: string; nozzle: number; bed: number }[] = [
-  { name: "PLA", nozzle: 220, bed: 55 },
-  { name: "PETG", nozzle: 250, bed: 70 },
-  { name: "Cool down", nozzle: 0, bed: 0 },
-];
-
-function TempRow({ printerId, name, heater, temp, settable, disabled }: { printerId: number; name: string; heater: "nozzle" | "bed" | "chamber"; temp: Temp | null; settable: boolean; disabled: boolean }) {
-  const cmd = usePrinterCommand(printerId);
-  const [value, setValue] = useState<string>("");
-  const target = value === "" ? (temp?.target ?? 0) : Number(value);
-  return (
-    <div className="flex items-center gap-3">
-      <Icon name="thermo" className="h-4 w-4 text-fg-muted" />
-      <div className="min-w-0 flex-1">
-        <div className="text-sm text-fg-secondary">{name}</div>
-        <div className="tabular text-xl">{temp ? `${temp.current}°` : "—"}</div>
-      </div>
-      {settable ? (
-        <form
-          className="flex items-center gap-1.5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            cmd.mutate({ kind: "temp", heater, target: Math.round(target) }, { onSuccess: () => setValue("") });
-          }}
-        >
-          <label className="flex items-center rounded-lg border border-edge bg-surface-sunken pr-2 focus-within:border-accent-teal">
-            <input
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={350}
-              aria-label={`${name} target`}
-              disabled={disabled}
-              value={value === "" ? String(temp?.target ?? 0) : value}
-              onChange={(e) => setValue(e.target.value)}
-              className="w-14 bg-transparent px-2 py-1.5 text-right tabular text-sm focus:outline-none"
-            />
-            <span className="text-xs text-fg-muted">°</span>
-          </label>
-          <button className="btn-ghost btn-sm" disabled={disabled || cmd.isPending || value === "" || Number.isNaN(target)}>
-            Set
-          </button>
-        </form>
-      ) : (
-        <span className="text-xs text-fg-muted">{temp ? "reads only" : ""}</span>
-      )}
-    </div>
-  );
-}
-
-export function TemperaturesPanel({ printerId, t, chamberHeater, disabled }: { printerId: number; t: Telemetry; chamberHeater: boolean; disabled: boolean }) {
-  const cmd = usePrinterCommand(printerId);
-  const preset = async (p: (typeof PRESETS)[number]) => {
-    await cmd.mutateAsync({ kind: "temp", heater: "nozzle", target: p.nozzle });
-    await cmd.mutateAsync({ kind: "temp", heater: "bed", target: p.bed });
-  };
-  return (
-    <Panel title="Temperatures">
-      <div className="space-y-3 px-5 py-4">
-        <TempRow printerId={printerId} name="Nozzle" heater="nozzle" temp={t.temps.nozzle} settable disabled={disabled} />
-        <TempRow printerId={printerId} name="Bed" heater="bed" temp={t.temps.bed} settable disabled={disabled} />
-        <TempRow printerId={printerId} name="Chamber" heater="chamber" temp={t.temps.chamber} settable={chamberHeater} disabled={disabled} />
-        <div className="flex flex-wrap gap-2 pt-1">
-          {PRESETS.map((p) => (
-            <button key={p.name} className="btn-ghost btn-sm" disabled={disabled || cmd.isPending} onClick={() => void preset(p).catch(() => {})} title={p.nozzle ? `Nozzle ${p.nozzle}°, bed ${p.bed}°` : "Nozzle and bed off"}>
-              {p.name}
-            </button>
-          ))}
-        </div>
-      </div>
-    </Panel>
-  );
+  if (disabled) return <span className="text-[15px] font-medium">{t.speed?.name ?? "–"}</span>;
+  return <Segmented label="Print speed" options={SPEEDS} value={String(t.speed?.level ?? "")} onChange={(v) => !cmd.isPending && v !== String(t.speed?.level) && cmd.mutate({ kind: "speed", level: Number(v) as 1 | 2 | 3 | 4 })} />;
 }
 
 function FanRow({ printerId, name, fan, percent, disabled }: { printerId: number; name: string; fan: "part" | "aux" | "chamber" | null; percent: number; disabled: boolean }) {
@@ -250,13 +155,9 @@ function FanRow({ printerId, name, fan, percent, disabled }: { printerId: number
     setDrag(null);
   };
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-2 text-sm">
-        <Icon name="fan" className="h-3.5 w-3.5 text-fg-muted" />
-        <span className="flex-1 text-fg-secondary">{name}</span>
-        <span className="tabular text-xs">{fan ? `${shown}%` : "automatic"}</span>
-      </div>
-      {fan && (
+    <div className="grid min-h-[40px] grid-cols-[76px_minmax(0,1fr)_64px] items-center gap-3 text-[15px]">
+      <span className="text-fg-secondary">{name}</span>
+      {fan ? (
         <input
           type="range"
           min={0}
@@ -269,9 +170,13 @@ function FanRow({ printerId, name, fan, percent, disabled }: { printerId: number
           onPointerUp={commit}
           onKeyUp={commit}
           onBlur={() => setDrag(null)}
-          className="w-full accent-[rgb(var(--accent-teal))]"
+          className="slider"
+          style={{ "--at": `${shown}%` } as CSSProperties}
         />
+      ) : (
+        <span className="text-sm text-fg-muted">Runs by itself</span>
       )}
+      <span className="text-right font-semibold tabular">{shown}%</span>
     </div>
   );
 }
@@ -279,79 +184,73 @@ function FanRow({ printerId, name, fan, percent, disabled }: { printerId: number
 export function FansPanel({ printerId, t, disabled }: { printerId: number; t: Telemetry; disabled: boolean }) {
   const rows = (
     [
-      ["Part cooling", "part", t.fans.part],
-      ["Aux (side)", "aux", t.fans.aux],
+      ["Part", "part", t.fans.part],
+      ["Side", "aux", t.fans.aux],
       ["Chamber", "chamber", t.fans.chamber],
-      ["Hotend (heatbreak)", null, t.fans.heatbreak],
+      ["Hotend", null, t.fans.heatbreak],
     ] as const
   ).filter(([, , v]) => v !== null);
   return (
-    <Panel title="Fans">
-      <div className="space-y-3 px-5 py-4">
-        {rows.map(([name, fan, v]) => (
-          <FanRow key={name} printerId={printerId} name={name} fan={fan} percent={v!} disabled={disabled} />
-        ))}
-      </div>
-    </Panel>
+    <section className="card p-5">
+      <h2 className="mb-2 text-[17px] font-semibold">Fans</h2>
+      {rows.map(([name, fan, v]) => (
+        <FanRow key={name} printerId={printerId} name={name} fan={fan} percent={v!} disabled={disabled} />
+      ))}
+      {!rows.length && <p className="text-sm text-fg-secondary">It hasn't reported its fans.</p>}
+    </section>
   );
 }
 
 export function DetectionPanel({ printerId, t, disabled }: { printerId: number; t: Telemetry; disabled: boolean }) {
   const cmd = usePrinterCommand(printerId);
-  const row = (label: string, value: boolean | null, onChange: (v: boolean) => void, sub?: string) =>
+  const row = (label: string, value: boolean | null, onChange: (v: boolean) => void, sub?: ReactNode) =>
     value === null ? null : (
-      <li key={label} className="flex items-center gap-3">
+      <li key={label} className="flex min-h-[46px] items-center gap-4 py-1">
         <div className="min-w-0 flex-1">
-          <div className="text-sm">{label}</div>
-          {sub && <div className="text-xs text-fg-muted">{sub}</div>}
+          <div className="text-[15px] font-medium">{label}</div>
+          {sub && <div className="text-[13px] text-fg-secondary">{sub}</div>}
         </div>
         <Switch on={value} onChange={onChange} label={label} disabled={disabled || cmd.isPending} />
       </li>
     );
   const sens = (t.detection.sensitivity ?? "medium") as "low" | "medium" | "high";
   return (
-    <Panel title="Lights, camera and AI detection">
-      <ul className="space-y-3 px-5 py-4">
-        {row("Chamber light", t.lights.chamber, (on) => cmd.mutate({ kind: "light", on }))}
-        {row("Spaghetti detection", t.detection.spaghetti, (on) => cmd.mutate({ kind: "detection", module: "spaghetti", on, sensitivity: sens }), t.detection.pausesPrint ? "Pauses the print when it sees a mess" : undefined)}
-        {t.detection.spaghetti && (
-          <li className="flex items-center gap-3 pl-0">
-            <span className="flex-1 text-sm text-fg-secondary">Sensitivity</span>
-            <select
-              aria-label="Spaghetti detection sensitivity"
-              value={sens}
-              disabled={disabled || cmd.isPending}
-              onChange={(e) => cmd.mutate({ kind: "detection", module: "spaghetti", on: true, sensitivity: e.target.value as typeof sens })}
-              className="rounded-md border border-edge bg-surface-sunken px-2 py-1 text-xs focus:border-accent-teal focus:outline-none"
-            >
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-            </select>
-          </li>
-        )}
+    <section className="card p-5">
+      <h2 className="mb-1 text-[17px] font-semibold">Watching for trouble</h2>
+      <ul>
         {row(
-          "Camera recording",
-          t.camera.recording,
-          (on) => cmd.mutate({ kind: "recording", on }),
-          t.camera.recording ? "Saves the camera feed to the SD card all the time. It fills the card and can stall sends" : "The camera feed isn't saved. Timelapses are separate",
+          "Stop if it turns to spaghetti",
+          t.detection.spaghetti,
+          (on) => cmd.mutate({ kind: "detection", module: "spaghetti", on, sensitivity: sens }),
+          t.detection.spaghetti ? (
+            <label className="flex items-center gap-1">
+              Sensitivity
+              <select
+                aria-label="Spaghetti detection sensitivity"
+                value={sens}
+                disabled={disabled || cmd.isPending}
+                onChange={(e) => cmd.mutate({ kind: "detection", module: "spaghetti", on: true, sensitivity: e.target.value as typeof sens })}
+                className="rounded-md bg-transparent py-0.5 font-medium text-fg focus:outline-none focus-visible:ring-2"
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </label>
+          ) : undefined,
         )}
-        {row("First layer inspection", t.detection.firstLayer, (on) => cmd.mutate({ kind: "detection", module: "firstLayer", on }))}
-        {row("Build plate check", t.detection.buildPlate, (on) => cmd.mutate({ kind: "detection", module: "buildPlate", on }))}
+        {row("Check the first layer", t.detection.firstLayer, (on) => cmd.mutate({ kind: "detection", module: "firstLayer", on }))}
+        {row("Check the build plate is on", t.detection.buildPlate, (on) => cmd.mutate({ kind: "detection", module: "buildPlate", on }))}
+        {row("Record the camera", t.camera.recording, (on) => cmd.mutate({ kind: "recording", on }), t.camera.recording ? "It fills the card, and a full card stops prints being sent" : "Timelapses are separate")}
+        {row("Chamber light", t.lights.chamber, (on) => cmd.mutate({ kind: "light", on }))}
         {t.doorOpen !== null && (
-          <li className="flex items-center gap-3">
-            <span className="flex-1 text-sm text-fg-secondary">Door</span>
-            <span className={`text-sm ${t.doorOpen ? "font-medium text-status-warn" : ""}`}>{t.doorOpen ? "Open" : "Closed"}</span>
-          </li>
-        )}
-        {t.camera.timelapse !== null && (
-          <li className="flex items-center gap-3">
-            <span className="flex-1 text-sm text-fg-secondary">Timelapse</span>
-            <span className="text-sm">{t.camera.timelapse ? "On" : "Off"}</span>
+          <li className="flex min-h-[46px] items-center gap-4 py-1 text-[15px]">
+            <span className="flex-1 font-medium">Door</span>
+            <span className={t.doorOpen ? "font-medium text-status-warn" : "text-fg-secondary"}>{t.doorOpen ? "Open" : "Closed"}</span>
           </li>
         )}
       </ul>
-    </Panel>
+    </section>
   );
 }
 
@@ -361,66 +260,53 @@ export function MotionPanel({ printerId, t, disabled }: { printerId: number; t: 
   const busy = ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
   const off = disabled || busy || cmd.isPending;
   const move = (axis: "x" | "y" | "z", dir: 1 | -1) => cmd.mutate({ kind: "move", axis, mm: dir * step });
-  const pad = "grid h-9 w-9 place-items-center rounded-lg text-fg-secondary hover:bg-surface-control disabled:opacity-40";
+  const pad = "grid h-10 w-10 place-items-center rounded-[10px] bg-surface-control text-fg hover:bg-surface-selected disabled:opacity-40";
   return (
-    <Panel
-      title="Motion"
-      right={
-        busy ? (
-          <span className="flex items-center gap-1 text-xs text-fg-muted">
+    <section className="card p-5">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-[17px] font-semibold">Move</h2>
+        {busy && (
+          <span className="flex items-center gap-1.5 text-sm text-fg-secondary">
             <Icon name="lock" className="h-3.5 w-3.5" />
             Locked while printing
           </span>
-        ) : undefined
-      }
-    >
-      <div className="flex flex-wrap items-center gap-6 px-5 py-4">
-        <div className="grid grid-cols-3 grid-rows-3 place-items-center rounded-full border border-edge bg-surface-sunken p-1.5">
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+        <div className="grid grid-cols-3 gap-1.5">
           <span />
-          <button className={pad} disabled={off} aria-label={`Y +${step} mm`} onClick={() => move("y", 1)}>
-            <Icon name="up" className="h-5 w-5" />
+          <button className={pad} disabled={off} aria-label={`Back ${step} mm`} onClick={() => move("y", 1)}>
+            <Icon name="up" className="h-[18px] w-[18px]" />
           </button>
           <span />
-          <button className={pad} disabled={off} aria-label={`X -${step} mm`} onClick={() => move("x", -1)}>
-            <Icon name="left" className="h-5 w-5" />
+          <button className={pad} disabled={off} aria-label={`Left ${step} mm`} onClick={() => move("x", -1)}>
+            <Icon name="left" className="h-[18px] w-[18px]" />
           </button>
           <button className={pad} disabled={off} aria-label="Home all axes" title="Home" onClick={() => cmd.mutate({ kind: "home" })}>
-            <Icon name="home" className="h-4 w-4" />
+            <Icon name="home" className="h-[18px] w-[18px]" />
           </button>
-          <button className={pad} disabled={off} aria-label={`X +${step} mm`} onClick={() => move("x", 1)}>
-            <Icon name="right" className="h-5 w-5" />
+          <button className={pad} disabled={off} aria-label={`Right ${step} mm`} onClick={() => move("x", 1)}>
+            <Icon name="right" className="h-[18px] w-[18px]" />
           </button>
           <span />
-          <button className={pad} disabled={off} aria-label={`Y -${step} mm`} onClick={() => move("y", -1)}>
-            <Icon name="down" className="h-5 w-5" />
+          <button className={pad} disabled={off} aria-label={`Forward ${step} mm`} onClick={() => move("y", -1)}>
+            <Icon name="down" className="h-[18px] w-[18px]" />
           </button>
           <span />
         </div>
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <div className="text-xs text-fg-muted">Bed (Z)</div>
-            <div className="flex gap-1.5">
-              <button className="btn-ghost btn-sm" disabled={off} onClick={() => move("z", -1)}>
-                <Icon name="up" className="h-3.5 w-3.5" /> Up
-              </button>
-              <button className="btn-ghost btn-sm" disabled={off} onClick={() => move("z", 1)}>
-                <Icon name="down" className="h-3.5 w-3.5" /> Down
-              </button>
-            </div>
+        <div className="space-y-3.5">
+          <div className="flex gap-1.5">
+            <button className="btn-ghost" disabled={off} aria-label={`Bed up ${step} mm`} onClick={() => move("z", -1)}>
+              <Icon name="up" className="h-4 w-4" /> Bed
+            </button>
+            <button className="btn-ghost" disabled={off} aria-label={`Bed down ${step} mm`} onClick={() => move("z", 1)}>
+              <Icon name="down" className="h-4 w-4" /> Bed
+            </button>
           </div>
-          <div className="space-y-1.5">
-            <div className="text-xs text-fg-muted">Step</div>
-            <div className="flex gap-1.5">
-              {[1, 10, 50].map((s) => (
-                <button key={s} className={`rounded-md border px-2.5 py-1 text-xs ${step === s ? "border-accent-teal text-fg" : "border-edge text-fg-muted"}`} disabled={busy} onClick={() => setStep(s)}>
-                  {s} mm
-                </button>
-              ))}
-            </div>
-          </div>
+          <Segmented label="How far" options={[{ id: "1", label: "1" }, { id: "10", label: "10" }, { id: "50", label: "50 mm" }]} value={String(step)} onChange={(v) => setStep(Number(v))} />
         </div>
       </div>
-    </Panel>
+    </section>
   );
 }
 
@@ -434,26 +320,46 @@ interface LogRow {
   who: string | null;
 }
 
+const daily = (iso: string) => {
+  const d = new Date(iso);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 86400_000);
+  return days === 0 ? clock(iso) : days === 1 ? "Yesterday" : days < 7 ? d.toLocaleDateString(undefined, { weekday: "long" }) : dayMonth(iso);
+};
+
+/** Every command sent to the printer: what, by whom, and whether it went. */
 export function CommandLog({ printerId }: { printerId: number }) {
   const q = useQuery({ queryKey: ["printers", printerId, "commands"], queryFn: () => api<LogRow[]>(`/api/printers/${printerId}/commands`), refetchInterval: 30_000 });
+  const [all, setAll] = useState(false);
+  const rows = q.data ?? [];
   return (
-    <Panel title="Command log" right={<span className="text-xs text-fg-muted">sent from {BRAND.name}</span>}>
-      {!q.data?.length ? (
-        <p className="px-5 py-4 text-sm text-fg-muted">Nothing sent yet.</p>
+    <section className="card p-5">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-[17px] font-semibold">What's been sent</h2>
+        <a className="text-sm font-medium hover:underline" href={`/api/printers/${printerId}/report`} target="_blank" rel="noreferrer" title="The printer's last full report, as it sent it">
+          Everything it reports
+        </a>
+      </div>
+      {!rows.length ? (
+        <p className="border-t border-edge pt-3 text-sm text-fg-secondary">{q.isLoading ? "Loading…" : `Nothing sent from ${BRAND.name} yet.`}</p>
       ) : (
-        <ul className="divide-y divide-edge">
-          {q.data.slice(0, 12).map((r) => (
-            <li key={r.id} className="flex items-start gap-3 px-5 py-2 text-sm">
-              <span className="w-12 shrink-0 tabular text-xs leading-5 text-fg-muted">{clock(r.at)}</span>
-              <div className="min-w-0 flex-1">
-                <div className={r.ok ? "" : "text-fg-muted line-through"}>{r.label}</div>
-                {!r.ok && r.error && <div className="text-xs text-status-warn">Not sent: {r.error}</div>}
-              </div>
-              <span className="max-w-[6rem] shrink-0 truncate text-xs text-fg-muted">{r.who?.split(/[\s@]/)[0] ?? "—"}</span>
+        <ul className="divide-y divide-edge border-t border-edge text-sm">
+          {(all ? rows : rows.slice(0, 7)).map((r) => (
+            <li key={r.id} className="grid grid-cols-[80px_minmax(0,1fr)] gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[84px_minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1.3fr)]">
+              <span className="text-fg-secondary tabular" title={new Date(r.at).toLocaleString()}>
+                {daily(r.at)}
+              </span>
+              <span className="truncate font-medium">{r.label}</span>
+              <span className="truncate text-fg-secondary max-sm:col-start-2">{r.who ?? "–"}</span>
+              <span className={`max-sm:col-start-2 ${r.ok ? "text-status-good" : "text-fg-secondary"}`}>{r.ok ? "Done" : `Not sent${r.error ? `: ${r.error}` : ""}`}</span>
             </li>
           ))}
         </ul>
       )}
-    </Panel>
+      {rows.length > 7 && (
+        <button type="button" className="btn-quiet btn-sm -ml-2 mt-1" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `All ${rows.length}`}
+        </button>
+      )}
+    </section>
   );
 }

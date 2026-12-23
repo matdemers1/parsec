@@ -19,6 +19,8 @@
  *     queue after every project of the owner's, late or not; among themselves rules 2-6 apply.
  *
  * 11. A plate put off to save a trip (PARSEC-T-39.1) keeps its place and its printer waits for it.
+ * 12. Nothing prints over time blocked out on a printer (PARSEC-T-40.3): a plate that would run into it waits until it's
+ *     over, a long one that starts well before it too.
  *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
@@ -70,6 +72,8 @@ export interface DispatchInput {
   spoolGrams: number;
   /** The earliest a plate can start at or after a moment (hands-on hours); every moment when left out. */
   startable?: (t: number) => number;
+  /** Times nothing may print (rule 12), in ms. */
+  blocked?: { from: number; to: number }[];
   /**
    * After every plate that can print, go on with the ones waiting for filament, as if it had arrived: what a finish
    * date has to count (PARSEC-T-38.4).
@@ -109,6 +113,14 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
   let filament = input.loadedFilament;
   let material = input.loadedMaterial;
   let filamentRun = 0; // grams of the current filament
+  const startFor = (ready: number, takes: number) => {
+    for (;;) {
+      const start = input.startable ? input.startable(ready) : ready;
+      const inWay = input.blocked?.find((b) => start < b.to && start + takes > b.from);
+      if (!inWay) return start;
+      ready = inWay.to;
+    }
+  };
   const until = input.startAt + input.horizonHours * 3600_000;
   while (slots.length < input.maxPlates && t < until) {
     const cands = lanes.filter((h) => head(h));
@@ -133,7 +145,7 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     }
     const plate = head(pick);
     const ready = Math.max(t, plate.notBefore ?? 0);
-    const start = input.startable ? input.startable(ready) : ready;
+    const start = startFor(ready, plate.seconds * 1000);
     if (start >= until) break;
     pick.i++;
     const swap = filament !== null && plate.filamentCode !== filament;

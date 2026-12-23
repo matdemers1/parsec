@@ -1,4 +1,3 @@
-import { CONNECTION_NAME, ConnectionSettings, HostedPrintersNote } from "../components/printerConnection.tsx";
 import { BambuAccount } from "../components/BambuAccount.tsx";
 import { AlertsSettings } from "../components/AlertsSettings.tsx";
 import { HandsOnSettings } from "../components/HandsOnSettings.tsx";
@@ -6,19 +5,17 @@ import { HowYouPrint } from "../components/HowYouPrint.tsx";
 import { PowerSettings } from "../components/PowerSettings.tsx";
 import { Relays } from "../components/Relays.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Bar, Loading, Spinner } from "../components/bits.tsx";
-import { api, PLAN_BLURBS, type AccountPlan, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
+import { api, PLAN_BLURBS, type AccountPlan } from "../lib/api.ts";
 import { seesAdmin, useSession } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
-import { PageHead, Panel, Pill, SettingsCard } from "../components/ui.tsx";
+import { PageHead, Pill, SettingsCard } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
-import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
 import { BRAND, supportLine } from "../lib/brand.ts";
 import { ago } from "../lib/format.ts";
-import { MODEL_NAMES } from "../lib/printers.ts";
-import { Check, useAsk } from "../components/dialog.tsx";
+import { useAsk } from "../components/dialog.tsx";
 
 /**
  * Settings: you, across projects (PARSEC-REQ-020, PARSEC-REQ-021): how you sign in, how Parsec looks, your storage,
@@ -393,8 +390,6 @@ function PasswordForm() {
   );
 }
 
-/** Your printers, added from Bambu Studio's printer list. A project prints on some of its owner's printers. */
-/** Your printers: add, rename, remove, and watch over the LAN (PARSEC-REQ-021, T-9.2). On the Printers page (T-16.7). */
 /** Two ways to add a printer (PARSEC-T-21.5). */
 /** Your plan on hosted Parsec (PARSEC-T-23.2). Changed by whoever runs the server, until billing. */
 function PlanCard({ plan }: { plan: AccountPlan }) {
@@ -416,170 +411,6 @@ function PlanCard({ plan }: { plan: AccountPlan }) {
   );
 }
 
-const ADD_WAYS = [
-  ["bambu", "From your Bambu account", `Sign in with Bambu. Watched through the cloud, from anywhere: best for printers not on ${BRAND.name}'s network.`],
-  ["model", "By model", "Then watch it on the LAN (LAN Only + Developer Mode) for controls and sending, or just plan with it."],
-] as const;
-/** Hosted Parsec (PARSEC-T-23.1): printers are added by model and planned with; relays will bring them live. */
-const HOSTED_ADD = `Pick its model, then set its nozzle and what's in its AMS on its page. ${BRAND.name} plans and slices for it.`;
-
-export function PrinterManager() {
-  const { confirm, prompt } = useAsk();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const mine = useQuery({ queryKey: ["printers"], queryFn: () => api<MyPrinter[]>("/api/printers") });
-  const lib = useQuery({ queryKey: ["printer-library"], queryFn: () => api<LibraryPrinter[]>("/api/printer-library"), staleTime: Infinity });
-  const [model, setModel] = useState("");
-  const [watching, setWatching] = useState<number | null>(null);
-  const { caps } = useSession();
-  const [pick, setHow] = useState<"bambu" | "model">("bambu");
-  const how = caps.bambuCloud ? pick : "model";
-  const [sharing, setSharing] = useState<number | null>(null);
-  const [openAdd, setAdding] = useState<boolean | null>(null);
-  const { hash } = useLocation();
-  // #add-printer opens the form and #connect-<id> that printer's connection, once the list is here to scroll to.
-  const loaded = !!mine.data;
-  useEffect(() => {
-    if (!loaded) return;
-    const connect = /^#connect-(\d+)$/.exec(hash);
-    if (connect) setWatching(Number(connect[1]));
-    if (hash === "#add-printer") setAdding(true);
-    if (connect || hash === "#add-printer" || hash === "#manage") requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" }));
-  }, [hash, loaded]);
-  const refresh = () => void qc.invalidateQueries();
-  const own = (mine.data ?? []).filter((p) => p.access === "owner");
-  const shared = (mine.data ?? []).filter((p) => p.access !== "owner");
-  // With no printer of your own there's nothing to manage yet, so the form is what you came for.
-  const adding = openAdd ?? (loaded && own.length === 0);
-  const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
-  const add = useMutation({
-    mutationFn: () => api<MyPrinter>("/api/printers", { method: "POST", json: { model } }),
-    onSuccess: (p) => {
-      toast({ text: `${p.name} added. Turn it on for a project in that project's Settings.`, tone: "good" });
-      setModel("");
-      setAdding(false);
-      refresh();
-    },
-    onError,
-  });
-  const rename = useMutation({ mutationFn: ({ id, name }: { id: number; name: string }) => api(`/api/printers/${id}`, { method: "PATCH", json: { name } }), onSuccess: refresh, onError });
-  const remove = useMutation({ mutationFn: (id: number) => api(`/api/printers/${id}`, { method: "DELETE" }), onSuccess: refresh, onError });
-  const chosen = lib.data?.find((p) => p.key === model);
-  return (
-    <Panel
-      title="Manage printers"
-      right={
-        <button className="btn-ghost btn-sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-          {adding ? "Close" : "Add a printer"}
-        </button>
-      }
-    >
-      <div className="space-y-3 p-4">
-      {!mine.data ? (
-        <Loading inline q={mine} what="your printers" />
-      ) : own.length === 0 ? (
-        <p className="text-sm text-fg-muted">None of your own yet.</p>
-      ) : (
-        <ul className="space-y-2">
-          {own.map((p) => (
-            <li key={p.id} id={`connect-${p.id}`} className="flex scroll-mt-20 flex-wrap items-center gap-2 rounded-xl bg-surface-sunken px-3 py-2.5 text-sm">
-              <span className="min-w-0 flex-1 basis-full sm:basis-56">
-                <b>{p.name}</b> <span className="text-xs text-fg-muted">{MODEL_NAMES[p.model] ?? p.model.toUpperCase()}</span>{" "}
-                <Pill tone={p.connection === "none" ? "muted" : "teal"}>{CONNECTION_NAME[p.connection]}</Pill>
-                <span className="block text-xs text-fg-muted tabular">
-                  {p.bed.x}×{p.bed.y}×{p.bed.z} mm{p.projects.length > 0 && ` · ${p.projects.join(", ")}`}
-                </span>
-              </span>
-              <button
-                className="btn-ghost btn-sm"
-                onClick={async () => {
-                  const name = await prompt({ title: `Rename ${p.name}`, label: "Name", value: p.name, action: "Rename", check: (v) => !v && "Give it a name" });
-                  if (name) rename.mutate({ id: p.id, name });
-                }}
-              >
-                Rename
-              </button>
-              <button className="btn-ghost btn-sm" onClick={() => setWatching(watching === p.id ? null : p.id)} aria-expanded={watching === p.id}>
-                Connection
-              </button>
-              <button className="btn-ghost btn-sm" onClick={() => setSharing(sharing === p.id ? null : p.id)} aria-expanded={sharing === p.id}>
-                {p.shares ? `Shared with ${p.shares}` : "Share"}
-              </button>
-              {p.projects.length === 0 && (
-                <button className="btn-bad btn-sm" onClick={async () => (await confirm({ title: `Remove ${p.name}?`, body: `${BRAND.name} stops watching it and forgets its connection. Add it again any time.`, action: "Remove printer", bad: true })) && remove.mutate(p.id)}>
-                  Remove
-                </button>
-              )}
-              {watching === p.id && <ConnectionSettings printerId={p.id} name={p.name} lanSettings={<LanSettings printerId={p.id} name={p.name} />} />}
-              {sharing === p.id && <PrinterSharePanel printerId={p.id} name={p.name} />}
-            </li>
-          ))}
-        </ul>
-      )}
-      {shared.length > 0 && (
-        <div className="space-y-2">
-          <div className="label">Shared with you</div>
-          <ul className="space-y-2">
-            {shared.map((p) => (
-              <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-sunken px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1">
-                  <b>{p.name}</b> <span className="text-xs text-fg-muted">{p.owner}'s</span>
-                  <span className="block text-xs text-fg-muted">
-                    {ACCESS_INFO[p.access].name}: {YOUR_ACCESS[p.access]}
-                    {p.projects.length > 0 && ` · ${p.projects.join(", ")}`}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {adding && (
-      <div id="add-printer" className="scroll-mt-20 space-y-3 border-t border-edge pt-3">
-        <h3 className="text-sm font-semibold">Add a printer</h3>
-        {caps.bambuCloud ? (
-          <div role="radiogroup" aria-label="How to add it" className="flex flex-col gap-2 sm:flex-row">
-            {ADD_WAYS.map(([k, label, sub]) => (
-              <button key={k} role="radio" aria-checked={how === k} className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm ${how === k ? "border-accent-teal bg-accent-teal/10" : "border-edge hover:border-edge-strong"}`} onClick={() => setHow(k)}>
-                <div className="font-medium">{label}</div>
-                <div className="text-xs text-fg-muted">{sub}</div>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <>
-            <p className="text-sm text-fg-secondary">{HOSTED_ADD}</p>
-            {!caps.lan && <HostedPrintersNote className="text-xs" />}
-          </>
-        )}
-        {how === "bambu" && <BambuAccount embedded />}
-      {how === "model" && (
-        <div className="flex flex-col gap-2 sm:flex-row">
-        <select className="input min-w-0 flex-1" aria-label="Printer model" value={model} onChange={(e) => setModel(e.target.value)}>
-          <option value="">Pick a Bambu printer model…</option>
-          {(lib.data ?? []).map((p) => (
-            <option key={p.key} value={p.key}>
-              {p.name} ({p.bed.x}×{p.bed.y}×{p.bed.z} mm)
-            </option>
-          ))}
-        </select>
-        <button className="btn-primary" disabled={!model || add.isPending} onClick={() => add.mutate()}>
-          Add
-        </button>
-        </div>
-      )}
-      {how === "model" && chosen && (
-        <p className="text-xs text-fg-muted">
-          Presets: {chosen.presets.strength} / {chosen.presets.standard}, {chosen.presets.filament}
-          {chosen.extruders > 1 && `. Two nozzles: ${BRAND.name} plans one filament per plate, and Bambu Studio may ask how many nozzles are fitted when you open a plate's 3MF.`}
-        </p>
-      )}
-      </div>
-      )}
-      </div>
-    </Panel>
-  );
-}
 
 const gb = (b: number) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${(b / (1 << 20)).toFixed(0)} MB`);
 
@@ -727,96 +558,3 @@ function ApiAccess() {
 }
 
 /** An invite to start projects of one's own: a Maker, in at once (PARSEC-REQ-020). Lives in the admin panel. */
-interface Lan {
-  lan: { host: string; serial: string; enabled: boolean; pinned: boolean; hasCode: boolean } | null;
-  status: { connected: boolean; error: string | null; state: string | null; percent: number | null; updated_at: string } | null;
-}
-
-/**
- * Watching a printer (PARSEC-T-9.2): Parsec listens to the printer's own status over your network, so plates start and
- * finish themselves and a failed print asks you. The access code is sealed on the server and never shown again.
- */
-function LanSettings({ printerId, name }: { printerId: number; name: string }) {
-  const { confirm } = useAsk();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const q = useQuery({ queryKey: ["printer-lan", printerId], queryFn: () => api<Lan>(`/api/printers/${printerId}/lan`), refetchInterval: 5000 });
-  const [form, setForm] = useState<{ host: string; serial: string; accessCode: string; enabled: boolean } | null>(null);
-  useEffect(() => {
-    if (q.data && !form) setForm({ host: q.data.lan?.host ?? "", serial: q.data.lan?.serial ?? "", accessCode: "", enabled: q.data.lan?.enabled ?? true });
-  }, [q.data, form]);
-  const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
-  const save = useMutation({
-    mutationFn: () => api<Lan>(`/api/printers/${printerId}/lan`, { method: "PUT", json: { ...form, accessCode: form!.accessCode.trim() || undefined } }),
-    onSuccess: (r) => {
-      // A blank serial was read from the printer: show it.
-      setForm((f) => f && { ...f, accessCode: "", serial: r.lan?.serial ?? f.serial });
-      toast({ text: `Saved. ${BRAND.name} is connecting to ${name}…`, tone: "good" });
-      void qc.invalidateQueries({ queryKey: ["printer-lan", printerId] });
-    },
-    onError,
-  });
-  const forget = useMutation({
-    mutationFn: () => api(`/api/printers/${printerId}/lan`, { method: "DELETE" }),
-    onSuccess: () => {
-      setForm(null);
-      void qc.invalidateQueries({ queryKey: ["printer-lan", printerId] });
-    },
-    onError,
-  });
-  if (!q.data || !form) return <Loading inline q={q} what="the LAN settings" />;
-  const st = q.data.status;
-  return (
-    <div className="w-full space-y-3 border-t border-edge pt-3">
-      <p className="text-xs text-fg-muted">
-        On the printer, turn on <b>LAN Only mode</b> and then <b>Developer Mode</b> (Settings → WLAN/Network on the X1C; under the access code on newer
-        models). That's what lets {BRAND.name} read its status; it also disconnects the printer from Bambu Cloud and the Handy app, so you send prints from
-        Bambu Studio or {BRAND.name} on your network. {BRAND.name} sends commands only when you, or someone you shared it with at Control, press a button.
-      </p>
-      {q.data.lan && (
-        <p className="text-xs">
-          {st?.connected ? (
-            <span className="text-status-good">● Connected{st.state ? `: ${st.state.toLowerCase()}${st.percent !== null && st.state === "RUNNING" ? ` ${st.percent}%` : ""}` : ""}</span>
-          ) : (
-            <span className={st?.error ? "text-status-bad" : "text-fg-muted"}>○ Not connected{st?.error ? `: ${st.error}` : q.data.lan.enabled ? " yet" : " (turned off)"}</span>
-          )}
-          {q.data.lan.pinned && <span className="text-fg-muted"> · certificate pinned</span>}
-        </p>
-      )}
-      <div className="grid gap-2 sm:grid-cols-3">
-        <label className="space-y-1">
-          <span className="label">IP address</span>
-          <input className="input input-sm" placeholder="192.168.1.40" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} autoComplete="off" />
-        </label>
-        <label className="space-y-1">
-          <span className="label">Serial number</span>
-          <input className="input input-sm font-mono" placeholder="blank: read from printer" title={`Leave it blank and ${BRAND.name} reads it from the printer when you save`} value={form.serial} onChange={(e) => setForm({ ...form, serial: e.target.value })} autoComplete="off" spellCheck={false} />
-        </label>
-        <label className="space-y-1">
-          <span className="label">Access code</span>
-          <input
-            className="input input-sm font-mono"
-            type="password"
-            placeholder={q.data.lan ? "saved (type to replace)" : "8 characters"}
-            value={form.accessCode}
-            onChange={(e) => setForm({ ...form, accessCode: e.target.value })}
-            autoComplete="new-password"
-            spellCheck={false}
-          />
-        </label>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Check checked={form.enabled} onChange={(enabled) => setForm({ ...form, enabled })} label="Watch it over the LAN" />
-        <span className="flex-1" />
-        {q.data.lan && (
-          <button className="btn-quiet btn-sm text-status-bad" onClick={async () => (await confirm({ title: `Forget ${name}'s LAN settings?`, body: "Its address and access code are deleted, and it goes back to showing the plan. You'd type the code in again to reconnect.", action: "Forget", bad: true })) && forget.mutate()}>
-            Forget
-          </button>
-        )}
-        <button className="btn-primary btn-sm" disabled={save.isPending || !form.host.trim() || (!q.data.lan && !form.accessCode.trim())} onClick={() => save.mutate()}>
-          {save.isPending && !form.serial.trim() ? "Reading serial…" : "Save"}
-        </button>
-      </div>
-    </div>
-  );
-}

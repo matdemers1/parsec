@@ -73,19 +73,6 @@ function useNav() {
   return { nav: workspaceNav({ library: (libs.data?.length ?? 0) > 0 || filament, printers, filament }), printers };
 }
 
-/** Printers · Stats, at the top of both pages. */
-export function PrintersTabs() {
-  return (
-    <LinkTabs
-      label="Printers sections"
-      tabs={[
-        { to: "/printers", label: "Printers", end: true },
-        { to: "/stats", label: "Stats" },
-      ]}
-    />
-  );
-}
-
 /** Library · Common prints, at the top of both pages, each only to those who have it. */
 export function LibraryTabs() {
   const { can } = useSession();

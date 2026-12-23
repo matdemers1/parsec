@@ -1,13 +1,12 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
-import { hours, plateNo } from "../lib/format.ts";
 import { printerRef, usePrintersLive, type Telemetry } from "../lib/printers.ts";
 import { Icon } from "./Layout.tsx";
 import { CloudPrintDialog } from "./printerConnection.tsx";
 import { StartWindow } from "./StartPlate.tsx";
-import { clock, dayMonth, Panel, Pill, type Tone } from "./ui.tsx";
+import { clock, dayMonth, Panel } from "./ui.tsx";
 import { BRAND } from "../lib/brand.ts";
 
 /**
@@ -29,75 +28,11 @@ export interface SendablePlate {
   slots?: { name: string; hex: string }[] | null;
 }
 
-interface Job {
-  id: number;
-  name: string;
-  startedAt: string;
-  endedAt: string | null;
-  result: "finished" | "failed" | "stopped" | "unknown" | null;
-  plateId: number | null;
-  seq: number | null;
-  slug: string | null;
-  project: string | null;
-  filament: string | null;
-  hex: string | null;
-}
-const RESULT: Record<string, [string, Tone]> = { finished: ["Finished", "good"], failed: ["Failed", "bad"], stopped: ["Stopped", "muted"], unknown: ["Ended", "muted"] };
 const when = (iso: string) => {
   const d = new Date(iso);
   const today = new Date().toDateString() === d.toDateString();
   return today ? `Today ${clock(iso)}` : `${dayMonth(iso)} ${clock(iso)}`;
 };
-const took = (a: string, b: string | null) => hours(((b ? new Date(b).getTime() : Date.now()) - new Date(a).getTime()) / 3_600_000);
-
-/** Jobs across the given printers, newest first: what printed, how it ended, how long it took. */
-export function RecentJobs({ printers, limit = 8 }: { printers: { id: number; name: string }[]; limit?: number }) {
-  const qs = useQueries({ queries: printers.map((p) => ({ queryKey: ["printers", p.id, "jobs"], queryFn: () => api<Job[]>(`/api/printers/${p.id}/jobs`), refetchInterval: 60_000 })) });
-  const rows = qs
-    .flatMap((q, i) => (q.data ?? []).map((j) => ({ ...j, printer: printers[i].name })))
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-    .slice(0, limit);
-  return (
-    <Panel title="Recent jobs">
-      {rows.length === 0 ? (
-        <p className="px-5 py-4 text-sm text-fg-muted">{qs.some((q) => q.isLoading) ? "Loading…" : "No jobs seen yet. They show here from the next print on."}</p>
-      ) : (
-        <ul className="divide-y divide-edge">
-          {rows.map((j) => {
-            const [label, tone] = j.result ? RESULT[j.result] : ["Printing", "good" as Tone];
-            return (
-              <li key={`${j.printer}-${j.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5 text-sm">
-                <span className="tabular text-xs text-fg-secondary sm:w-28 sm:shrink-0">{when(j.startedAt)}</span>
-                {printers.length > 1 && (
-                  <span className="min-w-0 truncate text-xs text-fg-muted sm:w-28 sm:shrink-0 sm:text-sm" title={j.printer}>
-                    {j.printer}
-                  </span>
-                )}
-                {/* On a phone the job takes the line under its time and printer. */}
-                <span className="basis-full sm:hidden" />
-                <span className="flex min-w-0 flex-1 gap-1.5 font-medium">
-                  {j.plateId && j.slug ? (
-                    <Link to={`/p/${j.slug}/plates/${j.plateId}`} className="flex min-w-0 gap-1.5 hover:underline">
-                      <span className="truncate">{j.project}</span>
-                      {j.seq !== null && <span className="tabular">{plateNo(j.seq)}</span>}
-                    </Link>
-                  ) : (
-                    <span className="truncate">{j.name}</span>
-                  )}
-                  {j.filament && <span className="hidden shrink-0 font-normal text-fg-muted sm:inline">{j.filament}</span>}
-                </span>
-                <Pill tone={tone} dot>
-                  {label}
-                </Pill>
-                <span className="w-16 text-right tabular text-xs text-fg-muted">{took(j.startedAt, j.endedAt)}</span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </Panel>
-  );
-}
 
 interface Timelapse {
   name: string;

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { ago, plateNo } from "../lib/format.ts";
@@ -8,7 +8,7 @@ import { useToast } from "../lib/toast.tsx";
 import { useSession } from "../lib/session.tsx";
 import { Icon } from "./Layout.tsx";
 import type { SendablePlate } from "./printerJobs.tsx";
-import { Pill, type Tone } from "./ui.tsx";
+import { type Tone } from "./ui.tsx";
 import { RelayLine, RelayPicker, type RelayState } from "./Relays.tsx";
 import { BRAND } from "../lib/brand.ts";
 import { Dialog, DialogActions } from "./dialog.tsx";
@@ -20,8 +20,6 @@ import { Dialog, DialogActions } from "./dialog.tsx";
  */
 
 export type ConnectionKind = "none" | "lan" | "cloud" | "relay";
-
-export const CONNECTION_NAME: Record<ConnectionKind, string> = { lan: "LAN", cloud: "Cloud", relay: "Relay", none: "Not watched" };
 
 /** How printers connect on hosted Parsec (PARSEC-T-23.1): not directly, not through Bambu's cloud, but a relay. */
 export const HOSTED_PRINTERS =
@@ -39,16 +37,6 @@ export const LAN_ONLY = {
   storage: "The printer's storage card is only reachable over the LAN.",
 };
 
-/** Re-render every few seconds, for "8 s ago". */
-function useNow(ms = 5000) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(t);
-  }, [ms]);
-  return now;
-}
-
 const since = (iso: string, now: number) => {
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
   return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : ago(iso);
@@ -60,33 +48,7 @@ export function health(live: PrinterLive | undefined, now = Date.now()): { tone:
   if (!live.connected) return { tone: "bad", words: "not connected" };
   if (!live.updatedAt) return { tone: "warn", words: "connected, waiting for a report" };
   const quiet = now - new Date(live.updatedAt).getTime() > STALE_MS;
-  return { tone: quiet ? "warn" : "good", words: `last report ${since(live.updatedAt, now)}` };
-}
-
-/** "Cloud · last report 8 s ago", with a dot for how it's going. */
-export function ConnectionBadge({ live }: { live: PrinterLive | undefined }) {
-  const now = useNow();
-  const kind = live?.connection ?? "none";
-  const h = health(live, now);
-  return (
-    <span
-      className="inline-flex min-w-0 items-center gap-2 text-xs text-fg-muted"
-      title={kind === "cloud" ? "Watched through Bambu's cloud" : kind === "lan" ? "Watched over your network" : kind === "relay" ? `Watched through a ${BRAND.name} relay on your network` : `Not watched: ${BRAND.name} shows the plan`}
-    >
-      <Pill tone={kind === "none" ? "muted" : "teal"}>
-        <Icon name={kind === "cloud" ? "cloud" : kind === "lan" ? "wifi" : kind === "relay" ? "swap" : "eye"} className="h-3 w-3" />
-        {CONNECTION_NAME[kind]}
-      </Pill>
-      {kind !== "none" && (
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span
-            className={`h-2 w-2 shrink-0 rounded-full ${h.tone === "good" ? "bg-status-good" : h.tone === "warn" ? "bg-status-warn" : "bg-status-bad"}`}
-          />
-          <span className="truncate">{h.words}</span>
-        </span>
-      )}
-    </span>
-  );
+  return { tone: quiet ? "warn" : "good", words: `heard from it ${since(live.updatedAt, now)}` };
 }
 
 /** Stand-in for the camera on a printer Parsec watches through the cloud, or through a relay (PARSEC-T-23.4). */
@@ -257,11 +219,6 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
     queryFn: () => api<ConnState>(`/api/printers/${printerId}/lan`),
     refetchInterval: 5000,
   });
-  const hist = useQuery({
-    queryKey: ["printer-conn-history", printerId],
-    queryFn: () => api<History>(`/api/printers/${printerId}/connection/history`),
-    refetchInterval: 30_000,
-  });
   const { caps } = useSession();
   const [want, setWant] = useState<ConnectionKind | null>(null);
   const cur = q.data?.connection ?? "none";
@@ -283,9 +240,7 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
   const offered = (k: ConnectionKind) => k === "none" || k === cur || (k === "lan" ? caps.lan : k === "relay" ? caps.relay : caps.bambuCloud);
   if (!offered("lan") && !offered("cloud") && !offered("relay"))
     return (
-      <div className="w-full border-t border-edge pt-3">
-        <HostedPrintersNote />
-      </div>
+      <HostedPrintersNote />
     );
   const c = q.data.cloud;
   const opt = (k: ConnectionKind, label: string, sub: string) => (
@@ -293,7 +248,7 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
       key={k}
       role="radio"
       aria-checked={show === k}
-      className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm ${show === k ? "border-accent-teal bg-accent-teal/10" : "border-edge hover:border-edge-strong"}`}
+      className={`flex-1 rounded-[14px] px-3.5 py-2.5 text-left text-sm ${show === k ? "bg-surface-control ring-2 ring-fg" : "bg-surface-sunken hover:bg-surface-control"}`}
       onClick={() => setWant(k === cur ? null : k)}
     >
       <div className="flex items-center gap-2 font-medium">
@@ -305,16 +260,16 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
   );
   const direction = want === "cloud" ? STEPS.toCloud : want === "lan" ? STEPS.toLan : null;
   return (
-    <div className="w-full space-y-4 border-t border-edge pt-3">
-      <div role="radiogroup" aria-label={`How ${BRAND.name} watches ${name}`} className="flex flex-col gap-2 sm:flex-row">
-        {offered("lan") && opt("lan", "LAN", "Everything: watch, controls, send, camera")}
-        {offered("cloud") && opt("cloud", "Bambu cloud", "Watch only, from anywhere")}
+    <div className="w-full space-y-4">
+      <div role="radiogroup" aria-label={`How ${BRAND.name} reaches ${name}`} className="grid gap-2 sm:grid-cols-2">
+        {offered("lan") && opt("lan", "Your network", "Everything: watch, control, send, camera")}
+        {offered("cloud") && opt("cloud", "Bambu's cloud", "Watch only, from anywhere")}
         {offered("relay") && opt("relay", "Relay", "Watch, controls, send; no camera yet")}
-        {opt("none", "Not watched", `${BRAND.name} shows the plan`)}
+        {opt("none", "Not at all", `${BRAND.name} shows the plan`)}
       </div>
 
       {want && want !== cur && (
-        <div className="space-y-2 rounded-lg border border-edge bg-surface-sunken p-3 text-sm">
+        <div className="space-y-2 rounded-2xl bg-surface-sunken p-4 text-sm">
           {direction && (
             <>
               <div className="font-medium">{direction.title}</div>
@@ -394,21 +349,22 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
         </div>
       )}
       {show === "lan" && lanSettings}
-
-      <History data={hist.data} />
     </div>
   );
 }
 
 const pct = (u: number | null) => (u === null ? "—" : `${(u * 100).toFixed(u > 0.999 ? 0 : 1)}%`);
 
-function History({ data }: { data: History | undefined }) {
+export const useConnectionHistory = (printerId: number, enabled: boolean) =>
+  useQuery({ queryKey: ["printer-conn-history", printerId], queryFn: () => api<History>(`/api/printers/${printerId}/connection/history`), refetchInterval: 30_000, enabled });
+
+/** How steady the connection has been, and what happened to it, minute by minute. */
+export function ConnectionThisWeek({ data }: { data: History | undefined }) {
   const [all, setAll] = useState(false);
   if (!data) return null;
   const shown = all ? data.events : data.events.slice(0, 6);
   return (
     <div className="space-y-2">
-      <div className="label">Connection this week</div>
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
         {data.windows.map((w) => (
           <span key={w.hours}>

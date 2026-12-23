@@ -17,6 +17,7 @@ const NOT_FROM_A_PAGE: Record<string, string> = {
   "GET /api/public/stats": "for a status page or widget elsewhere",
   "GET /api/source-files": API,
   "POST /api/source-files": API,
+  "GET /api/printers/:id/jobs": API,
   "GET /api/jobs/:id": "api() follows the address the server answers with",
   "POST /api/p/:slug/invites": "called as `${base}/invites`; the table lists it apart from the admin one",
   "POST /api/parts/:elem/pin": API,

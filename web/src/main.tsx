@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout, LegacyRedirect, ProjectGate } from "./components/Layout.tsx";
 import { ProjectFrame } from "./components/ProjectFrame.tsx";
 import "./index.css";
@@ -38,8 +38,10 @@ import NotFound from "./pages/NotFound.tsx";
 import Stock from "./pages/Stock.tsx";
 import Timeline from "./pages/Timeline.tsx";
 import { Today } from "./pages/Today.tsx";
-import { DropOffs, Schedule } from "./pages/Workspace.tsx";
-import { PrinterPage, Printers } from "./pages/Printers.tsx";
+import { DropOffs } from "./pages/DropOffs.tsx";
+import { AddPrinter } from "./pages/AddPrinter.tsx";
+import { PrinterPage } from "./pages/PrinterPage.tsx";
+import { Printers } from "./pages/Printers.tsx";
 import { Stats } from "./pages/Stats.tsx";
 
 // Browser errors go to Admin → Diagnostics (PARSEC-T-21.2).
@@ -99,9 +101,10 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/projects/new" element={<NewProjectStart />} />
                 {/* The guided New project flow (PARSEC-T-6.7): beside the project frame, which a draft has no use for. */}
                 <Route path="/p/:slug/setup" element={<ProjectSetup />} />
-                <Route path="/schedule" element={<Schedule />} />
+                <Route path="/schedule" element={<Navigate to="/printers?view=schedule" replace />} />
                 <Route path="/printers" element={<Printers />} />
                 <Route path="/stats" element={<Stats />} />
+                <Route path="/printers/new" element={<AddPrinter />} />
                 <Route path="/printers/:code" element={<PrinterPage />} />
                 <Route path="/dropoffs" element={<DropOffs />} />
                 <Route path="/account" element={<Account />} />

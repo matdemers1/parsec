@@ -8,7 +8,6 @@ import { DataTable, PageHead, Panel, Pill, Segmented, Tabs, type Tone } from "..
 import { api } from "../lib/api.ts";
 import { usePrintersLive } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
-import { PrintersTabs } from "../components/Layout.tsx";
 import { BRAND } from "../lib/brand.ts";
 import { hours, plateNo } from "../lib/format.ts";
 import { Dialog } from "../components/dialog.tsx";
@@ -133,7 +132,6 @@ export function Stats() {
     const names = data.printers.map((p) => p.name);
     return (
       <div className="space-y-6">
-        <PrintersTabs />
         <PageHead title="Stats" />
         <Empty
           title={names.length ? "Nothing watched yet" : "No printers yet"}
@@ -157,7 +155,6 @@ export function Stats() {
   return (
     <RateCtx.Provider value={data.powerRate}>
     <div className="space-y-6">
-      <PrintersTabs />
       <PageHead title="Stats" sub={`Every print your printers have done: watched live, and rebuilt from their storage cards, checked against ${BRAND.name}'s own records.`}>
         <Segmented label="Printer" value={printer} onChange={setPrinter} options={[{ id: "all", label: "All printers" }, ...known.map((p) => ({ id: String(p.id), label: p.name }))]} />
         <Segmented label="Range" value={range} onChange={setRange} options={RANGES} />

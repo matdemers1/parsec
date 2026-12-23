@@ -1,6 +1,7 @@
 import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
+import { blocksFor, cleanedFor } from "./upkeep.ts";
 import { listProjects } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
 import { overview, pendingCheckIns } from "./service.ts";
@@ -111,6 +112,7 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
   const printers = await userPrinters(sql, userId);
   const ids = printers.map((p) => p.id);
   const now = Date.now();
+  const blocks = await blocksFor(sql, ids);
   // Plates start in the hands-on hours of whoever owns the printer (PARSEC-T-16.8, P-19).
   const startableBy = new Map<string, (t: number) => number>();
   for (const owner of new Set(printers.map((p) => p.ownerId))) startableBy.set(owner, nextStart(await handsOn(sql, owner)));
@@ -148,8 +150,9 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
     const overdue = !!now_ && finishAt !== null && finishAt < now - 10 * 60_000 && !l?.connected;
     const startAt = Math.max(now, finishAt ?? now);
     // What's loaded: the plate on the bed, else the last one printed here, from any project.
-    const [last] = await sql<{ filament_code: string; project_id: number; material: string }[]>`
-      select p.filament_code, p.project_id, pj.material from plates p join projects pj on pj.id = p.project_id
+    const [last] = await sql<{ filament_code: string; project_id: number; material: string; name: string; hex: string }[]>`
+      select p.filament_code, p.project_id, pj.material, coalesce(f.name, p.filament_code) as name, coalesce(f.hex, '#888888') as hex
+      from plates p join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code
       where p.printer_id = ${pr.id} and p.status in ('printing', 'done')
       order by (p.status = 'printing') desc, coalesce(p.done_at, p.started_at) desc nulls last limit 1`;
     // Every active project's queue on this printer, unless it's paused here.
@@ -189,6 +192,7 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
       maxPlates: opts.maxPlates,
       spoolGrams,
       startable: startableBy.get(pr.ownerId),
+      blocked: blocks.get(pr.id)?.map((b) => ({ from: b.from.getTime(), to: b.to.getTime() })),
       countWaiting: opts.countWaiting,
     };
     const d = dispatch(input);
@@ -198,6 +202,9 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
       printer: pr,
       input,
       live: l ?? null,
+      blocks: (blocks.get(pr.id) ?? []).map((b) => ({ id: b.id, from: b.from.toISOString(), to: b.to.toISOString(), note: b.note })),
+      /** What the plan takes to be loaded: what printed here last. */
+      loaded: last ? { name: last.name, hex: last.hex } : null,
       printing: now_ ? { ...brief(now_), ...(all.has(now_.projectId) && (all.get(now_.projectId)!.p.role || all.get(now_.projectId)!.p.public || pr.access === "owner") ? {} : { slug: "", project: "Someone else's project" }), startedAt: now_.startedAt, finishAt: finishAt ? new Date(finishAt).toISOString() : null, progress, overdue } : null,
       freeAt: new Date(startAt).toISOString(),
       slots: d.slots.map(slotView),
@@ -456,13 +463,14 @@ function kgText(g: number) {
 /**
  * The shared printer queues (PARSEC-T-16.5): for each of the user's printers, what's on it and the plates it prints
  * next across projects for `days` days, with spool swaps and material changes marked, plates held back for filament,
- * and the hands-on jobs for the next day.
+ * and the hands-on jobs for the next day. `countWaiting` plans the plates waiting for filament too, after the rest.
  */
-export async function schedule(sql: Sql, userId: string, days = 7) {
+export async function schedule(sql: Sql, userId: string, days = 7, countWaiting = false) {
   const active = (await listProjects(sql, userId, { runout: true })).filter((p) => p.role && !p.archivedAt);
   const h = await health(sql, active);
   await settleFinish(sql, userId, h);
-  const tl = await timelines(sql, userId, h, { horizonHours: days * 24, maxPlates: 400 });
+  const tl = await timelines(sql, userId, h, { horizonHours: days * 24, maxPlates: 400, countWaiting });
+  const cleaned = await cleanedFor(sql, tl.map((t) => t.printer.id));
   return {
     from: new Date().toISOString(),
     days,
@@ -479,6 +487,9 @@ export async function schedule(sql: Sql, userId: string, days = 7) {
       queued: t.queued,
       slots: t.slots,
       waiting: t.waiting,
+      loaded: t.loaded,
+      blocks: t.blocks,
+      cleaned: cleaned.get(t.printer.id) ?? null,
     })),
     jobs: jobs(tl, 24),
   };

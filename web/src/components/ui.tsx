@@ -309,7 +309,7 @@ export function Ring({ value, size = 20, width = 3, colour = "rgb(var(--status-g
 export function SettingRow({ title, note, children, id }: { title: ReactNode; note?: ReactNode; children?: ReactNode; id?: string }) {
   return (
     <div id={id} className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 sm:flex-nowrap">
-      <div className="min-w-[min(100%,12rem)] flex-1">
+      <div className="min-w-[min(100%,12rem)] flex-1 sm:min-w-0">
         <div className="text-[15px] font-medium">{title}</div>
         {note && <div className="text-[13px] text-fg-secondary">{note}</div>}
       </div>

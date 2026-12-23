@@ -199,6 +199,15 @@ body { font-family: "IBM Plex Sans", system-ui, sans-serif; -webkit-tap-highligh
   /* The irreversible button inside a dialog that asks first. */
   .btn-danger { @apply bg-status-bad text-surface-canvas enabled:hover:brightness-110; }
   /* No fill: the small actions beside a row (Rename, Remove, Copy). */
+  /* A range input as the bars elsewhere: --at is how far it's filled. */
+  .slider { @apply h-6 w-full cursor-pointer appearance-none bg-transparent disabled:cursor-not-allowed; }
+  .slider::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, rgb(var(--text-primary)) var(--at, 0%), rgb(var(--surface-control)) var(--at, 0%)); }
+  .slider::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, rgb(var(--text-primary)) var(--at, 0%), rgb(var(--surface-control)) var(--at, 0%)); }
+  .slider::-webkit-slider-thumb { appearance: none; height: 16px; width: 16px; margin-top: -5px; border-radius: 50%; background: rgb(var(--text-primary)); opacity: 0; }
+  .slider::-moz-range-thumb { height: 16px; width: 16px; border: 0; border-radius: 50%; background: rgb(var(--text-primary)); opacity: 0; }
+  .slider:enabled:hover::-webkit-slider-thumb, .slider:enabled:focus-visible::-webkit-slider-thumb { opacity: 1; }
+  .slider:enabled:hover::-moz-range-thumb, .slider:enabled:focus-visible::-moz-range-thumb { opacity: 1; }
+  @media (hover: none) { .slider:enabled::-webkit-slider-thumb { opacity: 1; } .slider:enabled::-moz-range-thumb { opacity: 1; } }
   .btn-quiet { @apply px-2.5 text-fg-secondary hover:bg-surface-control hover:text-fg; }
   .btn-sm { @apply gap-1.5 px-3 text-[13px]; min-height: 32px; }
   .btn-quiet.btn-sm { @apply px-2; }
@@ -220,6 +229,7 @@ body { font-family: "IBM Plex Sans", system-ui, sans-serif; -webkit-tap-highligh
   /* 16 px on a phone, or iOS zooms the page when the field takes focus. */
   .input { @apply w-full rounded-xl border border-edge bg-surface-sunken px-3.5 text-base text-fg placeholder:text-fg-muted focus:border-accent-teal focus:outline-none focus:ring-2 focus:ring-accent-teal/30 disabled:cursor-not-allowed disabled:text-fg-muted sm:text-sm; min-height: 40px; }
   .input-sm { @apply px-2.5; min-height: 32px; }
+  select.input { appearance: none; padding-right: 2rem; text-overflow: ellipsis; background-repeat: no-repeat; background-position: right 0.7rem center; background-size: 14px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
   .label { @apply text-[13px] font-medium text-fg-muted; }
   label > .label { @apply block; }
 

@@ -119,7 +119,7 @@ export function PrinterSharePanel({ printerId, name }: { printerId: number; name
   });
   const shares = q.data?.shares ?? [];
   return (
-    <div className="mt-1 basis-full space-y-3 rounded-xl border border-edge bg-surface p-3">
+    <div className="space-y-3">
       {shares.length > 0 && (
         <ul className="divide-y divide-edge">
           {shares.map((s) => (
@@ -159,7 +159,7 @@ export function PrinterSharePanel({ printerId, name }: { printerId: number; name
           ))}
         </ul>
       )}
-      <div className="label">Share {name}</div>
+      <div className="label">Share it</div>
       <form
         className="flex flex-col gap-2 sm:flex-row"
         onSubmit={(e) => {
