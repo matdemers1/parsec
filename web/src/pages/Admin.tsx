@@ -50,6 +50,7 @@ const MOVED: Record<string, string> = {
   audit: "/admin/activity",
   sessions: "/admin/signins",
   security: "/admin/rules",
+  instance: "/admin/rules",
   signup: "/admin/rules",
   health: "/admin/server",
   backups: "/admin/server#backups",

@@ -111,7 +111,9 @@ README section updated when a user-visible feature changes.
 
 **Looks.** CI's `pictures` job compares every page with the version before and fails when one changed without being
 meant to. Name the pages in the commit message: `Looks-changed: today, printers`, or `Looks-changed: all`. Look at the
-side-by-sides in `tmp/pictures/changed` first. A new page goes in the list in `test/browser/pictures.ts`.
+side-by-sides in `tmp/pictures/changed` first. A new page goes in the list in `test/browser/pages.ts`: the
+pictures use it, and so does `every-page.spec.ts`, which fails on a serious axe finding, more than 300 KB of scripts and
+styles, a page wider than the screen, or an internal name (a task number, a `snake_case` key) in its text.
 
 **Changelog and version, in the same commit as the change.** Every change someone using Parsec could notice (a
 screen, a setting, an API or MCP route, a planner or slicing result, a fix) adds a version to the top of

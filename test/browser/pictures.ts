@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { chromium, type BrowserContext } from "@playwright/test";
 import { owner } from "./helpers.ts";
+import { everyPage } from "./pages.ts";
 
 /**
  * Every page as a picture, on the frozen demo data: dark and light at 1280 wide, and dark on a phone. scripts/pictures.mjs
@@ -14,48 +15,7 @@ mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: process.env.CI ? undefined : "chrome" });
 const me = await owner(browser, base);
 const state = await me.storageState();
-const projects = (await (await me.request.get("/api/projects")).json()) as { slug: string; name: string }[] | { projects: { slug: string; name: string }[] };
-const desk = (Array.isArray(projects) ? projects : projects.projects).find((p) => /^Desk/.test(p.name));
-if (!desk) throw new Error("the demo's desk project is gone: pick another one here");
-const P = `/p/${desk.slug}`;
-const PAGES: Record<string, string> = {
-  today: "/",
-  projects: "/projects",
-  "project-new": "/projects/new",
-  project: P,
-  "project-plates": `${P}/queues`,
-  "project-pieces": `${P}/parts`,
-  "project-filament": `${P}/stock`,
-  "project-steps": `${P}/steps`,
-  "project-activity": `${P}/log`,
-  "project-settings": `${P}/settings`,
-  "project-add-files": `${P}/import`,
-  printers: "/printers",
-  "printers-schedule": "/printers?view=schedule",
-  printer: "/printers/x1c",
-  "printer-setup": "/printers/x1c?tab=setup",
-  "printer-new": "/printers/new",
-  filament: "/filament",
-  "filament-buy": "/filament/buy",
-  library: "/library",
-  stats: "/stats",
-  dropoffs: "/dropoffs",
-  settings: "/account",
-  "settings-messages": "/account/messages",
-  "settings-hours": "/account/hours",
-  "settings-connections": "/account/connections",
-  "settings-sign-in": "/account/security",
-  changes: "/changes",
-  "admin-todo": "/admin",
-  "admin-people": "/admin/people",
-  "admin-access": "/admin/access",
-  "admin-activity": "/admin/activity",
-  "admin-sign-ins": "/admin/signins",
-  "admin-rules": "/admin/rules",
-  "admin-server": "/admin/server",
-  "admin-reports": "/admin/reports",
-};
-const OUT: Record<string, string> = { "sign-in": "/signin", "sign-up": "/signup", public: P };
+const { inside: PAGES, outside: OUT } = await everyPage(me);
 const LOOKS = { dark: { width: 1280, height: 900 }, light: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } } as const;
 
 const jobs = Object.keys(LOOKS).flatMap((look) => [...Object.entries(PAGES).map(([n, path]) => ({ look, n, path, inside: true })), ...Object.entries(OUT).map(([n, path]) => ({ look, n, path, inside: false }))]) as { look: keyof typeof LOOKS; n: string; path: string; inside: boolean }[];
