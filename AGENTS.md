@@ -142,7 +142,7 @@ no entry.
 - `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Diagnostics → Storage,
   `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
   README section lists, and never turn it on by default.
-- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–066 so far).
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–067 so far).
 - `src/domain/focus.ts` a printer sticking to one color until it's finished: read by the planner (`printer.focus`), the
   shared queue (dispatch rule 11) and the stock hold (`focusCovered`). Change all three together.
 - `src/domain/alerts.ts` every message to a person goes through `deliver()` (prints) or `notifyUser()` (the rest), which
@@ -164,6 +164,8 @@ no entry.
   - `components/ui.tsx`: `PageHead`, `Panel`, `DataTable` (cards on a phone; `fit` for a few narrow columns), `LinkTabs`
     and `Tabs` to move between views, `Segmented` for a choice, `Chips` and `FilterSelect` to filter, `SearchField`,
     `SettingsCard` with a `SettingRow` per setting (name and note left, control right), `Ring`, `Count`.
+  - `components/Outside.tsx`: the frame for pages before the app (signing in, invites, two-step sign-in), with its big
+    fields and the six-digit `CodeField`.
   - `components/bits.tsx` `PlatePicture`: a plate drawn by the server (`GET plates/:id/picture.png`), for any list.
   - `src/shared/format.ts` (also through `web/src/lib/format.ts`): `hours()` for every duration, `plateNo()` for every
     plate number and `pieces()` for how many pieces, server text included.

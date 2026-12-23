@@ -1,88 +1,76 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Logo } from "../components/Layout.tsx";
+import { BigField, Outside, Problem } from "../components/Outside.tsx";
 import { api, ApiError, type ResetInfo } from "../lib/api.ts";
 import { date } from "../lib/format.ts";
-import { ProductPanel } from "./SignIn.tsx";
-import { BRAND } from "../lib/brand.ts";
+import { useSession } from "../lib/session.tsx";
+import { CodeStep, sentence } from "./SignIn.tsx";
+import { NewPassword } from "./SignUp.tsx";
 
-/** Setting a new password from a link an admin made (PARSEC-T-18.6). GL-007 layout, like sign-in. */
+/** Setting a new password from a link an admin made (PARSEC-T-18.6), then straight in with it (PARSEC-T-46.2). */
 export default function ResetPassword() {
   const { token = "" } = useParams();
   const nav = useNavigate();
-  const q = useQuery({ queryKey: ["reset", token], queryFn: () => api<ResetInfo>(`/api/auth/reset/${token}`), retry: false });
+  const qc = useQueryClient();
+  const { session } = useSession();
+  const q = useQuery({ queryKey: ["reset", token], queryFn: () => api<ResetInfo>(`/api/auth/reset/${token}`), retry: false, staleTime: Infinity });
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState(false);
 
+  const enter = async () => {
+    await qc.invalidateQueries({ queryKey: ["session"] });
+    nav("/");
+  };
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (password !== again) return setError("The two passwords don't match");
+    if (password !== again) return setError("The two passwords don't match.");
     setBusy(true);
     setError("");
     try {
-      const r = await api<{ email: string }>(`/api/auth/reset/${token}`, { method: "POST", json: { password } });
-      nav(`/signin?${new URLSearchParams({ email: r.email, reset: "done" })}`);
+      const { email } = await api<{ email: string }>(`/api/auth/reset/${token}`, { method: "POST", json: { password } });
+      try {
+        const r = await api<{ status: string }>("/api/auth/login", { method: "POST", json: { email, password } });
+        if (r.status === "totp_required") setCode(true);
+        else await enter();
+      } catch {
+        // The password is changed either way: signing in by hand still works.
+        nav(`/signin?${new URLSearchParams({ email })}`);
+      }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong");
+      setError(err instanceof ApiError ? sentence(err.message) : "Something went wrong. Try again.");
     } finally {
       setBusy(false);
     }
   }
 
   const link = q.data;
+  if (code && link) return <CodeStep email={link.email} password={password} onDone={enter} onAgain={() => nav(`/signin?${new URLSearchParams({ email: link.email })}`)} />;
+  if (q.isLoading) return <Outside title="Pick a new password" note="Checking the link…" />;
+  if (!link)
+    return (
+      <Outside title="This link doesn't work" note="It was used, it ended, or a newer one replaced it. Ask an admin for a new one.">
+        <Link className="btn-ghost btn-lg w-full" to="/signin">
+          Go to sign in
+        </Link>
+      </Outside>
+    );
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      <ProductPanel />
-      <div className="flex items-center justify-center bg-surface-canvas px-5 py-10">
-        <div className="w-full max-w-sm space-y-4">
-          <div className="mb-8 flex items-center gap-2 lg:hidden">
-            <Logo className="h-8 w-8" />
-            <span className="text-xl font-semibold tracking-tight">{BRAND.name}</span>
-          </div>
-          {q.isLoading ? (
-            <p className="text-sm text-fg-muted">Checking the link…</p>
-          ) : !link ? (
-            <div className="space-y-2">
-              <h1 className="title">This link doesn't work</h1>
-              <p className="text-sm text-fg-muted">It's been used, it expired, or a newer one replaced it. Ask an admin for a new one.</p>
-              <Link className="btn-ghost w-full" to="/signin">
-                Go to sign in
-              </Link>
-            </div>
-          ) : (
-            <form onSubmit={submit} className="space-y-4">
-              <div>
-                <h1 className="title">Choose a new password</h1>
-                <p className="mt-1 text-sm text-fg-secondary">
-                  For <b>{link.email}</b>. {link.madeBy} made this link for you.
-                </p>
-                <p className="text-xs text-fg-muted">It works once, until {date(link.expiresAt)}. Signing in anywhere else ends.</p>
-              </div>
-              {/* Lets a password manager save the new password against the right account. */}
-              <input type="email" autoComplete="username" value={link.email} readOnly hidden />
-              <label className="block space-y-1">
-                <span className="label">New password (12+ characters)</span>
-                <input className="input" type="password" autoComplete="new-password" minLength={12} required autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
-              </label>
-              <label className="block space-y-1">
-                <span className="label">The same again</span>
-                <input className="input" type="password" autoComplete="new-password" minLength={12} required value={again} onChange={(e) => setAgain(e.target.value)} />
-              </label>
-              {error && (
-                <p role="alert" className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
-                  {error}
-                </p>
-              )}
-              <button className="btn-primary w-full" disabled={busy}>
-                {busy ? "Saving…" : "Set password"}
-              </button>
-            </form>
-          )}
-        </div>
-      </div>
-    </div>
+    <Outside title="Pick a new password" note={`For ${link.displayName || link.email}. ${link.madeBy} made this link. It works once, until ${date(link.expiresAt)}.`}>
+      <form onSubmit={submit} className="space-y-5">
+        {/* Lets a password manager save the new password against the right account. */}
+        <input type="email" autoComplete="username" value={link.email} readOnly hidden />
+        <NewPassword label="New password" min={session?.passwordMin} autoFocus value={password} onChange={setPassword} />
+        <BigField label="The same again" type="password" autoComplete="new-password" required value={again} onChange={(e) => setAgain(e.target.value)} />
+        <Problem>{error}</Problem>
+        <button className="btn-primary btn-lg w-full" disabled={busy}>
+          {busy ? "Saving…" : "Save and sign in"}
+        </button>
+        <p className="text-sm text-fg-muted">This signs you out everywhere else.</p>
+      </form>
+    </Outside>
   );
 }

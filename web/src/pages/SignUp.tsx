@@ -1,15 +1,15 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Icon, Logo } from "../components/Layout.tsx";
+import { BigField, Outside, Problem, Under } from "../components/Outside.tsx";
 import { Turnstile } from "../components/Turnstile.tsx";
 import { api, ApiError } from "../lib/api.ts";
-import { useSession } from "../lib/session.tsx";
-import { ProductPanel } from "./SignIn.tsx";
 import { BRAND, supportLine } from "../lib/brand.ts";
+import { useSession } from "../lib/session.tsx";
+import { sentence } from "./SignIn.tsx";
 
 /**
  * Asking for an account without an invite (PARSEC-P-18). The account waits until an admin lets it in, so the page ends
- * on "we'll let you know" rather than signing anyone in. Turnstile first, so nobody scripts it.
+ * on who decides rather than signing anyone in. Turnstile first, so nobody scripts it.
  */
 export default function SignUp() {
   const { session, loading } = useSession();
@@ -31,106 +31,82 @@ export default function SignUp() {
       await api("/api/auth/signup", { method: "POST", json: { email, password, displayName: name, note, human } });
       setSent(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong");
+      setError(err instanceof ApiError ? sentence(err.message) : "Something went wrong. Try again.");
       setTries((t) => t + 1); // a Turnstile answer works once
     } finally {
       setBusy(false);
     }
   }
 
-  const closed = session?.signupMode === "closed";
+  const back = (
+    <Link to="/signin" className="btn-ghost btn-lg w-full">
+      Back to sign in
+    </Link>
+  );
+  if (loading) return <Outside title="Ask for an account" note="Loading…" />;
+  if (session?.authenticated)
+    return (
+      <Outside title="You're signed in" note="You already have an account.">
+        <Link to="/" className="btn-primary btn-lg w-full">
+          Go to {BRAND.name}
+        </Link>
+      </Outside>
+    );
+  if (sent)
+    return (
+      <Outside status title="Asked. Now an admin decides." note={`${BRAND.name} doesn't send emails, so ${supportLine()}, or try signing in later with the password you just picked.`}>
+        <dl className="space-y-2.5 rounded-2xl bg-surface-raised p-5 text-sm">
+          {[
+            ["Name", name],
+            ["Email", email],
+            ["Asked", "Just now"],
+          ].map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-4">
+              <dt className="text-fg-secondary">{k}</dt>
+              <dd className="min-w-0 truncate font-medium">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        {back}
+      </Outside>
+    );
+  if (session?.signupMode === "closed")
+    return (
+      <Outside title="You need an invite" note={`${BRAND.name} isn't taking requests right now. Ask someone who uses it for an invite link.`}>
+        {back}
+      </Outside>
+    );
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      <ProductPanel />
-      <div className="flex items-center justify-center bg-surface-canvas px-5 py-10">
-        <div className="w-full max-w-sm space-y-4">
-          <div className="mb-8 flex items-center gap-2 lg:hidden">
-            <Logo className="h-8 w-8" />
-            <span className="text-xl font-semibold tracking-tight">{BRAND.name}</span>
-          </div>
-          {loading ? (
-            <p className="text-sm text-fg-muted">Loading…</p>
-          ) : session?.authenticated ? (
-            <div className="space-y-3">
-              <h1 className="title">You're signed in</h1>
-              <p className="text-sm text-fg-muted">You already have an account.</p>
-              <Link to="/" className="btn-primary w-full">
-                Go to {BRAND.name}
-              </Link>
-            </div>
-          ) : sent ? (
-            <div className="space-y-4" role="status">
-              <span className="grid h-12 w-12 place-items-center rounded-xl bg-accent-teal/15 text-accent-teal">
-                <Icon name="check" className="h-6 w-6" />
-              </span>
-              <h1 className="title">Request sent</h1>
-              <p className="text-sm text-fg-secondary">
-                An admin has been told. Once they let you in, sign in with <b>{email}</b> and the password you just chose.
-              </p>
-              <p className="text-sm text-fg-muted">{BRAND.name} doesn't send email, so check back, or {supportLine()}.</p>
-              <Link to="/signin" className="btn-ghost w-full">
-                Back to sign in
-              </Link>
-            </div>
-          ) : closed ? (
-            <div className="space-y-3">
-              <h1 className="title">Accounts are invite only</h1>
-              <p className="text-sm text-fg-muted">{BRAND.name} isn't taking requests right now. Ask someone who uses it for an invite link.</p>
-              <Link to="/signin" className="btn-ghost w-full">
-                Back to sign in
-              </Link>
-            </div>
-          ) : (
-            <form onSubmit={submit} className="space-y-4">
-              <div>
-                <h1 className="title">Ask for an account</h1>
-                <p className="mt-1 text-sm text-fg-muted">An admin reviews every request. Have an invite link? Open that instead and you're in straight away.</p>
-              </div>
-              <label className="block space-y-1">
-                <span className="label">Your name</span>
-                <input className="input" autoComplete="name" required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
-              </label>
-              <label className="block space-y-1">
-                <span className="label">Email</span>
-                <input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
-              </label>
-              <label className="block space-y-1">
-                <span className="label">Password (12+ characters)</span>
-                <input className="input" type="password" autoComplete="new-password" minLength={12} required value={password} onChange={(e) => setPassword(e.target.value)} />
-              </label>
-              <label className="block space-y-1">
-                <span className="label">What will you use {BRAND.name} for? (optional)</span>
-                <textarea
-                  className="input min-h-[72px] py-2"
-                  maxLength={500}
-                  placeholder="Who you are and what you're printing, so the admin knows you"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                />
-              </label>
-              {session?.turnstileSiteKey ? (
-                <Turnstile siteKey={session.turnstileSiteKey} action="signup" onToken={setHuman} resetKey={tries} />
-              ) : (
-                <p className="text-sm text-fg-muted">Requests open once the human check is set up.</p>
-              )}
-              {error && (
-                <p role="alert" className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
-                  {error}
-                </p>
-              )}
-              <button className="btn-primary w-full" disabled={busy || !human}>
-                {busy ? "Sending…" : "Send request"}
-              </button>
-              <p className="text-center text-xs text-fg-muted">
-                Already have an account?{" "}
-                <Link className="text-accent-teal" to="/signin">
-                  Sign in
-                </Link>
-              </p>
-            </form>
-          )}
-        </div>
-      </div>
-    </div>
+    <Outside title="Ask for an account" note="An admin has to say yes first. Got an invite link? Open that instead, and you're in right away.">
+      <form onSubmit={submit} className="space-y-5">
+        <BigField label="Your name" autoComplete="name" required autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+        <BigField label="Email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <NewPassword min={session?.passwordMin} value={password} onChange={setPassword} />
+        <label className="block space-y-1.5">
+          <span className="label block">What will you use it for? You can skip this</span>
+          <textarea className="input min-h-[76px] py-3" maxLength={500} placeholder="Who you are and what you print, so the admin knows you" value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        {session?.turnstileSiteKey ? (
+          <Turnstile siteKey={session.turnstileSiteKey} action="signup" onToken={setHuman} resetKey={tries} />
+        ) : (
+          <p className="text-sm text-fg-secondary">Requests open once the human check is set up here.</p>
+        )}
+        <Problem>{error}</Problem>
+        <button className="btn-primary btn-lg w-full" disabled={busy || !human}>
+          {busy ? "Asking…" : "Ask for an account"}
+        </button>
+      </form>
+      <Under>
+        <Link className="link" to="/signin">
+          I already have one
+        </Link>
+      </Under>
+    </Outside>
   );
 }
+
+/** A password someone picks: the length this server asks for is in its name, so nobody finds out by failing. */
+export const NewPassword = ({ min, label = "Password", value, onChange, autoFocus }: { min?: number; label?: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) => {
+  const least = Math.max(12, min ?? 12);
+  return <BigField label={`${label}, ${least} characters or more`} type="password" autoComplete="new-password" minLength={least} required autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} />;
+};

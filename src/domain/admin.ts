@@ -78,8 +78,9 @@ export async function listUsers(sql: Sql, opts: { status?: UserStatus } = {}): P
   return rows;
 }
 
+/** How many people wait on an admin: for an account, or for a way back into theirs. */
 export async function pendingCount(sql: Sql): Promise<number> {
-  const [r] = await sql<{ n: number }[]>`select count(*)::int as n from users where status = 'pending'`;
+  const [r] = await sql<{ n: number }[]>`select (select count(*) from users where status = 'pending')::int + (select count(*) from signin_help where settled_at is null)::int as n`;
   return r.n;
 }
 

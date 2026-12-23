@@ -331,6 +331,8 @@ export interface InviteView {
   projectName: string | null;
   role: "edit" | "view" | null;
   canCreateProjects: boolean;
+  /** The role a site invite gives, by name. */
+  roleName: string | null;
   invitedBy: string;
   expiresAt: Date;
 }
@@ -339,6 +341,7 @@ export interface InviteView {
 export async function findInvite(sql: Sql, token: string): Promise<InviteView | null> {
   const [r] = await sql<InviteView[]>`
     select i.id, i.project_id as "projectId", p.name as "projectName", i.role, i.can_create_projects as "canCreateProjects",
+      (select ro.name from roles ro where ro.id = coalesce(i.site_role, case when i.can_create_projects then 'maker' end)) as "roleName",
       coalesce(nullif(u.display_name, ''), u.email) as "invitedBy", i.expires_at as "expiresAt"
     from invites i join users u on u.id = i.created_by left join projects p on p.id = i.project_id
     where i.token_hash = ${hashToken(token)} and i.used_at is null and i.expires_at > now()`;

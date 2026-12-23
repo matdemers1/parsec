@@ -1,20 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Logo } from "../components/Layout.tsx";
+import { BigField, Outside, Problem, Under } from "../components/Outside.tsx";
 import { Turnstile } from "../components/Turnstile.tsx";
 import { api, ApiError, type InviteInfo } from "../lib/api.ts";
+import { BRAND } from "../lib/brand.ts";
 import { date } from "../lib/format.ts";
 import { useSession } from "../lib/session.tsx";
-import { ProductPanel } from "./SignIn.tsx";
-import { BRAND } from "../lib/brand.ts";
+import { sentence } from "./SignIn.tsx";
+import { NewPassword } from "./SignUp.tsx";
+
+/** What accepting gives, in a sentence. */
+function gives(inv: InviteInfo): string {
+  const own = inv.roleName ? `You'll be ${/^[aeiou]/i.test(inv.roleName) ? "an" : "a"} ${inv.roleName}` : "";
+  if (!inv.projectName) return inv.canCreateProjects && inv.roleName === "Maker" ? "You'll be a Maker: your own printers and projects." : own ? `${own}.` : "You'll have your own account.";
+  const project = inv.role === "edit" ? `You'll help run ${inv.projectName}` : `You'll follow ${inv.projectName}`;
+  return inv.canCreateProjects ? `${project}, and can start projects of your own.` : `${project}.`;
+}
 
 /** Accepting an invite (PARSEC-REQ-020): sign up with a password or D3 Auth (GL-001), or accept into your account. */
 export default function Invite() {
   const { token = "" } = useParams();
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { session, signedIn, loading, hosted } = useSession();
+  const { session, signedIn, loading } = useSession();
   const q = useQuery({ queryKey: ["invite", token], queryFn: () => api<InviteInfo>(`/api/invites/${token}`), retry: false });
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -29,7 +38,7 @@ export default function Invite() {
       await qc.invalidateQueries();
       nav(r.slug ? `/p/${r.slug}` : "/projects");
     },
-    onError: (e) => setError((e as Error).message),
+    onError: (e) => setError(sentence((e as Error).message)),
   });
 
   async function signUp(e: FormEvent) {
@@ -38,11 +47,11 @@ export default function Invite() {
     setError("");
     try {
       await api("/api/auth/signup", { method: "POST", json: { invite: token, email, password, displayName: name, human } });
-      await qc.invalidateQueries();
-      // Straight to two-factor: GL-001 wants password + TOTP.
-      nav("/account/security");
+      // Straight to two-step sign-in: GL-001 wants a password and an authenticator.
+      await qc.invalidateQueries({ queryKey: ["session"] });
+      nav("/two-step");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong");
+      setError(err instanceof ApiError ? sentence(err.message) : "Something went wrong. Try again.");
       setTries((t) => t + 1); // a Turnstile answer works once
     } finally {
       setBusy(false);
@@ -50,93 +59,57 @@ export default function Invite() {
   }
 
   const inv = q.data;
-  const what = inv ? (inv.projectName ? `${inv.role === "edit" ? "help run" : "follow"} ${inv.projectName}` : "start your own projects") : "";
+  if (q.isLoading || loading) return <Outside title="An invite" note="Checking the link…" />;
+  if (!inv)
+    return (
+      <Outside title="This link doesn't work" note="It was used, it ended, or it was taken back. Ask whoever sent it for a new one.">
+        <Link className="btn-ghost btn-lg w-full" to="/">
+          Go to {BRAND.name}
+        </Link>
+      </Outside>
+    );
+  const once = <p className="text-[13px] text-fg-muted">This link works once, until {date(inv.expiresAt)}.</p>;
+  if (signedIn)
+    return (
+      <Outside title={`${inv.invitedBy} invited you`} note={gives(inv)}>
+        <p className="text-sm text-fg-secondary">
+          Signed in as <b className="font-semibold text-fg">{session?.user?.email}</b>.
+        </p>
+        <Problem>{error}</Problem>
+        <button className="btn-primary btn-lg w-full" disabled={accept.isPending} onClick={() => accept.mutate()}>
+          Accept
+        </button>
+        {once}
+      </Outside>
+    );
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      <ProductPanel />
-      <div className="flex items-center justify-center px-5 py-10">
-        <div className="w-full max-w-sm space-y-4">
-          <Link to="/" className="mb-6 flex items-center gap-2 lg:hidden">
-            <Logo className="h-9 w-9" />
-            <span className="text-2xl font-semibold">{BRAND.name}</span>
-          </Link>
-          {q.isLoading || loading ? (
-            <p className="text-sm text-fg-muted">Checking the invite…</p>
-          ) : !inv ? (
-            <div className="space-y-2">
-              <h1 className="title">This link doesn't work</h1>
-              <p className="text-sm text-fg-muted">It's been used, it expired, or it was revoked. Ask whoever sent it for a new one.</p>
-            </div>
-          ) : (
-            <>
-              <div>
-                <h1 className="title">You're invited</h1>
-                <p className="mt-1 text-sm text-fg-secondary">
-                  {inv.invitedBy} invited you to {what}
-                  {inv.projectName && inv.canCreateProjects && ", and to start your own projects"}.
-                </p>
-                <p className="text-xs text-fg-muted">The link works once, until {date(inv.expiresAt)}.</p>
-              </div>
-              {signedIn ? (
-                <div className="space-y-3">
-                  <p className="text-sm">
-                    Signed in as <b>{session?.user?.email}</b>.
-                  </p>
-                  <button className="btn-primary w-full" disabled={accept.isPending} onClick={() => accept.mutate()}>
-                    Accept
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={signUp} className="space-y-4">
-                  <label className="block space-y-1">
-                    <span className="label">Your name</span>
-                    <input className="input" autoComplete="name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="label">Email</span>
-                    <input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="label">Password (12+ characters)</span>
-                    <input className="input" type="password" autoComplete="new-password" minLength={12} required value={password} onChange={(e) => setPassword(e.target.value)} />
-                  </label>
-                  {session?.turnstileSiteKey && <Turnstile siteKey={session.turnstileSiteKey} action="signup" onToken={setHuman} resetKey={tries} />}
-                  <button className="btn-primary w-full" disabled={busy || !human}>
-                    {busy ? "Creating…" : "Create account"}
-                  </button>
-                  <p className="text-xs text-fg-muted">Next you'll set up an authenticator app for two-factor sign-in.</p>
-                  {(!hosted || session?.oidcAvailable) && (
-                    <div className="flex items-center gap-3 text-xs text-fg-muted">
-                      <span className="h-px flex-1 bg-edge" /> or <span className="h-px flex-1 bg-edge" />
-                    </div>
-                  )}
-                  {session?.oidcAvailable ? (
-                    <a className="btn-ghost w-full" href={`/auth/oidc/start?invite=${encodeURIComponent(token)}`}>
-                      Sign up with D3 Auth
-                    </a>
-                  ) : hosted ? null : (
-                    <button type="button" className="btn-ghost w-full" disabled title="Not set up yet: the D3 Auth client still has to be registered">
-                      Sign up with D3 Auth
-                    </button>
-                  )}
-                  <p className="text-center text-xs text-fg-muted">
-                    Already have an account?{" "}
-                    <Link className="text-accent-teal" to={`/signin?next=${encodeURIComponent(`/invite/${token}`)}`}>
-                      Sign in
-                    </Link>{" "}
-                    and come back to this link.
-                  </p>
-                </form>
-              )}
-              {error && (
-                <p role="alert" className="rounded-xl border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">
-                  {error}
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+    <Outside title={`${inv.invitedBy} invited you`} note={gives(inv)}>
+      <form onSubmit={signUp} className="space-y-5">
+        <BigField label="Your name" autoComplete="name" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+        <BigField label="Email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <NewPassword min={session?.passwordMin} value={password} onChange={setPassword} />
+        {session?.turnstileSiteKey ? (
+          <Turnstile siteKey={session.turnstileSiteKey} action="signup" onToken={setHuman} resetKey={tries} />
+        ) : (
+          <p className="text-sm text-fg-secondary">Accounts open once the human check is set up here.</p>
+        )}
+        <Problem>{error}</Problem>
+        <button className="btn-primary btn-lg w-full" disabled={busy || !human}>
+          {busy ? "Making it…" : "Make my account"}
+        </button>
+      </form>
+      <Under>
+        {/* Signing in comes back to this link, to accept it. */}
+        <Link className="link" to={`/signin?next=${encodeURIComponent(`/invite/${token}`)}`}>
+          I already have one
+        </Link>
+        {session?.oidcAvailable && (
+          <a className="link" href={`/auth/oidc/start?invite=${encodeURIComponent(token)}`}>
+            Use D3 Auth
+          </a>
+        )}
+      </Under>
+      {once}
+    </Outside>
   );
 }

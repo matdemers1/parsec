@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
+import { openHelp } from "../src/domain/signinHelp.ts";
 import { createApp } from "../src/server.ts";
 
 /** T-18.6: an admin makes a password reset link; the person sets a new password with it, once. */
@@ -120,4 +121,61 @@ describe("password reset links", () => {
     expect((await signIn("sso@parsec.test", "first-ever-password")).status).toBe(200);
   });
 
+});
+
+describe("asking for help signing in", () => {
+  const MUM = { email: "mum@parsec.test", password: "another-old-password" };
+  let mumId = "";
+  beforeAll(async () => {
+    mumId = await upsertOwner(deps, MUM.email, MUM.password, "Mum");
+  });
+  const ask = (json: unknown, ip?: string) => req("/api/auth/help", { method: "POST", json, ip });
+  const open = async () => {
+    await new Promise((r) => setTimeout(r, 60)); // the looking up happens after the answer
+    return (await openHelp(sql)).map((h) => `${h.email} ${h.kind}`);
+  };
+
+  it("answers the same whether or not there's an account, and only keeps a real one", async () => {
+    const [known, unknown] = [await ask({ email: "Mum@Parsec.test ", human: "t" }), await ask({ email: "nobody@parsec.test", human: "t" })];
+    expect([known.status, unknown.status]).toEqual([202, 202]);
+    expect(await known.text()).toBe(await unknown.text());
+    expect(await open()).toEqual([`${MUM.email} password`]);
+  });
+
+  it("asking again keeps one request, and one entry in the log", async () => {
+    await ask({ email: MUM.email, human: "t" });
+    expect(await open()).toHaveLength(1);
+    const log = await sql`select detail from audit_log where action = 'signin.help_asked'`;
+    expect(log.map((l) => l.detail)).toEqual([{ kind: "password" }]);
+  });
+
+  it("a lost phone only counts for someone who uses one", async () => {
+    await ask({ email: MUM.email, kind: "phone", human: "t" });
+    expect(await open()).toEqual([`${MUM.email} password`]);
+    await sql`update credentials set totp_confirmed_at = now(), totp_secret = 'x' where user_id = ${mumId}`;
+    await ask({ email: MUM.email, kind: "phone", human: "t" });
+    expect(await open()).toEqual([`${MUM.email} password`, `${MUM.email} phone`]);
+  });
+
+  it("is settled by what the admin does about it", async () => {
+    expect((await makeLink(mumId)).status).toBe(200);
+    expect(await open()).toEqual([`${MUM.email} phone`]);
+    expect((await req(`/api/admin/users/${mumId}/totp`, { method: "DELETE", cookie: admin })).status).toBeLessThan(300);
+    expect(await open()).toEqual([]);
+  });
+
+  it("is settled when they get in by themselves", async () => {
+    await ask({ email: ADMIN.email, human: "t" });
+    expect(await open()).toHaveLength(1);
+    expect((await j(req("/api/auth/session", { cookie: admin }))).pendingRequests).toBe(1);
+    expect((await signIn(ADMIN.email, ADMIN.password)).status).toBe(200);
+    expect(await open()).toEqual([]);
+  });
+
+  it("slows down someone who keeps asking", async () => {
+    const codes = [];
+    for (let i = 0; i < 6; i++) codes.push((await ask({ email: `n${i}@parsec.test`, human: "t" }, "10.99.0.1")).status);
+    expect(codes[0]).toBe(202);
+    expect(codes).toContain(429);
+  });
 });

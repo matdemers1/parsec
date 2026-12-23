@@ -313,7 +313,9 @@ within 15 s fails, an upload within 20 minutes. Parsec pings every 30 s and drop
 Browser only. `POST /api/auth/signup` takes `{ email, password, displayName?, note?, human }`, where `human` is a Cloudflare
 Turnstile answer. With `invite` it makes an active account at once. Without one it answers `202 { status: "pending" }`
 whether or not the email already has an account, and a new account waits for an admin. A pending or turned-off account's
-right password gets a `403` with `status: "pending" | "disabled"`.
+right password gets a `403` with `status: "pending" | "disabled"`. `POST /api/auth/help` takes
+`{ email, kind?: "password" | "phone", human? }` and tells the admins someone can't sign in; it answers
+`202 { status: "asked" }` whether or not the address has an account.
 
 | | |
 |---|---|

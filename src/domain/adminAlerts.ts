@@ -32,6 +32,13 @@ async function alertFor(sql: Sql, e: AuditInput & { id: number }): Promise<{ kin
   switch (e.action) {
     case "signup.requested":
       return { kind: "signup", title: `Someone wants a ${BRAND.name} account`, body: `${String(d.name || d.email)}${d.note ? `: ${String(d.note)}` : ""}`, key: `signup:${e.targetUserId}` };
+    case "signin.help_asked":
+      return {
+        kind: "signin_help",
+        title: d.kind === "phone" ? "Someone lost their authenticator" : "Someone forgot their password",
+        body: `${await name(e.targetUserId)} can't sign in. Check it's really them first.`,
+        key: `help:${e.targetUserId}`,
+      };
     case "auth.locked":
       return { kind: "failed_signins", title: "An account was locked", body: `${String(d.email)}: too many wrong passwords in a row`, key: `locked:${String(d.email)}` };
     case "auth.failed": {

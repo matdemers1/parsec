@@ -38,6 +38,7 @@ import { FilamentPage } from "./pages/filament/Filament.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import SignUp from "./pages/SignUp.tsx";
 import Admin from "./pages/Admin.tsx";
+import TwoStepSetup from "./pages/TwoStepSetup.tsx";
 import NotFound from "./pages/NotFound.tsx";
 import Filament from "./pages/project/Filament.tsx";
 import Activity from "./pages/project/Activity.tsx";
@@ -94,6 +95,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/signup" element={<SignUp />} />
               <Route path="/invite/:token" element={<Invite />} />
               <Route path="/reset/:token" element={<ResetPassword />} />
+              <Route path="/two-step" element={<TwoStepSetup />} />
               <Route path="/s/:token" element={<Share />} />
               {LEGACY.map((p) => (
                 <Route key={p} path={`/${p}`} element={<LegacyRedirect />} />

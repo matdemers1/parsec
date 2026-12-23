@@ -35,6 +35,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/auth/login": on("anyone", "auth.signed_in"),
   "POST /api/auth/logout": on("anyone", "auth.signed_out"),
   "POST /api/auth/signup": on("anyone", "signup.requested"),
+  "POST /api/auth/help": on("anyone", "signin.help_asked"),
   "POST /api/auth/reset/:token": on("anyone", "user.password_reset"),
   "POST /api/auth/password": on("signed-in", "user.password_changed"),
   "POST /api/auth/totp/enrol": on("signed-in", "user.totp_started"),

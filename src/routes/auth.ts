@@ -25,6 +25,7 @@ import { pendingCount, siteSettings } from "../domain/admin.ts";
 import { resolveToken, type Scope } from "../auth/tokens.ts";
 import { RELAY_PREFIX } from "../domain/relay.ts";
 import { defaultProject, findInvite, Forbidden, NotFound, redeemInvite, type Project, type Role } from "../domain/projects.ts";
+import { askForHelp, settleHelp } from "../domain/signinHelp.ts";
 import { findResetLink, redeemResetLink } from "../domain/passwordReset.ts";
 import { BRAND } from "../brand.ts";
 import { trustsForwarding } from "../net/trustedProxy.ts";
@@ -194,6 +195,7 @@ export function authRoutes(oidc: () => OidcClient | null) {
         return c.json({ error: "this account has been turned off; ask an admin", status: "disabled" }, 403);
       case "session":
         await audit(sql, { actorId: outcome.userId, action: "auth.signed_in", targetUserId: outcome.userId, detail: { method: "password" } });
+        await settleHelp(sql, outcome.userId, null); // they got in by themselves
         sessions.writeSessionCookie(c, outcome.token, config.secure);
         return c.json({ status: "signed_in" });
     }
@@ -246,6 +248,27 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const s = await sessions.issue(sql, userId, "password", { ip, userAgent: c.req.header("user-agent") });
     sessions.writeSessionCookie(c, s.token, config.secure);
     return c.json({ status: "signed_in" });
+  });
+
+  /**
+   * "Forgot your password?" and "Lost your phone?" (PARSEC-T-46.2): tells the admins, since Parsec sends no email. It
+   * answers the same, and as fast, whether or not the address has an account: the looking up happens after the answer.
+   */
+  r.post("/help", async (c) => {
+    const parsed = z.object({ email: z.string().min(3).max(320), kind: z.enum(["password", "phone"]).default("password"), human: z.string().max(2048).optional() }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "type the email you sign in with" }, 400);
+    const ip = clientIp(c);
+    const tkeys = { account: `help:${ip}`, ip: `help:${ip}` };
+    if (!(await throttle.check(sql, tkeys)).allowed) return c.json({ error: "too many tries; wait a few minutes" }, 429);
+    // Unlike asking for an account, this also works where the human check isn't set up: it can only remind an admin.
+    if (turnstileKeys()) {
+      const check = await verifyHuman(parsed.data.human, ip, "help");
+      if (!check.ok) return c.json({ error: humanMessage[check.reason] }, check.reason === "unreachable" ? 502 : 400);
+    }
+    await throttle.recordFailure(sql, tkeys);
+    noAuditHere(); // askForHelp logs it, when there's an account to ask for
+    void askForHelp(sql, parsed.data.email, parsed.data.kind, ip).catch((e) => console.error("[sign-in help]", e));
+    return c.json({ status: "asked" }, 202);
   });
 
   /** A password reset link an admin made (PARSEC-T-18.6): who it's for, so the page can say so. */

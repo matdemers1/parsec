@@ -49,6 +49,7 @@ import { saveSecuritySettings, securitySettings } from "../domain/security.ts";
 import { listSessions, revoke as revokeSession, revokeAllBut } from "../auth/sessions.ts";
 import { allTokens, revokeAllTokens, revokeToken } from "../auth/tokens.ts";
 import { resetTotp } from "../auth/login.ts";
+import { settleHelp } from "../domain/signinHelp.ts";
 import { isAlertKind, listAlerts, markAlertsSeen, setAlertMutes } from "../domain/adminAlerts.ts";
 import { maintenanceState, setMaintenance } from "../domain/maintenance.ts";
 import { backupStatus, requestBackup, saveBackupSettings } from "../ops/backups.ts";
@@ -212,6 +213,7 @@ export function adminRoutes() {
     await assertOver(sql, me(c), id);
     if (id === me(c)) return c.json({ error: "you can't remove your own two-factor here; set up a new authenticator under Account instead" }, 403);
     if (!(await resetTotp(sql, id))) return c.json({ error: "they haven't set up two-factor" }, 404);
+    await settleHelp(sql, id, c.get("userId")!, "phone");
     await audit(sql, { ...who(c), action: "user.totp_reset", targetUserId: id });
     return c.body(null, 204);
   });

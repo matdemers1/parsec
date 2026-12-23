@@ -6,9 +6,9 @@ import { api, type ProjectInfo, type ProjectListItem } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 import { projectColour } from "../lib/projectColour.ts";
 import { seesAdmin, useSession } from "../lib/session.tsx";
-import { TwoStep } from "./TwoStep.tsx";
 import { useToday } from "../lib/today.ts";
 import { AccountButton, Avatar, useWho } from "./Account.tsx";
+import { Empty } from "./bits.tsx";
 import { Dialog, dialogOpen } from "./dialog.tsx";
 import { needsYou, PrintersPanel, RailCards, usePrinterCards } from "./PrinterCards.tsx";
 import { Icon, type IconName } from "./icons.tsx";
@@ -210,28 +210,12 @@ function JumpTo({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Two-step sign-in is required and the grace is over: set it up here, before anything else (PARSEC-T-34.4). */
-function TwoStepRequired() {
-  return (
-    <div className="card mx-auto max-w-xl space-y-4 p-5">
-      <div className="space-y-1">
-        <h1 className="text-lg font-semibold">Set up two-step sign-in</h1>
-        <p className="text-sm text-fg-muted">
-          Your admin requires a code from an authenticator app as well as your password. Set it up to carry on: it takes a minute, and you'll be asked for a code each time you sign in.
-        </p>
-      </div>
-      <TwoStep />
-    </div>
-  );
-}
-
 /** Two-step sign-in required and its grace over (PARSEC-T-34.4): nothing else works until it's set up. */
 export const twoStepOverdue = (s: ReturnType<typeof useSession>["session"]) => !!s?.twoFactorDue && new Date(s.twoFactorDue).getTime() <= Date.now() && !s.totpEnrolled;
 
 /** Signed in: the sidebar and the page; on a phone, a bar of tabs under it. */
 function AppShell() {
   const { session, can } = useSession();
-  const twoStepDue = twoStepOverdue(session);
   const loc = useLocation();
   const [rail, setRail] = useState(readRail);
   const [finding, setFinding] = useState(false);
@@ -301,7 +285,7 @@ function AppShell() {
               )}
             </Notice>
           )}
-          {session && session.hasPassword && !session.totpEnrolled && !twoStepDue && (
+          {session && session.hasPassword && !session.totpEnrolled && (
             <Notice>
               {session.twoFactorDue ? `Two-step sign-in is required from ${new Date(session.twoFactorDue).toLocaleDateString()}.` : "Two-step sign-in isn't on yet."}{" "}
               <Link className="font-semibold underline" to="/account/security">
@@ -312,7 +296,7 @@ function AppShell() {
           <CheckInBanner />
         </div>
         <main className="mx-auto max-w-[1240px] px-4 py-5 lg:pb-10 lg:pl-5 lg:pr-9 lg:pt-8">
-          <ErrorBoundary resetKey={loc.pathname}>{twoStepDue ? <TwoStepRequired /> : <Outlet />}</ErrorBoundary>
+          <ErrorBoundary resetKey={loc.pathname}><Outlet /></ErrorBoundary>
         </main>
       </div>
       <TabBar />
@@ -386,10 +370,12 @@ function PublicShell() {
  * 5 Dec 2026).
  */
 export function Layout() {
-  const { signedIn, loading } = useSession();
+  const { session, signedIn, loading } = useSession();
   const loc = useLocation();
   useMaterials(); // fills the material names materialLabel reads anywhere (PARSEC-T-22.2)
   if (loading) return null;
+  // Nothing else works until it's set up, so nothing else is shown.
+  if (twoStepOverdue(session)) return <Navigate replace to="/two-step" />;
   if (signedIn)
     return (
       <CheckInProvider>
@@ -421,14 +407,17 @@ export function ProjectGate({ children }: { children: React.ReactNode }) {
   const loc = useLocation();
   if (!missing) return <>{children}</>;
   return (
-    <div className="card mx-auto max-w-md space-y-3 p-6 text-center">
-      <h1 className="title">Nothing to see here</h1>
-      <p className="text-sm text-fg-muted">This project doesn't exist, or it's private and you're not a member.</p>
-      {!signedIn && (
-        <Link className="btn-primary" to={`/signin?next=${encodeURIComponent(loc.pathname)}`}>
-          Sign in
-        </Link>
-      )}
-    </div>
+    <Empty
+      title="There's nothing here"
+      action={
+        signedIn ? undefined : (
+          <Link className="btn-ghost" to={`/signin?next=${encodeURIComponent(loc.pathname)}`}>
+            Sign in
+          </Link>
+        )
+      }
+    >
+      {signedIn ? "The project was deleted, or it's private and you're not in it." : "The link may have ended, or the project isn't public. Ask whoever sent it for a new one."}
+    </Empty>
   );
 }

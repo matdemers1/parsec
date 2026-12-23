@@ -547,6 +547,7 @@ export interface InviteInfo {
   projectName: string | null;
   role: "edit" | "view" | null;
   canCreateProjects: boolean;
+  roleName: string | null;
   invitedBy: string;
   expiresAt: string;
 }

@@ -2231,7 +2231,7 @@ function accountRoutes() {
   r.get("/invites/:token", async (c) => {
     const inv = await findInvite(sql, param(c, "token"));
     if (!inv) return c.json({ error: "this invite link has been used or has expired" }, 404);
-    return c.json({ projectName: inv.projectName, role: inv.role, canCreateProjects: inv.canCreateProjects, invitedBy: inv.invitedBy, expiresAt: inv.expiresAt });
+    return c.json({ projectName: inv.projectName, role: inv.role, canCreateProjects: inv.canCreateProjects, roleName: inv.roleName, invitedBy: inv.invitedBy, expiresAt: inv.expiresAt });
   });
 
   r.post("/invites/:token/accept", requireUser, async (c) => {

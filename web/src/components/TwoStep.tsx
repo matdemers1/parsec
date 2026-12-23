@@ -4,9 +4,10 @@ import { api } from "../lib/api.ts";
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { DialogActions } from "./dialog.tsx";
+import { CodeField } from "./Outside.tsx";
 
 /** Two-step sign-in with an authenticator app (TOTP): scan the code, type what it shows. `onCancel` when it can wait. */
-export function TwoStep({ onDone, onCancel }: { onDone?: () => void; onCancel?: () => void }) {
+export function TwoStep({ onDone, onCancel, big }: { onDone?: () => void; onCancel?: () => void; big?: boolean }) {
   const { session } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
@@ -48,25 +49,35 @@ export function TwoStep({ onDone, onCancel }: { onDone?: () => void; onCancel?: 
           <p className="break-all font-mono text-xs">{enrol.secret}</p>
         </div>
       </div>
-      <label className="block space-y-1.5">
-        <span className="label block">6-digit code</span>
-        <input className="input tabular" inputMode="numeric" autoComplete="one-time-code" autoFocus value={code} onChange={(e) => setCode(e.target.value)} aria-invalid={!!error} />
-        {error && (
-          <span className="block text-xs text-status-bad" role="alert">
-            {error}
-          </span>
-        )}
-      </label>
+      <CodeField value={code} onChange={setCode} label="The 6 digits it shows" />
+      {error && (
+        <p className="text-sm text-status-bad" role="alert">
+          {error}
+        </p>
+      )}
+      {big ? (
+        <div className="space-y-5 pt-1">
+          <button className="btn-primary btn-lg w-full" disabled={code.length < 6}>
+            Turn it on
+          </button>
+          {onCancel && (
+            <button type="button" className="link text-sm font-medium" onClick={onCancel}>
+              Not now
+            </button>
+          )}
+        </div>
+      ) : (
       <DialogActions>
         {onCancel && (
           <button type="button" className="btn-ghost" onClick={onCancel}>
             Not now
           </button>
         )}
-        <button className="btn-primary" disabled={code.replace(/\s/g, "").length < 6}>
+        <button className="btn-primary" disabled={code.length < 6}>
           Turn on
         </button>
       </DialogActions>
+      )}
     </form>
   );
 }

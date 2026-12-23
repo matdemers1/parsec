@@ -5,10 +5,11 @@ import { audit } from "../auth/rbac.ts";
 import { revokeAllForUser } from "../auth/sessions.ts";
 import type { Sql } from "../db/index.ts";
 import { Forbidden, hashToken, NotFound } from "./projects.ts";
+import { settleHelp } from "./signinHelp.ts";
 
 /**
- * Password reset links (PARSEC-T-18.6). Parsec sends no email, so there is no "forgot password" form: an admin makes a
- * link for the person from Admin → People and passes it on. The link sets a new password once, then every session the
+ * Password reset links (PARSEC-T-18.6). Parsec sends no email, so "Forgot your password?" asks an admin
+ * (signinHelp.ts), who makes a link for the person and passes it on. The link sets a new password once, then every session the
  * person had ends and their sign-in throttle is cleared. Their role, status, two-factor and API tokens are untouched.
  */
 
@@ -34,6 +35,7 @@ export async function createResetLink(sql: Sql, who: Who, userId: string): Promi
       returning expires_at`;
     return row.expires_at;
   });
+  await settleHelp(sql, userId, who.actorId, "password");
   await audit(sql, { actorId: who.actorId, ip: who.ip, action: "user.reset_link_made", targetUserId: userId, detail: { email: u.email, expiresAt } });
   return { token, expiresAt };
 }
