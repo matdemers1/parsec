@@ -71,6 +71,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/p/:slug/invites": on("projects.share", "invite.created"),
   "DELETE /api/invites/:id": on("projects.share", "invite.revoked"),
   "POST /api/share-links": on("projects.share", "project.dropoff_created"),
+  "PATCH /api/share-links/:id": on("projects.share", "project.dropoff_changed"),
   "DELETE /api/share-links/:id": on("projects.share", "project.dropoff_revoked"),
   "POST /api/plan": on("projects.edit", "project.replanned"),
   "POST /api/slicing/retry": on("projects.edit", "project.replanned"),
@@ -228,7 +229,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/diag/report": on("signed-in", "report.sent"),
 
   // ---------- drop-off links: the link is the key ----------
-  ...reads("anyone", "/api/share/:token", "/api/share/:token/uploads/:id"),
+  ...reads("anyone", "/api/share/:token", "/api/share/:token/pieces/:file", "/api/share/:token/uploads/:id"),
   "POST /api/share/:token/human": quiet("anyone", "the human check"),
   "POST /api/share/:token/uploads": quiet("anyone", PIECE),
   "PUT /api/share/:token/uploads/:id": quiet("anyone", PIECE),

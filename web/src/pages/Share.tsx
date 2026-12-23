@@ -1,27 +1,29 @@
-import { Turnstile } from "../components/Turnstile.tsx";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type DragEvent } from "react";
-import { useParams } from "react-router-dom";
-import { Bar, FilamentTag, Swatch } from "../components/bits.tsx";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { Link, useParams } from "react-router-dom";
+import { Bar, Swatch } from "../components/bits.tsx";
+import { Popover } from "../components/dialog.tsx";
+import { Icon } from "../components/icons.tsx";
 import { Logo } from "../components/Layout.tsx";
-import { api } from "../lib/api.ts";
-import { ago } from "../lib/format.ts";
-import { filesFromDrop, filesFromInput, uploadFile, type PickedFile } from "../lib/upload.ts";
+import { Turnstile } from "../components/Turnstile.tsx";
+import { SettingRow, Stepper } from "../components/ui.tsx";
+import { api, ApiError } from "../lib/api.ts";
 import { BRAND } from "../lib/brand.ts";
+import { ago } from "../lib/format.ts";
+import { fits, lookAt, type ModelLook } from "../lib/modelPicture.ts";
+import { filesFromDrop, filesFromInput, uploadFile, type PickedFile } from "../lib/upload.ts";
 
 /**
- * A drop-off link (PARSEC-REQ-032): someone without an account (whose own printer is too small) sends STL/3MF files
- * into one of the owner's projects, picks a colour and how many, and follows them through the queue.
+ * A drop-off link (PARSEC-REQ-032, PARSEC-T-45.3): someone without an account (whose own printer is too small) sends
+ * STL/3MF files into one of the owner's projects, picks a color and how many, and comes back to see how they're doing.
  */
 
 type PieceState = "printed" | "printing" | "queued" | "waiting";
 interface SharePart {
+  id: string;
   name: string;
   qty: number;
   printed: number;
-  printing: number;
-  queued: number;
-  waiting: number;
   state: PieceState;
   filament: { name: string; hex: string } | null;
 }
@@ -31,22 +33,26 @@ interface ShareSend {
   note: string;
   files: string[];
   warnings: string[];
-  pieces: number;
-  printed: number;
   removed: boolean;
   parts: SharePart[];
+}
+interface Bed {
+  x: number;
+  y: number;
+  z: number;
 }
 interface ShareView {
   project: string;
   sender: string;
   owner: string | null;
+  endsAt: string | null;
+  /** It takes no more files, but still shows how what was sent is doing. */
+  ended: boolean;
   material: string;
-  printers: { name: string; bed: { x: number; y: number; z: number } }[];
+  printers: { name: string; bed: Bed }[];
   filaments: { code: string; name: string; hex: string }[];
   defaultFilament: string;
-  room: number;
   maxCopies: number;
-  chunk: number;
   sends: ShareSend[];
   /** Draw the human check with this key (PARSEC-P-18); null if Turnstile isn't set up, and sending will say so. */
   turnstileSiteKey: string | null;
@@ -78,62 +84,102 @@ function usePass(base: string): [string | null, (p: string | null, expiresAt?: s
 
 const MODEL = /\.(stl|3mf|zip)$/i;
 const size = (b: number) => (b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-type Row = PickedFile & { sent: number; state: "waiting" | "sending" | "done" | "failed"; error?: string; stored?: string; copies: number };
-
-/** The quick choices for how many of a file; any number up to the link's limit still goes. */
-const COPY_CHOICES = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20];
-
-const STATE: Record<PieceState, { label: string; tone: string }> = {
-  printed: { label: "Printed", tone: "bg-status-good/15 text-status-good" },
-  printing: { label: "Printing", tone: "bg-accent-teal/15 text-accent-teal" },
-  queued: { label: "In the queue", tone: "bg-accent-teal/15 text-accent-teal" },
-  waiting: { label: "Waiting", tone: "bg-surface-sunken text-fg-muted" },
-};
+const mm = (s: [number, number, number]) => `${s.map((v) => Math.round(v)).join(" × ")} mm`;
+type Row = PickedFile & { sent: number; state: "waiting" | "sending" | "done" | "failed"; error?: string; stored?: string; copies: number; look?: ModelLook };
 
 export default function Share() {
   const { token = "" } = useParams();
   const base = `/api/share/${token}`;
-  const q = useQuery({ queryKey: ["share", token], queryFn: () => api<ShareView>(base), retry: false, refetchInterval: 60_000 });
+  const q = useQuery({ queryKey: ["share", token], queryFn: () => api<ShareView>(base), retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400 && e.status < 500), refetchInterval: 60_000 });
+  // What was just sent, and whether they're sending more: until then, coming back shows how it's going.
+  const [sent, setSent] = useState(false);
+  const [more, setMore] = useState(false);
   const v = q.data;
+  const status = q.error instanceof ApiError ? q.error.status : null;
+  // Turned off while the page was open: say so instead of showing what it last was.
+  const gone = status === 410 || status === 404;
   return (
-    <div className="min-h-screen px-4 py-8 sm:py-12">
-      <div className="mx-auto max-w-2xl space-y-6">
-        <header className="flex items-center gap-3">
-          <Logo className="h-9 w-9" />
-          <span className="text-2xl font-semibold">{BRAND.name}</span>
-        </header>
+    <div className="min-h-screen">
+      <header className="mx-auto flex max-w-6xl items-center gap-2.5 px-4 pt-5 lg:px-8">
+        <Logo className="h-7 w-7" />
+        <span className="flex-1 text-lg font-semibold tracking-tight">{BRAND.name}</span>
+        <Link className="rounded-lg px-2 py-1.5 text-sm font-semibold hover:underline" to="/signin">
+          Sign in
+        </Link>
+      </header>
+      <main className="mx-auto max-w-[720px] px-4 pb-16 pt-10 sm:pt-14">
         {q.isLoading ? (
-          <p className="text-sm text-fg-muted">Opening the link…</p>
-        ) : !v ? (
-          <div className="space-y-2">
-            <h1 className="title">This link doesn't work</h1>
-            <p className="text-sm text-fg-muted">It may have been turned off. Ask whoever sent it for a new one.</p>
-          </div>
+          <p className="text-sm text-fg-secondary">Opening the link…</p>
+        ) : gone || !v ? (
+          status === 410 ? (
+            <Head title="This link has been turned off">Ask whoever sent it for a new one if you have more to print.</Head>
+          ) : status === 404 ? (
+            <Head title="This link doesn't work">Check that you have all of it, or ask whoever sent it for a new one.</Head>
+          ) : (
+            <Head title="Couldn't open the link">
+              {(q.error as Error)?.message}{" "}
+              <button className="font-semibold text-fg underline" onClick={() => void q.refetch()}>
+                Try again
+              </button>
+            </Head>
+          )
+        ) : v.ended ? (
+          <>
+            <Head title="This link has ended">
+              It doesn't take new files any more. {v.sends.length ? "Here's how the ones you sent are doing." : ""} {v.owner ? `Ask ${v.owner}` : "Ask whoever sent it"} for a new one if you have more to print.
+            </Head>
+            <Sent token={token} sends={v.sends} />
+          </>
+        ) : v.sends.length && !more ? (
+          <>
+            <Head title={sent ? `Sent. They're in ${v.owner ? `${v.owner}'s` : "the"} queue.` : `Hi ${v.sender}, here's how it's going`}>{sent ? "Keep this link. It shows how your pieces are getting on." : `Everything you've sent for ${v.project}.`}</Head>
+            <Sent token={token} sends={v.sends} />
+            <button className="btn-ghost mt-4" onClick={() => setMore(true)}>
+              <Icon name="send" className="h-4 w-4" />
+              Send more
+            </button>
+          </>
         ) : (
           <>
-            <div>
-              <h1 className="title">Hi {v.sender}</h1>
-              <p className="mt-1 text-fg-secondary">
-                Send {v.owner ? `${v.owner} ` : ""}files to print for <b>{v.project}</b>, and see here how they're getting on.
-              </p>
-            </div>
-            <SendCard base={base} v={v} onSent={() => void q.refetch()} />
-            <Sends sends={v.sends} />
+            <Head title={`Hi ${v.sender}, send ${v.owner ?? "us"} your files`}>They go into {v.project} and get printed when there's room.</Head>
+            <SendFiles
+              base={base}
+              v={v}
+              onSent={async () => {
+                await q.refetch();
+                setSent(true);
+                setMore(false);
+                window.scrollTo({ top: 0 });
+              }}
+            />
+            {v.sends.length > 0 && (
+              <button className="btn-quiet mt-4" onClick={() => setMore(false)}>
+                Back to what you've sent
+              </button>
+            )}
           </>
         )}
-      </div>
+      </main>
     </div>
   );
 }
 
-function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () => void }) {
-  const qc = useQueryClient();
+function Head({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="mb-6">
+      <h1 className="text-[30px] font-semibold leading-tight tracking-tight sm:text-4xl">{title}</h1>
+      <p className="mt-2 text-[15px] text-fg-secondary sm:text-base">{children}</p>
+    </div>
+  );
+}
+
+function SendFiles({ base, v, onSent }: { base: string; v: ShareView; onSent: () => Promise<void> }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [filament, setFilament] = useState(v.defaultFilament);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
-  const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [wrong, setWrong] = useState<string | null>(null);
   const files = useRef<HTMLInputElement>(null);
   const [pass, setPass] = usePass(base);
   const [checking, setChecking] = useState(false);
@@ -147,27 +193,32 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
       const r = await api<{ pass: string; expiresAt: string }>(`${base}/human`, { method: "POST", json: { human: token } });
       setPass(r.pass, r.expiresAt);
     } catch (e) {
-      setMessage({ text: (e as Error).message, bad: true });
+      setWrong((e as Error).message);
       setTries((t) => t + 1);
     } finally {
       setChecking(false);
     }
   }
   const passHeader = pass ? { "X-Parsec-Human": pass } : undefined;
+  const patch = (path: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.path === path ? { ...r, ...p } : r)));
 
   const add = (picked: PickedFile[]) => {
     const models = picked.filter((p) => MODEL.test(p.path)).map((p) => ({ ...p, path: p.path.split("/").pop()! }));
-    if (!models.length) return setMessage({ text: `${BRAND.name} takes .stl, .3mf and .zip files.`, bad: true });
-    setMessage(null);
-    setRows((r) => [...r, ...models.filter((p) => !r.some((x) => x.path === p.path && x.file.size === p.file.size)).map((p) => ({ ...p, sent: 0, state: "waiting" as const, copies: 1 }))]);
+    if (!models.length) return setWrong("Send .stl, .3mf or .zip files.");
+    setWrong(null);
+    const fresh = models.filter((p, i) => !rows.some((x) => x.path === p.path) && models.findIndex((x) => x.path === p.path) === i);
+    setRows((r) => [...r, ...fresh.map((p) => ({ ...p, sent: 0, state: "waiting" as const, copies: 1 }))]);
+    if (fresh.length < models.length) setWrong("You already have a file with that name in the list. Rename one to send both.");
+    // One after another: a big model takes a moment to draw.
+    void fresh.reduce((wait, p) => wait.then(async () => patch(p.path, { look: await lookAt(p.file) })), Promise.resolve());
   };
-  const patch = (path: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.path === path ? { ...r, ...p } : r)));
 
   async function send() {
     setBusy(true);
-    setMessage(null);
+    setWrong(null);
     const stored = new Map(rows.filter((r) => r.stored).map((r) => [r.path, r.stored!]));
     const queue = rows.filter((r) => !r.stored);
+    let again = false;
     await Promise.all(
       Array.from({ length: 2 }, async () => {
         for (let r = queue.shift(); r; r = queue.shift()) {
@@ -177,6 +228,7 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
             patch(r.path, { state: "done", stored: res.path, sent: r.file.size });
             stored.set(r.path, res.path);
           } catch (e) {
+            again ||= (e as Error).message.includes("human check");
             patch(r.path, { state: "failed", error: (e as Error).message });
           }
         }
@@ -185,180 +237,214 @@ function SendCard({ base, v, onSent }: { base: string; v: ShareView; onSent: () 
     if (stored.size < rows.length) {
       setBusy(false);
       // The pass ran out mid-visit: ask again.
-      if (rows.some((r) => r.error?.includes("human check"))) setPass(null);
-      return setMessage({ text: "Some files didn't upload. Press Send again to retry them.", bad: true });
+      if (again) setPass(null);
+      return setWrong("Some files didn't upload. Send again to retry them.");
     }
     try {
-      const r = await api<{ parts: number; warnings: string[] }>(`${base}/sends`, {
+      await api(`${base}/sends`, {
         method: "POST",
         headers: passHeader,
         json: { paths: [...new Set(stored.values())], filament, perFile: Object.fromEntries(rows.map((r) => [stored.get(r.path)!, r.copies])), ...(note.trim() ? { note: note.trim() } : {}) },
       });
-      setRows([]);
-      setNote("");
-      setMessage({ text: `Sent: ${r.parts} ${r.parts === 1 ? "part" : "parts"} added to the queue.` });
-      void qc.invalidateQueries({ queryKey: ["share"] });
-      onSent();
+      await onSent();
     } catch (e) {
       if ((e as Error).message.includes("human check")) setPass(null);
-      setMessage({ text: (e as Error).message, bad: true });
-    } finally {
+      setWrong((e as Error).message);
       setBusy(false);
     }
   }
 
-  const total = rows.reduce((a, r) => a + r.file.size, 0);
-  const sent = rows.reduce((a, r) => a + r.sent, 0);
-  const chosen = v.filaments.find((f) => f.code === filament);
-  const biggest = v.printers.reduce<ShareView["printers"][number] | null>((a, p) => (!a || p.bed.x * p.bed.y > a.bed.x * a.bed.y ? p : a), null);
+  const biggest = v.printers.reduce<Bed | null>((a, p) => (!a || p.bed.x * p.bed.y > a.x * a.y ? p.bed : a), null);
   const onDrop = async (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
-    add(await filesFromDrop(e.dataTransfer));
+    if (!busy) add(await filesFromDrop(e.dataTransfer));
   };
   return (
-    <section className="card space-y-4 p-4 sm:p-5">
-      <h2 className="text-base font-semibold">Send files</h2>
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={onDrop}
-        className={`flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-edge p-6 text-center ${over ? "border-accent-teal bg-accent-teal/5" : ""}`}
+    <div className="space-y-4" onDragOver={(e) => (e.preventDefault(), setOver(true))} onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)} onDrop={onDrop}>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => files.current?.click()}
+        className={`flex w-full flex-col items-center rounded-[28px] border-2 border-dashed px-5 text-center ${rows.length ? "py-6" : "py-12"} ${over ? "border-accent-teal bg-accent-teal/5" : "border-edge-strong bg-surface-raised hover:border-fg-muted"}`}
       >
-        <div className="font-bold">Drop .stl or .3mf files here</div>
-        <button className="btn-ghost" onClick={() => files.current?.click()}>
-          Choose files
-        </button>
-        <input ref={files} type="file" className="hidden" multiple accept=".stl,.3mf,.zip" onChange={(e) => e.target.files && add(filesFromInput(e.target.files))} />
-        {biggest && (
-          <p className="text-xs text-fg-muted">
-            The biggest bed here is the {biggest.name}: {biggest.bed.x} × {biggest.bed.y} × {biggest.bed.z} mm. Parts are printed at the size they're modeled.
-          </p>
-        )}
-      </div>
+        <Icon name="import" className="h-7 w-7" />
+        <span className="mt-3 text-[17px] font-semibold">
+          <span className="coarse:hidden">Drop STL, 3MF or zip files here</span>
+          <span className="hidden coarse:inline">Choose STL, 3MF or zip files</span>
+        </span>
+        <span className="mt-1 text-sm text-fg-secondary">
+          {biggest && `Up to ${biggest.x} × ${biggest.y} × ${biggest.z} mm. `}
+          <span className="coarse:hidden">
+            Or <b className="font-semibold text-fg">choose files</b>
+          </span>
+        </span>
+      </button>
+      <input ref={files} type="file" className="hidden" aria-label="Files to send" multiple accept=".stl,.3mf,.zip" onChange={(e) => (e.target.files && add(filesFromInput(e.target.files)), (e.target.value = ""))} />
       {rows.length > 0 && (
         <>
-          <ul className="divide-y divide-edge text-sm">
-            {rows.map((r) => (
-              <li key={r.path} className="flex items-center justify-between gap-2 py-1.5">
-                <span className="min-w-0 flex-1 truncate">{r.path}</span>
-                <label className="flex shrink-0 items-center gap-1 text-xs text-fg-muted" title="How many of everything in this file">
-                  <span className="sr-only">How many of {r.path}</span>
-                  <select
-                    className="input input-sm w-[4.5rem]"
-                    value={r.copies}
-                    disabled={busy}
-                    onChange={(e) => patch(r.path, { copies: Number(e.target.value) })}
-                  >
-                    {[...new Set([...COPY_CHOICES.filter((n) => n <= v.maxCopies), r.copies])].sort((a, b) => a - b).map((n) => (
-                      <option key={n} value={n}>
-                        ×{n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <span className="flex shrink-0 items-center gap-2 text-xs">
-                  <span className={r.state === "failed" ? "text-status-bad" : "text-fg-muted"} title={r.error}>
-                    {r.state === "sending" ? `${Math.round((100 * r.sent) / Math.max(1, r.file.size))}%` : r.state === "failed" ? `failed: ${r.error}` : r.state === "done" ? "uploaded" : size(r.file.size)}
-                  </span>
-                  {!busy && (
-                    <button className="text-fg-muted hover:text-status-bad" aria-label={`Remove ${r.path}`} onClick={() => setRows((rs) => rs.filter((x) => x.path !== r.path))}>
-                      ×
-                    </button>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {busy && <Bar value={sent} of={total} />}
-          <div>
-            <label className="block space-y-1">
-              <span className="label">Color ({v.material})</span>
-              <span className="flex items-center gap-2">
-                {chosen && <Swatch hex={chosen.hex} size="h-6 w-6" />}
-                <select className="input" value={filament} onChange={(e) => setFilament(e.target.value)}>
-                  {v.filaments.map((f) => (
-                    <option key={f.code} value={f.code}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
+          <section className="card rounded-[28px] px-5 py-2" aria-label="Files to send">
+            <ul className="divide-y divide-edge">
+              {rows.map((r) => (
+                <FileRow key={r.path} r={r} busy={busy} max={v.maxCopies} beds={v.printers.map((p) => p.bed)} onCopies={(copies) => patch(r.path, { copies })} onRemove={() => setRows((rs) => rs.filter((x) => x.path !== r.path))} />
+              ))}
+            </ul>
+            <div className="divide-y divide-edge border-t border-edge">
+              <SettingRow title="Color" note={v.material}>
+                <ColorPick filaments={v.filaments} value={filament} disabled={busy} onChange={setFilament} />
+              </SettingRow>
+              <label className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3">
+                <span className="text-[15px] font-medium sm:flex-1">Note</span>
+                <input className="input w-full sm:w-96" placeholder="What it's for, when you need it" maxLength={500} disabled={busy} value={note} onChange={(e) => setNote(e.target.value)} />
+              </label>
+            </div>
+          </section>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {pass ? (
+              <span className="flex items-center gap-2 text-sm text-fg-secondary">
+                <Icon name="checked" className="h-4 w-4 text-status-good" />
+                You're human, checked by Turnstile
               </span>
-            </label>
-          </div>
-          <label className="block space-y-1">
-            <span className="label">Note (optional)</span>
-            <input className="input" placeholder="Anything to know: what it's for, when you need it…" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
-          <p className="text-xs text-fg-muted">
-            Set how many of each file with its ×1 box: ×3 prints everything in that file three times. All in {chosen?.name ?? "the color above"}. A 3MF with several copies of a part already in it keeps them.
-          </p>
-          {!pass &&
-            (v.turnstileSiteKey ? (
-              <div className="space-y-1">
-                <span className="label">One quick check that you're a person</span>
+            ) : v.turnstileSiteKey ? (
+              <div className="w-full sm:w-[300px]">
                 <Turnstile siteKey={v.turnstileSiteKey} action="dropoff" onToken={(t) => void human(t)} resetKey={tries} />
               </div>
             ) : (
-              <p className="text-sm text-fg-muted">This link can't take files until its owner finishes setting up the human check.</p>
-            ))}
-          <button className="btn-primary w-full" disabled={busy || !pass || checking} onClick={() => void send()}>
-            {busy ? "Sending…" : rows.some((r) => r.state === "failed") ? "Send again" : `Send ${rows.length} ${rows.length === 1 ? "file" : "files"}`}
-          </button>
+              <p className="text-sm text-fg-secondary">This link can't take files until its owner finishes setting up the human check.</p>
+            )}
+            <button className="btn-primary btn-lg max-sm:w-full" disabled={busy || !pass || checking} onClick={() => void send()}>
+              <Icon name="send" className="h-5 w-5" />
+              {busy ? "Sending…" : rows.some((r) => r.state === "failed") ? "Send again" : `Send ${rows.length} ${rows.length === 1 ? "file" : "files"}`}
+            </button>
+          </div>
         </>
       )}
-      {message && (
-        <p role={message.bad ? "alert" : "status"} className={`rounded-xl border px-3 py-2 text-sm ${message.bad ? "border-status-bad/40 bg-status-bad/10 text-status-bad" : "border-status-good/40 bg-status-good/10 text-status-good"}`}>
-          {message.text}
+      {wrong && (
+        <p role="alert" className="rounded-2xl bg-status-bad/10 px-4 py-3 text-sm text-status-bad">
+          {wrong}
         </p>
       )}
+    </div>
+  );
+}
+
+function FileRow({ r, busy, max, beds, onCopies, onRemove }: { r: Row; busy: boolean; max: number; beds: Bed[]; onCopies: (n: number) => void; onRemove: () => void }) {
+  const dims = r.look?.size;
+  const big = dims && beds.length > 0 && !beds.some((b) => fits(dims, b));
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+      <span className="picture grid h-14 w-14 shrink-0 place-items-center rounded-[14px]">{r.look?.picture ? <img src={r.look.picture} alt="" className="h-12 w-12 object-contain" /> : <Icon name="box" className="h-6 w-6 text-fg-muted" />}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[15px] font-semibold">{r.path}</span>
+        <span className={`block text-[13px] ${r.state === "failed" ? "text-status-bad" : big ? "text-status-warn" : "text-fg-secondary"}`}>
+          {r.state === "failed" ? r.error : r.state === "sending" ? `${Math.round((100 * r.sent) / Math.max(1, r.file.size))}% sent` : r.state === "done" ? "Uploaded" : big ? `${mm(dims)}, too big for the printers here` : dims ? mm(dims) : size(r.file.size)}
+        </span>
+        {r.state === "sending" && <Bar className="mt-1.5" value={r.sent} of={r.file.size} />}
+      </span>
+      <span className="flex items-center gap-2 max-sm:ml-[72px]">
+        <span className="text-sm text-fg-secondary">Copies</span>
+        <Stepper label={`copies of ${r.path}`} value={r.copies} min={1} max={max} disabled={busy} onChange={onCopies} />
+        <button type="button" className="icon-btn" disabled={busy} aria-label={`Remove ${r.path}`} onClick={onRemove}>
+          <Icon name="close" className="h-4 w-4" />
+        </button>
+      </span>
+    </li>
+  );
+}
+
+function ColorPick({ filaments, value, disabled, onChange }: { filaments: ShareView["filaments"]; value: string; disabled: boolean; onChange: (code: string) => void }) {
+  const [at, setAt] = useState<HTMLElement | null>(null);
+  const now = filaments.find((f) => f.code === value);
+  return (
+    <>
+      <button type="button" className="btn-ghost" disabled={disabled} aria-haspopup="dialog" aria-expanded={!!at} aria-label={`Color: ${now?.name ?? "none"}`} onClick={(e) => setAt(at ? null : e.currentTarget)}>
+        {now && <Swatch hex={now.hex} size="h-4 w-4" />}
+        {now?.name ?? "Pick one"}
+        <Icon name="down" className="h-4 w-4 text-fg-muted" />
+      </button>
+      {at && (
+        <Popover at={at} label="Color" onClose={() => setAt(null)} width="w-64">
+          <ul className="max-h-80 overflow-y-auto">
+            {filaments.map((f) => (
+              <li key={f.code}>
+                <button
+                  type="button"
+                  aria-pressed={f.code === value}
+                  className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm font-medium hover:bg-surface-control ${f.code === value ? "bg-surface-control" : ""}`}
+                  onClick={() => {
+                    onChange(f.code);
+                    setAt(null);
+                    at.focus();
+                  }}
+                >
+                  <Swatch hex={f.hex} size="h-5 w-5" />
+                  <span className="flex-1">{f.name}</span>
+                  {f.code === value && <Icon name="check" className="h-4 w-4" />}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Popover>
+      )}
+    </>
+  );
+}
+
+const when = (at: string) => (Date.now() - Date.parse(at) < 90_000 ? "just now" : ago(at));
+
+function Sent({ token, sends }: { token: string; sends: ShareSend[] }) {
+  if (!sends.length) return null;
+  return (
+    <section className="card rounded-[28px] px-5 py-2" aria-label="What you've sent">
+      <h2 className="border-b border-edge py-3 text-sm font-semibold text-fg-secondary">What you've sent</h2>
+      <ul className="divide-y divide-edge">
+        {sends.map((s) =>
+          s.removed ? (
+            <li key={s.id} className="flex items-center gap-4 py-3">
+              <span className="picture grid h-14 w-14 shrink-0 place-items-center rounded-[14px]">
+                <Icon name="box" className="h-6 w-6 text-fg-muted" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-semibold">{s.files.join(", ")}</span>
+                <span className="block text-[13px] text-fg-secondary">Sent {when(s.sentAt)}</span>
+              </span>
+              <span className="text-sm text-fg-secondary">Not being printed</span>
+            </li>
+          ) : (
+            s.parts.map((p, i) => (
+              <li key={p.id} className="flex items-center gap-4 py-3">
+                <Picture src={`/api/share/${token}/pieces/${encodeURIComponent(p.id)}.png`} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-semibold">
+                    {p.name}
+                    {p.qty > 1 && `, ${p.qty}`}
+                  </span>
+                  <span className="block text-[13px] text-fg-secondary">
+                    {p.filament ? `${p.filament.name}, sent` : "Sent"} {when(s.sentAt)}
+                  </span>
+                  {i === 0 && s.note && <span className="mt-0.5 block text-[13px] text-fg-secondary">“{s.note}”</span>}
+                  {i === 0 && s.warnings.length > 0 && <span className="mt-0.5 block text-[13px] text-status-warn">{s.warnings.join("; ")}</span>}
+                </span>
+                <State p={p} />
+              </li>
+            ))
+          ),
+        )}
+      </ul>
     </section>
   );
 }
 
-function Sends({ sends }: { sends: ShareSend[] }) {
-  if (!sends.length) return <p className="text-center text-sm text-fg-muted">Nothing sent yet. Files you send show up here with how far they've got.</p>;
-  return (
-    <section className="space-y-3">
-      <h2 className="text-base font-semibold">What you've sent</h2>
-      {sends.map((s) => (
-        <article key={s.id} className="card space-y-3 p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div className="min-w-0">
-              <div className="truncate font-semibold">{s.files.join(", ")}</div>
-              <div className="text-xs text-fg-muted">
-                Sent {ago(s.sentAt)}
-                {s.note && <> · “{s.note}”</>}
-              </div>
-            </div>
-            <div className="shrink-0 text-sm tabular">
-              {s.removed ? <span className="text-fg-muted">taken out of the queue</span> : s.printed === s.pieces ? <span className="font-semibold text-status-good">All printed</span> : `${s.printed} of ${s.pieces} printed`}
-            </div>
-          </div>
-          {!s.removed && <Bar value={s.printed} of={s.pieces} colour="rgb(var(--status-good))" />}
-          {s.parts.length > 0 && (
-            <ul className="divide-y divide-edge text-sm">
-              {s.parts.map((p, i) => (
-                <li key={i} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate">{p.name}</span>
-                    {p.qty > 1 && <span className="text-xs text-fg-muted">× {p.qty}</span>}
-                    {p.filament && <FilamentTag name={p.filament.name} hex={p.filament.hex} />}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2 text-xs">
-                    {p.qty > 1 && p.printed > 0 && p.printed < p.qty && <span className="text-fg-muted tabular">{p.printed}/{p.qty}</span>}
-                    <span className={`rounded-full px-2 py-0.5 font-semibold ${STATE[p.state].tone}`}>{STATE[p.state].label}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {s.warnings.length > 0 && <p className="text-xs text-status-warn">{s.warnings.join("; ")}</p>}
-        </article>
-      ))}
-    </section>
-  );
+function Picture({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  return <span className="picture grid h-14 w-14 shrink-0 place-items-center rounded-[14px]">{failed ? <Icon name="box" className="h-6 w-6 text-fg-muted" /> : <img src={src} alt="" loading="lazy" className="h-12 w-12 object-contain" onError={() => setFailed(true)} />}</span>;
+}
+
+function State({ p }: { p: SharePart }) {
+  const look = "shrink-0 text-right text-sm font-semibold";
+  if (p.state === "printed") return <span className={`${look} text-status-good`}>Printed</span>;
+  if (p.printed > 0) return <span className={`${look} tabular`}>{`${p.printed} of ${p.qty} printed`}</span>;
+  if (p.state === "printing") return <span className={look}>Printing now</span>;
+  return <span className={`${look} text-fg-secondary`}>{p.state === "queued" ? "In the queue" : "Waiting"}</span>;
 }

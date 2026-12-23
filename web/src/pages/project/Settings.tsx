@@ -333,7 +333,7 @@ function FilesCard() {
     <SettingsCard title="Files" id="dropoffs">
       {!falcon && (
         <FileRow icon="link" title="Drop-off links" note={links?.length ? `${links.length} ${links.length === 1 ? "link" : "links"}, for people without an account` : "People without an account can send files here"}>
-          <Link className="btn-ghost" to={`/dropoffs#${info!.slug}`}>
+          <Link className="btn-ghost" to={`/dropoffs?project=${info!.slug}`}>
             Open
           </Link>
         </FileRow>

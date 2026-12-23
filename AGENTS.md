@@ -88,7 +88,8 @@ npm run typecheck    # tsc --noEmit -p . && tsc --noEmit -p web
 npm run lint         # eslint .
 npm test             # vitest run (needs Postgres; see Gotchas)
 npm test -- test/planner.test.ts          # one file
-npm test -- test/planner.test.ts -t "name" # one test by name
+npm test -- test/planner.test.ts -t "name" # one test by name (not api.test.ts: its tests build on each other)
+npm run test:browser # the built app in Chrome, on demo data in its own database, parsec_browser, wiped each run
 npm run build        # typecheck + vite build + esbuild dist/server.js and dist/cli.js
 npm run cli -- <cmd> # CLI; run with no command for usage (import, plan, owner, plate3mf, library …, history …,
                      # backup run|loop|list|restore, 2fa reset <email>, unlock <email>, demo [file] [--big])
@@ -101,7 +102,7 @@ There is no formatter configured; match the surrounding style.
 Mirror `.github/workflows/ci.yml` (Node 22, Postgres 16 service), in this order, all green:
 
 ```bash
-npm ci && npm run typecheck && npm run lint && npm test && npm run build
+npm ci && npm run typecheck && npm run lint && npm test && npm run build && npm run test:browser
 ```
 
 Also: tests added or updated for behaviour you changed; `docs/API.md` updated when an API or MCP route changes;
@@ -141,7 +142,7 @@ no entry.
 - `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Diagnostics → Storage,
   `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
   README section lists, and never turn it on by default.
-- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–064 so far).
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–065 so far).
 - `src/domain/focus.ts` a printer sticking to one color until it's finished: read by the planner (`printer.focus`), the
   shared queue (dispatch rule 11) and the stock hold (`focusCovered`). Change all three together.
 - `src/work/jobs.ts` the job queue between the web and the worker; `src/worker.ts` the worker's entry

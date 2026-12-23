@@ -86,7 +86,7 @@ import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, loadedS
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, listOrders, filamentShelf, ordersArrived, orderSpools, projectStock, removeSpool, scanBarcode, setOrdered, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import { DOWNS, type Down } from "../domain/stl.ts";
 import { orientationFor } from "../domain/fit.ts";
-import { bad, body, edit, editOrHost, owner, param, pid, pub, uid } from "./access.ts";
+import { bad, body, edit, editOrHost, owner, param, pid, pub, sendFile, uid } from "./access.ts";
 import { requireUser, type Env, clientIp } from "./auth.ts";
 import { projectRoad } from "../domain/road.ts";
 import { overviewWithFinish, schedule, workspace } from "../domain/workspace.ts";
@@ -112,7 +112,7 @@ import { dropEmptyParts, kitGroups, printKit, projectHardware, removeGroup, setG
 import { deletePart, markStep, NeedsConfirm, setQuantity } from "../domain/steps.ts";
 import { addColour, allMaterials, deleteColour, materialName, parseMaterial, scopedColour, updateColour, userColours } from "../domain/materials.ts";
 import { cannotPrint, catalogue, nozzlesFor } from "../domain/bambuProfiles.ts";
-import { createShareLink, listShareLinks, myShareLinks, revokeShareLink } from "../domain/share.ts";
+import { changeShareLink, createShareLink, listShareLinks, myShareLinks, revokeShareLink } from "../domain/share.ts";
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
 import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS, reachablePrinters, reaches, setPrinterShare } from "../domain/sharing.ts";
 import { audit, userCan } from "../auth/rbac.ts";
@@ -191,13 +191,6 @@ async function stepNames(projectId: number): Promise<StepNames> {
 
 async function printerNames(): Promise<PrinterNames> {
   return new Map((await sql<{ id: number; code: string; name: string }[]>`select id, code, name from printers`).map((p) => [p.id, { code: p.code, name: p.name }]));
-}
-
-function sendFile(c: Context, path: string, type: string, filename?: string, cache = "private, max-age=3600") {
-  const size = statSync(path).size;
-  const headers: Record<string, string> = { "Content-Type": type, "Content-Length": String(size), "Cache-Control": cache };
-  if (filename) headers["Content-Disposition"] = `attachment; filename="${filename}"`;
-  return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers });
 }
 
 // The booklet and LEGO colours are the v1 build's, which only a self-hosted install has (PARSEC-T-24.2).
@@ -1299,9 +1292,16 @@ function projectRoutes() {
   r.get("/share-links", owner, async (c) => c.json(await listShareLinks(sql, pid(c), config.secretKey)));
 
   r.post("/share-links", owner, async (c) => {
-    const b = z.object({ name: z.string().trim().min(1).max(40) }).safeParse(await body(c));
+    const b = z.object({ name: z.string().trim().min(1).max(40), days: z.number().int().min(1).max(366).nullish() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    return c.json(await createShareLink(sql, pid(c), c.get("userId")!, b.data.name, config.secretKey));
+    return c.json(await createShareLink(sql, pid(c), c.get("userId")!, b.data.name, config.secretKey, b.data.days ?? null));
+  });
+
+  /** When it ends, in days from now (null: it doesn't), or turned off by mistake and back on. */
+  r.patch("/share-links/:id", owner, async (c) => {
+    const b = z.object({ days: z.number().int().min(1).max(366).nullable().optional(), on: z.literal(true).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await changeShareLink(sql, pid(c), Number(param(c, "id")), c.get("userId")!, b.data));
   });
 
   r.delete("/share-links/:id", owner, async (c) => {

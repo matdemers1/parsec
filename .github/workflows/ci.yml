@@ -44,3 +44,6 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # The app in a real browser, on made-up data (test/browser).
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser

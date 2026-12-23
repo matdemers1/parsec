@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, type DropOffLink } from "../lib/api.ts";
+import { api, takes, type DropOffLink } from "../lib/api.ts";
 import { seesAdmin, useSession, useSignOut } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
 import { useUnseen, VERSION } from "../lib/whatsNew.ts";
@@ -46,7 +46,7 @@ function useItems(phone = false): Item[] {
   const { can } = useSession();
   const unseen = useUnseen();
   const links = useQuery({ queryKey: ["dropoffs"], queryFn: () => api<{ links: DropOffLink[] }>("/api/dropoffs"), staleTime: 5 * 60_000 });
-  const n = links.data?.links.length;
+  const n = links.data?.links.filter(takes).length;
   const more: Item[] = phone ? [{ label: "Library", icon: "library", to: "/library" }, ...(can("printers.manage") ? [{ label: "Stats", icon: "stats" as const, to: "/stats" }] : [])] : [];
   return [
     ...(admin ? [{ label: "Admin", icon: "inbox" as const, to: "/admin", count: waiting }] : []),

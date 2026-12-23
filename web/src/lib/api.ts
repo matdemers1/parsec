@@ -204,7 +204,15 @@ export interface DropOffLink {
   waiting: number;
   bytes: number;
   maxBytes: number;
+  /** When it stops taking files by itself; null: not until it's turned off. */
+  endsAt: string | null;
+  revokedAt: string | null;
+  /** What came through it, and how much of that has printed. */
+  pieces: number;
+  printed: number;
 }
+/** Whether a link still takes files. */
+export const takes = (l: Pick<DropOffLink, "endsAt" | "revokedAt">) => !l.revokedAt && (!l.endsAt || Date.parse(l.endsAt) > Date.now());
 
 export type FailReason = "lifted" | "stringy" | "snapped" | "supports" | "other";
 

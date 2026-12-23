@@ -69,6 +69,7 @@ export const AUDIT_ACTIONS: Record<string, { group: AuditGroup; text: string }> 
   "project.group_shared": a("access", "shared {project} with the group {object} ({role})"),
   "project.group_unshared": a("access", "stopped sharing {project} with the group {object}"),
   "project.dropoff_created": a("access", "made a drop-off link for {project}"),
+  "project.dropoff_changed": a("access", "changed a drop-off link for {project}"),
   "project.dropoff_revoked": a("access", "turned off a drop-off link for {project}"),
   "printer.shared": a("access", "shared {printer} with {target} ({access})"),
   "printer.share_changed": a("access", "changed {target}'s access to {printer} to {access} (was {from})"),

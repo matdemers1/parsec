@@ -17,14 +17,18 @@ export const visitorPlate = <T extends object>(p: T): T => ({ ...p, pinned: fals
 /** What a filament has left to print, without what's on the shelf or what other projects need. */
 export const visitorStock = <T extends { needAll: number }>(s: T): T => ({ ...s, tracked: false, onHand: 0, needAllProjects: s.needAll, needAhead: 0, short: false, low: false });
 
+/** What to call someone to people outside: their first name. Someone who never set one may have an email address there. */
+export function firstName(name: string | null | undefined): string | null {
+  const first = name?.trim().split(/\s+/)[0];
+  return first && !first.includes("@") ? first : null;
+}
+
 /** The owner's first name, when they chose to show it. */
 export async function shownName(sql: Sql, projectId: number): Promise<string | null> {
   const [r] = await sql<{ name: string | null }[]>`
     select u.display_name as name from projects p join project_members m on m.project_id = p.id and m.role = 'owner' join users u on u.id = m.user_id
     where p.id = ${projectId} and (p.settings->>'showName')::boolean is true order by u.id limit 1`;
-  // Someone who never set a name may have an email address there.
-  const name = r?.name?.trim().split(/\s+/)[0];
-  return name && !name.includes("@") ? name : null;
+  return firstName(r?.name);
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);

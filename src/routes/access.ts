@@ -1,3 +1,5 @@
+import { createReadStream, statSync } from "node:fs";
+import { Readable } from "node:stream";
 import type { Context, Next } from "hono";
 import type { z } from "zod";
 import { sql } from "../db/index.ts";
@@ -68,3 +70,11 @@ export const param = (c: Context, name: string) => c.req.param(name) ?? "";
 export const uid = (c: Context<Env>) => c.get("userId") ?? null;
 export const bad = (c: Context, error: z.ZodError) => c.json({ error: error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") }, 400);
 export const body = async (c: Context) => c.req.json().catch(() => null);
+
+/** Send a file of ours, as `type`; private to the reader's browser unless `cache` says otherwise. */
+export function sendFile(c: Context, path: string, type: string, filename?: string, cache = "private, max-age=3600") {
+  const size = statSync(path).size;
+  const headers: Record<string, string> = { "Content-Type": type, "Content-Length": String(size), "Cache-Control": cache };
+  if (filename) headers["Content-Disposition"] = `attachment; filename="${filename}"`;
+  return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers });
+}

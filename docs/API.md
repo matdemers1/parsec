@@ -29,7 +29,7 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `GET /api/projects` | Projects you can see: `slug`, `name`, `kind`, `public`, `material`, `role` |
 | `POST /api/projects` | `{ name, public?, printerIds?, material? }` → `{ id, slug, name, material }`. Gets all your printers unless you list ids. `material` is `"pla-basic"` (default), `"petg-hf"` or any line in `GET /api/materials`, by key or name (`"bambu-pla-matte"`, `"Bambu PLA Matte"`) |
 | `GET /api/projects/setup` | Projects you're still setting up in the guided New project flow (made with `setup: true` on `POST /api/projects`): hidden from lists and visitors until `POST /api/p/<slug>/setup/finish` `{ importId? }` commits the import, creates it and answers its address (`slug`), which follows the name it ended up with; `DELETE /api/p/<slug>/setup` throws one away with its uploads |
-| `GET /api/dropoffs` | `{ links }`: the drop-off links of every project you own: `id`, `name`, `url`, `slug`, `project`, `lastUsedAt`, `sends` (added to the project), `waiting` (sent, nobody has looked), `bytes`, `maxBytes` |
+| `GET /api/dropoffs` | `{ links }`: the drop-off links of every project you own: `id`, `name`, `url`, `slug`, `project`, `lastUsedAt`, `sends` (added to the project), `waiting` (sent, nobody has looked), `pieces` and `printed`, `bytes`, `maxBytes`, `endsAt`, `revokedAt` (turned off; it can be turned back on) |
 | `GET /api/today` | The day as the Today page shows it: `todo` (what needs you now, first things first: a print that stopped, a free printer with its next plate, a plate to check), `days` (today and two more: `visits`, `events`, hands-on `minutes`, the longest `free` stretch), `buy` (short filaments and when each is needed), `trip` (a plate worth putting off to save a visit) and `held` (plates put off) |
 | `GET /api/schedule?days=&waiting=1` | Each printer's plan for the next `days` (14 at most): `slots` with when and why (`waiting=1` adds the plates waiting for filament after the rest, marked `waits`), what's `loaded`, times blocked out (`blocks`), and `cleaned` (the last clean and the hours printed since; null until one is noted) |
 | `POST /api/printer-blocks` | Block time out on your printers for maintenance: `{ printerIds, from, to, note? }`, two weeks at most. No plate is planned over it, so finish dates move. `DELETE /api/printers/:id/blocks/:blockId` frees it |
@@ -357,6 +357,11 @@ For yourself: `GET /api/me/sessions`, `DELETE /api/me/sessions/:id`, `POST /api/
 new private project of yours, planned on your printers), `DELETE /api/p/:slug/project { confirm: name }`, and
 `PUT`/`DELETE /api/p/:slug/groups/:groupId { role }`. Printers: `PUT /api/printers/:id/groups/:groupId { access }`.
 `GET /api/groups` lists groups to share with.
+
+A project's owner makes a drop-off link with `POST share-links { name, days? }` (without `days` it works until it's turned
+off), changes when it ends with `PATCH share-links/:id { days | null }`, turns it off with `DELETE` and back on with
+`PATCH { on: true }`. An ended link still answers `GET /api/share/:token` (`ended: true`) but takes nothing new; a link that
+has ended or been turned off answers `410`, an unknown one `404`.
 
 Drop-off links ask for the human check once per visit: `POST /api/share/:token/human { human }` returns a `pass` (4 hours,
 that link only) for the `X-Parsec-Human` header on `POST …/uploads` and `POST …/sends`.

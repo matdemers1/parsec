@@ -255,7 +255,7 @@ hand); pushes only check that it builds.
 docker compose -f docker-compose.dev.yml up -d   # Postgres 16 on :5435
 npm install
 npm run dev                                      # API :8795, web :5183 (imports the catalogue on first boot)
-npm run typecheck && npm run lint && npm test && npm run build
+npm run typecheck && npm run lint && npm test && npm run build && npm run test:browser
 ```
 
 `FILES_DIR` (the freighter's source files) defaults to `./tmp/files`; point it at your own copy in `.env`.

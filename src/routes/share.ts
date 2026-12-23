@@ -3,10 +3,11 @@ import { Hono, type Context, type Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { sql } from "../db/index.ts";
-import { Forbidden, NotFound, type Project } from "../domain/projects.ts";
-import { findShareLink, MAX_COPIES, sendFiles, SHARE_ACCEPTED, shareStatus, via, type ShareLink } from "../domain/share.ts";
+import { Forbidden, NotFound, projectDirs, type Project } from "../domain/projects.ts";
+import { findShareLink, MAX_COPIES, sendFiles, sentPiece, SHARE_ACCEPTED, shareStatus, via, type ShareLink } from "../domain/share.ts";
 import { appendChunk, CHUNK_MAX, completeUpload, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
-import { bad, body, param } from "./access.ts";
+import { ensureRender } from "../domain/assets.ts";
+import { bad, body, param, sendFile } from "./access.ts";
 import { clientIp, type Env } from "./auth.ts";
 import { checkHumanPass, humanMessage, issueHumanPass, turnstileKeys, verifyHuman } from "../auth/turnstile.ts";
 import { WorkPending } from "../work/jobs.ts";
@@ -18,11 +19,15 @@ import { BRAND } from "../brand.ts";
  * An unknown or revoked token is a 404.
  */
 
-type ShareEnv = Env & { Variables: { link: ShareLink; shareProject: Project } };
+type ShareEnv = Env & { Variables: { link: ShareLink; shareProject: Project; ended: boolean } };
 
 const linked = async (c: Context<ShareEnv>, next: Next) => {
   const found = await findShareLink(sql, param(c, "token"));
   if (!found) return c.json({ error: "this link doesn't work any more" }, 404);
+  const { state } = found;
+  // Ended, it still shows what was sent and how that's printing; it takes nothing new.
+  if (state === "off" || (state === "ended" && c.req.method !== "GET")) return c.json({ error: state === "off" ? "this link has been turned off" : "this link has ended", state }, 410);
+  c.set("ended", state === "ended");
   c.set("link", found.link);
   c.set("shareProject", found.project);
   c.header("Cache-Control", "no-store");
@@ -42,7 +47,16 @@ export function shareRoutes() {
   r.use("/:token/*", linked);
   r.use("/:token", linked);
 
-  r.get("/:token", async (c) => c.json({ ...(await shareStatus(sql, c.get("link"), c.get("shareProject"))), chunk: CHUNK_MAX, turnstileSiteKey: turnstileKeys()?.siteKey ?? null }));
+  r.get("/:token", async (c) => c.json({ ...(await shareStatus(sql, c.get("link"), c.get("shareProject"))), ended: c.get("ended"), chunk: CHUNK_MAX, turnstileSiteKey: turnstileKeys()?.siteKey ?? null }));
+
+  /** A picture of a piece this link sent, never of another piece of the project. */
+  r.get("/:token/pieces/:file", async (c) => {
+    const elem = param(c, "file").replace(/\.png$/, "");
+    const p = await sentPiece(sql, c.get("link"), elem);
+    const dirs = projectDirs(c.get("shareProject"));
+    const path = p && ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", { down: p.down });
+    return path ? sendFile(c, path, "image/png", undefined, "private, max-age=60") : c.json({ error: "no such piece" }, 404);
+  });
 
   /**
    * The human check (PARSEC-P-18): a solved Turnstile token buys a signed pass for this link, sent back as the

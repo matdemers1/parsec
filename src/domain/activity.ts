@@ -68,6 +68,8 @@ export function sentence(r: Pick<Row, "action" | "after" | "before" | "printer" 
       return { title: `${str("name")} sent files`, detail: many((a["files"] as unknown[] | undefined)?.length ?? 1, "file") };
     case "share_link_created":
       return did(`made a drop-off link for ${str("name")}`);
+    case "share_link_changed":
+      return a["on"] ? did(`turned ${str("name")}'s drop-off link back on`) : did(`changed when ${str("name")}'s drop-off link ends`);
     case "share_link_revoked":
       return did("turned a drop-off link off");
     case "invite_used":

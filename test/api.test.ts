@@ -2071,9 +2071,35 @@ describe("drop-off links (PARSEC-REQ-032)", () => {
     // Revoked: the link is dead, the owner's list is empty, what was sent stays in the project.
     const [{ id }] = await j(req(`${P}/share-links`, { cookie: owner }));
     expect((await req(`${P}/share-links/${id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
-    expect((await req(S)).status).toBe(404);
-    expect((await req(`${S}/uploads`, { method: "POST", json: { name: "x.stl", size: 10 } })).status).toBe(404);
+    const off = await req(S);
+    expect([off.status, ((await off.json()) as { error: string }).error]).toEqual([410, "this link has been turned off"]);
+    expect((await req(`${S}/uploads`, { method: "POST", json: { name: "x.stl", size: 10 } })).status).toBe(410);
     expect(await j(req(`${P}/share-links`, { cookie: owner }))).toEqual([]);
+    // Still in the owner's list, to turn back on: the same address works again, and what came through it is counted.
+    const listed = async () => (await j(req("/api/dropoffs", { cookie: owner }))).links.find((l: { id: number }) => l.id === id);
+    expect(await listed()).toMatchObject({ sends: 1, pieces: 3, printed: 3, revokedAt: expect.any(String) });
+    expect((await req(`${P}/share-links/${id}`, { method: "PATCH", cookie: owner, json: { days: 7 } })).status).toBe(403);
+    expect((await req(`${P}/share-links/${id}`, { method: "PATCH", json: { on: true } })).status).toBe(401);
+    expect((await req(`${P}/share-links/${id}`, { method: "PATCH", cookie: owner, json: { on: true } })).status).toBe(200);
+    expect(await listed()).toMatchObject({ revokedAt: null, endsAt: null });
+    expect((await req(S)).status).toBe(200);
+  });
+
+  it("ends by itself: it takes nothing new, but still shows how the pieces sent through it are doing", async () => {
+    const [{ id }] = await j(req(`${P}/share-links`, { cookie: owner }));
+    const { endsAt } = await j(req(`${P}/share-links/${id}`, { method: "PATCH", cookie: owner, json: { days: 30 } }));
+    expect(Math.round((Date.parse(endsAt) - Date.now()) / 86400_000)).toBe(30);
+    expect(await j(req(S))).toMatchObject({ ended: false, endsAt });
+    await sql`update share_links set ends_at = now() - interval '1 minute' where id = ${id}`;
+    const v = await j(req(S));
+    expect(v).toMatchObject({ ended: true, sends: [{ files: ["bracket.stl"] }] });
+    for (const x of ["human", "uploads", "sends"]) expect((await req(`${S}/${x}`, { method: "POST", json: {} })).status, x).toBe(410);
+    // Its own pieces have pictures; the rest of the project's don't, through this link.
+    const pic = await req(`${S}/pieces/${v.sends[0].parts[0].id}.png`);
+    expect([pic.status, pic.headers.get("content-type")]).toEqual([200, "image/png"]);
+    const [other] = await sql<{ elem: string }[]>`select elem from parts where project_id = 1 limit 1`;
+    expect((await req(`${S}/pieces/${encodeURIComponent(other.elem)}.png`)).status).toBe(404);
+    expect((await req(`${P}/share-links/${id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
   });
 
   it("takes how many of each file: 3 of one part, 1 of another; a file with nothing new stops the whole send", async () => {
