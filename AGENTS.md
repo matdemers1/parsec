@@ -356,6 +356,8 @@ no entry.
 - **Postgres arrays:** `update … set arr[1] = x` on a NULL array makes `{x}`, and `case … else null` assigned to
   `arr[1]` makes `{NULL}`; rebuild the array (`array_cat(array[x]::text[], arr[2:])`) and keep NULL as NULL. A
   `{NULL}` palette once unpinned plates in a re-plan.
+- CI runs `npm test` before `npm run build`, so tests there see no `dist/web`: a page route in `src/server.ts` doesn't
+  exist yet (`test/routes.test.ts` lists them). Try with `dist` moved away.
 - A one-column grid on a phone needs `grid-cols-1`: with only `lg:grid-cols-[…]` its column grows to its longest line and
   the page scrolls sideways. A `%` padding is of the parent's width, not the element's.
 - `npm run dev` pins the API to `PORT=8795`; `API_PORT` only moves Vite's proxy target. A second checkout needs its

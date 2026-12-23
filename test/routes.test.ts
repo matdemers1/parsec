@@ -19,7 +19,7 @@ describe("the route table", () => {
 
   it("lists no route the app doesn't have, beyond the web app's own pages", () => {
     // The page routes only exist once the web app is built.
-    const pages = new Set(["GET /", "GET /*", "GET /index.html", "GET /manifest.webmanifest"]);
+    const pages = new Set(["GET /", "GET /*", "GET /index.html", "GET /manifest.webmanifest", "GET /p/:slug"]);
     const stale = Object.keys(ROUTES).filter((k) => !routes.includes(k) && !pages.has(k));
     expect(stale).toEqual([]);
   });
