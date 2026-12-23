@@ -100,4 +100,16 @@ describe("the keep list", () => {
     const un = new Set(unreached());
     expect(Object.keys(NOT_FROM_A_PAGE).filter((k) => !un.has(k))).toEqual([]);
   });
+  const list = readFileSync("docs/ui-audit/keep-list.md", "utf8").split("\n").filter((l) => l.startsWith("| ") && !l.startsWith("| |"));
+  it("docs/ui-audit/keep-list.md says where every one of them is", () => {
+    const un = new Set(unreached());
+    const used = Object.keys(ROUTES).filter((k) => /^\w+ \/(api|files)\//.test(k) && !un.has(k));
+    const listed = list.map((l) => /^\| ✓ \| `(\w+ \/[^`]+)`/.exec(l)?.[1]).filter((k) => k !== undefined);
+    expect(listed.toSorted()).toEqual(used.toSorted());
+  });
+  it("and the words of every control it names are still on that page", () => {
+    const controls = list.map((l) => /`([^`]+)` \| `([^`]+\.tsx?)` \|$/.exec(l)).filter((m) => m !== null);
+    expect(controls.length).toBeGreaterThan(20);
+    expect(controls.filter(([, words, file]) => !readFileSync(`web/src/${file}`, "utf8").includes(words)).map((m) => m[0])).toEqual([]);
+  });
 });
