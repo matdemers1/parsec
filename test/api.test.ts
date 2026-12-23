@@ -1267,6 +1267,11 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     expect(dry).toMatchObject({ dryRun: true, kept: pinned.length });
     expect(dry.before.plates).toBe(count - pinned.length);
     expect(dry.after).toMatchObject({ plates: expect.any(Number), grams: expect.any(Number), hours: expect.any(Number) });
+    // Settings can be tried the same way: bigger pieces take more filament, and nothing is saved.
+    const bigger = await j(req(`${P}/plan`, { method: "POST", cookie: owner, json: { dryRun: true, settings: { scale: 1.5 } } }));
+    expect(bigger.after.grams).toBeGreaterThan(dry.after.grams);
+    expect((await j(req(`${P}/settings`, { cookie: owner }))).settings.scale).toBe(1);
+    expect((await req(`${P}/plan`, { method: "POST", cookie: owner, json: { settings: { scale: 1.5 } } })).status).toBe(400);
     expect((await queued()).length).toBe(count); // nothing written
     const r = await j(req(`${P}/plan`, { method: "POST", cookie: owner, json: {} }));
     expect(r.kept).toBe(pinned.length);
@@ -1274,6 +1279,32 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     // Unpinned, a plate goes back into the pool.
     await req(`${P}/plates/${pinned[0].id}/pin`, { method: "POST", cookie: owner, json: { pinned: false } });
     expect((await j(req(`${P}/plan`, { method: "POST", cookie: owner, json: { dryRun: true } }))).kept).toBe(pinned.length - 1);
+  });
+
+  it("activity says what happened in words, and a visitor sees only what people wrote", async () => {
+    const fd = new FormData();
+    fd.set("title", "Wings are on");
+    fd.set("body", "They fit.");
+    expect((await app.request(`${P}/posts`, { method: "POST", headers: { ...ORIGIN, Cookie: owner }, body: fd })).status).toBeLessThan(300);
+    const all = await j(req(`${P}/activity?limit=5`, { cookie: owner }));
+    expect(all.items[0]).toMatchObject({ kind: "post", title: "Wings are on", detail: "They fit." });
+    expect(all.items).toHaveLength(5);
+    // Page after page, nothing comes twice and nothing is lost.
+    const keys: string[] = all.items.map((x: { key: string }) => x.key);
+    for (let before = all.more; before; ) {
+      const p = await j(req(`${P}/activity?limit=5&before=${encodeURIComponent(before)}`, { cookie: owner }));
+      keys.push(...p.items.map((x: { key: string }) => x.key));
+      before = p.more;
+    }
+    expect(new Set(keys).size).toBe(keys.length);
+    expect((await j(req(`${P}/activity?limit=100`, { cookie: owner }))).items.slice(0, keys.length).map((x: { key: string }) => x.key)).toEqual(keys.slice(0, 100));
+    const changes = await j(req(`${P}/activity?kind=changes`, { cookie: owner }));
+    expect(new Set(changes.items.map((x: { kind: string }) => x.kind))).toEqual(new Set(["change"]));
+    expect((await req(`${P}/activity?before=yesterday`, { cookie: owner })).status).toBe(400);
+    await sql`update projects set public = true where slug = 'trench-run'`;
+    const seen = await j(req(`${P}/activity`));
+    expect(new Set(seen.items.map((x: { kind: string }) => x.kind))).toEqual(new Set(["post"]));
+    await sql`update projects set public = false where slug = 'trench-run'`;
   });
 
   it("pinning a part keeps the plates it's on", async () => {

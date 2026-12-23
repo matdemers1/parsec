@@ -104,7 +104,7 @@ export function ProjectFrame() {
               </div>
             )}
           </div>
-          <section className="card mt-4 rounded-[26px] px-4 pb-4 pt-4 sm:px-7 sm:pb-4 sm:pt-5" aria-label="Progress">
+          <section className="card overflow-x-clip mt-4 rounded-[26px] px-4 pb-4 pt-4 sm:px-7 sm:pb-4 sm:pt-5" aria-label="Progress">
             {r && r.of > 0 ? (
               <>
                 <div className="mb-3 flex items-baseline gap-3">

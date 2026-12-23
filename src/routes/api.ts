@@ -30,11 +30,14 @@ import {
   type PlateRow,
 } from "../domain/service.ts";
 import { DEFAULT_SETTINGS, projectPrinters, saveSettings, towerSpot, UNPLANNED_SETTINGS, type Rect } from "../domain/settings.ts";
+import { projectActivity } from "../domain/activity.ts";
+import { ACTIVITY_KINDS } from "../shared/activity.ts";
 import { buildableTo, pagePath } from "../domain/booklet.ts";
 import { MAX_PHOTO_BYTES, storePhoto, type StoredPhoto } from "../domain/photos.ts";
 import { PlanRequired, requireLivePrinter } from "../domain/plans.ts";
 import { addPrinter, deletePrinterLan, printerLan, printerLibrary, removePrinter, renamePrinter, savePrinterLan, setConnection, setNozzle, userPrinters } from "../domain/printers.ts";
 import {
+  atLeast,
   createInvite,
   createProject,
   defaultProject,
@@ -210,6 +213,22 @@ const dueDateField = z
     const d = new Date(`${v}T00:00:00Z`);
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
   }, "not a real date");
+
+/** A project's planner settings, any of them. */
+const settingsPatch = z.object({
+  scale: z.number().min(0.1).max(10).optional(),
+  nozzle: z.number().positive().optional(),
+  lookaheadPages: z.number().int().min(0).max(500).optional(),
+  targetPlateHours: z.number().min(1).max(72).optional(),
+  spacingMm: z.number().min(1).max(30).optional(),
+  utilisation: z.number().min(0.05).max(1).optional(),
+  nesting: z.enum(["box", "outline"]).optional(),
+  colourRuns: z.boolean().optional(),
+  spoolGrams: z.number().min(100).max(10_000).optional(),
+  likeParts: z.boolean().optional(),
+  soloMin: z.number().int().min(0).max(100_000).optional(),
+  checkIn: z.boolean().optional(),
+});
 
 /** A project's material: 'pla-basic', 'petg-hf', or any filament line in the catalogue by key or name (GET /api/materials). */
 const materialField = z.string().transform((v, ctx) => parseMaterial(v) ?? (ctx.addIssue({ code: "custom", message: `${v} isn't a filament ${BRAND.name} knows: see /api/materials` }), z.NEVER));
@@ -457,10 +476,19 @@ function projectRoutes() {
 
   r.get("/posts", pub, async (c) => c.json(await sql`select id, at, title, body, photos from posts where project_id = ${pid(c)} order by at desc limit 100`));
 
-  /** Day-by-day printing, for the timeline. */
+  /** What happened, newest first, in words (PARSEC-T-41.5). Visitors get the posts; people who work on it, everything. */
+  r.get("/activity", pub, async (c) => {
+    const q = z.object({ kind: z.enum(ACTIVITY_KINDS).default("all"), before: z.iso.datetime().optional(), limit: z.coerce.number().int().min(1).max(200).default(60) }).safeParse(c.req.query());
+    if (!q.success) return bad(c, q.error);
+    return c.json(await projectActivity(sql, pid(c), { kind: q.data.kind, before: q.data.before ? new Date(q.data.before) : undefined, limit: q.data.limit, editor: atLeast(c.get("role"), "edit") }));
+  });
+
+  /** Day-by-day printing, for the timeline. `tz`: the days as they fall there. */
   r.get("/timeline", pub, async (c) => {
+    const tz = c.req.query("tz") ?? "America/New_York";
+    if (!Intl.supportedValuesOf("timeZone").includes(tz) && tz !== "UTC") return c.json({ error: "no such time zone" }, 400);
     const days = await sql<{ day: string; plates: number; pieces: number; grams: number }[]>`
-      select to_char(done_at at time zone 'America/New_York', 'YYYY-MM-DD') as day, count(*)::int as plates, sum(pieces)::int as pieces, sum(grams)::float as grams
+      select to_char(done_at at time zone ${tz}, 'YYYY-MM-DD') as day, count(*)::int as plates, sum(pieces)::int as pieces, sum(grams)::float as grams
       from plates where project_id = ${pid(c)} and status = 'done' group by 1 order by 1 desc limit 120`;
     return c.json({ days });
   });
@@ -642,8 +670,11 @@ function projectRoutes() {
 
   /** Re-plan what isn't printed, printing or pinned. `dryRun` shows the change first (PARSEC-T-8.3). */
   r.post("/plan", edit, async (c) => {
-    const b = ((await body(c)) ?? {}) as { dryRun?: boolean };
-    return c.json(await replan(sql, pid(c), uid(c), "asked", { dryRun: b.dryRun === true }));
+    // A dry run takes settings to try too, so you see their plates before you save them (PARSEC-T-41.5).
+    const b = z.object({ dryRun: z.boolean().optional(), settings: settingsPatch.optional() }).safeParse((await body(c)) ?? {});
+    if (!b.success) return bad(c, b.error);
+    if (b.data.settings && !b.data.dryRun) return c.json({ error: "send settings only with dryRun; PATCH settings saves them" }, 400);
+    return c.json(await replan(sql, pid(c), uid(c), "asked", { dryRun: b.data.dryRun === true, settings: b.data.settings }));
   });
 
   // ---------- edit: kits (P-10) ----------
@@ -1112,22 +1143,7 @@ function projectRoutes() {
   // ---------- owner: settings, printers, people ----------
 
   r.patch("/settings", owner, async (c) => {
-    const b = z
-      .object({
-        scale: z.number().min(0.1).max(10).optional(),
-        nozzle: z.number().positive().optional(),
-        lookaheadPages: z.number().int().min(0).max(500).optional(),
-        targetPlateHours: z.number().min(1).max(72).optional(),
-        spacingMm: z.number().min(1).max(30).optional(),
-        utilisation: z.number().min(0.05).max(1).optional(),
-        nesting: z.enum(["box", "outline"]).optional(),
-        colourRuns: z.boolean().optional(),
-        spoolGrams: z.number().min(100).max(10_000).optional(),
-        likeParts: z.boolean().optional(),
-        soloMin: z.number().int().min(0).max(100_000).optional(),
-        checkIn: z.boolean().optional(),
-      })
-      .safeParse(await body(c));
+    const b = settingsPatch.safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
     await saveSettings(sql, pid(c), b.data);
     // Only settings the planner never reads (the check-in): nothing to re-plan.

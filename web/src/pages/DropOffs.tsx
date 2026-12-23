@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Empty, Loading } from "../components/bits.tsx";
 import { useProjects } from "../components/Layout.tsx";
-import { DropOffLinks } from "./Settings.tsx";
+import { DropOffLinks } from "../components/DropOffLinks.tsx";
 import { PageHead, ProjectDot } from "../components/ui.tsx";
 
 /** Drop-off links for every project you own, in one place (PARSEC-REQ-032, PARSEC-T-16.7). /s/:token is unchanged. */

@@ -14,6 +14,7 @@ const NOT_FROM_A_PAGE: Record<string, string> = {
   "GET /api/slicing": API,
   "POST /api/slicing/retry": API,
   "GET /api/public/stats": "for a status page or widget elsewhere",
+  "GET /api/events": API,
   "GET /api/source-files": API,
   "POST /api/source-files": API,
   "GET /api/printers/:id/jobs": API,

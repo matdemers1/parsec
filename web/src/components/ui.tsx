@@ -309,7 +309,7 @@ export function Ring({ value, size = 20, width = 3, colour = "rgb(var(--status-g
 export function SettingRow({ title, note, children, id }: { title: ReactNode; note?: ReactNode; children?: ReactNode; id?: string }) {
   return (
     <div id={id} className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 sm:flex-nowrap">
-      <div className="min-w-[min(100%,12rem)] flex-1 sm:min-w-0">
+      <div className="min-w-[min(100%,8.5rem)] flex-1 sm:min-w-0">
         <div className="text-[15px] font-medium">{title}</div>
         {note && <div className="text-[13px] text-fg-secondary">{note}</div>}
       </div>
@@ -357,10 +357,10 @@ export function SearchField({ value, onChange, placeholder, className = "w-full 
 }
 
 /** A filter with too many choices for chips: the choice reads as the button. */
-export function FilterSelect({ value, onChange, options, label }: { value: string; onChange: (v: string) => void; options: { id: string; label: string }[]; label: string }) {
+export function FilterSelect({ value, onChange, options, label, setting, disabled }: { value: string; onChange: (v: string) => void; options: { id: string; label: string }[]; label: string; /** In a row of settings: no "on" look, as there is always a value. */ setting?: boolean; disabled?: boolean }) {
   return (
-    <span className="relative inline-flex">
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={`h-10 max-w-[13rem] cursor-pointer appearance-none truncate rounded-xl py-0 pl-3.5 pr-9 text-[13px] font-medium ${value ? "bg-surface-selected text-fg" : "bg-surface-sunken text-fg-secondary hover:text-fg"}`}>
+    <span className="relative inline-flex max-w-full">
+      <select disabled={disabled} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={`h-10 cursor-pointer appearance-none truncate rounded-xl py-0 pl-3.5 pr-9 font-medium ${setting ? "max-w-[17rem] text-sm" : "max-w-[13rem] text-[13px]"} ${setting ? "bg-surface-control text-fg" : value ? "bg-surface-selected text-fg" : "bg-surface-sunken text-fg-secondary hover:text-fg"}`}>
         {options.map((o) => (
           <option key={o.id} value={o.id}>
             {o.label}

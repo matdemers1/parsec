@@ -43,7 +43,7 @@ export const ROUTES: Record<string, RouteRule> = {
   // ---------- projects: what a project's own role allows is checked by the route ----------
   ...reads(
     "anyone",
-    "/api/project", "/api/overview", "/api/road", "/api/parts", "/api/queues", "/api/plates/:id", "/api/plates/:id/preview.bin", "/api/plates/:id/picture.png", "/api/plates/:id/spots", "/api/colours", "/api/progress/pages", "/api/settings", "/api/renders/:file",
+    "/api/project", "/api/overview", "/api/road", "/api/parts", "/api/queues", "/api/plates/:id", "/api/plates/:id/preview.bin", "/api/plates/:id/picture.png", "/api/plates/:id/spots", "/api/colours", "/api/progress/pages", "/api/activity", "/api/settings", "/api/renders/:file",
     "/api/stock", "/api/posts", "/api/timeline", "/api/photos/:file", "/api/steps", "/api/slicing", "/api/kits", "/api/hardware", "/api/sources", "/api/board", "/api/stages",
     "/api/projects", "/api/public/stats", "/api/materials", "/api/printer-library", "/api/filaments", "/api/invites/:token",
   ),

@@ -2,97 +2,187 @@ import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, us
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { Bar, Loading } from "../components/bits.tsx";
-import { Icon, useProjects } from "../components/Layout.tsx";
-import { dayMonth, PageHead, Panel, ProjectDot, StatusPill, Tabs } from "../components/ui.tsx";
-import { api, type SetupProject, type WorkspaceProject } from "../lib/api.ts";
-import { holdFiles } from "../lib/newProject.ts";
-import { filesFromDrop } from "../lib/upload.ts";
-import { int } from "../lib/format.ts";
-import { projectColour } from "../lib/projectColour.ts";
-import { useSession } from "../lib/session.tsx";
-import { useToast } from "../lib/toast.tsx";
-import { useWorkspace } from "../lib/workspace.ts";
-import { DueDateInput, usePatchProject } from "../components/projectFields.tsx";
+import { Bar, Empty, Loading, PlatePicture } from "../components/bits.tsx";
+import { Dialog, DialogActions, Field, Menu, MenuItem, useAsk } from "../components/dialog.tsx";
+import { Icon } from "../components/icons.tsx";
+import { usePatchProject } from "../components/projectFields.tsx";
+import { PageHead, SearchField, Tabs } from "../components/ui.tsx";
+import { api, type ProjectFace, type Role, type SetupProject, type Workspace, type WorkspaceProject } from "../lib/api.ts";
+import { int, kg, pieces } from "../lib/format.ts";
 import { materialLabel } from "../lib/materials.ts";
-import { useAsk } from "../components/dialog.tsx";
+import { holdFiles } from "../lib/newProject.ts";
+import { daysUntil } from "../lib/road.ts";
+import { useSession } from "../lib/session.tsx";
+import { soft } from "../lib/today.ts";
+import { useToast } from "../lib/toast.tsx";
+import { filesFromDrop } from "../lib/upload.ts";
+import { useWorkspace } from "../lib/workspace.ts";
 
 /**
- * Every project in one ranked list (PARSEC-T-16.4): the order is the priority, so drag a project up to print it sooner
- * (the Schedule mixes plates onto shared printers in this order). Set due dates in place, archive finished ones, start
- * new ones. High/normal/low priority went on 7 Dec 2026: the owner wanted to rack and stack instead.
+ * Every project in one list (PARSEC-T-16.4, PARSEC-T-41.6): the order is the priority, so move a project up to print it
+ * sooner. Finished ones, and ones you put away, are on their own tab.
  */
 
-type Tab = "active" | "archived" | "shared";
+type Tab = "going" | "finished" | "shared";
+type Archived = Workspace["archived"][number];
 
-const usePatch = usePatchProject;
+const longDay = (at: string) => new Date(at.length === 10 ? `${at}T12:00:00` : at).toLocaleDateString(undefined, { month: "long", day: "numeric" });
+const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
 
-// Grid columns: grip, place, project, status, progress, due, finish, archive. Below md the same cells stack into a card:
-// the project and its archive button, then status and finish, then progress, then due.
-const COLS = "grid items-center gap-x-3 md:grid-cols-[18px_20px_minmax(160px,1fr)_140px_110px_116px_64px_28px]";
-
-function DueDate({ p, onChange }: { p: WorkspaceProject; onChange: (v: string | null) => void }) {
-  return <DueDateInput value={p.dueDate} late={p.late} label={`Due date for ${p.name}`} onChange={onChange} />;
+/** When it's done, or what it waits for; then how that sits with its due date. */
+function when(p: WorkspaceProject): { main: string; sub: string; warn: boolean } {
+  const due = p.dueDate ? `Due ${longDay(p.dueDate)}` : "No due date";
+  const n = p.eta ? daysUntil(p.eta) : 0;
+  const time = p.eta ? new Date(p.eta).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
+  const done = !p.eta ? "" : n <= 0 ? `today, ${time}` : n === 1 ? `tomorrow, ${time}` : n < 7 ? `${new Date(p.eta).toLocaleDateString(undefined, { weekday: "long" })}, ${time}` : `around ${longDay(p.eta)}`;
+  if (p.status === "waiting") return { main: "Waiting for files", sub: due, warn: true };
+  if (p.status === "paused") return { main: "Paused on every printer", sub: due, warn: true };
+  if (p.status === "blocked") return { main: `Needs ${soft(p.short[0].name)}${p.short.length > 1 ? ` and ${p.short.length - 1} more` : ""}`, sub: done ? `Done ${done} at best` : due, warn: true };
+  if (!done) return { main: "Nothing planned yet", sub: due, warn: false };
+  const off = p.dueDate ? daysUntil(p.dueDate) - n : null;
+  return { main: `Done ${done}`, sub: off === null ? due : off === 0 ? "On the day it's due" : off > 0 ? `${days(off)} before it's due` : `${days(-off)} after it's due`, warn: off !== null && off < 0 };
 }
 
-function Row({ p, n, owner }: { p: WorkspaceProject; n: number; owner: boolean }) {
-  const patch = usePatch();
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: p.id, disabled: !owner });
-  const pc = p.progress.percent;
+const seenBy = (p: { public?: boolean; people: number }) => (p.public ? "public page" : p.people > 1 ? `shared with ${p.people - 1}` : "only you");
+
+/** Its last printed plate and the next ones, which are dashed until they're printed. */
+function Pictures({ p, max = 3 }: { p: { slug: string } & Pick<ProjectFace, "pictures">; max?: number }) {
+  if (!p.pictures.length)
+    return (
+      <span className="grid h-11 w-11 place-items-center rounded-[11px] border-[1.5px] border-dashed border-edge-strong text-fg-muted">
+        <Icon name="plus" className="h-4 w-4" />
+      </span>
+    );
+  return (
+    <span className="flex gap-1.5">
+      {p.pictures.slice(0, max).map((x, i) => (
+        <PlatePicture key={x.id} plate={{ id: x.id, slug: p.slug, hex: x.hex }} dim={!x.printed} className={`h-11 w-11 rounded-[11px] ${x.printed ? "" : "!bg-transparent outline-dashed outline-[1.5px] -outline-offset-[1.5px] outline-edge-strong"} ${i > 1 ? "hidden sm:grid lg:hidden xl:grid" : ""}`} />
+      ))}
+    </span>
+  );
+}
+
+/** What you can do with a project from the list. */
+function More({ p, onMove, place, of }: { p: { slug: string; name: string; dueDate: string | null; role: Role | null; kind?: string; archivedAt?: string }; onMove?: (to: number) => void; place?: number; of?: number }) {
+  const patch = usePatchProject();
+  const nav = useNavigate();
+  const toast = useToast();
+  const [dating, setDating] = useState(false);
+  if (p.role !== "owner") return <span className="w-9" />;
+  const put = (archived: boolean) => patch.mutate({ slug: p.slug, body: { archived } }, { onSuccess: () => toast({ text: archived ? `${p.name} is put away, under Finished.` : `${p.name} is back in the list.`, tone: "good" }) });
+  return (
+    <>
+      <Menu label={`More for ${p.name}`} className="icon-btn" trigger={<Icon name="more" className="h-[18px] w-[18px]" />}>
+        {onMove && place! > 0 && <MenuItem onClick={() => onMove(0)}>Print it first</MenuItem>}
+        {onMove && place! > 1 && <MenuItem onClick={() => onMove(place! - 1)}>Move up</MenuItem>}
+        {onMove && place! < of! - 1 && <MenuItem onClick={() => onMove(place! + 1)}>Move down</MenuItem>}
+        {!p.archivedAt && <MenuItem onClick={() => setDating(true)}>{p.dueDate ? "Change the due date" : "Set a due date"}</MenuItem>}
+        <MenuItem onClick={() => nav(`/p/${p.slug}/settings#people`)}>Share it</MenuItem>
+        <MenuItem onClick={() => nav(`/p/${p.slug}/settings`)}>Settings</MenuItem>
+        {p.kind !== "falcon" && <MenuItem href={`/api/p/${p.slug}/project/export`}>Download a copy</MenuItem>}
+        <MenuItem hint={p.archivedAt ? undefined : "Keeps its files and history"} onClick={() => put(!p.archivedAt)}>
+          {p.archivedAt ? "Bring it back" : "Put it away"}
+        </MenuItem>
+      </Menu>
+      {dating && <DueDate p={p} onClose={() => setDating(false)} />}
+    </>
+  );
+}
+
+function DueDate({ p, onClose }: { p: { slug: string; name: string; dueDate: string | null }; onClose: () => void }) {
+  const patch = usePatchProject();
+  const [day, setDay] = useState(p.dueDate ?? "");
+  const save = (dueDate: string | null) => patch.mutate({ slug: p.slug, body: { dueDate } }, { onSuccess: onClose });
+  return (
+    <Dialog title={`When is ${p.name} due?`} width="sm" busy={patch.isPending} onClose={onClose}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (day) save(day);
+        }}
+      >
+        <Field label="Due date">
+          <input type="date" className="input" value={day} onChange={(e) => setDay(e.target.value)} />
+        </Field>
+        <DialogActions>
+          {p.dueDate && (
+            <button type="button" className="btn-ghost" onClick={() => save(null)}>
+              No due date
+            </button>
+          )}
+          <button className="btn-primary" disabled={!day || patch.isPending}>
+            Save
+          </button>
+        </DialogActions>
+      </form>
+    </Dialog>
+  );
+}
+
+const ROW = "card relative grid items-center gap-x-4 !rounded-2xl";
+
+function Row({ p, n, of, drag, onMove }: { p: WorkspaceProject; n: number; of: number; drag: boolean; onMove?: (to: number) => void }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: p.id, disabled: !drag });
+  const w = when(p);
   return (
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`${COLS} grid-cols-[18px_20px_minmax(0,1fr)_auto_28px] gap-y-2 border-b border-edge px-4 py-3 text-sm last:border-b-0 ${isDragging ? "relative z-10 bg-surface-sunken shadow-lg" : "bg-surface-raised"}`}
+      className={`${ROW} grid-cols-[minmax(0,1fr)_auto_auto] gap-y-3 py-3.5 pl-4 pr-2 lg:py-3 lg:pr-3 ${drag ? "lg:grid-cols-[18px_18px_94px_minmax(0,1.3fr)_minmax(110px,1fr)_185px_36px] xl:grid-cols-[18px_18px_144px_minmax(0,1fr)_minmax(150px,230px)_190px_36px]" : "lg:grid-cols-[94px_minmax(0,1.3fr)_minmax(110px,1fr)_185px_36px] xl:grid-cols-[144px_minmax(0,1fr)_minmax(150px,230px)_190px_36px]"} ${isDragging ? "z-10 shadow-pop" : ""}`}
     >
-      <button className={`text-fg-muted ${owner ? "cursor-grab touch-none hover:text-fg" : "invisible"}`} aria-label={`Move ${p.name}`} {...attributes} {...listeners}>
-        <Icon name="grip" className="h-4 w-4" />
-      </button>
-      <span className="text-right tabular text-sm text-fg-muted" aria-label={`Number ${n}`}>
-        {n}
-      </span>
-      <Link to={`/p/${p.slug}`} className="col-span-2 min-w-0 hover:underline md:col-span-1">
-        <div className="flex items-center gap-2">
-          <ProjectDot id={p.id} />
-          <span className="truncate font-medium">{p.name}</span>
-        </div>
-        <div className="truncate pl-4 text-xs text-fg-muted">
-          {materialLabel(p.material)} · {p.public ? "public page" : "private"}
-        </div>
-      </Link>
-      <div className="col-start-3 row-start-2 md:col-start-auto md:row-start-auto">
-        <StatusPill project={p} />
-      </div>
-      <div className="col-span-3 col-start-3 row-start-3 flex items-center gap-2 md:col-span-1 md:col-start-auto md:row-start-auto">
-        <Bar value={pc} of={100} colour={projectColour(p.id)} className="h-1.5" />
-        <span className="w-12 shrink-0 text-right tabular text-xs text-fg-secondary">{p.progress.of ? `${pc.toFixed(pc > 0 && pc < 10 ? 1 : 0)}%` : "—"}</span>
-      </div>
-      <div className="col-span-3 col-start-3 row-start-4 flex items-center gap-2 md:col-span-1 md:col-start-auto md:row-start-auto md:block">
-        <span className="text-xs text-fg-muted md:hidden">Due</span>
-        {owner ? (
-          <DueDate p={p} onChange={(v) => patch.mutate({ slug: p.slug, body: { dueDate: v } })} />
-        ) : (
-          <span className="tabular text-xs text-fg-secondary">{p.dueDate ? dayMonth(p.dueDate) : "—"}</span>
-        )}
-      </div>
-      <div className="col-span-2 col-start-4 row-start-2 justify-self-end tabular text-xs text-fg-secondary md:col-span-1 md:col-start-auto md:row-start-auto md:justify-self-auto">
-        {p.eta && <span className="font-sans text-fg-muted md:hidden">Finish </span>}
-        {p.eta ? dayMonth(p.eta) : <span className="hidden md:inline">—</span>}
-      </div>
-      <div className="col-start-5 row-start-1 md:col-start-auto md:row-start-auto">
-        {owner && (
-          <button className="grid h-7 w-7 place-items-center rounded-md text-fg-muted hover:bg-surface-sunken hover:text-fg" title="Archive: put it away, keeping its files and history" aria-label={`Archive ${p.name}`} onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
-            <Icon name="archive" className="h-4 w-4" />
+      {drag && (
+        <>
+          <button className="hidden cursor-grab touch-none text-fg-muted hover:text-fg lg:block" aria-label={`Move ${p.name}`} {...attributes} {...listeners}>
+            <Icon name="grip" className="h-[18px] w-[18px]" />
           </button>
+          <span className="hidden text-center text-sm font-semibold text-fg-secondary tabular lg:block">{n + 1}</span>
+        </>
+      )}
+      <span className="col-start-2 row-start-1 lg:col-auto lg:row-auto">
+        <Pictures p={p} />
+      </span>
+      <div className="col-start-1 row-start-1 min-w-0 lg:col-auto lg:row-auto">
+        <Link to={`/p/${p.slug}`} className="block truncate text-[15px] font-semibold after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-accent-teal">
+          {p.name}
+        </Link>
+        <div className="hidden truncate text-[13px] text-fg-secondary lg:block">
+          {materialLabel(p.material)}, {p.owner ? `${p.owner}'s, ${p.role === "edit" ? "you can print on it" : "you can look"}` : seenBy(p)}
+        </div>
+        <div className={`truncate text-[13px] lg:hidden ${w.warn ? "text-status-warn" : "text-fg-secondary"}`}>{w.main}</div>
+      </div>
+      <div className={`col-span-3 pr-2 lg:col-span-1 lg:pr-0 ${p.progress.of ? "" : "hidden lg:block"}`}>
+        {p.progress.of ? (
+          <div className="flex items-center gap-3 lg:block">
+            <div className="hidden justify-between text-[13px] lg:flex">
+              <span className="font-semibold">{p.progress.percent > 0 && p.progress.percent < 1 ? "Under 1%" : `${Math.floor(p.progress.percent)}%`}</span>
+              <span className="whitespace-nowrap text-fg-secondary tabular">
+                {int(p.progress.pieces)} of {int(p.progress.of)}
+                <span className="hidden xl:inline"> {p.progress.of === 1 ? "piece" : "pieces"}</span>
+              </span>
+            </div>
+            <Bar value={p.progress.pieces} of={p.progress.of} className="h-1.5 lg:mt-1.5" />
+            <span className="shrink-0 text-[13px] text-fg-secondary tabular lg:hidden">
+              {int(p.progress.pieces)} of {pieces(p.progress.of)}
+            </span>
+          </div>
+        ) : (
+          <span className="text-[13px] text-fg-secondary">No pieces yet</span>
         )}
       </div>
+      <div className="hidden min-w-0 lg:block">
+        <div className={`truncate text-sm font-semibold ${w.warn ? "text-status-warn" : ""}`}>{w.main}</div>
+        <div className="truncate text-[13px] text-fg-secondary">{w.sub}</div>
+      </div>
+      <span className="relative col-start-3 row-start-1 lg:col-auto lg:row-auto">
+        <More p={p} onMove={onMove} place={n} of={of} />
+      </span>
     </li>
   );
 }
 
-function ActiveList({ projects }: { projects: WorkspaceProject[] }) {
+function Going({ projects, drag }: { projects: WorkspaceProject[]; drag: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [order, setOrder] = useState(projects.map((p) => p.id));
@@ -101,145 +191,136 @@ function ActiveList({ projects }: { projects: WorkspaceProject[] }) {
   const save = useMutation({
     mutationFn: (ids: number[]) => api("/api/projects/order", { method: "PUT", json: { ids } }),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["workspace"] });
-      void qc.invalidateQueries({ queryKey: ["projects"] });
-      void qc.invalidateQueries({ queryKey: ["schedule"] });
+      for (const k of ["workspace", "projects", "schedule", "today"]) void qc.invalidateQueries({ queryKey: [k] });
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 4 } }), useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
-  const onDragEnd = (e: DragEndEvent) => {
-    if (!e.over || e.active.id === e.over.id) return;
-    const next = arrayMove(order, order.indexOf(Number(e.active.id)), order.indexOf(Number(e.over.id)));
+  const move = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0) return;
+    const next = arrayMove(order, from, to);
     setOrder(next);
-    save.mutate(next.filter((id) => byId.get(id)?.role === "owner"));
+    save.mutate(next);
   };
+  const onDragEnd = (e: DragEndEvent) => e.over && move(order.indexOf(Number(e.active.id)), order.indexOf(Number(e.over.id)));
+  const shown = order.filter((id) => byId.has(id));
+  const name = (id: unknown) => byId.get(Number(id))?.name ?? "It";
   return (
-    <Panel>
-      <div className="overflow-x-auto">
-        <div className="md:min-w-[840px]">
-          <div className={`${COLS} hidden md:grid border-b border-edge bg-surface-sunken px-4 py-2 text-xs font-medium text-fg-muted`}>
-            <span />
-            <span className="text-right">#</span>
-            <span>Project</span>
-            <span>Status</span>
-            <span>Progress</span>
-            <span>Due</span>
-            <span>Finish</span>
-            <span />
-          </div>
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-            <SortableContext items={order} strategy={verticalListSortingStrategy}>
-              <ul>
-                {order
-                  .filter((id) => byId.has(id))
-                  .map((id, i) => {
-                    const p = byId.get(id)!;
-                    return <Row key={id} p={p} n={i + 1} owner={p.role === "owner"} />;
-                  })}
-              </ul>
-            </SortableContext>
-          </DndContext>
-          {projects.length === 0 && <p className="px-5 py-6 text-center text-sm text-fg-muted">No projects here.</p>}
-        </div>
-      </div>
-    </Panel>
-  );
-}
-
-/** Finished projects: every piece printed. They leave the ranked list (nothing left to print) until archived. */
-function DoneList({ projects }: { projects: WorkspaceProject[] }) {
-  const patch = usePatch();
-  if (!projects.length) return null;
-  return (
-    <Panel title={`Done · ${projects.length}`}>
-      <ul className="divide-y divide-edge">
-        {projects.map((p) => (
-          <li key={p.id} className="flex items-center gap-3 px-5 py-3 text-sm">
-            <ProjectDot id={p.id} />
-            <Link to={`/p/${p.slug}`} className="min-w-0 flex-1 truncate font-medium hover:underline">
-              {p.name}
-            </Link>
-            <span className="text-xs text-fg-muted">{int(p.progress.of)} pieces printed</span>
-            {p.role === "owner" && (
-              <button className="btn-ghost btn-sm" title="Archive: put it away, keeping its files and history" onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
-                <Icon name="archive" className="h-3.5 w-3.5" />
-                Archive
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </Panel>
-  );
-}
-
-function ArchivedList() {
-  const patch = usePatch();
-  const all = useProjects();
-  const list = (all.data ?? []).filter((p) => p.role && p.archivedAt);
-  return (
-    <Panel>
-      {list.length === 0 ? (
-        <p className="px-5 py-6 text-center text-sm text-fg-muted">Nothing archived. Finished projects you archive land here, files and history kept.</p>
-      ) : (
-        <ul className="divide-y divide-edge">
-          {list.map((p) => (
-            <li key={p.id} className="flex items-center gap-3 px-5 py-3 text-sm">
-              <ProjectDot id={p.id} />
-              <Link to={`/p/${p.slug}`} className="min-w-0 flex-1 truncate font-medium hover:underline">
-                {p.name}
-              </Link>
-              <span className="text-xs text-fg-muted">
-                {int(p.pieces)} pieces · archived {dayMonth(p.archivedAt!)}
-              </span>
-              {p.role === "owner" && (
-                <button className="btn-ghost btn-sm" onClick={() => patch.mutate({ slug: p.slug, body: { archived: false } })}>
-                  <Icon name="restore" className="h-3.5 w-3.5" />
-                  Restore
-                </button>
-              )}
-            </li>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={[({ transform }) => ({ ...transform, x: 0 })]}
+      onDragEnd={onDragEnd}
+      accessibility={{
+        announcements: {
+          onDragStart: ({ active }) => `Picked up ${name(active.id)}.`,
+          onDragOver: ({ active, over }) => (over ? `${name(active.id)} is now number ${shown.indexOf(Number(over.id)) + 1}.` : ""),
+          onDragEnd: ({ active, over }) => (over ? `${name(active.id)} is number ${shown.indexOf(Number(over.id)) + 1}.` : ""),
+          onDragCancel: ({ active }) => `${name(active.id)} stays where it was.`,
+        },
+      }}
+    >
+      <SortableContext items={shown} strategy={verticalListSortingStrategy}>
+        <ul className="space-y-2.5">
+          {shown.map((id, i) => (
+            <Row key={id} p={byId.get(id)!} n={i} of={shown.length} drag={drag} onMove={drag ? (to) => move(i, to) : undefined} />
           ))}
         </ul>
-      )}
-    </Panel>
+      </SortableContext>
+    </DndContext>
   );
 }
 
-/** Bring in a project exported from here or another install (PARSEC-T-36.5): it comes in as a new project of yours. */
-function ImportProject() {
+/** Every piece is printed, or it was put away. */
+function Finished({ done, away }: { done: WorkspaceProject[]; away: Archived[] }) {
+  const patch = usePatchProject();
+  const list = [
+    ...done.map((p) => ({ ...p, of: p.progress.of, archivedAt: undefined as string | undefined, at: p.lastDoneAt })),
+    ...away.map((p) => ({ ...p, of: p.pieces, at: p.archivedAt })),
+  ].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
+  if (!list.length) return <Empty title="Nothing finished yet">Projects land here when every piece is printed, or when you put one away.</Empty>;
+  return (
+    <>
+      <ul className="space-y-2.5">
+        {list.map((p) => {
+          const due = p.dueDate && p.lastDoneAt ? Math.round((new Date(`${p.dueDate}T12:00:00`).getTime() - new Date(p.lastDoneAt).getTime()) / 86_400_000) : null;
+          const lines = [p.lastDoneAt && `${p.archivedAt ? "Last printed" : "Finished"} ${longDay(p.lastDoneAt)}`, p.archivedAt ? `Put away ${longDay(p.archivedAt)}` : due === null ? null : due === 0 ? "On the day it was due" : due > 0 ? `${days(due)} before it was due` : `${days(-due)} after it was due`].filter(Boolean) as string[];
+          return (
+            <li key={p.id} className={`${ROW} grid-cols-[auto_minmax(0,1fr)_auto] gap-y-3 py-3.5 pl-4 pr-2 lg:grid-cols-[94px_minmax(0,1fr)_minmax(0,260px)_150px_36px] xl:grid-cols-[144px_minmax(0,1fr)_minmax(0,260px)_150px_36px] lg:py-3 lg:pr-3`}>
+              <Pictures p={p} />
+              <div className="min-w-0">
+                <Link to={`/p/${p.slug}`} className="block truncate text-[15px] font-semibold after:absolute after:inset-0">
+                  {p.name}
+                </Link>
+                <div className="truncate text-[13px] text-fg-secondary">
+                  {p.owner && `${p.owner}'s, `}
+                  {materialLabel(p.material)}, {pieces(p.of)}
+                  {p.grams > 0 && `, ${kg(p.grams)}`}
+                </div>
+                <div className="truncate text-[13px] text-fg-secondary lg:hidden">{lines[0]}</div>
+              </div>
+              <div className="hidden min-w-0 lg:block">
+                <div className="truncate text-sm font-semibold">{lines[0]}</div>
+                <div className="truncate text-[13px] text-fg-secondary">{lines[1]}</div>
+              </div>
+              <span className="relative hidden justify-self-end lg:block">
+                {p.role === "owner" && p.archivedAt && (
+                  <button className="btn-ghost" disabled={patch.isPending} onClick={() => patch.mutate({ slug: p.slug, body: { archived: false } })}>
+                    <Icon name="restore" className="h-4 w-4" />
+                    Bring it back
+                  </button>
+                )}
+                {p.role === "owner" && !p.archivedAt && (
+                  <button className="btn-ghost" disabled={patch.isPending} onClick={() => patch.mutate({ slug: p.slug, body: { archived: true } })}>
+                    Put it away
+                  </button>
+                )}
+              </span>
+              <span className="relative">
+                <More p={p} />
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="px-1 text-[13px] text-fg-secondary">Finished projects keep their files, plates and history. Add files or pieces to one to print more of it.</p>
+    </>
+  );
+}
+
+/** Opens a project somebody downloaded, from here or another install (PARSEC-T-36.5): it comes in as a new one of yours. */
+function SavedCopy({ className = "btn-ghost", children }: { className?: string; children: ReactNode }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
+  const nav = useNavigate();
+  const pick = useRef<HTMLInputElement>(null);
+  const open = useMutation({
+    mutationFn: (file: File) => api<{ slug: string; rows: Record<string, number> }>("/api/projects/import", { method: "POST", body: file, headers: { "Content-Type": "application/zip" } }),
+    onSuccess: async (r) => {
+      toast({ text: "It's here, as a new project of yours. Its plates are planned for your printers.", tone: "good" });
+      await qc.invalidateQueries();
+      nav(`/p/${r.slug}`);
+    },
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
   return (
-    <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-60" : ""}`} title="A project exported from Settings, here or on another server">
-      <Icon name="import" className="h-4 w-4" />
-      {busy ? "Importing…" : "Import"}
+    <>
+      <button className={className} disabled={open.isPending} title="A copy downloaded from a project, here or on another server" onClick={() => pick.current?.click()}>
+        {open.isPending ? "Opening it" : children}
+      </button>
       <input
+        ref={pick}
         type="file"
         accept=".zip,application/zip"
-        className="sr-only"
-        disabled={busy}
-        onChange={async (e) => {
+        aria-label="A saved copy of a project"
+        className="hidden"
+        onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = "";
-          if (!file) return;
-          setBusy(true);
-          try {
-            const r = await api<{ slug: string; rows: Record<string, number> }>("/api/projects/import", { method: "POST", body: file, headers: { "Content-Type": "application/zip" } });
-            toast({ text: `Imported, with ${r.rows.parts ?? 0} parts. It plans on your printers now.`, tone: "good" });
-            await qc.invalidateQueries();
-            navigate(`/p/${r.slug}`);
-          } catch (err) {
-            toast({ text: (err as Error).message, tone: "bad" });
-          } finally {
-            setBusy(false);
-          }
+          if (file) open.mutate(file);
         }}
       />
-    </label>
+    </>
   );
 }
 
@@ -256,51 +337,53 @@ function BeingSetUp() {
   });
   if (!list.data?.length) return null;
   return (
-    <Panel title="Still being set up">
-      <ul className="divide-y divide-edge">
+    <section className="space-y-2">
+      <h2 className="px-1 text-sm font-medium text-fg-secondary">Still being set up</h2>
+      <ul className="space-y-2.5">
         {list.data.map((p) => (
-          <li key={p.id} className="flex items-center gap-3 px-5 py-3 text-sm">
-            <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
-            <span className="text-xs text-fg-muted">{p.imports ? "file read" : "no file yet"} · started {dayMonth(p.createdAt)}</span>
-            <Link className="btn-ghost btn-sm" to={`/p/${p.slug}/setup`}>
-              Continue
-            </Link>
-            <button className="icon-btn" aria-label={`Cancel ${p.name}`} title="Cancel: delete it and its upload" onClick={async () => (await confirm({ title: `Cancel ${p.name}?`, body: "The project and its upload are deleted. This can't be undone.", action: "Delete project", cancel: "Keep it", bad: true })) && drop.mutate(p.slug)}>
-              <Icon name="close" className="h-4 w-4" />
+          <li key={p.id} className="card flex flex-wrap items-center gap-x-4 gap-y-2 !rounded-2xl py-3 pl-4 pr-3">
+            <div className="min-w-0 flex-1 basis-40">
+              <div className="truncate text-[15px] font-semibold">{p.name}</div>
+              <div className="text-[13px] text-fg-secondary">{p.imports ? `File read ${longDay(p.createdAt)}` : `Started ${longDay(p.createdAt)}, no files yet`}</div>
+            </div>
+            <button
+              className="btn-quiet"
+              onClick={async () => (await confirm({ title: `Delete ${p.name}?`, body: "The project and the files you gave it are deleted. This can't be undone.", action: "Delete it", cancel: "Keep it", bad: true })) && drop.mutate(p.slug)}
+            >
+              Delete it
             </button>
+            <Link className="btn-ghost" to={`/p/${p.slug}/setup`}>
+              <Icon name="right" className="h-4 w-4" />
+              Carry on
+            </Link>
           </li>
         ))}
       </ul>
-    </Panel>
+    </section>
   );
 }
 
 export default function Projects() {
   const { session } = useSession();
   const ws = useWorkspace();
-  const all = useProjects();
   const nav = useNavigate();
   const toast = useToast();
-  const [params] = useSearchParams();
-  const [tab, setTab] = useState<Tab>("active");
+  const [params, setParams] = useSearchParams();
   const [over, setOver] = useState(false);
+  const [find, setFind] = useState("");
   const canCreate = !!session?.canCreateProjects;
   // Old links (?new=1) open the guided flow.
   if (params.has("new")) return <Navigate to="/projects/new" replace />;
-  if (!ws.data || !all.data) return <Loading q={[ws, all]} what="your projects" />;
-  const mine = ws.data.projects;
-  // Done projects (every piece printed) sit in their own section under the ranked list.
-  const owned = mine.filter((p) => p.role === "owner" && p.status !== "done");
-  const shared = mine.filter((p) => p.role !== "owner" && p.status !== "done");
-  const done = mine.filter((p) => p.status === "done");
-  const doneOwned = done.filter((p) => p.role === "owner");
-  const doneShared = done.filter((p) => p.role !== "owner");
-  const archived = all.data.filter((p) => p.role && p.archivedAt);
-  const tabs: { id: Tab; label: string; n: number }[] = [
-    { id: "active", label: "Active", n: owned.length },
-    { id: "archived", label: "Archived", n: archived.length },
-    ...(shared.length + doneShared.length ? [{ id: "shared" as const, label: "Shared with you", n: shared.length + doneShared.length }] : []),
-  ];
+  if (!ws.data) return <Loading q={ws} what="your projects" />;
+  const { projects, archived } = ws.data;
+  const going = projects.filter((p) => p.role === "owner" && p.status !== "done");
+  const shared = projects.filter((p) => p.role !== "owner" && p.status !== "done");
+  const done = projects.filter((p) => p.status === "done");
+  const finished = done.length + archived.length;
+  const tab: Tab = params.get("show") === "finished" ? "finished" : params.get("show") === "shared" && shared.length ? "shared" : "going";
+  const has = (p: { name: string }) => !find.trim() || p.name.toLowerCase().includes(find.trim().toLowerCase());
+  const many = projects.length + archived.length > 12;
+  const list = (tab === "shared" ? shared : going).filter(has);
   // A 3MF (or STLs) dropped anywhere on the page starts a new project with it (PARSEC-T-6.7).
   const fileDrag = (e: DragEvent) => canCreate && [...e.dataTransfer.types].includes("Files");
   const onDrop = async (e: DragEvent) => {
@@ -308,31 +391,42 @@ export default function Projects() {
     e.preventDefault();
     setOver(false);
     const files = await filesFromDrop(e.dataTransfer);
-    if (!files.length) return toast({ text: "Drop a .3mf, .stl or .zip to start a project with it", tone: "bad" });
+    if (!files.length) return toast({ text: "Drop a .3mf, .stl or .zip to start a project with it.", tone: "bad" });
     holdFiles(files);
     nav("/projects/new");
   };
   return (
     <div
-      className="relative space-y-5"
+      className="relative min-h-[60vh] space-y-5"
       onDragOver={(e) => {
         if (!fileDrag(e)) return;
         e.preventDefault();
         setOver(true);
       }}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(false)}
-      onDrop={onDrop}
+      onDrop={(e) => void onDrop(e)}
     >
       {over && (
-        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-xl border-2 border-dashed border-accent-teal bg-surface-canvas/85">
+        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-3xl border-2 border-dashed border-accent-teal bg-surface-canvas/85">
           <div className="text-center">
             <Icon name="import" className="mx-auto h-8 w-8 text-accent-teal" />
-            <div className="mt-2 font-semibold">Drop to start a new project with it</div>
+            <div className="mt-2 font-semibold">Drop it to start a new project</div>
           </div>
         </div>
       )}
-      <PageHead title="Projects" sub={`${owned.length} active${doneOwned.length ? ` · ${doneOwned.length} done` : ""}${archived.length ? ` · ${archived.length} archived` : ""}. Drag to rank them: the top project prints first, and the Schedule mixes plates onto your printers in this order.`}>
-        {canCreate && <ImportProject />}
+      <PageHead title="Projects" sub={going.length > 1 ? "The top one prints first. Drag to change the order." : undefined}>
+        <Link className="btn-ghost sm:hidden" to="/library">
+          <Icon name="library" className="h-4 w-4" />
+          Library
+        </Link>
+        {canCreate && (
+          <span className="hidden sm:inline">
+            <SavedCopy>
+              <Icon name="import" className="h-4 w-4" />
+              Open a saved copy
+            </SavedCopy>
+          </span>
+        )}
         {canCreate && (
           <Link className="btn-primary" to="/projects/new">
             <Icon name="plus" className="h-4 w-4" />
@@ -340,27 +434,35 @@ export default function Projects() {
           </Link>
         )}
       </PageHead>
-      {canCreate && <BeingSetUp />}
-      <Tabs label="Which projects" value={tab} onChange={setTab} tabs={tabs.map((t) => ({ id: t.id, label: `${t.label} (${t.n})` }))} />
-      <div className="min-w-0 space-y-5">
-        {tab === "active" ? (
-          <>
-            <ActiveList projects={owned} />
-            <DoneList projects={doneOwned} />
-          </>
-        ) : tab === "shared" ? (
-          <>
-            <ActiveList projects={shared} />
-            <DoneList projects={doneShared} />
-          </>
-        ) : (
-          <ArchivedList />
-        )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Tabs
+          label="Which projects"
+          value={tab}
+          onChange={(t) => setParams(t === "going" ? {} : { show: t }, { replace: true })}
+          tabs={[
+            { id: "going" as Tab, label: `In progress ${going.length}` },
+            { id: "finished" as Tab, label: `Finished ${finished}` },
+            ...(shared.length ? [{ id: "shared" as Tab, label: `Shared with you ${shared.length}` }] : []),
+          ]}
+        />
+        {many && <SearchField value={find} onChange={setFind} placeholder="Find a project" className="ml-auto w-full sm:w-64" />}
       </div>
-      {canCreate ? (
-        <p className="text-sm text-fg-muted">Tip: drop a Bambu Studio 3MF anywhere on this page to start a project with it.</p>
+      {tab === "finished" ? (
+        <Finished done={done.filter(has)} away={archived.filter(has)} />
+      ) : list.length ? (
+        <Going projects={list} drag={tab === "going" && !find.trim() && list.length > 1} />
+      ) : find.trim() ? (
+        <Empty title={`No project called ${find.trim()}`} />
       ) : (
-        <p className="text-sm text-fg-muted">Starting your own project needs an invite from the admin.</p>
+        <Empty title="Nothing in progress" action={canCreate ? <Link className="btn-primary" to="/projects/new">New project</Link> : undefined}>
+          {canCreate ? "Drop a Bambu Studio 3MF or some STLs here, or start a new project." : "Ask an admin to make you a Maker to start projects of your own."}
+        </Empty>
+      )}
+      {tab === "going" && canCreate && <BeingSetUp />}
+      {canCreate && (
+        <p className="px-1 text-[13px] text-fg-secondary sm:hidden">
+          Got a copy of a project? <SavedCopy className="link">Open it</SavedCopy>
+        </p>
       )}
     </div>
   );

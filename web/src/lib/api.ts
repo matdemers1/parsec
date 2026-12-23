@@ -677,7 +677,7 @@ export type StagedOverview = Overview & { stages: StageSummary[]; steps: number 
 
 export type ProjectStatus = "waiting" | "done" | "paused" | "blocked" | "at_risk" | "on_track";
 
-export interface WorkspaceProject {
+export interface WorkspaceProject extends ProjectFace {
   id: number;
   slug: string;
   name: string;
@@ -700,6 +700,17 @@ export interface WorkspaceProject {
   /** Filaments its next plates wait for. `ahead`: what projects above it on the list take of the shelf first. */
   short: { code: string; name: string; hex: string; need: number; ahead: number; onHand: number }[];
   tooBig: number;
+}
+
+/** What the projects list shows of a project beside its plan (PARSEC-T-41.6). */
+export interface ProjectFace {
+  /** Up to three plates that show what it is. */
+  pictures: { id: number; hex: string | null; printed: boolean }[];
+  people: number;
+  /** Whose it is; null when it's yours. */
+  owner: string | null;
+  lastDoneAt: string | null;
+  grams: number;
 }
 
 export interface PlateBrief {
@@ -752,7 +763,7 @@ export interface Attention {
 
 export interface Workspace {
   projects: WorkspaceProject[];
-  archived: { id: number; slug: string; name: string; archivedAt: string }[];
+  archived: ({ id: number; slug: string; name: string; role: Role | null; material: Material; dueDate: string | null; pieces: number; archivedAt: string } & ProjectFace)[];
   printers: WorkspacePrinter[];
   attention: Attention[];
 }

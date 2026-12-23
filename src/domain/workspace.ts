@@ -2,7 +2,7 @@ import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
 import { blocksFor, cleanedFor } from "./upkeep.ts";
-import { listProjects } from "./projects.ts";
+import { listProjects, projectFaces } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
 import { overview, pendingCheckIns } from "./service.ts";
 import { projectStock } from "./shelf.ts";
@@ -310,6 +310,7 @@ export async function workspace(sql: Sql, userId: string) {
   const tl = await timelines(sql, userId, h, { horizonHours: 48, maxPlates: 4 });
 
   // ---------- projects ----------
+  const faces = await projectFaces(sql, userId, all.filter((p) => !p.runout).map((p) => p.id));
   const cards = [];
   const shortByCode = new Map<string, { code: string; name: string; hex: string; need: number; onHand: number; projects: { id: number; slug: string; name: string }[] }>();
   for (const { p, o, short, late, done } of h.values()) {
@@ -345,6 +346,7 @@ export async function workspace(sql: Sql, userId: string) {
       pausedOn,
       short: short.map((s) => ({ code: s.code, name: s.name, hex: s.hex, need: s.needNext, ahead: s.needAhead, onHand: s.onHand })),
       tooBig: o.needsSplit.length,
+      ...faces.get(p.id)!,
     });
   }
 
@@ -453,7 +455,7 @@ export async function workspace(sql: Sql, userId: string) {
   const kindRank: Attention["kind"][] = ["ask", "checkin", "short", "idle", "paused", "late", "finishing", "too_big", "empty"];
   attention.sort((a, b) => rank[a.severity] - rank[b.severity] || kindRank.indexOf(a.kind) - kindRank.indexOf(b.kind));
 
-  return { projects: cards, archived: all.filter((p) => p.archivedAt && !p.runout).map((p) => ({ id: p.id, slug: p.slug, name: p.name, archivedAt: p.archivedAt })), printers: printerCards, attention };
+  return { projects: cards, archived: all.filter((p) => p.archivedAt && !p.runout).map((p) => ({ id: p.id, slug: p.slug, name: p.name, role: p.role, material: p.material, dueDate: p.dueDate, pieces: p.pieces, archivedAt: p.archivedAt, ...faces.get(p.id)! })), printers: printerCards, attention };
 }
 
 function kgText(g: number) {

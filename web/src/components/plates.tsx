@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, type Plate, type ReplanResult } from "../lib/api.ts";
+import { api, type Plate, type ReplanResult, type Settings } from "../lib/api.ts";
 import { hours, kg } from "../lib/format.ts";
 import { planPlate, taken, usePlates } from "../lib/plates.ts";
 import { usePrintersLive } from "../lib/printers.ts";
@@ -183,20 +183,24 @@ export function usePausePrinter() {
   });
 }
 
-/** Plan again, after seeing what it changes (PARSEC-T-8.3). Printed, printing and kept plates are never touched. */
-export function ReplanDialog({ onClose }: { onClose: () => void }) {
+/**
+ * Plan again, after seeing what it changes (PARSEC-T-8.3). Printed, printing and kept plates are never touched. With
+ * `settings`, what those would change, saved when you keep them.
+ */
+export function ReplanDialog({ settings, onClose, onSaved }: { settings?: Partial<Settings>; onClose: () => void; onSaved?: () => void }) {
   const { base } = useProject();
   const qc = useQueryClient();
   const toast = useToast();
-  const dry = useQuery({ queryKey: [base, "dry-plan"], queryFn: () => api<ReplanResult>(`${base}/plan`, { method: "POST", json: { dryRun: true } }), gcTime: 0, staleTime: Infinity, retry: false, refetchOnWindowFocus: false });
+  const dry = useQuery({ queryKey: [base, "dry-plan", settings ?? null], queryFn: () => api<ReplanResult>(`${base}/plan`, { method: "POST", json: { dryRun: true, ...(settings ? { settings } : {}) } }), gcTime: 0, staleTime: Infinity, retry: false, refetchOnWindowFocus: false });
   useEffect(() => {
     if (!dry.error) return;
     toast({ text: (dry.error as Error).message, tone: "bad" });
     onClose();
   }, [dry.error, toast, onClose]);
   const apply = useMutation({
-    mutationFn: () => api<ReplanResult>(`${base}/plan`, { method: "POST", json: {} }),
+    mutationFn: () => (settings ? api<ReplanResult>(`${base}/settings`, { method: "PATCH", json: settings }) : api<ReplanResult>(`${base}/plan`, { method: "POST", json: {} })),
     onSuccess: (r) => {
+      onSaved?.();
       onClose();
       toast({ text: `${r.plates} new plates planned${r.kept ? `. ${r.kept} stayed as they were` : ""}.`, tone: "good" });
       void qc.invalidateQueries();
@@ -209,7 +213,7 @@ export function ReplanDialog({ onClose }: { onClose: () => void }) {
     return <span className={d > 0.005 ? "text-status-bad" : d < -0.005 ? "text-status-good" : "text-fg-muted"}>{Math.abs(d) < 0.005 ? "No change" : `${f(Math.abs(d))} ${d > 0 ? "more" : "less"}`}</span>;
   };
   return (
-    <Dialog title="Plan the plates again?" sub={p ? `${p.before.plates} waiting plates are replaced. Printed and printing plates${p.kept ? `, and ${p.kept} you kept,` : ""} stay as they are.` : "Working out what would change."} width="sm" busy={apply.isPending} onClose={onClose}>
+    <Dialog title={settings ? "Keep these settings?" : "Plan the plates again?"} sub={p ? `${p.before.plates} waiting plates are replaced. Printed and printing plates${p.kept ? `, and ${p.kept} you kept,` : ""} stay as they are.` : "Working out what would change."} width="sm" busy={apply.isPending} onClose={onClose}>
       {!p ? (
         <Spinner inline />
       ) : (
@@ -237,10 +241,10 @@ export function ReplanDialog({ onClose }: { onClose: () => void }) {
       )}
       <DialogActions>
         <button className="btn-ghost" disabled={apply.isPending} onClick={onClose}>
-          Leave them
+          {settings ? "Go back" : "Leave them"}
         </button>
         <button className="btn-primary" disabled={!p || apply.isPending} onClick={() => apply.mutate()}>
-          {apply.isPending ? "Planning…" : "Plan again"}
+          {apply.isPending ? "Planning…" : settings ? "Keep the new plates" : "Plan again"}
         </button>
       </DialogActions>
     </Dialog>

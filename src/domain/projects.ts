@@ -123,6 +123,38 @@ export async function listProjects(sql: Sql, userId: string | undefined, opts: {
     order by (m.role is null), (p.archived_at is not null), p.rank, p.id`;
 }
 
+export interface ProjectFace {
+  /** Up to three plates that show what it is: the last one printed, then the next ones. */
+  pictures: { id: number; hex: string | null; printed: boolean }[];
+  /** How many people can open it, and who it belongs to (null when that's you). */
+  people: number;
+  owner: string | null;
+  /** The last plate came off the bed. */
+  lastDoneAt: Date | null;
+  /** Grams printed, and pieces printed of all. */
+  grams: number;
+}
+
+/** What the projects list shows of each beside its plan (PARSEC-T-41.6). */
+export async function projectFaces(sql: Sql, userId: string, ids: number[]): Promise<Map<number, ProjectFace>> {
+  if (!ids.length) return new Map();
+  const rows = await sql<({ id: number } & ProjectFace)[]>`
+    select p.id,
+      coalesce((select json_agg(json_build_object('id', x.id, 'hex', f.hex, 'printed', x.status = 'done') order by x.n, x.position) from (
+        select pl.id, pl.filament_code, pl.status, pl.position,
+          -- The newest printed one leads; the plates to come fill the rest, then older printed ones.
+          case when pl.status = 'done' then case when row_number() over (partition by pl.status order by pl.done_at desc) = 1 then 0 else 2 end else 1 end as n
+        from plates pl where pl.project_id = p.id and pl.status in ('done', 'printing', 'queued') order by n, case when pl.status = 'done' then -extract(epoch from pl.done_at) else pl.position end, pl.id limit 3) x
+        left join filaments f on f.code = x.filament_code), '[]') as pictures,
+      (select count(distinct a.user_id)::int from project_access a where a.project_id = p.id) as people,
+      (select coalesce(nullif(u.display_name, ''), split_part(u.email, '@', 1)) from project_members m join users u on u.id = m.user_id
+        where m.project_id = p.id and m.role = 'owner' and not exists (select 1 from project_members me where me.project_id = p.id and me.role = 'owner' and me.user_id = ${userId}) order by m.created_at limit 1) as owner,
+      (select max(pl.done_at) from plates pl where pl.project_id = p.id and pl.status = 'done') as "lastDoneAt",
+      (select coalesce(sum(pl.grams), 0)::float from plates pl where pl.project_id = p.id and pl.status = 'done') as grams
+    from projects p where p.id = any(${ids}::int[])`;
+  return new Map(rows.map(({ id, ...f }) => [id, f]));
+}
+
 export const slugify = (s: string) =>
   s
     .toLowerCase()

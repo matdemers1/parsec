@@ -20,7 +20,7 @@ export function MaterialPicker({ value, onChange, disabled, label = "Material" }
   const seeded = list.filter((m) => m.seeded);
   const known = list.some((m) => m.id === value);
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
       <select
         className="input input-sm w-auto max-w-full"
         aria-label={label}
@@ -47,7 +47,7 @@ export function MaterialPicker({ value, onChange, disabled, label = "Material" }
           </optgroup>
         ))}
       </select>
-      {source === "seed" && <span className="text-xs text-fg-muted">Only the common filaments are available right now.</span>}
+      {source === "seed" && <span className="text-xs text-fg-muted">Common filaments only for now</span>}
     </span>
   );
 }

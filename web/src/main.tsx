@@ -26,7 +26,7 @@ import Plates from "./pages/project/Plates.tsx";
 import { ProjectHome } from "./pages/project/Home.tsx";
 import ProjectSetup, { NewProjectStart } from "./pages/NewProject.tsx";
 import Projects from "./pages/Projects.tsx";
-import Settings from "./pages/Settings.tsx";
+import Settings from "./pages/project/Settings.tsx";
 import Share from "./pages/Share.tsx";
 import Shelf from "./pages/Shelf.tsx";
 import Common from "./pages/Common.tsx";
@@ -35,7 +35,7 @@ import SignUp from "./pages/SignUp.tsx";
 import Admin from "./pages/Admin.tsx";
 import NotFound from "./pages/NotFound.tsx";
 import Filament from "./pages/project/Filament.tsx";
-import Timeline from "./pages/Timeline.tsx";
+import Activity from "./pages/project/Activity.tsx";
 import { Today } from "./pages/Today.tsx";
 import { DropOffs } from "./pages/DropOffs.tsx";
 import { AddPrinter } from "./pages/AddPrinter.tsx";
@@ -66,7 +66,7 @@ const projectPages = (
     <Route path="import" element={gate(<Import />)} />
     <Route path="import/:id" element={gate(<ImportReview />)} />
     <Route path="stock" element={gate(<Filament />)} />
-    <Route path="log" element={gate(<Timeline />)} />
+    <Route path="log" element={gate(<Activity />)} />
     <Route path="build" element={gate(<Booklet />)} />
     <Route path="steps" element={gate(<Steps />)} />
     <Route path="settings" element={gate(<Settings />)} />

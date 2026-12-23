@@ -111,8 +111,9 @@ export async function colourMap(sql: Sql, projectId: number): Promise<Map<string
  * Settings, printers and parts of a project, everything derived from the current settings. Generic projects build in
  * step order (PARSEC-T-7.3); `stepAt` maps a planner rank back to its step.
  */
-export async function projectModel(sql: Sql, projectId: number): Promise<{ s: Settings; printers: PrinterProfile[]; parts: PartView[]; stepAt: (number | null)[] }> {
-  const s = await getSettings(sql, projectId);
+export async function projectModel(sql: Sql, projectId: number, trying?: Partial<Settings>): Promise<{ s: Settings; printers: PrinterProfile[]; parts: PartView[]; stepAt: (number | null)[] }> {
+  // `trying`: settings somebody is looking at before saving them.
+  const s = { ...(await getSettings(sql, projectId)), ...trying };
   const printers = await projectPrinters(sql, projectId);
   const parts = await loadParts(sql, projectId, s, printers);
   const [{ kind }] = await sql<{ kind: string }[]>`select kind from projects where id = ${projectId}`;
@@ -196,15 +197,15 @@ export interface ReplanResult {
  * Re-plans a project. On hosted the nesting runs on the worker, off the web's event loop (PARSEC-T-25.3); everywhere
  * else it runs here, as before.
  */
-export function replan(sql: Sql, projectId: number, userId: string | null = null, reason = "replan", opts: { dryRun?: boolean } = {}): Promise<ReplanResult> {
-  return runWork<ReplanResult>(sql, "replan", { reason, dryRun: opts.dryRun === true }, { projectId, userId });
+export function replan(sql: Sql, projectId: number, userId: string | null = null, reason = "replan", opts: { dryRun?: boolean; settings?: Partial<Settings> } = {}): Promise<ReplanResult> {
+  return runWork<ReplanResult>(sql, "replan", { reason, dryRun: opts.dryRun === true, ...(opts.settings ? { settings: opts.settings } : {}) }, { projectId, userId });
 }
-registerWork("replan", (sql, job) => replanNow(sql, job.projectId!, job.userId, String(job.input.reason ?? "replan"), { dryRun: job.input.dryRun === true }));
+registerWork("replan", (sql, job) => replanNow(sql, job.projectId!, job.userId, String(job.input.reason ?? "replan"), { dryRun: job.input.dryRun === true, settings: job.input.settings as Partial<Settings> | undefined }));
 
-async function replanNow(sql: Sql, projectId: number, userId: string | null = null, reason = "replan", opts: { dryRun?: boolean } = {}): Promise<ReplanResult> {
+async function replanNow(sql: Sql, projectId: number, userId: string | null = null, reason = "replan", opts: { dryRun?: boolean; settings?: Partial<Settings> } = {}): Promise<ReplanResult> {
   // Plan with what's sliced now; missing slices queue, and the plan is redone when they're in.
   if (!opts.dryRun) await ensureSlices(sql, projectId);
-  const { s, printers, parts, stepAt } = await projectModel(sql, projectId);
+  const { s, printers, parts, stepAt } = await projectModel(sql, projectId, opts.dryRun ? opts.settings : undefined);
   if (!opts.dryRun) await ensureColourMap(sql, projectId, parts);
   const map = await colourMap(sql, projectId);
   return sql.begin(async (tx) => {
