@@ -357,7 +357,9 @@ roles (Admin, Maker, Member, Viewer) can't be changed; custom roles can.
 | `GET`/`POST /api/admin/backups`, `PUT …/backups/settings` | Backup status and recent runs; ask for one now; `{ everyHours, keepDays }` |
 
 For yourself: `GET /api/me/sessions`, `DELETE /api/me/sessions/:id`, `POST /api/me/sessions/end-others`,
-`PATCH /api/me { displayName?, printFrom?: "studio"|"app" }` (`printFrom`: whether the main button on a plate hands you its 3MF or starts it), `GET /api/me/export` (account.json and each project you own). Projects:
+`PATCH /api/me { displayName?, printFrom?: "studio"|"app" }` (`printFrom`: whether the main button on a plate hands you its 3MF or starts it), `GET`/`PUT /api/me/alerts` (where
+your messages go and `quiet` hours, in minutes after midnight, or null), `PATCH /api/me/alerts/devices/:id { channels?, label? }` (what
+one phone or browser hears about), `GET /api/me/export` (account.json and each project you own). Projects:
 `GET /api/p/:slug/project/export` (a `.parsec.zip`), `POST /api/projects/import` (the zip as the body; it comes in as a
 new private project of yours, planned on your printers), `DELETE /api/p/:slug/project { confirm: name }`, and
 `PUT`/`DELETE /api/p/:slug/groups/:groupId { role }`. Printers: `PUT /api/printers/:id/groups/:groupId { access }`.
