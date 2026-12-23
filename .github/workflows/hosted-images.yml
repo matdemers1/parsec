@@ -26,7 +26,7 @@ jobs:
           at=$(date -u -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s)
           age=$(( ($(date -u +%s) - at) / 3600 ))
           [ "$age" -ge 48 ] || { echo "::error::$REF has been live $age hours; hosted takes builds live at least 48"; exit 1; }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.ref }}
       - name: Tag
