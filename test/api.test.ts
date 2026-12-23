@@ -2464,6 +2464,48 @@ describe("common prints and run-out prints (PARSEC-T-14.3)", () => {
     expect((await j(req("/api/common", { cookie: owner }))).plates).toEqual([]);
   });
 
+  it("says when it would print before you ask, and the schedule agrees after (PARSEC-T-44.1)", async () => {
+    const [item] = (await j(req("/api/common", { cookie: owner }))).items;
+    expect(item).toMatchObject({ printed: 0, lastFilament: null });
+    const when = await j(req(`/api/common/items/${item.id}/when?count=1&material=pla-basic`, { cookie: owner }));
+    const said = when.find((w: { printerId: number }) => w.printerId === item.est["pla-basic"].printers[0]);
+    const out = await j(req("/api/common/print", { method: "POST", cookie: owner, json: { itemId: item.id, printerId: said.printerId, filamentCode: "10300" } }));
+    const slots = (await j(req("/api/schedule", { cookie: owner }))).printers.find((p: { id: number }) => p.id === said.printerId).slots;
+    const near = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) < 60_000;
+    expect(near(slots[0].start, said.start)).toBe(true);
+    expect(near(slots[out.plates.length - 1].end, said.end)).toBe(true);
+    if (said.before) expect(slots[out.plates.length]).toMatchObject({ slug: said.before.slug, seq: said.before.seq });
+    expect((await req(`/api/common/items/${item.id}/when?material=pla-basic`)).status).toBe(401);
+    // Printed: it counts, with the color it was last made in.
+    await sql`update plates set status = 'done', done_at = now() where id = any(${out.plates}::int[])`;
+    expect((await j(req("/api/common", { cookie: owner }))).items[0]).toMatchObject({ printed: 1, lastFilament: { code: "10300" } });
+    await sql`delete from plates where id = any(${out.plates}::int[])`;
+    await sql`update parts set qty = 0 where project_id in (select id from projects where runout)`;
+    const pic = await req(`/api/common/items/${item.id}/picture.png?hex=101820`, { cookie: owner });
+    expect(pic.headers.get("content-type")).toBe("image/png");
+  });
+
+  it("goes into a project as an import to look over, and a project's piece onto the list (PARSEC-T-44.4)", async () => {
+    const [item] = (await j(req("/api/common", { cookie: owner }))).items;
+    const made = await j(req(`/api/common/items/${item.id}/project`, { method: "POST", cookie: owner, json: { name: "From the library" } }));
+    expect(made).toMatchObject({ name: "From the library", setup: true });
+    const d = await j(req(`/api/p/${made.slug}/imports/${made.importId}`, { cookie: owner }));
+    expect(d.parts.reduce((a: number, p: { qty: number }) => a + p.qty, 0)).toBe(item.pieces);
+    expect((await req(`/api/common/items/${item.id}/project`, { method: "POST", cookie: owner, json: { slug: "no-such" } })).status).toBe(404);
+
+    const [part] = await sql<{ elem: string }[]>`select elem from parts where project_id = (select id from projects where slug = ${made.slug}) order by size_x limit 1`;
+    await sql`update parts set import_id = null, fit_scale = '{1.2,1,1}' where elem = ${part.elem} and project_id = (select id from projects where slug = ${made.slug})`;
+    const { id } = await j(req(`/api/p/${made.slug}/parts/${encodeURIComponent(part.elem)}/common`, { method: "POST", cookie: owner, json: { title: "Just this piece" } }));
+    expect((await j(req("/api/common", { cookie: owner }))).items.find((i: { id: number }) => i.id === id)).toMatchObject({ title: "Just this piece", pieces: 1 });
+    // At the size it prints there.
+    const [size] = await sql<{ was: number; now: number }[]>`
+      select (select size_x from parts where elem = ${part.elem} and project_id = (select id from projects where slug = ${made.slug})) as was,
+        (select p.size_x from runout_templates t join parts p on p.project_id = t.project_id and p.elem = t.parts->0->>'elem' where t.item_id = ${id} limit 1) as now`;
+    expect(size.now).toBeCloseTo(size.was * 1.2, 1);
+    expect((await req(`/api/common/items/${id}`, { method: "DELETE", cookie: owner })).status).toBe(200);
+    await sql`delete from projects where slug = ${made.slug}`;
+  });
+
   it("taken off the list", async () => {
     const [item] = (await j(req("/api/common", { cookie: owner }))).items;
     expect((await req(`/api/common/items/${item.id}`, { method: "DELETE", cookie: owner })).status).toBe(200);

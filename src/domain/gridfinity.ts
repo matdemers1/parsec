@@ -213,6 +213,27 @@ export function fillLayout(W: number, D: number, layout: FillLayout): { w: numbe
 
 // ---------- the grid planner (PARSEC-T-11.5) ----------
 
+/**
+ * Baseplate pieces for an area (PARSEC-T-11.3): cells across and front to back, cut into pieces that fit the biggest
+ * bed. A single piece can also fill a drawer's floor exactly (`fit`); cut into pieces, the leftover is reported instead.
+ */
+export function baseplatePieces(o: { w: number; d: number; fit?: [number, number]; style?: PlateOptions["style"]; magnets?: boolean }, bed: { x: number; y: number }) {
+  const maxX = Math.floor(Math.max(bed.x, bed.y) / CELL), maxY = Math.floor(Math.min(bed.x, bed.y) / CELL);
+  // Lay the long side of the area along the bed's long side.
+  const [W, D] = o.w >= o.d ? [o.w, o.d] : [o.d, o.w];
+  const nx = Math.ceil(W / maxX), ny = Math.ceil(D / maxY);
+  const split = (n: number, parts: number) => Array.from({ length: parts }, (_, i) => Math.floor(n / parts) + (i < n % parts ? 1 : 0));
+  const xs = split(W, nx), ys = split(D, ny);
+  const pieces = new Map<string, number>();
+  for (const x of xs) for (const y of ys) {
+    const fit = nx * ny === 1 && o.fit ? o.fit : undefined;
+    const p = platePath({ w: x, d: y, style: o.style, magnets: o.magnets, ...(fit ? { fit: o.w >= o.d ? fit : [fit[1], fit[0]] } : {}) });
+    pieces.set(p, (pieces.get(p) ?? 0) + 1);
+  }
+  const leftover = o.fit && nx * ny > 1 ? [Math.max(0, o.fit[0] - o.w * CELL), Math.max(0, o.fit[1] - o.d * CELL)] : null;
+  return { pieces: [...pieces].map(([path, qty]) => ({ path, qty })), cut: [nx, ny] as [number, number], leftover };
+}
+
 /** A bin placed on a plan: its front-left cell (x across, y from the back) and its size in cells. */
 export interface PlanBin {
   x: number;
@@ -223,6 +244,8 @@ export interface PlanBin {
   divy?: number;
   /** An uploaded add-on's file (PARSEC-T-11.6) instead of a generated bin; w × d is its footprint, maybe turned. */
   file?: number;
+  /** Which of the model set's colours it prints in; the main one unless said. */
+  role?: "body" | "dark" | "accent";
 }
 
 /** A freeform layout: a baseplate W × D cells, every bin the same height, placed by hand. Saved as a kit's options. */
@@ -255,14 +278,17 @@ export function planProblem(p: GridPlan): string | null {
 }
 
 /** A plan's generated bins as files with counts, in the order first placed (add-ons are their own files). */
-export function planBins(p: GridPlan): { path: string; qty: number }[] {
-  const out = new Map<string, number>();
+export function planBins(p: GridPlan): { path: string; qty: number; role: NonNullable<PlanBin["role"]> }[] {
+  const out = new Map<string, { path: string; qty: number; role: NonNullable<PlanBin["role"]> }>();
   for (const b of p.bins) {
     if (b.file) continue;
     const path = binPath({ w: b.w, d: b.d, h: p.h, divx: b.divx ?? 1, divy: b.divy ?? 1, scoop: p.scoop ?? true, tabs: p.tabs ?? true, lip: p.lip ?? true, holes: p.holes ?? "refined" });
-    out.set(path, (out.get(path) ?? 0) + 1);
+    const role = b.role ?? "body", k = `${role} ${path}`;
+    const was = out.get(k);
+    if (was) was.qty++;
+    else out.set(k, { path, qty: 1, role });
   }
-  return [...out].map(([path, qty]) => ({ path, qty }));
+  return [...out.values()];
 }
 
 /** Cells no bin covers. */

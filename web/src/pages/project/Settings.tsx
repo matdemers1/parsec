@@ -402,7 +402,7 @@ function Libraries({ onClose }: { onClose: () => void }) {
         </div>
       ) : (
         <p className="text-sm text-fg-secondary">
-          You have no libraries of your own yet. <Link className="link" to="/library">Open Library</Link>
+          You have no model sets of your own yet. <Link className="link" to="/library">Open Library</Link>
         </p>
       )}
       <DialogActions>

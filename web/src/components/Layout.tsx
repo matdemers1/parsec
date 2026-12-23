@@ -14,7 +14,7 @@ import { needsYou, PrintersPanel, RailCards, usePrinterCards } from "./PrinterCa
 import { Icon, type IconName } from "./icons.tsx";
 import { ErrorBoundary } from "./ReportProblem.tsx";
 import { BRAND } from "../lib/brand.ts";
-import { Count, LinkTabs } from "./ui.tsx";
+import { Count } from "./ui.tsx";
 import { CheckInBanner, CheckInProvider } from "./CheckIn.tsx";
 
 /** The Parsec mark: a spool on a teal tile. Fixed colours, the same in both themes (PARSEC-T-16.1). A configured brand
@@ -60,7 +60,7 @@ function workspaceNav({ library, printers, filament }: { library: boolean; print
     { to: "/", label: "Today", icon: "home", end: true },
     { to: "/projects", label: "Projects", icon: "projects", also: ["/p/"] },
     ...(filament ? ([{ to: "/filament", label: "Filament", icon: "filament" }] as NavItem[]) : []),
-    ...(library ? ([{ to: "/library", label: "Library", icon: "library", also: ["/common"] }] as NavItem[]) : []),
+    ...(library ? ([{ to: "/library", label: "Library", icon: "library" }] as NavItem[]) : []),
     ...(printers ? ([{ to: "/stats", label: "Stats", icon: "stats" }] as NavItem[]) : []),
   ];
 }
@@ -70,22 +70,7 @@ function useNav() {
   const printers = useSeesPrinters();
   const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<unknown[]>("/api/libraries"), staleTime: 5 * 60_000 });
   const filament = can("printers.manage");
-  return { nav: workspaceNav({ library: (libs.data?.length ?? 0) > 0 || filament, printers, filament }), printers };
-}
-
-/** Library · Common prints, at the top of both pages, each only to those who have it. */
-export function LibraryTabs() {
-  const { can } = useSession();
-  const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api<unknown[]>("/api/libraries"), staleTime: 5 * 60_000 });
-  return (
-    <LinkTabs
-      label="Library sections"
-      tabs={[
-        ...((libs.data?.length ?? 0) > 0 ? [{ to: "/library", label: "Model libraries" }] : []),
-        ...(can("printers.manage") ? [{ to: "/common", label: "Common prints" }] : []),
-      ]}
-    />
-  );
+  return { nav: workspaceNav({ library: (libs.data?.length ?? 0) > 0 || can("common.print"), printers, filament }), printers };
 }
 
 const RAIL_KEY = "parsec.sidebar.rail";

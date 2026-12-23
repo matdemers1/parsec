@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { decodePreview } from "../../../src/shared/preview.ts";
-import { Dialog, DialogActions } from "./dialog.tsx";
 
 /**
  * A library model in 3D (PARSEC-T-10.4): the indexer's light copy, as modelled, standing on a 10 mm bed grid. Drag to
@@ -109,8 +108,8 @@ const outline = (r: Rect, z = 0) => [r.x, r.y, z, r.x + r.w, r.y, z, r.x + r.w, 
  * Centred on the bed (x, y) and standing on it (z = 0), as it prints. With a bed the plate keeps its place on it: the
  * bed's middle is the origin, the grid covers the bed in 10 mm cells.
  */
-function build(buf: ArrayBuffer, bed?: { x: number; y: number }, zones: Rect[] = [], tower?: Rect | null): Loaded {
-  const { positions, triangles, min, max, palette, colours } = decodePreview(buf);
+function build(mesh: ReturnType<typeof decodePreview>, bed?: { x: number; y: number }, zones: Rect[] = [], tower?: Rect | null): Loaded {
+  const { positions, triangles, min, max, palette, colours } = mesh;
   const c: V3 = bed ? [bed.x / 2, bed.y / 2, 0] : [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]];
   const n = triangles.length / 3;
   const pos = new Float32Array(n * 9), nrm = new Float32Array(n * 9);
@@ -164,6 +163,8 @@ function build(buf: ArrayBuffer, bed?: { x: number; y: number }, zones: Rect[] =
 
 export function ModelView({
   url,
+  mesh,
+  steady,
   colour = "#c9cdd2",
   className = "",
   bed,
@@ -171,7 +172,11 @@ export function ModelView({
   tower,
   label = "3D model",
 }: {
-  url: string;
+  url?: string;
+  /** Shapes worked out here instead of fetched (a drawer being planned). */
+  mesh?: ReturnType<typeof decodePreview>;
+  /** Keeps the view where it was turned to when the shapes change. */
+  steady?: boolean;
   colour?: string;
   className?: string;
   /** Show it on this bed, where it prints (a plate). */
@@ -184,20 +189,23 @@ export function ModelView({
   const [state, setState] = useState<{ status: "loading" } | { status: "error"; message: string } | { status: "ready"; model: Loaded }>({ status: "loading" });
 
   useEffect(() => {
+    if (mesh) return setState({ status: "ready", model: build(mesh) });
+    if (!url) return;
     const ac = new AbortController();
     setState({ status: "loading" });
     fetch(url, { signal: ac.signal, credentials: "same-origin" })
       .then(async (r) => {
         if (!r.ok) throw new Error(r.status === 404 ? "No 3D preview for this file yet." : `Couldn't load the preview (${r.status}).`);
-        setState({ status: "ready", model: build(await r.arrayBuffer(), bed, zones, tower) });
+        setState({ status: "ready", model: build(decodePreview(await r.arrayBuffer()), bed, zones, tower) });
       })
       .catch((e: Error) => !ac.signal.aborted && setState({ status: "error", message: e.message }));
     return () => ac.abort();
     // The bed's shapes are read once per load: they come with the plate, which changes the url when it changes.
-  }, [url, bed?.x, bed?.y]);
+  }, [url, mesh, bed?.x, bed?.y]);
 
   const model = state.status === "ready" ? state.model : null;
   const onBed = !!bed;
+  const kept = useRef<{ yaw: number; pitch: number; dist: number; radius: number } | null>(null);
   useEffect(() => {
     const el = canvas.current;
     if (!el || !model) return;
@@ -248,6 +256,7 @@ export function ModelView({
     const radius = Math.hypot(sx, sy, sz) / 2 || 10;
     const home = { yaw: -Math.PI / 2 - 0.6, pitch: 0.45, dist: radius * 3.2 };
     const cam = { ...home };
+    if (steady && kept.current) Object.assign(cam, kept.current, { dist: (kept.current.dist * radius) / kept.current.radius });
     const target: V3 = [0, 0, (onBed ? model.size[2] : sz) / 2];
     const ink = cssRgb("--text-primary"), warn = cssRgb("--status-warn");
     // A plate's bed is seen from the front, a little above.
@@ -259,6 +268,7 @@ export function ModelView({
     let frame = 0;
     const draw = () => {
       frame = 0;
+      kept.current = { ...cam, radius };
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.max(1, Math.round(el.clientWidth * dpr)), h = Math.max(1, Math.round(el.clientHeight * dpr));
       if (el.width !== w || el.height !== h) {
@@ -398,19 +408,5 @@ export function ModelView({
       {state.status === "loading" && <div className="absolute inset-0 flex items-center justify-center text-sm text-fg-muted">Loading the model…</div>}
       {state.status === "error" && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-fg-muted">{state.message}</div>}
     </div>
-  );
-}
-
-/** The 3D view in a dialog, for a library file: its name and size, the view, and the STL to download. */
-export function ModelDialog({ slug, file, colour, onClose }: { slug: string; file: { id: number; title: string; size: [number, number, number] | null; bytes?: number }; colour?: string; onClose: () => void }) {
-  return (
-    <Dialog title={file.title} sub={file.size && <span className="tabular">{file.size.map((v) => Math.round(v)).join(" × ")} mm, as it sits on the bed</span>} width="lg" onClose={onClose}>
-      <ModelView url={`/api/libraries/${slug}/files/${file.id}/preview.bin`} colour={colour} className="h-[60vh] max-h-[640px] min-h-[280px] rounded-xl bg-surface-viewer" />
-      <DialogActions note="Drag to turn · scroll or pinch to zoom · double-click to reset. A light copy: download the STL for the real thing.">
-        <a className="btn-primary" href={`/api/libraries/${slug}/files/${file.id}/raw`} download>
-          Download STL
-        </a>
-      </DialogActions>
-    </Dialog>
   );
 }

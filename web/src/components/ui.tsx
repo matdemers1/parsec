@@ -371,3 +371,26 @@ export function Chips<T extends string>({ options, value, onChange, label }: { o
     </div>
   );
 }
+
+/** How many, as a number to type between a minus and a plus. `show` puts it in other units, which can't be typed. */
+export function Stepper({ value, onChange, label, min = 0, max = 200, step = 1, show, disabled }: { value: number; onChange: (n: number) => void; label: string; min?: number; max?: number; step?: number; show?: (n: number) => string; disabled?: boolean }) {
+  const b = "grid h-9 w-9 place-items-center rounded-lg text-lg leading-none text-fg-secondary hover:bg-surface-control hover:text-fg disabled:opacity-40";
+  const to = (n: number) => onChange(Math.max(min, Math.min(max, n)));
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-xl bg-surface-sunken p-0.5" role="group" aria-label={label}>
+      <button type="button" className={b} aria-label={`Fewer ${label}`} disabled={disabled || value <= min} onClick={() => to(value - step)}>
+        −
+      </button>
+      {show ? (
+        <span className="min-w-[4.5rem] text-center text-sm font-semibold tabular" aria-live="polite">
+          {show(value)}
+        </span>
+      ) : (
+        <input className="w-9 bg-transparent text-center text-sm font-semibold tabular focus:outline-none" inputMode="numeric" aria-label={`How many ${label}`} disabled={disabled} value={value} onChange={(e) => to(Number(e.target.value.replace(/\D/g, "")) || 0)} />
+      )}
+      <button type="button" className={b} aria-label={`More ${label}`} disabled={disabled || value >= max} onClick={() => to(value + step)}>
+        +
+      </button>
+    </span>
+  );
+}

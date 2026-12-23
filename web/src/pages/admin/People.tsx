@@ -552,7 +552,7 @@ function Offboard({ u, people, onClose }: { u: AdminUser; people: AdminUser[]; o
                     Hand over
                   </button>
                 </div>
-                <p className="text-xs text-fg-muted">They stay on their old projects at edit until the account goes. Their common prints aren't moved.</p>
+                <p className="text-xs text-fg-muted">They stay on their old projects at edit until the account goes. Their saved prints aren't moved.</p>
               </>
             ) : (
               <p className="text-sm text-fg-muted">They don't own anything that needs a new owner.</p>
@@ -561,7 +561,7 @@ function Offboard({ u, people, onClose }: { u: AdminUser; people: AdminUser[]; o
           <section className="space-y-2">
             <h3 className="text-sm font-semibold">2. Delete the account</h3>
             <p className="text-sm text-fg-secondary">
-              Their sessions, tokens{h.counts.common > 0 ? ", common prints" : ""} and memberships go. The audit log keeps what happened, without their email.{" "}
+              Their sessions, tokens{h.counts.common > 0 ? ", saved prints" : ""} and memberships go. The audit log keeps what happened, without their email.{" "}
               <a className="text-accent-teal" href={`/api/admin/users/${u.id}/export`} download>
                 Export their data
               </a>{" "}

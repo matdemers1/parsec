@@ -87,6 +87,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/plates/:id/pin": on("projects.edit", "plate.changed"),
   "POST /api/events/:id/undo": on("projects.edit", "plate.undone"),
   "POST /api/parts/:elem/pin": on("projects.edit", "part.changed"),
+  "POST /api/parts/:elem/common": on("common.print", "common.changed"),
   "PATCH /api/parts/:elem": on("projects.edit", "part.changed"),
   "PUT /api/parts/:elem/palette": on("projects.edit", "part.changed"),
   "DELETE /api/parts/:elem": on("projects.edit", "part.deleted"),
@@ -126,12 +127,13 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/invites/:token/accept": on("signed-in", "invite.accepted"),
 
   // ---------- common prints, filament ----------
-  ...reads("signed-in", "/api/common", "/api/common/items/:id/download", "/api/shelf", "/api/filament-colours"),
+  ...reads("signed-in", "/api/common", "/api/common/items/:id/download", "/api/common/items/:id/picture.png", "/api/common/items/:id/when", "/api/library/kits", "/api/shelf", "/api/filament-colours"),
   "POST /api/common/items": on("common.print", "common.changed"),
   "POST /api/common/items/:id/files": on("common.print", "common.changed"),
   "PATCH /api/common/items/:id": on("common.print", "common.changed"),
   "DELETE /api/common/items/:id": on("common.print", "common.changed"),
   "POST /api/common/print": on("common.print", "common.printed"),
+  "POST /api/common/items/:id/project": on("projects.edit", "import.started"),
   "DELETE /api/common/plates/:id": on("common.print", "common.printed"),
   "POST /api/shelf/start": on("filament.edit", "shelf.changed"),
   "POST /api/shelf/spools": on("filament.edit", "shelf.changed"),

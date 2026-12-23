@@ -95,7 +95,7 @@ export function NewProjectStart() {
           )}
           {grid && can("projects.create") && (
             <li>
-              <Link to={`/library/${grid.slug}?tab=plan`} className={OTHER_WAY}>
+              <Link to={`/library/${grid.slug}/plan`} className={OTHER_WAY}>
                 <OtherWay icon="grid" title="A drawer organizer" sub="Measure and fill it" />
               </Link>
             </li>

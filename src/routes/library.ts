@@ -9,12 +9,13 @@ import { parseMaterial, type Material, materialName } from "../domain/materials.
 import { z } from "zod";
 import { createKit, deleteKit, getKit, libraryColours, listKits, RECIPES, resolveRecipe, updateKit } from "../domain/kits.ts";
 import { ADDONS, addAddons, addonCells, deleteAddon, updateAddon } from "../domain/addons.ts";
-import { baseplatePieces, generateFile, isGenerated } from "../domain/generate.ts";
-import { binHeight, binPath, cellsIn, CELL, FILL_LAYOUTS, fillLayout, planBins, planEmpty, planProblem, readName, unitsUnder, type FillLayout } from "../domain/gridfinity.ts";
+import { generateFile, isGenerated } from "../domain/generate.ts";
+import { baseplatePieces, binHeight, binPath, cellsIn, CELL, FILL_LAYOUTS, fillLayout, planBins, planEmpty, planProblem, readName, unitsUnder, type FillLayout } from "../domain/gridfinity.ts";
 import { printKitNewProject } from "../domain/kitprint.ts";
 import { libraryFor, libraryPath, libraryPreview, libraryThumb, previewPath, thumbPath, visibleLibraries, type Library } from "../domain/library.ts";
 import { Forbidden, NotFound } from "../domain/projects.ts";
 import { bad, body, param } from "./access.ts";
+import { fileEstimates, type FileEstimate } from "../domain/reprint.ts";
 import { requireUser, type Env } from "./auth.ts";
 import { BRAND } from "../brand.ts";
 
@@ -110,13 +111,14 @@ const planInput = z.object({
         divx: z.number().int().min(0).max(12).optional(), divy: z.number().int().min(0).max(12).optional(),
         // An uploaded add-on (PARSEC-T-11.6) in place of a generated bin.
         file: z.number().int().positive().optional(),
+        role: z.enum(["body", "dark", "accent"]).optional(),
       }),
     )
     .min(1)
     .max(900),
 });
 
-const fileView = (f: FileRow) => ({
+const fileView = (f: FileRow, est?: FileEstimate) => ({
   id: f.id,
   path: f.path,
   type: f.type,
@@ -134,6 +136,8 @@ const fileView = (f: FileRow) => ({
   size: f.size_x === null ? null : [f.size_x, f.size_y, f.size_z],
   bodies: f.bodies,
   source: f.source,
+  // What one weighs and takes: sliced if it's been in a project, else worked out from its size.
+  ...(est ? { grams: est.grams, hours: est.seconds / 3600, sliced: est.sliced } : {}),
 });
 
 export function libraryRoutes() {
@@ -164,6 +168,10 @@ export function libraryRoutes() {
   r.get("/libraries/:lib", requireUser, async (c) => {
     const l = await lib(c);
     const files = await sql<FileRow[]>`select * from library_files where library_id = ${l.id} order by path`;
+    const est = await fileEstimates(sql, files.filter((f) => f.type === "stl").map((f) => f.id));
+    const uses = await sql<{ file_id: number; kits: { id: number; name: string }[] }[]>`
+      select i.file_id, json_agg(json_build_object('id', k.id, 'name', k.name) order by k.name) as kits from (select distinct kit_id, file_id from kit_items) i join kits k on k.id = i.kit_id
+      where k.library_id = ${l.id} group by i.file_id`;
     let printers = await sql<{ id: number; code: string; name: string; bed_x: number; bed_y: number; bed_z: number }[]>`
       select id, code, name, bed_x, bed_y, bed_z from printers where owner_id = ${c.get("userId")!} order by id`;
     if (!printers.length) printers = await sql`select id, code, name, bed_x, bed_y, bed_z from printers where owner_id = ${l.owner_id} order by id`;
@@ -180,7 +188,9 @@ export function libraryRoutes() {
       generated: isGenerated(l),
       colours: libraryColours(l),
       printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name, bed: { x: p.bed_x, y: p.bed_y, z: p.bed_z } })),
-      files: files.map(fileView),
+      /** The kits each file is in. */
+      uses: Object.fromEntries(uses.map((u) => [u.file_id, u.kits])),
+      files: files.map((f) => fileView(f, est.get(f.id))),
     });
   });
 
@@ -329,29 +339,31 @@ export function libraryRoutes() {
     const bins = planBins(p);
     if (bins.length > 40) return c.json({ error: `${bins.length} different bins; 40 at most in one plan` }, 400);
     const lip = p.lip ?? true;
-    const checks = bins.length ? [`Every bin ${fmtUnits(p.h)} units tall: ${binHeight(p.h, lip).toFixed(1)} mm${lip ? " with the stacking lip" : ""}, standing on the baseplate.`] : [];
+    const checks = bins.length ? [`Every bin is ${binHeight(p.h, lip).toFixed(1)} mm tall${lip ? " with its stacking lip" : ""}. Check that against your drawer.`] : [];
     for (const f of addons)
       checks.push(`${f.title} is ${f.size_z!.toFixed(1)} mm tall (${fmtUnits(f.size_z! / 7)} units) as its designer made it${bins.length && Math.abs(f.size_z! - binHeight(p.h, lip)) > 3 ? `; the bins are ${binHeight(p.h, lip).toFixed(1)} mm` : ""}.`);
     const empty = planEmpty(p);
-    if (empty > 0) checks.push(`${empty} of the ${p.w * p.d} cells ${empty === 1 ? "is" : "are"} left empty.`);
+    if (empty > 0) checks.push(`${empty} of the ${p.w * p.d} squares ${empty === 1 ? "is" : "are"} left empty.`);
     const want = bins.map((x) => ({ ...x, why: "" }));
     if (p.baseplate ?? true) {
       const plate = baseplatePieces({ w: p.w, d: p.d, magnets: p.magnets }, await bedFor(c.get("userId")!, l));
       const pieces = plate.cut[0] * plate.cut[1];
-      for (const x of plate.pieces) want.push({ ...x, why: pieces > 1 ? `the ${p.w}×${p.d} baseplate, in ${pieces} pieces to fit your bed` : `the ${p.w}×${p.d} baseplate` });
-      if (pieces > 1) checks.push(`The baseplate is cut into ${pieces} pieces to fit your bed; they butt together.`);
+      for (const x of plate.pieces) want.push({ ...x, role: "body", why: pieces > 1 ? `the ${p.w}×${p.d} baseplate, in ${pieces} pieces to fit your bed` : `the ${p.w}×${p.d} baseplate` });
+      if (pieces > 1) checks.push(`The floor is cut into ${pieces} pieces to fit your bed. They go side by side.`);
     }
     const items = [];
     for (const f of addons) {
-      const n = p.bins.filter((x) => x.file === f.id).length;
       const [cw, cd] = addonCells(f.path)!;
-      items.push({ fileId: f.id, title: f.title, qty: n, role: "body" as const, why: `add-on, ${cw}×${cd} cells${n > 1 ? `, ${n} of them` : ""}` });
+      for (const role of ["body", "dark", "accent"] as const) {
+        const n = p.bins.filter((x) => x.file === f.id && (x.role ?? "body") === role).length;
+        if (n) items.push({ fileId: f.id, title: f.title, qty: n, role, why: `add-on, ${cw}×${cd} cells${n > 1 ? `, ${n} of them` : ""}` });
+      }
     }
     for (const w of want) {
       const row = await fileOf(l, await generateFile(sql, l, w.path));
       const o = readName(w.path);
       const why = w.why || (o?.model === "bin" ? `${o.o.w}×${o.o.d} cells${w.qty > 1 ? `, ${w.qty} of them` : ""}` : "");
-      items.push({ fileId: row.id, title: row.title, qty: w.qty, role: "body" as const, why });
+      items.push({ fileId: row.id, title: row.title, qty: w.qty, role: w.role, why });
     }
     const made = p.bins.filter((x) => !x.file).length;
     const parts = [...(made ? [`${made} bin${made === 1 ? "" : "s"} ${fmtUnits(p.h)} units tall`] : []), ...addons.map((f) => f.title)];

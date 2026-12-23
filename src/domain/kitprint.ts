@@ -54,11 +54,12 @@ export async function printKit(sql: Sql, project: Project, userId: string, input
     await tx`select pg_advisory_xact_lock(4242, ${project.id})`;
     const [{ n0, page0 }] = await tx<{ n0: number; page0: number }[]>`select coalesce(max(n), 0)::int as n0, coalesce(max(page), 0)::int as page0 from parts where project_id = ${project.id}`;
     let n = n0;
-    const elems = new Map<number, string>();
+    // A file in two colour roles is two parts, unless both roles are the same filament.
+    const each = new Map<string, number>();
     for (const it of items) {
       const code = colours[it.role];
       const elem = libraryElem(it.file_id, code);
-      elems.set(it.file_id, elem);
+      each.set(elem, (each.get(elem) ?? 0) + it.qty);
       const add = it.qty * input.count;
       const r = await tx`update parts set qty = qty + ${add} where project_id = ${project.id} and elem = ${elem}`;
       if (r.count) continue;
@@ -75,7 +76,7 @@ export async function printKit(sql: Sql, project: Project, userId: string, input
     for (let i = 1; i <= input.count; i++) {
       const [s] = await tx<{ id: number }[]>`insert into sections (project_id, name, position) values (${project.id}, ${`${kit.name} #${k0 + i}`}, ${pos0 + i}) returning id`;
       const [st] = await tx<{ id: number }[]>`insert into build_steps (project_id, section_id, position, name) values (${project.id}, ${s.id}, 1, 'Print and assemble') returning id`;
-      for (const it of items) await tx`insert into step_parts (step_id, project_id, elem, qty) values (${st.id}, ${project.id}, ${elems.get(it.file_id)!}, ${it.qty})`;
+      for (const [elem, qty] of each) await tx`insert into step_parts (step_id, project_id, elem, qty) values (${st.id}, ${project.id}, ${elem}, ${qty})`;
       sections.push(s.id);
     }
     const [p] = await tx<{ id: number }[]>`
@@ -177,7 +178,8 @@ export async function removeGroup(sql: Sql, project: Project, userId: string, id
       take.set(u.elem, u.qty);
     // What the kit put in, by its files, for pieces no longer in its steps.
     for (const k of await tx<{ elem: string; qty: number }[]>`
-      select pt.elem, i.qty * ${g.count}::int as qty from kit_items i join parts pt on pt.project_id = ${project.id} and pt.library_file_id = i.file_id where i.kit_id = ${g.kit_id}`)
+      select pt.elem, i.qty * ${g.count}::int as qty from kit_items i join parts pt on pt.project_id = ${project.id} and pt.library_file_id = i.file_id where i.kit_id = ${g.kit_id}
+        and not exists (select 1 from kit_items o where o.kit_id = i.kit_id and o.file_id = i.file_id and o.role <> i.role)`)
       take.set(k.elem, Math.max(take.get(k.elem) ?? 0, k.qty));
     // Its queued plates go (the re-plan below redoes the rest), then its sections, steps and counts.
     await tx`delete from plates p using build_steps b where b.id = p.step_id and b.section_id = any(${g.sections}::int[]) and p.status = 'queued'`;

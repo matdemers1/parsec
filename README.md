@@ -169,15 +169,17 @@ hand); pushes only check that it builds.
   index one with `parsec library add <slug> <dir> <profile> <name…>` then `parsec library index <slug>`, which reads
   every file into its place in the system (the `vault-ussa` profile reads VAULT's names: kind, family, depth, height,
   part, variant, supports, TPU), measures each mesh, counts pieces in small files, and makes thumbnails and 3D previews.
-- **Library page** (`/library`): filter, see each part as it sits on the bed with its size and which of your printers
-  take it, open the manuals, download a file or a zip of a selection (streamed, folders kept).
-- **Kits** (library → Kits): "Make a kit" builds any VAULT drawer or sustainer, in any size, depth and height, with a
+- **Library page** (`/library`): things you print again (one button each: how many, which spool, which printer, when
+  it'd be done), your kits, and your model sets, with one search over all of it. "Uses up a spool" shows only what
+  would finish a nearly empty one. A model set has a page of its own (`/library/<slug>`): its parts grouped by what
+  they are with every size in a table, the manuals, which of your printers take each, and a download of whatever you pick.
+- **Kits** (a model set → New kit) builds any VAULT drawer or sustainer, in any size, depth and height, with a
   roof or interior, baseplate, rails, dividers, and whole-or-halves for big parts. A 2F or 4F drawer module can hold
   shorter boxes (two 1F; or two 2F, a 2F and two 1F, or four 1F), each with its own front, lock and runners, plus the
   geared rails the designer says several boxes need. It shows exactly what one container
   takes and why, its color roles and hardware, and what the manuals leave open. Save it to edit counts, colors and
   files, or build any grouping by hand. Recipes are in `src/domain/vault.ts`.
-- **Kit groups in a project** (a kit's "Add to a project" panel, or "Save and add to a project" when making one): N
+- **Kit groups in a project** (a kit's "Put it in a project"): N
   containers go into a project as a group, which can start printing now or wait. A project can hold every preset you
   plan; the Steps page's Kit groups card starts them, puts them back to waiting, or removes ones not yet printed.
   Started groups print in the order they were started, each on plates of its own. The panel can make a new project
@@ -187,7 +189,7 @@ hand); pushes only check that it builds.
   from the library (`readStlIndexed` + `write3mfFile`), thumbnails and outlines come from the index, and parts over
   `SLICE_MAX_TRIS` (2M) are estimated from volume instead of sliced (the slicer has 3 GB; the biggest modules need
   about 4.5 GB).
-- **3D view** (the 3D button on a file, or a part's thumbnail on a kit): turn and zoom the part as it stands on the
+- **3D view** (any model's picture): turn and zoom the part as it stands on the
   bed, in the color it'll print in on a kit. It draws a light copy (at most about 60k triangles, under 1 MB) made
   by the indexer with quadric vertex clustering (`src/domain/preview.ts`), so edges stay sharp; the server only
   makes copies of small files itself. Plain WebGL, no 3D library (`web/src/components/ModelView.tsx`).
@@ -196,11 +198,13 @@ hand); pushes only check that it builds.
   in /tank/parsec/generators) through the `scad` service (scad/: the official OpenSCAD dev image, pinned, behind an
   allow-listed parameter wrapper). Files are made the first time anyone asks and kept under DATA_DIR; the name carries
   the parameters (`Bins/2x3/Bin 2x3x6 - 1x2 compartments.stl`), so indexing, previews, kits and downloads work as for
-  VAULT. Files tab: **Make any size** (bins: cells, units, compartments, scoop, tabs, lip, holes; baseplates: cells or
-  a floor in mm, cut into pieces that fit your biggest bed). **Grid planner** tab: a baseplate of any size and one
-  height for every bin; draw bins by dragging across cells, drag or click sizes in, move them, give them compartments,
-  fill the gaps; saved as a kit with the plan kept, so it can be laid out again (`web/src/pages/GridPlanner.tsx`,
-  `POST /libraries/:lib/plan`). **VAULT kits** tab: the bins that fill a VAULT drawer (grid from VAULT's own drawer
+  VAULT. **Make a bin** (`/library/<slug>/bin`): any bin (squares, height, compartments, scoop, label tab, lip, holes)
+  or drawer floor (squares, or a size in mm, cut into pieces that fit your biggest bed), drawn in 3D as you choose and
+  only made when you print, keep or download it. **Plan a drawer** (`/library/<slug>/plan`): a floor of any size and
+  one height for every bin; draw bins by dragging across squares, drag or click sizes in, move them, give each its own
+  compartments and one of three colors, see it in 3D, fill the gaps; saved as a kit with the plan kept, so it can be
+  laid out again (`web/src/pages/library/Drawer.tsx`, `POST /libraries/:lib/plan`). **Inserts** other people designed
+  go in the same plans. "Fit a stacking drawer instead" makes the bins that fill a VAULT drawer (grid from VAULT's own
   baseplate, height from its box, five layouts), saved as a kit to add as a group. Set up with
   `parsec library gridfinity <slug> <name>` and `parsec library generate <slug>` (117 standard files).
 - **API and MCP** (P-12): personal tokens (Account → API and Claude; hashed, read or read-and-change, revocable,

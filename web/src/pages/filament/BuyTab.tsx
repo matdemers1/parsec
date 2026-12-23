@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { Dialog, DialogActions, Menu, MenuItem, useAsk } from "../../components/dialog.tsx";
 import { Icon } from "../../components/icons.tsx";
 import { Spool } from "../../components/Spool.tsx";
+import { Stepper } from "../../components/ui.tsx";
 import type { Shelf, ShelfFilament } from "../../lib/api.ts";
 import { ago, kg } from "../../lib/format.ts";
 import { daysUntil, inShort } from "../../lib/road.ts";
@@ -313,20 +314,5 @@ function OrderWindow({ rows, change, onClose }: { rows: { f: ShelfFilament; n: n
         </button>
       </DialogActions>
     </Dialog>
-  );
-}
-
-export function Stepper({ value, onChange, label, min = 0, max = 200 }: { value: number; onChange: (n: number) => void; label: string; min?: number; max?: number }) {
-  const b = "grid h-9 w-9 place-items-center rounded-lg text-lg leading-none text-fg-secondary hover:bg-surface-control hover:text-fg disabled:opacity-40";
-  return (
-    <span className="inline-flex items-center rounded-xl bg-surface-sunken p-0.5" role="group" aria-label={label}>
-      <button type="button" className={b} aria-label={`Fewer ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)}>
-        −
-      </button>
-      <input className="w-9 bg-transparent text-center text-sm font-semibold tabular focus:outline-none" inputMode="numeric" aria-label={`How many ${label}`} value={value} onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value.replace(/\D/g, "")) || 0)))} />
-      <button type="button" className={b} aria-label={`More ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)}>
-        +
-      </button>
-    </span>
   );
 }

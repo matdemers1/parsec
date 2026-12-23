@@ -2,6 +2,7 @@ import type { Sql } from "../db/index.ts";
 import type { GridPlan } from "./gridfinity.ts";
 import type { Library } from "./library.ts";
 import { Forbidden, NotFound } from "./projects.ts";
+import { fileEstimates } from "./reprint.ts";
 import { resolveVault, VAULT_COLOURS, type RecipeOptions, type Role, type VaultFile } from "./vault.ts";
 
 /**
@@ -61,7 +62,7 @@ export interface Kit {
   checks: string[];
   mine: boolean;
   owner: string;
-  items: { fileId: number; title: string; path: string; qty: number; role: Role; supports: boolean; size: [number, number, number] | null; bytes: number }[];
+  items: { fileId: number; title: string; path: string; qty: number; role: Role; supports: boolean; size: [number, number, number] | null; bytes: number; grams: number; hours: number; sliced: boolean }[];
   hardware: { item: string; qty: number }[];
   updatedAt: Date;
 }
@@ -82,6 +83,7 @@ export async function getKit(sql: Sql, lib: Library, userId: string, id: number)
     select i.file_id, f.title, f.path, i.qty, i.role, f.supports, f.size_x, f.size_y, f.size_z, f.bytes from kit_items i join library_files f on f.id = i.file_id
     where i.kit_id = ${id} order by case i.role when 'body' then 0 when 'dark' then 1 else 2 end, f.title`;
   const hardware = await sql<{ item: string; qty: number }[]>`select item, qty from kit_hardware where kit_id = ${id} order by item`;
+  const est = await fileEstimates(sql, items.map((i) => i.file_id));
   return {
     id: k.id,
     name: k.name,
@@ -91,7 +93,7 @@ export async function getKit(sql: Sql, lib: Library, userId: string, id: number)
     checks: k.checks,
     mine: k.owner_id === userId,
     owner: k.email,
-    items: items.map((i) => ({ fileId: i.file_id, title: i.title, path: i.path, qty: i.qty, role: i.role, supports: i.supports, size: i.size_x === null ? null : [i.size_x, i.size_y!, i.size_z!], bytes: Number(i.bytes) })),
+    items: items.map((i) => ({ fileId: i.file_id, title: i.title, path: i.path, qty: i.qty, role: i.role, supports: i.supports, size: i.size_x === null ? null : [i.size_x, i.size_y!, i.size_z!], bytes: Number(i.bytes), grams: est.get(i.file_id)!.grams, hours: est.get(i.file_id)!.seconds / 3600, sliced: est.get(i.file_id)!.sliced })),
     hardware,
     updatedAt: k.updated_at,
   };
@@ -99,7 +101,8 @@ export async function getKit(sql: Sql, lib: Library, userId: string, id: number)
 
 async function writeItems(tx: Sql, lib: Library, kitId: number, input: KitInput) {
   const ids = [...new Set(input.items.map((i) => i.fileId))];
-  if (ids.length !== input.items.length) throw new Forbidden("each file once; set its count instead");
+  // The same model may come in two colours, each with its own count.
+  if (new Set(input.items.map((i) => `${i.fileId} ${i.role}`)).size !== input.items.length) throw new Forbidden("each file once in a color; set its count instead");
   if (ids.length) {
     const ok = await tx<{ id: number }[]>`select id from library_files where library_id = ${lib.id} and type = 'stl' and id in ${tx(ids)}`;
     if (ok.length !== ids.length) throw new NotFound("a file isn't a model in this library");

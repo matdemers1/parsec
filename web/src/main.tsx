@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Layout, LegacyRedirect, ProjectGate } from "./components/Layout.tsx";
 import { ProjectFrame } from "./components/ProjectFrame.tsx";
 import "./index.css";
@@ -16,8 +16,13 @@ import Booklet from "./pages/project/Booklet.tsx";
 import { AddFiles, AddReview } from "./pages/AddFiles.tsx";
 import Invite from "./pages/Invite.tsx";
 import ResetPassword from "./pages/ResetPassword.tsx";
-import { KitPage } from "./pages/Kits.tsx";
-import Library, { LibraryIndex } from "./pages/Library.tsx";
+import { KitPage, NewKit } from "./pages/library/Kit.tsx";
+import { ModelSet } from "./pages/library/ModelSet.tsx";
+import { AddPrint } from "./pages/library/AddPrint.tsx";
+import { MakeBin } from "./pages/library/Bin.tsx";
+import { PlanDrawer } from "./pages/library/Drawer.tsx";
+import { LibraryHome } from "./pages/library/Home.tsx";
+import { Inserts } from "./pages/library/Inserts.tsx";
 import Pieces from "./pages/project/Pieces.tsx";
 import Arrange from "./pages/project/Arrange.tsx";
 import PlatePage from "./pages/project/PlatePage.tsx";
@@ -28,7 +33,6 @@ import Projects from "./pages/Projects.tsx";
 import Settings from "./pages/project/Settings.tsx";
 import Share from "./pages/Share.tsx";
 import { FilamentPage } from "./pages/filament/Filament.tsx";
-import Common from "./pages/Common.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import SignUp from "./pages/SignUp.tsx";
 import Admin from "./pages/Admin.tsx";
@@ -46,6 +50,9 @@ import { Stats } from "./pages/Stats.tsx";
 installDiagnostics();
 
 // Only in development, so a build leaves it out (PARSEC-T-37.4).
+/** A page that moved: the same address after the question mark. */
+const Moved = ({ to }: { to: string }) => <Navigate to={to + useLocation().search} replace />;
+
 const Gallery = import.meta.env.DEV ? lazy(() => import("./pages/Gallery.tsx").then((m) => ({ default: m.Gallery }))) : null;
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
@@ -114,9 +121,14 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/admin/:tab" element={<Admin />} />
                 <Route path="/filament" element={<FilamentPage />} />
                 <Route path="/filament/:tab" element={<FilamentPage />} />
-                <Route path="/common" element={<Common />} />
-                <Route path="/library" element={<LibraryIndex />} />
-                <Route path="/library/:slug" element={<Library />} />
+                <Route path="/common" element={<Moved to="/library" />} />
+                <Route path="/library" element={<LibraryHome />} />
+                <Route path="/library/add" element={<AddPrint />} />
+                <Route path="/library/:slug" element={<ModelSet />} />
+                <Route path="/library/:slug/bin" element={<MakeBin />} />
+                <Route path="/library/:slug/inserts" element={<Inserts />} />
+                <Route path="/library/:slug/new-kit" element={<NewKit />} />
+                <Route path="/library/:slug/plan" element={<PlanDrawer />} />
                 <Route path="/library/:slug/kits/:id" element={<KitPage />} />
                 <Route path="*" element={<NotFound />} />
               </Route>

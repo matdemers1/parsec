@@ -50,9 +50,11 @@ import {
   NotFound,
   orderProjects,
   pendingInvites,
+  projectBySlug,
   projectDirs,
   redeemInvite,
   revokeInvite,
+  roleIn,
   setMemberRole,
   setProjectPrinters,
   setupProjects,
@@ -78,6 +80,7 @@ import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
 import { focusView, setFocus } from "../domain/focus.ts";
+import { allKits, itemPicture, itemToProject, itemUse, pieceToItem, whenNext } from "../domain/reprint.ts";
 import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, loadedSpools, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, listOrders, filamentShelf, ordersArrived, orderSpools, projectStock, removeSpool, scanBarcode, setOrdered, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import { DOWNS, type Down } from "../domain/stl.ts";
@@ -739,6 +742,13 @@ function projectRoutes() {
     return c.json({ ok: true });
   });
 
+  /** A piece of this project onto your common prints, at the size it prints here (PARSEC-T-44.4). */
+  r.post("/parts/:elem/common", edit, async (c) => {
+    const b = z.object({ title: z.string().trim().max(120).optional() }).safeParse((await body(c)) ?? {});
+    if (!b.success) return bad(c, b.error);
+    return c.json({ id: await pieceToItem(sql, c.get("project"), c.get("userId")!, param(c, "elem"), b.data.title) });
+  });
+
   r.patch("/parts/:elem", edit, async (c) => {
     const b = z
       .object({
@@ -1391,8 +1401,42 @@ function accountRoutes() {
   /** Your common prints, every spool in your AMS units (low ones first), and common-print plates queued or printing. */
   r.get("/common", requireUser, async (c) => {
     const me = c.get("userId")!;
-    return c.json({ threshold: LOW_PERCENT, items: await listItems(sql, me), spools: await amsSpools(sql, me), plates: await runoutPlates(sql, me) });
+    const use = await itemUse(sql, me);
+    const items = (await listItems(sql, me)).map((i) => ({ ...i, printed: use.get(i.id)?.printed ?? 0, lastAt: use.get(i.id)?.lastAt ?? null, lastFilament: use.get(i.id)?.lastFilament ?? null }));
+    return c.json({ threshold: LOW_PERCENT, items, spools: await amsSpools(sql, me), plates: await runoutPlates(sql, me) });
   });
+
+  /** A common print's biggest piece, drawn in a color (?hex=101820). */
+  r.get("/common/items/:id/picture.png", requireUser, async (c) => {
+    const hex = c.req.query("hex") ?? "9b9ea0";
+    if (!/^[0-9a-f]{6}$/i.test(hex)) return c.json({ error: "hex: six digits, like 101820" }, 400);
+    const path = await itemPicture(sql, c.get("userId")!, Number(param(c, "id")), `#${hex}`);
+    if (!path) return c.json({ error: "no picture" }, 404);
+    return sendFile(c, path, "image/png", undefined, "private, max-age=86400");
+  });
+
+  /** When it would print on each of your printers, put next in line now, and which plate would wait for it. */
+  r.get("/common/items/:id/when", requireUser, async (c) => {
+    const q = z.object({ count: z.coerce.number().int().min(1).max(10).default(1), material: materialField }).safeParse(c.req.query());
+    if (!q.success) return bad(c, q.error);
+    return c.json(await whenNext(sql, c.get("userId")!, Number(param(c, "id")), q.data.count, q.data.material));
+  });
+
+  /** Its files in a project, as an import to look over first: one you edit (`slug`), or a new one (`name`). */
+  r.post("/common/items/:id/project", requireUser, async (c) => {
+    const b = z.union([z.object({ slug: z.string().min(1).max(80) }), z.object({ name: z.string().trim().min(1).max(80), material: materialField.optional() })]).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const me = c.get("userId")!;
+    if (!("slug" in b.data)) return c.json(await itemToProject(sql, me, Number(param(c, "id")), b.data));
+    const project = await projectBySlug(sql, b.data.slug);
+    const role = project && (await roleIn(sql, project.id, me));
+    if (!project || !role) return c.json({ error: "no such project" }, 404);
+    if (role === "view") return c.json({ error: `this needs edit access to ${project.name}` }, 403);
+    return c.json(await itemToProject(sql, me, Number(param(c, "id")), { project }));
+  });
+
+  /** Every kit in the model sets you can see, with what it takes and how often it's been printed (PARSEC-T-44.1). */
+  r.get("/library/kits", requireUser, async (c) => c.json(await allKits(sql, c.get("userId")!)));
 
   const modelFile = (name: string | undefined) => !!name && /\.(3mf|stl|zip)$/i.test(name);
   const big = bodyLimit({ maxSize: 200 * 1024 * 1024, onError: (c) => c.json({ error: "file too large" }, 413) });

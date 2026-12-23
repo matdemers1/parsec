@@ -873,6 +873,10 @@ export interface CommonItem {
   createdAt: string;
   pieces: number;
   est: Partial<Record<Material, CommonEstimate>>;
+  /** How many have been printed, and the last one. */
+  printed: number;
+  lastAt: string | null;
+  lastFilament: { code: string; name: string; hex: string; material: Material } | null;
 }
 
 export interface AmsSpool {

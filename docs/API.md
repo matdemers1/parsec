@@ -66,6 +66,11 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `DELETE /api/common/items/:id` | Take a print off the list; pieces already queued or printed stay |
 | `POST /api/common/print` | `{ itemId, printerId, filamentCode, count? (1-10) }`: that many in that filament, on plates pinned to the front of that printer's queue, ahead of every project |
 | `DELETE /api/common/plates/:id` | Take a queued common-print plate back off, with its pieces |
+| `GET /api/common/items/:id/when?count=1&material=pla-basic` | For each printer it fits: when it would start and finish if it went in now, and what it moves back |
+| `GET /api/common/items/:id/picture.png?hex=101820` | Its picture, in that color |
+| `POST /api/common/items/:id/project` | `{ slug }` (one of your projects) or `{ name, material? }` (a new one): its files go in as an import to look over. Answers `{ slug, name, setup, importId }` |
+| `POST /api/p/:slug/parts/:elem/common` | `{ title? }`: a project's piece becomes something to print again. Refused for pieces from a model set |
+| `GET /api/library/kits` | Every kit in every model set you may see: `pieces`, `grams`, `hours`, the `printers` all of it fits, how many times it's been `printed` and in which project last. Each item of a kit has a `role` (`body`, `dark`, `accent`): the same file can be in one kit in more than one |
 
 ## One project: `/api/p/:slug/…`
 

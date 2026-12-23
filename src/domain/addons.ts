@@ -244,7 +244,7 @@ export async function updateAddon(sql: Sql, lib: Library, id: number, input: { t
 /** Take an add-on out of the library, if no kit or project uses it. */
 export async function deleteAddon(sql: Sql, lib: Library, id: number) {
   const f = await addonOf(sql, lib, id);
-  const kits = await sql<{ name: string }[]>`select k.name from kit_items i join kits k on k.id = i.kit_id where i.file_id = ${f.id} order by k.name`;
+  const kits = await sql<{ name: string }[]>`select distinct k.name from kit_items i join kits k on k.id = i.kit_id where i.file_id = ${f.id} order by k.name`;
   if (kits.length) throw new Forbidden(`${kits.length === 1 ? "the kit" : "kits"} ${kits.map((k) => `“${k.name}”`).join(", ")} use${kits.length === 1 ? "s" : ""} it; take it out of ${kits.length === 1 ? "that kit" : "them"} first`);
   const [used] = await sql<{ name: string }[]>`select p.name from parts pt join projects p on p.id = pt.project_id where pt.library_file_id = ${f.id} limit 1`;
   if (used) throw new Forbidden(`the project “${used.name}” prints it`);

@@ -31,11 +31,11 @@ export function putAway(s: AmsSpool): string[] {
 export function useCommonActions() {
   const qc = useQueryClient();
   const toast = useToast();
-  const opts = <T,>(fn: (v: T) => Promise<unknown>, done?: (r: never) => string) => ({
+  const opts = <T, R = unknown>(fn: (v: T) => Promise<R>, done?: (r: R) => string) => ({
     mutationFn: fn,
-    onSuccess: (r: unknown) => {
+    onSuccess: (r: R) => {
       void qc.invalidateQueries();
-      if (done) toast({ text: done(r as never), tone: "good" }, 4000);
+      if (done) toast({ text: done(r), tone: "good" }, 4000);
     },
     onError: (e: unknown) => toast({ text: (e as Error).message, tone: "bad" }),
   });

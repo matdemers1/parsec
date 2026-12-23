@@ -160,9 +160,9 @@ function UseUp({ s, common, onAway }: { s: AmsSpool; common: CommonView; onAway:
           </div>
         ) : (
           <p className="min-w-0 flex-1 basis-72 text-[15px] text-fg-secondary">
-            {common.items.length ? `None of your common prints is small enough for ${kg(s.grams ?? 0)}.` : `Add common prints, and ${BRAND.name} finds one to finish it on.`}{" "}
-            <Link className="font-semibold text-fg hover:underline" to="/common">
-              Common prints
+            {common.items.length ? `None of the things you print again is small enough for ${kg(s.grams ?? 0)}.` : `Add things you print again, and ${BRAND.name} finds one to finish it on.`}{" "}
+            <Link className="font-semibold text-fg hover:underline" to="/library">
+              Open the Library
             </Link>
           </p>
         )}

@@ -233,9 +233,9 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     expect((await req(`/api/libraries/vault/kits/${mine.id}`, "friend", { method: "PUT", json: edit })).status).toBe(403);
     expect((await req(`/api/libraries/vault/kits/${theirs.id}`, "owner", { method: "PUT", json: edit })).status).toBe(200);
     expect(await j(req(`/api/libraries/vault/kits/${theirs.id}`, "friend"))).toMatchObject({ name: "Renamed", items: [expect.objectContaining({ fileId: a, qty: 3, role: "body" })], mine: true });
-    // A file from outside the library, or the same file twice, is refused.
+    // A file from outside the library, or the same file twice in one color, is refused. Two colors of it are two lines (T-44.4).
     expect((await req("/api/libraries/vault/kits", "owner", { method: "POST", json: { name: "x", items: [{ fileId: 999999, qty: 1, role: "body" }] } })).status).toBe(404);
-    expect((await req("/api/libraries/vault/kits", "owner", { method: "POST", json: { name: "x", items: [{ fileId: a, qty: 1, role: "body" }, { fileId: a, qty: 1, role: "dark" }] } })).status).toBe(403);
+    expect((await req("/api/libraries/vault/kits", "owner", { method: "POST", json: { name: "x", items: [{ fileId: a, qty: 1, role: "dark" }, { fileId: a, qty: 1, role: "dark" }] } })).status).toBe(403);
     expect((await req("/api/libraries/vault/kits", "stranger")).status).toBe(404);
     // Colours.
     expect((await j(req("/api/libraries/vault", "owner"))).colours).toEqual({ body: "10104", dark: "10105", accent: "10300" });
@@ -298,6 +298,23 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
     expect(Object.keys(files).filter((f) => f.startsWith("3D/Objects/")).length).toBeGreaterThan(0);
     const plate = await j(req(`${P}/plates/${withFacade.id}`, "owner"));
     expect(Object.keys(plate.footprints).length).toBeGreaterThan(0);
+  });
+
+  it("every kit on one list, with what it takes; nobody else's (PARSEC-T-44.1)", async () => {
+    const cards = await j(req("/api/library/kits", "owner"));
+    const k = cards.find((x: { name: string }) => x.name === "Test drawer");
+    expect(k).toMatchObject({ library: { slug: "vault" }, mine: true });
+    expect(k.printed).toBeGreaterThan(0);
+    expect(k.grams).toBeGreaterThan(0);
+    expect(k.roles.reduce((a: number, r: { pieces: number }) => a + r.pieces, 0)).toBe(k.pieces);
+    const one = await j(req(`/api/libraries/vault/kits/${k.id}`, "owner"));
+    expect(one.items.reduce((a: number, i: { grams: number; qty: number }) => a + i.grams * i.qty, 0)).toBeCloseTo(k.grams, 3);
+    expect((await j(req("/api/library/kits", "stranger"))).length).toBe(0);
+    const lib = await j(req("/api/libraries/vault", "owner"));
+    expect(lib.uses[one.items[0].fileId].some((u: { id: number }) => u.id === k.id)).toBe(true);
+    // A piece from a model set never goes onto the common prints: its file stays in the library.
+    const [part] = await sql<{ slug: string; elem: string }[]>`select pj.slug, p.elem from parts p join projects pj on pj.id = p.project_id where p.library_file_id is not null and p.qty > 0 limit 1`;
+    expect((await req(`/api/p/${part.slug}/parts/${part.elem}/common`, "owner", { method: "POST", json: {} })).status).toBe(403);
   });
 
   it("kit groups: added to wait, started in turn on plates of their own, paused, removed (T-10.6)", async () => {
@@ -474,7 +491,7 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
       expect(laid.items.map((i: { title: string; qty: number }) => [i.title, i.qty])).toEqual([
         ["Bin 2x2x5", 1], ["Bin 1x2x5 - 1x2 compartments", 1], ["Bin 1x1x5", 3], ["Bin 1x2x5", 1], ["Baseplate 3x4", 1],
       ]);
-      expect(laid.checks.join(" ")).toContain("1 of the 12 cells is left empty");
+      expect(laid.checks.join(" ")).toContain("1 of the 12 squares is left empty");
       // Overlapping or off the grid: refused before anything is made.
       const was1 = asked.length;
       expect((await req("/api/libraries/gridfinity/plan", "owner", { method: "POST", json: { ...plan, bins: [...plan.bins, { x: 3, y: 1, w: 1, d: 2 }] } })).status).toBe(400);
@@ -488,6 +505,17 @@ describe("the model library (PARSEC-REQ-030, PARSEC-T-10.1, PARSEC-T-10.2)", () 
       expect((await j(req(`/api/libraries/gridfinity/kits/${pk.id}`, "owner"))).options.bins).toHaveLength(6);
       await j(req(`/api/libraries/gridfinity/kits/${pk.id}`, "owner", { method: "PUT", json: { name: "Desk tray", options: { ...plan, bins: plan.bins.slice(0, 2) }, items } }));
       expect((await j(req(`/api/libraries/gridfinity/kits/${pk.id}`, "owner"))).options.bins).toHaveLength(2);
+      // One bin in two colors (T-44.4): the same file twice, a line for each color, all the way into a project.
+      const two = { w: 2, d: 1, h: 5, bins: [{ x: 0, y: 0, w: 1, d: 1 }, { x: 1, y: 0, w: 1, d: 1, role: "accent" }] };
+      const lines = (await j(req("/api/libraries/gridfinity/plan", "owner", { method: "POST", json: two }))).items as { fileId: number; title: string; qty: number; role: string }[];
+      const bins = lines.filter((i) => i.title === "Bin 1x1x5");
+      expect(bins.map((i) => [i.role, i.qty]).sort()).toEqual([["accent", 1], ["body", 1]]);
+      expect(new Set(bins.map((i) => i.fileId)).size).toBe(1);
+      const twoKit = await j(req("/api/libraries/gridfinity/kits", "owner", { method: "POST", json: { name: "Two colors", recipe: "gridfinity-plan", options: two, items: lines.map(({ fileId, qty, role }) => ({ fileId, qty, role })) } }));
+      expect((await j(req(`/api/libraries/gridfinity/kits/${twoKit.id}`, "owner"))).items).toHaveLength(3);
+      const into = await j(req(`/api/libraries/gridfinity/kits/${twoKit.id}/new-project`, "owner", { method: "POST", json: { name: "Two colors", count: 1, start: false } }));
+      const its = await j(req(`/api/p/${into.project.slug}/parts`, "owner"));
+      expect(its.parts.reduce((n: number, p: { qty: number }) => n + p.qty, 0)).toBe(3);
     } finally {
       config.scadUrl = was;
       server.close();
