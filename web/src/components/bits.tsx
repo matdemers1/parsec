@@ -41,7 +41,7 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 export function PartThumb({ elem, name, size = 56, className = "", v = "", base: from }: { elem: string; name?: string; size?: number; className?: string; v?: string; /** The project it's from, off that project's own pages. */ base?: string }) {
   const project = useProject();
   const base = from ?? project.base;
-  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={name ?? `Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-xl bg-surface-viewer object-contain p-[8%] ${className}`} style={{ width: size, height: size }} />;
+  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={name ?? `Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-xl bg-surface-viewer object-contain ${className}`} style={{ width: size, height: size, padding: className.includes("!p-0") ? 0 : size * 0.08 }} />;
 }
 
 /**

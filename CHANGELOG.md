@@ -7,6 +7,78 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.22.0 — 2026-12-23
+
+The whole app, redrawn. Everything you could do before is still here, and old links and bookmarks lead to where
+things are now.
+
+### New
+
+- **Today** is the first page. One big card says what to do at the printer right now, step by step, and moves to the
+  next as you finish. Under it are the days ahead as visits: when to come by, what to clear, what to load, and when
+  you're free. It also says which spools to have ready by when, and when waiting a little would save you a trip.
+- **How you print** (Settings): from Bambu Studio, or straight from Parsec. From Bambu Studio is where everyone starts:
+  every print button gives you the plate's 3MF to check and print, and Parsec sees it start. The other way stays in each
+  plate's menu.
+- **The schedule** looks one or two weeks ahead on the Printers page, with each printer's free time. Block out a time for
+  maintenance or for a print of your own, and plates go around it.
+- **Checking a plate** shows the plate itself: tap the pieces that failed, and go straight on to the next plate.
+- **A project's bar** shows how far along it is and when each coming plate is done, however many plates there are.
+- **Plan before you keep it**: changing how a project's plates are planned shows the new plates next to the old ones, and
+  nothing changes until you say so.
+- **Library** searches everything you can print again in one place, plans a drawer flat or in 3D with up to three colors
+  of bin, and only makes a bin's file when you want it.
+- **Stats answers questions**: are prints coming out right, what do they cost, which printer fails most, could you print
+  more. Each answer opens its charts. Every print is in one table you can search and filter, and Your month sums a month
+  up to share.
+- **Finish times learn**: after eight prints, Parsec goes by how long each printer really takes.
+- **Quiet hours** (Settings, Messages): messages wait while you sleep and come as one when the hours end. A failed print
+  can still wake you. Off until you turn it on. Each phone and browser also picks what it hears about.
+- **Drop-off links can end by themselves**, after a week, 30 or 90 days. One you turned off can be turned back on. Links you
+  already made keep working.
+- **"Forgot your password?" and "Lost your phone?"** on the sign-in page ask an admin for help.
+- **Admin opens on what's waiting**, each with its answer on the row: people asking for an account, people who can't sign
+  in, and things to check. Pick several people and change them in one go, export the list, and see what's taking up room
+  on the server.
+
+### Better
+
+- **Printers** has a column for each printer: what it's doing, what's loaded, what's next and when it's free.
+- **Projects** show what they look like, when they're done and what they wait for. A project's plates, pieces, filament,
+  build steps and activity are tabs with search and filters where the lists get long.
+- **New project** starts from your Bambu Studio 3MF: drop it, look it over, create it.
+- **Filament** groups your shelf by kind, maker or color, with search and filters, and a bar for what you have against what
+  you need. To buy lists spools by the day you need them.
+- **The page people see when you share a project** shows every piece printed and still to come, what's on the printers and
+  when it's done. Its link shows a preview in a chat. Your first name is on it only if you turn that on.
+- **A friend's drop-off page** shows pictures and sizes before anything is sent, warns when a file is too big for your
+  printers, and lists how what they've sent is doing.
+- **Settings** is three short pages of rows, and says whether Home Assistant is connected.
+- **Admin** is tables made for getting things done, and Command-K (Control-K) does admin things too: "reset dana",
+  "invite", "back up now". Diagnostics is now Reports. Rules warns you before a change would lock someone out.
+- Plates are called "Plate 4" everywhere, not #0004.
+- Pages open faster: the first one sends a third as much to your browser, and the rest load as you go.
+- Everything can be reached with a keyboard and read by a screen reader, and pages fit narrow windows and small phones.
+- What's new can show only what's new, better or fixed.
+
+### Fixed
+
+- On a printer someone shared with you, the job history and live status gave away the name of a project you can't see,
+  through the name of the file it printed. They no longer do.
+- A shared project's page told visitors how much of each filament you own and what your other projects need, along with
+  notes on failed plates and your own color list. It no longer does.
+- A project's finish date now counts the plates that wait for filament you don't have yet.
+- The sign-in page only goes on to an address inside the app.
+- The activity log says which API token was made or revoked, where it used to say [redacted].
+
+### Behind the scenes
+
+- Browser tests go through a day of printing, a new project, a new spool, sharing and admin on every change, and pictures
+  of every page are compared with the version before.
+- A list of everything the old pages could do, with where it is now, is checked by a test.
+- Ten database changes (057 to 061 and 063 to 067) run by themselves on the first start. They only add to what's there.
+  Take a backup first, as always.
+
 ## 1.21.1 — 2026-12-23
 
 ### Better

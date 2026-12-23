@@ -8,6 +8,29 @@ members sign in to check off plates, download each plate's ready-to-print 3MF, a
 Plan of record: Foreman project **PARSEC** (`foreman_brief PARSEC`). Reasoning and numbers: [docs/PLAN.md](docs/PLAN.md).
 Coding agents: follow [AGENTS.md](AGENTS.md).
 
+![Today: the bed to clear, what to load and the plate to print next](docs/images/today.webp)
+
+## Around the app
+
+The pictures show the demo data (`npm run cli -- demo`, below).
+
+- **Today** (`/`): what to do at the printers now, a step at a time, then the days ahead as visits, and which spools to
+  have ready by when.
+- **Projects** (`/projects`, `/p/<slug>`): one bar for the whole project with when each plate is done, then its plates,
+  pieces, filament, build steps and activity.
+- **Printers** (`/printers`): what each one is doing, what's loaded and what's next; **Schedule** looks one or two weeks
+  ahead, with free time to block out for maintenance.
+- **Filament** (`/filament`): the shelf by kind, maker or color, what to buy by which day, and what's in the printers.
+- **Library** (`/library`): things you print again, kits, model sets and a Gridfinity drawer planner.
+- **Stats** (`/stats`), **Settings** (`/account`) and **Admin** (`/admin`).
+
+Each person picks how they print (Settings): from Bambu Studio, where every print button gives the plate's 3MF and Parsec
+sees the job start by itself, or straight from Parsec.
+
+| A project | Printers | Schedule |
+| --- | --- | --- |
+| ![A project's bar and plates](docs/images/project.webp) | ![A column for each printer](docs/images/printers.webp) | ![Two weeks ahead for each printer](docs/images/schedule.webp) |
+
 ## Projects, people and printers (P-5)
 
 - **Projects**: every part, plate, step, stock move, post and event belongs to one. The v1 build is project 1
@@ -56,7 +79,7 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   history and Stats count it.
 - **Nozzles** (printer page): size and material per printer, or "use what it reports". Slices are per nozzle; a
   printer whose nozzle can't take the filament (carbon or glass fiber needs hardened steel) is left out of the plan, and
-  Queues says why.
+  the Plates tab says why.
 - **Multi-color models**: a MakerWorld 3MF's painted colors and multi-part objects come through import. Each piece
   keeps its palette, a plate holds pieces with the same palette, the plate 3MF carries the paint, and sending a plate
   asks for an AMS tray per filament. The shelf is charged per filament from the slicer's grams.
@@ -74,7 +97,7 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   re-plans after every change, keeping printing and done plates.
 - **Stages**: Printed (from finished plates), then whatever the project needs: Supports off → Primed → Painted → Placed,
   say. Count pieces per part and step, bulk-advance a selection, or mark a whole step. The v1 build's stages are
-  Printed → Dry-fit → Glued, driven from its Build page as before.
+  Printed → Dry-fit → Glued, driven from its Build steps tab.
 
 ## Plate editor and nesting (P-8)
 
@@ -83,7 +106,8 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
   touching or off the bed, amber closer than the planner's gap. Saving checks the layout on the server too and pins the
   plate. Selected pieces move to another plate of the same filament and preset, or to a new plate after this one.
 - **Pins**: a pinned plate (or any plate holding a pinned part) is kept through re-plans like a printing one.
-  "Re-plan…" on Queues and Settings shows the change in plates, kilograms and hours before it applies.
+  "Plan the plates again…" in the project's menu, and every planner setting, shows the change in plates, kilograms and
+  hours before it applies.
 - **Footprints** (`src/domain/footprint.ts`): each part's outline on its resting side, rasterised, holes filled,
   traced and simplified, cached under the project's data folder. Shared layout checks are in `src/shared/geom.ts`.
 - **Outline nesting** (Settings → Packing): a raster nest at 0.5 mm with quarter-turns, behind a setting.
@@ -91,14 +115,14 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
 
 ## Printer watching (P-9)
 
-- **Account → Your printers → Watch over LAN**: the printer's IP, serial and LAN access code. The code is sealed with
+- **A printer's Setup tab, Your network**: the printer's IP, serial and LAN access code. The code is sealed with
   `PARSEC_SECRET_KEY` (AES-256-GCM) and never sent back; addresses must be on the local network; the printer's
   self-signed TLS certificate is pinned on first connect.
 - **The watcher** (`src/domain/watcher.ts`, started by the server; `PARSEC_WATCH=off` disables it) keeps one MQTT
   connection per watched printer (port 8883, user `bblp`), subscribes to its reports and asks once for a full one.
   It never sends a print command. A job maps to its plate by the 3MF's name (`parsec-[project-]X1C-0042-…`): the plate
   starts when the job starts and is done when it finishes; a failed or stopped print asks "did it fail?" on the queue.
-- **After each print** (project Settings → After each print, on by default): a plate that comes off the bed, by the
+- **After each print** (project Settings → When a plate finishes, on by default): a plate that comes off the bed, by the
   watcher or marked done by hand, opens a window anywhere in the app: "Did every piece come out right?" It goes
   through every waiting plate; failed pieces are queued to print again in one re-plan while the plate keeps them as
   printed. "Ask me in an hour" puts it off, with a banner until it's answered. Any finished plate also has "Print pieces
@@ -219,7 +243,7 @@ hand); pushes only check that it builds.
   go in the same plans. "Fit a stacking drawer instead" makes the bins that fill a VAULT drawer (grid from VAULT's own
   baseplate, height from its box, five layouts), saved as a kit to add as a group. Set up with
   `parsec library gridfinity <slug> <name>` and `parsec library generate <slug>` (117 standard files).
-- **API and MCP** (P-12): personal tokens (Account → API and Claude; hashed, read or read-and-change, revocable,
+- **API and MCP** (P-12): personal tokens (Settings → Connections; hashed, read or read-and-change, revocable,
   never reaching sign-in, tokens, invites, members or LAN codes), a one-request upload, imports that keep their source
   (URL, designer, license), and an MCP endpoint at `/mcp` so Claude can add a downloaded model to a project, review it
   with you and queue it. Reference: [docs/API.md](docs/API.md).
@@ -239,14 +263,15 @@ hand); pushes only check that it builds.
 - **Planner**: single-filament, single-preset plates, walking the booklet with a 40-page look-ahead, MaxRects packing
   with 90° turns, H2S-only parts to the H2S, everything else to whichever printer has fewer hours queued. Parts that fit
   neither bed are held out as "needs split". Re-planning never touches printing or done plates.
-- **Queues**: start / done / failed (back to the front), every change in an event log, undo for 10 minutes. The Plates
-  page filters by filament, by weight ("at most 180 g") and by what the printer's AMS already has loaded, to find a
+- **Plates**: start / done / failed (back to the front), every change in an event log, undo for 10 minutes. The Plates
+  tab filters by filament, by weight ("at most 180 g") and by what the printer's AMS already has loaded, to find a
   plate you can send now even out of build order; the filters live in the address, so they can be bookmarked.
 - **3MF per plate**: Parsec writes the Bambu project itself; `project_settings.config` comes from templates Bambu
   Studio's CLI exported for each printer × preset, so files open with the right printer, preset and filament.
-- **Filament stock** (`/stock`): counts and spools added, minus finished plates; warns when the next plates need more.
-- **Build log** (`/log`): progress, ETA, weight, and owner photo posts (re-encoded, no EXIF/GPS).
-- **Assembly** (`/build`): 1,379 booklet steps, dry-fit then glued, "buildable to" from printed pieces; booklet pages
+- **Filament**: counts and spools added, minus finished plates; says which spools to buy and by which day.
+- **Activity** (a project's last tab): what printed and what changed, by day, with photos and notes (re-encoded, no
+  EXIF/GPS).
+- **Assembly** (Build steps): 1,379 booklet steps, dry-fit then glued, "buildable to" from printed pieces; booklet pages
   owner-only.
 - **Public side**: a project's page shows progress, pieces and plates, never the shelf, prices or people (the owner's
   first name only if they turn it on). STL renders made here (logo lettering stripped), never booklet images; booklet, STLs and the
@@ -263,6 +288,10 @@ npm run typecheck && npm run lint && npm test && npm run build && npm run test:b
 
 `FILES_DIR` (the freighter's source files) defaults to `./tmp/files`; point it at your own copy in `.env`.
 A dev-only owner: see `.env.example`.
+
+`npm run pictures` takes 114 pictures of the app (dark, light and phone) and compares them with `origin/canary`, side by
+side in `tmp/pictures/changed`. If a page is meant to look different, name it in a commit message:
+`Looks-changed: today, printers` (or `all`).
 
 CLI (`npm run cli -- <cmd>`, or `node dist/cli.js` in the container; `PARSEC_PROJECT=<slug>` picks the project):
 `import`, `plan`, `owner <email> [file]`, `renders`, `booklet`, `plate3mf <printer-code> <seq> <out>`, `bootstrap`.

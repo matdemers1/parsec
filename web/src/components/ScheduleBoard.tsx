@@ -499,12 +499,12 @@ function DayByDay({ sched, days, now, pick, filter }: { sched: ScheduleView; day
                   const loud = s.waits || (soon && first);
                   return (
                     <li key={s.id}>
-                      <PlateLink plate={s} className="-mx-2 grid grid-cols-[66px_40px_minmax(0,1fr)] items-center gap-x-3 rounded-xl px-2 py-1 text-[15px] hover:bg-surface-raised sm:grid-cols-[74px_40px_minmax(0,1fr)_minmax(0,140px)_64px]">
+                      <PlateLink plate={s} className="-mx-2 grid grid-cols-[66px_40px_minmax(0,1fr)] items-center gap-x-3 rounded-xl px-2 py-1 text-[15px] hover:bg-surface-raised sm:grid-cols-[74px_40px_minmax(0,1fr)_minmax(0,120px)_64px]">
                         <span className={`tabular max-sm:text-sm ${soon ? "font-medium text-status-warn" : "text-fg-secondary"}`}>{soon ? "Now" : clock(s.start)}</span>
                         <PlatePicture plate={s} dim={s.waits} className="h-9 w-10 rounded-lg !bg-transparent" />
                         <span className="min-w-0 sm:flex sm:items-baseline sm:gap-2.5">
                           <span className="flex min-w-0 font-medium">
-                            <span className="truncate">{s.project}</span>
+                            <span className="truncate" title={s.project}>{s.project}</span>
                             <span className="shrink-0">, plate {s.seq}</span>
                           </span>
                           {first && <span className={`shrink-0 text-[13px] max-sm:hidden ${loud ? "text-status-warn" : "text-fg-muted"}`}>{first}</span>}

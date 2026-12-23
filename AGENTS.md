@@ -90,6 +90,7 @@ npm test             # vitest run (needs Postgres; see Gotchas)
 npm test -- test/planner.test.ts          # one file
 npm test -- test/planner.test.ts -t "name" # one test by name (not api.test.ts: its tests build on each other)
 npm run test:browser # the built app in Chrome, on demo data in its own database, parsec_browser, wiped each run
+npm run pictures     # 114 pictures of the app compared with origin/canary (or `-- <ref>`), in about a minute
 npm run build        # typecheck + vite build + esbuild dist/server.js and dist/cli.js
 npm run cli -- <cmd> # CLI; run with no command for usage (import, plan, owner, plate3mf, library …, history …,
                      # backup run|loop|list|restore, 2fa reset <email>, unlock <email>, demo [file] [--big])
@@ -107,6 +108,10 @@ npm ci && npm run typecheck && npm run lint && npm test && npm run build && npm 
 
 Also: tests added or updated for behaviour you changed; `docs/API.md` updated when an API or MCP route changes;
 README section updated when a user-visible feature changes.
+
+**Looks.** CI's `pictures` job compares every page with the version before and fails when one changed without being
+meant to. Name the pages in the commit message: `Looks-changed: today, printers`, or `Looks-changed: all`. Look at the
+side-by-sides in `tmp/pictures/changed` first. A new page goes in the list in `test/browser/pictures.ts`.
 
 **Changelog and version, in the same commit as the change.** Every change someone using Parsec could notice (a
 screen, a setting, an API or MCP route, a planner or slicing result, a fix) adds a version to the top of
@@ -132,7 +137,7 @@ no entry.
 - `src/demo/` demo data (`parsec demo`, PARSEC-T-37.1): `seed.ts` fills a fresh install through the domain functions,
   then moves times into the past; `shapes.ts` makes the STLs. Use it to check screens and for browser tests. When a
   page gains a state (empty, busy, broken) or a table gains a column a page reads, add it to the demo so every page
-  keeps something to show. `--big` adds a 7,505-piece project and 45 colours: check project and filament pages
+  keeps something to show. `--big` adds a 7,505-piece project and 45 colors: check project and filament pages
   against it. Keep it made up: @example.com, documentation IPs, no `printer_lan` rows.
 - `src/lan/bambu.ts` talking to a printer over the LAN (MQTT, FTPS, serial from the certificate), with no database or
   config in it: the watcher and the relay both use it. `src/relay/` the relay app (PARSEC-T-23.5): its own entry
@@ -173,8 +178,15 @@ no entry.
     `.icon-btn`, `.input`, `.label`, `.title`/`.title-tab`, `.filament-edge` on anything painted in a filament's colour.
     Numbers are `tabular`; `font-mono` is for codes, file names and things to copy. Pages are full width, or `max-w-3xl`
     for reading and forms.
-  UI findings: `docs/ui-audit/`.
-- `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`.
+  - `lib/pages.ts` `page()`: every page is its own file, fetched when it's opened; add new ones the same way in
+    `main.tsx`, never with a plain import.
+  - `lib/typing.ts` `useAfterTyping()` for a field that saves or searches by itself.
+  - `lib/road.ts` `WIDE` (1280 px): a list has its side panel beside it from there up, and a sheet below it.
+  UI findings: `docs/ui-audit/`. `docs/ui-audit/keep-list.md` says where every action is; `test/keepList.test.ts` fails when
+  a page uses a route it doesn't list, or a control it names is gone. Add a row with a new route; don't delete one to pass.
+- `test/*.test.ts` vitest; `test/fixtures/`, `test/helpers.ts`. `test/browser/` runs the built app in Chrome:
+  `server.ts` starts it on demo data with a stand-in printer (the test says when a print starts and finishes) and, with
+  `FROZEN`, a stopped clock so pictures come out the same.
 - `seed/` printer library, flattened Bambu profiles and 3MF templates, slice data, booklet steps. **Generated**:
   `seed/printer-library.json` and `seed/profiles/` come from `tools/profiles/flatten.py` and
   `tools/profiles/make-templates.sh` (need Bambu Studio on a Mac); `seed/bambu-colours.json` from
@@ -342,6 +354,8 @@ no entry.
 - **Postgres arrays:** `update … set arr[1] = x` on a NULL array makes `{x}`, and `case … else null` assigned to
   `arr[1]` makes `{NULL}`; rebuild the array (`array_cat(array[x]::text[], arr[2:])`) and keep NULL as NULL. A
   `{NULL}` palette once unpinned plates in a re-plan.
+- A one-column grid on a phone needs `grid-cols-1`: with only `lg:grid-cols-[…]` its column grows to its longest line and
+  the page scrolls sideways. A `%` padding is of the parent's width, not the element's.
 - `npm run dev` pins the API to `PORT=8795`; `API_PORT` only moves Vite's proxy target. A second checkout needs its
   server started on another port by hand (unverified).
 - A push to `canary` or `main` runs CI only; neither deploys. Promotion pushes to `main` with the Actions token,
