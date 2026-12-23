@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import type { ProjectStatus, WorkspaceProject } from "../lib/api.ts";
-import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { Icon } from "./icons.tsx";
 
 /*
@@ -71,18 +70,6 @@ export function StatusPill({ project }: { project: Pick<WorkspaceProject, "statu
   );
 }
 
-export function ProjectTile({ id, size = "h-8 w-8", dot = "h-2 w-2" }: { id: number; size?: string; dot?: string }) {
-  return (
-    <span className={`grid shrink-0 place-items-center rounded-lg ${size}`} style={{ background: projectTint(id, 0.16) }}>
-      <span className={`rounded-full ${dot}`} style={{ background: projectColour(id) }} />
-    </span>
-  );
-}
-
-export function ProjectDot({ id, className = "h-2 w-2" }: { id: number; className?: string }) {
-  return <span className={`inline-block shrink-0 rounded-full ${className}`} style={{ background: projectColour(id) }} />;
-}
-
 const SEG = "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-[13px] font-medium min-h-[32px] coarse:min-h-[38px]";
 const SEG_ON = "bg-surface-selected text-fg shadow-sm";
 const SEG_OFF = "text-fg-secondary hover:text-fg";
@@ -123,12 +110,24 @@ export function TabStrip({ label, at, role, bare, children }: { label: string; a
   };
   useEffect(() => {
     const el = ref.current;
-    const on = el?.querySelector<HTMLElement>("[aria-current=page], [aria-selected=true]");
-    // Only this strip scrolls: scrollIntoView would move the page too.
-    if (el && on) el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    if (!el) return;
+    let moved = false;
+    const show = () => {
+      const on = el.querySelector<HTMLElement>("[aria-current=page], [aria-selected=true]");
+      // Only this strip scrolls: scrollIntoView would move the page too.
+      if (on && !moved) el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
+      measure();
+    };
+    show();
+    // Again when a tab gets its count or the page its own font, unless someone has scrolled the strip themselves.
+    const byHand = () => void (moved = true);
+    const sizes = new ResizeObserver(show);
+    for (const x of [el, ...el.children]) sizes.observe(x);
+    for (const e of ["wheel", "touchstart"] as const) el.addEventListener(e, byHand, { passive: true });
+    return () => {
+      sizes.disconnect();
+      for (const e of ["wheel", "touchstart"] as const) el.removeEventListener(e, byHand);
+    };
   }, [at]);
   const mask = more.left || more.right ? `linear-gradient(to right, ${more.left ? "transparent, black 2.5rem" : "black"}, ${more.right ? "black calc(100% - 2.5rem), transparent" : "black"})` : undefined;
   const Strip = role ? "div" : "nav";

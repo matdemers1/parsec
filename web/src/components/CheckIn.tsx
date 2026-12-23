@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useMatch } from "react-router-dom";
+import { useMatch } from "react-router-dom";
 import { api, type PendingCheckIn, type Plate, type ReplanResult } from "../lib/api.ts";
 import { pieces } from "../lib/format.ts";
 import { usePrintersLive, type PrinterLive } from "../lib/printers.ts";
@@ -271,21 +271,3 @@ export function CheckInCard({ plate: p, startOpen = false }: { plate: Plate; sta
   );
 }
 
-/** Under a recently done plate on Plates: the check while it's waiting, else the way to print a piece again. */
-export function CheckInPrompt({ plate: p }: { plate: Plate }) {
-  const { to, canEdit } = useProject();
-  const { pending, check } = useFlow();
-  if (!canEdit) return null;
-  const mine = pending.find((x) => x.id === p.id);
-  if (mine)
-    return (
-      <button type="button" className="btn-primary btn-sm w-full" onClick={() => check([asCheck(mine)])}>
-        Check the pieces
-      </button>
-    );
-  return (
-    <Link className="btn-ghost btn-sm" to={to(`/plates/${p.id}?again=1`)}>
-      {p.checkIn === "pending" ? "Check the pieces" : "Something failed"}
-    </Link>
-  );
-}

@@ -54,6 +54,4 @@ export function planPlate(p: Plate, info: ProjectInfo, at?: RoadPlate): PlanPlat
   };
 }
 
-/** Taken a short while ago: it's probably in Bambu Studio now. */
-export const TAKEN_MS = 3 * 3600_000;
 export const taken = (p: Pick<Plate, "downloadedAt" | "status">) => p.status === "queued" && !!p.downloadedAt && Date.now() - Date.parse(p.downloadedAt) < 7 * 24 * 3600_000;

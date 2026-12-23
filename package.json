@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p web",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:browser": "vite build --config web/vite.config.ts && playwright test"
+    "test:browser": "vite build --config web/vite.config.ts && playwright test",
+    "pictures": "node scripts/pictures.mjs"
   },
   "dependencies": {
     "@d3cloudio/auth-client": "^0.1.1",

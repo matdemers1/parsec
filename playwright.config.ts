@@ -14,7 +14,7 @@ export default defineConfig({
   // One server and one set of data, but each file keeps to a project of its own.
   workers: 3,
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
-  use: { ...devices["Desktop Chrome"], channel: process.env.CI ? undefined : "chrome", baseURL: `http://localhost:${PORT}`, colorScheme: "dark", trace: "retain-on-failure" },
+  use: { ...devices["Desktop Chrome"], channel: process.env.CI ? undefined : "chrome", baseURL: `http://localhost:${PORT}`, colorScheme: "dark", trace: "retain-on-failure", actionTimeout: 10_000 },
   webServer: {
     command: "npx tsx test/browser/server.ts",
     url: `http://localhost:${PORT}/healthz`,

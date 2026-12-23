@@ -1,5 +1,4 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { api } from "../lib/api.ts";
 import { useToast } from "../lib/toast.tsx";
 
@@ -16,28 +15,3 @@ export function usePatchProject() {
   });
 }
 
-/** A due date you set in place; empty, it's a quiet "Set date" instead of the browser's mm/dd/yyyy. */
-export function DueDateInput({ value, late, label, onChange }: { value: string | null; late?: boolean; label: string; onChange: (v: string | null) => void }) {
-  const [editing, setEditing] = useState(false);
-  if (!value && !editing)
-    return (
-      <button className="btn-quiet btn-sm -mx-2 whitespace-nowrap" onClick={() => setEditing(true)}>
-        Set date
-      </button>
-    );
-  return (
-    <input
-      type="date"
-      aria-label={label}
-      value={value ?? ""}
-      autoFocus={editing}
-      onFocus={(e) => editing && !value && e.currentTarget.showPicker?.()}
-      onBlur={() => setEditing(false)}
-      onChange={(e) => {
-        onChange(e.target.value || null);
-        setEditing(false);
-      }}
-      className={`w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 tabular text-xs hover:border-edge focus:border-accent-teal focus:outline-none ${late ? "text-status-warn" : "text-fg-secondary"}`}
-    />
-  );
-}

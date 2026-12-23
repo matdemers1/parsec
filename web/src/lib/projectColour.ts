@@ -7,7 +7,3 @@ export function projectColour(id: number): string {
   return `rgb(var(--project-${(((id - 1) % 8) + 8) % 8 + 1}))`;
 }
 
-/** The same colour at an alpha, for tiles and tints. */
-export function projectTint(id: number, alpha: number): string {
-  return `rgb(var(--project-${(((id - 1) % 8) + 8) % 8 + 1}) / ${alpha})`;
-}

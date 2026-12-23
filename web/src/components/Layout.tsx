@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMaterials } from "../lib/materials.ts";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, type ProjectInfo, type ProjectListItem } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
@@ -11,7 +11,7 @@ import { useUsers } from "../lib/adminUsers.ts";
 import { seesAdmin, useSession } from "../lib/session.tsx";
 import { useToday } from "../lib/today.ts";
 import { AccountButton, Avatar, useWho } from "./Account.tsx";
-import { Empty } from "./bits.tsx";
+import { Empty, Spinner } from "./bits.tsx";
 import { Dialog, dialogOpen } from "./dialog.tsx";
 import { needsYou, PrintersPanel, RailCards, usePrinterCards } from "./PrinterCards.tsx";
 import { Icon, type IconName } from "./icons.tsx";
@@ -304,7 +304,7 @@ function AppShell() {
           <CheckInBanner />
         </div>
         <main className="mx-auto max-w-[1240px] px-4 py-5 lg:pb-10 lg:pl-5 lg:pr-9 lg:pt-8">
-          <ErrorBoundary resetKey={loc.pathname}><Outlet /></ErrorBoundary>
+          <ErrorBoundary resetKey={loc.pathname}><Suspense fallback={<Spinner />}><Outlet /></Suspense></ErrorBoundary>
         </main>
       </div>
       <TabBar />
@@ -365,7 +365,9 @@ function PublicShell() {
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
         <ErrorBoundary resetKey={loc.pathname}>
-          <Outlet />
+          <Suspense fallback={<Spinner />}>
+            <Outlet />
+          </Suspense>
         </ErrorBoundary>
       </main>
     </div>

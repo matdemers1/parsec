@@ -5,7 +5,7 @@ import { writeStl } from "../../src/domain/stl.ts";
 
 /** A window signed in as the demo's owner. */
 export async function owner(browser: Browser, baseURL: string): Promise<BrowserContext> {
-  const { email, password } = JSON.parse(readFileSync("./tmp/browser/account.json", "utf8")) as { email: string; password: string };
+  const { email, password } = JSON.parse(readFileSync(process.env.BROWSER_ACCOUNT ?? "./tmp/browser/account.json", "utf8")) as { email: string; password: string };
   const context = await browser.newContext({ baseURL, permissions: ["clipboard-read", "clipboard-write"] });
   const r = await context.request.post("/api/auth/login", { data: { email, password }, headers: { origin: baseURL } });
   if (!r.ok()) throw new Error(`sign-in: ${r.status()} ${await r.text()}`);
@@ -27,3 +27,10 @@ export function problems(page: Page): string[] {
 
 /** A model file to send: a box of this size in mm. */
 export const stl = (name: string, w: number, d: number, h: number) => ({ name, mimeType: "model/stl", buffer: Buffer.from(writeStl(box(w, d, h))) });
+
+/** Have the stand-in printer report something (test/browser/server.ts). */
+export async function printerSays(baseURL: string, id: number, report: Record<string, unknown>) {
+  const at = new URL(baseURL);
+  const r = await fetch(`http://127.0.0.1:${Number(at.port) + 1}/${id}`, { method: "POST", body: JSON.stringify(report) });
+  if (!r.ok) throw new Error(`the stand-in printer: ${r.status}`);
+}

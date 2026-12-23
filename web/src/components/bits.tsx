@@ -26,18 +26,6 @@ export function FilamentTag({ name, hex }: { name: string; hex: string }) {
   );
 }
 
-/** A plate's filament, or every filament of a multi-colour plate in slot order (PARSEC-T-22.5). */
-export function PlateFilaments({ filament, filaments }: { filament: { name: string; hex: string }; filaments?: { name: string; hex: string; grams?: number | null }[] | null }) {
-  if (!filaments?.length) return <FilamentTag name={filament.name} hex={filament.hex} />;
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1" title={filaments.map((f, i) => `${i + 1}. ${f.name}${f.grams != null ? ` · ${Math.round(f.grams)} g` : ""}`).join("\n")}>
-      {filaments.map((f, i) => (
-        <FilamentTag key={i} name={f.name} hex={f.hex} />
-      ))}
-    </span>
-  );
-}
-
 export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
     <div className="card px-5 py-4">

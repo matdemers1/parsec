@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { int, pct } from "../lib/format.ts";
@@ -9,7 +9,7 @@ import { daysUntil, finishLine, LitContext, inShort, useRoad, type Lit } from ".
 import { useSession } from "../lib/session.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { useWorkspace } from "../lib/workspace.ts";
-import { Bar } from "./bits.tsx";
+import { Bar, Spinner } from "./bits.tsx";
 import { Dialog, DialogActions, Menu, MenuItem, Switch } from "./dialog.tsx";
 import { Icon } from "./icons.tsx";
 
@@ -63,7 +63,9 @@ export function ProjectFrame() {
     return (
       <div>
         <VisitorHead road={r} />
-        <Outlet />
+        <Suspense fallback={<Spinner />}>
+          <Outlet />
+        </Suspense>
         {falcon && <p className="pt-8 text-xs text-fg-secondary">A personal build log. Part renders are made from the STL files; no logos or booklet pages are shown publicly. Not affiliated with any toy company or film studio.</p>}
       </div>
     );
@@ -160,7 +162,9 @@ export function ProjectFrame() {
         </div>
       )}
       <LitContext.Provider value={setLit}>
-        <Outlet />
+        <Suspense fallback={<Spinner />}>
+          <Outlet />
+        </Suspense>
       </LitContext.Provider>
       {falcon && <p className="pt-8 text-xs text-fg-muted">A personal build log. Part renders are made from the STL files; no logos or booklet pages are shown publicly. Not affiliated with any toy company or film studio.</p>}
       {sharing && <ShareProgress onClose={() => setSharing(false)} />}

@@ -78,7 +78,6 @@ export function usePlateActs() {
     pending: (p: Plate) => flow.pending.some((x) => x.id === p.id),
   };
 }
-export type PlateActs = ReturnType<typeof usePlateActs>;
 
 /** The next plate to take: the first one planned whose filament is here and whose file nobody has taken yet. */
 export function useNextPlate(): { plate: Plate; label: string; title: string; starts: boolean; go: () => void } | null {
@@ -110,7 +109,12 @@ export function PlateMenu({ plate: p, printers, inside, className = "icon-btn" }
   return (
     <Menu label={`More for plate ${p.seq}`} className={className} trigger={<Icon name="more" className="h-[18px] w-[18px]" />} width="w-64">
       {inside !== "page" && <MenuItem onClick={() => nav(to(`/plates/${p.id}`))}>Open plate {p.seq}</MenuItem>}
-      {queued && canSend(live) && <MenuItem onClick={() => acts.start(p)}>Start it from here…</MenuItem>}
+      {queued && canSend(live) && !acts.starts(p) && <MenuItem onClick={() => acts.start(p)}>Start it from here…</MenuItem>}
+      {queued && acts.starts(p) && (
+        <MenuItem hint="To check and print it yourself" onClick={() => acts.file(p)}>
+          Get its 3MF
+        </MenuItem>
+      )}
       {queued && (
         <MenuItem disabled={acts.busy} hint="You started it at the printer yourself" onClick={() => acts.mark(p, "start")}>
           It's already printing

@@ -47,7 +47,6 @@ export function gramsLeft(tray: Pick<AmsTray, "empty" | "remain" | "weight">): n
   if (tray.empty || tray.remain === null) return null;
   return Math.round(((tray.remain / 100) * (tray.weight ?? 1000)) / 10) * 10;
 }
-export const gramsText = (g: number) => (g >= 1000 ? `~${(g / 1000).toFixed(1)} kg` : `~${g} g`);
 
 /** A report older than this, on a printer that's meant to be connected, is suspicious. */
 export const STALE_MS = 3 * 60_000;

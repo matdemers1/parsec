@@ -47,3 +47,30 @@ jobs:
       # The app in a real browser, on made-up data (test/browser).
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+
+  # Every page, dark, light and on a phone, against the version before (PARSEC-T-38.5). A change that's meant is named in
+  # its commit message: "Looks-changed: today" (scripts/pictures.mjs).
+  pictures:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: parsec, POSTGRES_PASSWORD: parsec, POSTGRES_DB: parsec_test }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U parsec" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://parsec:parsec@127.0.0.1:5432/parsec_test
+      BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # A new branch, or one pushed over, has no version before it here: compare with main.
+      - run: npm run pictures -- "$(git cat-file -e "$BEFORE^{commit}" 2>/dev/null && echo "$BEFORE" || echo origin/main)"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: pictures-changed, path: tmp/pictures/changed, if-no-files-found: ignore }

@@ -2,16 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
-import { ago, plateNo } from "../lib/format.ts";
+import { ago } from "../lib/format.ts";
 import { STALE_MS, type PrinterLive } from "../lib/printers.ts";
 import { useToast } from "../lib/toast.tsx";
 import { useSession } from "../lib/session.tsx";
 import { Icon } from "./Layout.tsx";
-import type { SendablePlate } from "./printerJobs.tsx";
 import { type Tone } from "./ui.tsx";
 import { RelayLine, RelayPicker, type RelayState } from "./Relays.tsx";
 import { BRAND } from "../lib/brand.ts";
-import { Dialog, DialogActions } from "./dialog.tsx";
 
 /**
  * A printer's connection in the screens (PARSEC-T-21.5): which way Parsec watches it, how that's going, and what each
@@ -61,110 +59,6 @@ export function CloudCamera({ relay = false }: { relay?: boolean }) {
         <div>{relay ? LAN_ONLY.relayCamera : LAN_ONLY.camera}</div>
       </div>
     </div>
-  );
-}
-
-/** "Print from Bambu" on a queued plate, for a printer watched through the cloud. */
-export function CloudPrintButton({ printer, plate, primary }: { printer: { id: number; name: string }; plate: SendablePlate; primary?: boolean }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button
-        className={`${primary ? "btn-primary" : "btn-ghost"} btn-sm shrink-0`}
-        onClick={() => setOpen(true)}
-        title={`Print ${plateNo(plate.seq)} on ${printer.name} from Bambu Studio or Handy`}
-      >
-        <Icon name="download" className="h-3.5 w-3.5" />
-        Print
-      </button>
-      {open && <CloudPrintDialog printer={printer} plate={plate} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-/**
- * Bambu doesn't let other apps start prints through its cloud, so the plate goes from Parsec to Bambu Studio or Handy
- * as a file. Its name is how Parsec spots the job when the printer starts it, so the plate starts itself.
- */
-export function CloudPrintDialog({ printer, plate, onClose }: { printer: { id: number; name: string }; plate: SendablePlate; onClose: () => void }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [downloaded, setDownloaded] = useState(false);
-  const started = useMutation({
-    mutationFn: () => api(`/api/p/${plate.slug}/plates/${plate.id}/start`, { method: "POST" }),
-    onSuccess: () => {
-      toast({ text: `${plate.project} ${plateNo(plate.seq)} marked as printing on ${printer.name}`, tone: "good" });
-      void qc.invalidateQueries();
-      onClose();
-    },
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  const step = (n: number, body: ReactNode) => (
-    <li className="flex gap-3">
-      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-surface-sunken tabular text-xs text-fg-secondary">{n}</span>
-      <div className="min-w-0 flex-1 space-y-1 text-sm">{body}</div>
-    </li>
-  );
-  return (
-    <Dialog
-      title={`Print ${plate.project} ${plateNo(plate.seq)} on ${printer.name}`}
-      sub={
-        <span className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full filament-edge" style={{ background: plate.hex }} />
-          {plate.filament} · {plate.pieces} pieces
-        </span>
-      }
-      onClose={onClose}
-    >
-        <p className="rounded-lg bg-surface-sunken px-3 py-2 text-xs text-fg-secondary">
-          {printer.name} is watched through Bambu's cloud, where Bambu only lets its own apps start prints. Print it from Bambu Studio or Handy;
-          {BRAND.name} spots the job by its file name and starts the plate itself.
-        </p>
-        <ol className="space-y-3">
-          {step(
-            1,
-            <>
-              <a
-                className="btn-primary btn-sm"
-                href={`/api/p/${plate.slug}/plates/${plate.id}/3mf`}
-                download
-                onClick={() => setDownloaded(true)}
-              >
-                <Icon name="download" className="h-3.5 w-3.5" />
-                Download the plate
-              </a>
-              <div className="text-xs text-fg-muted">Keep the file name as it is: it's how {BRAND.name} knows the job is this plate.</div>
-            </>,
-          )}
-          {step(
-            2,
-            <>
-              <div className="font-medium">On a computer: Bambu Studio</div>
-              <div className="text-fg-secondary">
-                Open the file, then Print plate. Pick {printer.name}, check the AMS slot for {plate.filament}, and Send.
-              </div>
-            </>,
-          )}
-          {step(
-            3,
-            <>
-              <div className="font-medium">Or on a phone: Bambu Handy</div>
-              <div className="text-fg-secondary">Share the downloaded file to Bambu Handy, pick {printer.name} and the slot, and Print.</div>
-            </>,
-          )}
-        </ol>
-        <p className="text-xs text-fg-muted">
-          When the printer starts, the plate moves to printing here within a few seconds. If it doesn't (a renamed file, say), mark it yourself.
-        </p>
-        <DialogActions>
-          <button className="btn-ghost" disabled={started.isPending} onClick={() => started.mutate()}>
-            I started it myself
-          </button>
-          <button className={downloaded ? "btn-primary" : "btn-ghost"} onClick={onClose}>
-            Done
-          </button>
-        </DialogActions>
-    </Dialog>
   );
 }
 
