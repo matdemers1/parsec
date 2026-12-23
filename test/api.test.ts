@@ -2110,6 +2110,23 @@ describe("the shelf goes to projects in list order", () => {
     expect(await row(a.slug)).toMatchObject({ needAhead: 3000, short: true });
     expect(await row(b.slug)).toMatchObject({ needAhead: 0, short: true });
 
+    // Archived, the first project is on hold: nothing to buy for it, and it doesn't claim the shelf ahead of the other.
+    const onShelf = async () => (await j(req("/api/shelf", { cookie: owner }))).filaments.find((f: { code: string }) => f.code === code);
+    const archive = (archived: boolean) => req(`/api/p/${b.slug}/project`, { method: "PATCH", cookie: owner, json: { archived } });
+    const before = await onShelf();
+    expect(before.short).toBe(true);
+    expect((await archive(true)).status).toBe(200);
+    const after = await onShelf();
+    expect(after).toMatchObject({ needNext: before.needNext - 3000, needAll: before.needAll - 3000, short: false });
+    expect(after.projects.map((p: { id: number }) => p.id)).toContain(a.id);
+    expect(after.projects.map((p: { id: number }) => p.id)).not.toContain(b.id);
+    expect(await row(a.slug)).toMatchObject({ needAhead: 0, needAllProjects: after.needAll, short: false });
+    // Its own page still counts what it needs.
+    expect(await row(b.slug)).toMatchObject({ needAll: 3000, needAllProjects: before.needAll });
+    // Taken back out of the archive, it counts again.
+    expect((await archive(false)).status).toBe(200);
+    expect(await onShelf()).toMatchObject({ needAll: before.needAll, short: true });
+
     // A filament it doesn't need next never blocks it.
     await sql`delete from plates where project_id = ${a.id}`;
     expect((await row(a.slug))?.short ?? false).toBe(false);

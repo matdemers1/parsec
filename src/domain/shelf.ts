@@ -36,7 +36,7 @@ export interface ShelfRow {
   onHand: number;
   /** Spools not yet empty. */
   spools: number;
-  /** Every project's next WARN_PLATES plates of it, and all their queued and printing plates. */
+  /** Every project's next WARN_PLATES plates of it, and all their queued and printing plates (archived projects left out). */
   needNext: number;
   needAll: number;
   /** All the projects' next plates together need more than the shelf has: time to buy. */
@@ -75,11 +75,14 @@ const PLATE_USE = (sql: Sql) => sql`(
     coalesce(p.filament_grams, array_fill((p.grams / coalesce(cardinality(p.filaments), 1))::float8, array[coalesce(cardinality(p.filaments), 1)]))
   ) as u(code, grams)) u`;
 
-/** Queued and printing plates of every project the user owns, front of each queue first: a row per filament. */
+/**
+ * Queued and printing plates of every project the user owns, front of each queue first: a row per filament. Archived
+ * projects are on hold: they need nothing bought, and don't hold the shelf back from the others.
+ */
 async function upcoming(sql: Sql, ownerId: string) {
   return sql<{ code: string; grams: number; project_id: number; slug: string; name: string }[]>`
     select u.code, u.grams, p.project_id, pr.slug, pr.name from plates p join projects pr on pr.id = p.project_id cross join lateral ${PLATE_USE(sql)}
-    where p.status in ('printing', 'queued')
+    where p.status in ('printing', 'queued') and pr.archived_at is null
       and p.project_id in (select project_id from project_members where user_id = ${ownerId} and role = 'owner')
     order by case p.status when 'printing' then 0 else 1 end, p.position`;
 }
@@ -135,7 +138,7 @@ export interface StockRow {
   needNext: number;
   nextPlates: number;
   needAll: number;
-  /** What all the owner's projects need of it, this one included. */
+  /** What all the owner's projects need of it, this one included (other archived ones left out). */
   needAllProjects: number;
   /** What the next plates of projects above this one on the owner's list need of it: they get the shelf first. */
   needAhead: number;
@@ -175,14 +178,17 @@ export async function projectStock(sql: Sql, projectId: number): Promise<StockRo
     const needNext = next.reduce((a, u) => a + u.grams, 0);
     const needAhead = (s?.projects ?? []).filter((p) => p.id !== projectId && above(p.id)).reduce((a, p) => a + p.next, 0);
     const low = needNext > 0 && needAhead + needNext > onHand;
+    const needAll = mine.reduce((a, u) => a + u.grams, 0);
+    // An archived project isn't in the shelf's totals; its own page still counts it.
+    const counted = (s?.projects ?? []).some((p) => p.id === projectId);
     return {
       ...f,
       tracked: tracked.has(f.code),
       onHand,
       needNext,
       nextPlates: next.length,
-      needAll: mine.reduce((a, u) => a + u.grams, 0),
-      needAllProjects: s?.needAll ?? 0,
+      needAll,
+      needAllProjects: (s?.needAll ?? 0) + (counted ? 0 : needAll),
       needAhead,
       short: tracked.has(f.code) && low,
       low,
