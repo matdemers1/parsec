@@ -8,7 +8,7 @@ import { MaterialPicker } from "../../components/MaterialPicker.tsx";
 import { ReplanDialog } from "../../components/plates.tsx";
 import { FilterSelect, PageHead, SettingRow, SettingsCard } from "../../components/ui.tsx";
 import { api, type MyPrinter, type Settings as S } from "../../lib/api.ts";
-import { date } from "../../lib/format.ts";
+import { date, int } from "../../lib/format.ts";
 import { useProject } from "../../lib/project.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { SourceLine } from "../../components/SourceLine.tsx";
@@ -397,7 +397,7 @@ function Libraries({ onClose }: { onClose: () => void }) {
       ) : mine.length ? (
         <div className="space-y-1">
           {mine.map((l) => (
-            <Check key={l.slug} label={l.name} hint={`${l.files} files`} checked={on.includes(l.slug)} onChange={(v) => setOn(v ? [...on, l.slug] : on.filter((s) => s !== l.slug))} />
+            <Check key={l.slug} label={l.name} hint={l.files === 1 ? "1 file" : `${int(l.files)} files`} checked={on.includes(l.slug)} onChange={(v) => setOn(v ? [...on, l.slug] : on.filter((s) => s !== l.slug))} />
           ))}
         </div>
       ) : (

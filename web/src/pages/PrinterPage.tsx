@@ -641,7 +641,7 @@ export function Kept({ p, mine }: { p: StatsPrinter; mine: boolean }) {
   });
   const a = p.archive;
   const card = p.storage !== "no card";
-  const problem = a.lastSync?.error ?? (a.lastSync?.errors.length ? `${a.lastSync.errors.length} files failed: ${a.lastSync.errors[0]}` : null);
+  const problem = a.lastSync?.error ?? (a.lastSync?.errors.length ? `${a.lastSync.errors.length === 1 ? "1 file" : `${a.lastSync.errors.length} files`} failed: ${a.lastSync.errors[0]}` : null);
   const rows: [string, string, string?][] = [
     ...(card ? ([["Its card, copied", a.files ? `${a.copied.toLocaleString()} of ${a.files.toLocaleString()} files` : "Nothing yet", [bytes(a.copiedBytes), a.pending ? `${a.pending} still to copy` : null, a.filesGone ? `${a.filesGone} since deleted there, copies kept` : null].filter(Boolean).join(", ")]] as [string, string, string][]) : []),
     ["Messages it sent", a.rawDays ? `${a.rawDays} ${a.rawDays === 1 ? "day" : "days"}` : "None yet", a.rawBytes ? bytes(a.rawBytes) : undefined],

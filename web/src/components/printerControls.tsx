@@ -69,7 +69,7 @@ export function StopDialog({ printer, t, plate, onClose }: { printer: { id: numb
           {plate ? `Plate ${plate.seq}` : (t.job.name ?? "The print")} is {t.job.percent ?? 0}% done{t.job.layer && t.job.layers ? ` (layer ${t.job.layer} of ${t.job.layers})` : ""}. Stopping ends the job on the printer; it can't be resumed.
         </p>
         {plate && (
-          <Check className="rounded-lg bg-surface-sunken px-3 py-2.5" checked={markFailed} onChange={setMarkFailed} label={`Mark ${plateNo(plate.seq)} failed`} hint={`Its ${plate.pieces} pieces go back on the queue to print again.`} />
+          <Check className="rounded-lg bg-surface-sunken px-3 py-2.5" checked={markFailed} onChange={setMarkFailed} label={`Mark ${plateNo(plate.seq)} failed`} hint={plate.pieces === 1 ? "Its piece goes back in line to print again." : `Its ${plate.pieces} pieces go back in line to print again.`} />
         )}
         <DialogActions>
           <button className="btn-ghost" autoFocus onClick={onClose}>

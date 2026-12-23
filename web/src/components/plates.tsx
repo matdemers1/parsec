@@ -240,7 +240,7 @@ export function ReplanDialog({ settings, onClose, onSaved }: { settings?: Partia
               ]}
             />
           </div>
-          {p.needsSplit.length > 0 && <p className="text-xs text-fg-muted">{p.needsSplit.length} kinds of piece are too big for every printer and stay out of the plan.</p>}
+          {p.needsSplit.length > 0 && <p className="text-xs text-fg-muted">{p.needsSplit.length === 1 ? "One kind of piece is" : `${p.needsSplit.length} kinds of piece are`} too big for every printer and {p.needsSplit.length === 1 ? "stays" : "stay"} out of the plan.</p>}
         </>
       )}
       <DialogActions>
