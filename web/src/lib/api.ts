@@ -173,6 +173,12 @@ export interface Plate {
   /** Kept as is through re-plans (P-8). */
   pinned: boolean;
   editedAt: string | null;
+  /** When its 3MF was last taken, and until when it's put off (PARSEC-P-39). */
+  downloadedAt?: string | null;
+  holdUntil?: string | null;
+  /** The pieces that failed, as places in `layout`, and what went wrong. */
+  failedAt?: number[] | null;
+  failReason?: FailReason | null;
   /** Plate page only: each piece's outline at 1:1, keyed `elem|down`, and how to judge a layout. */
   footprints?: Record<string, [number, number][][]>;
   scale?: number;
@@ -197,6 +203,8 @@ export interface DropOffLink {
   bytes: number;
   maxBytes: number;
 }
+
+export type FailReason = "lifted" | "stringy" | "snapped" | "supports" | "other";
 
 export interface PendingCheckIn {
   id: number;
@@ -346,6 +354,8 @@ export interface Session {
   authenticated: boolean;
   user?: { id: string; email: string; displayName: string };
   hasPassword?: boolean;
+  /** How they print (PARSEC-T-39.3): the plate's file from Bambu Studio, or started from here. */
+  printFrom?: "studio" | "app";
   totpEnrolled?: boolean;
   d3AuthLinked?: boolean;
   isAdmin?: boolean;

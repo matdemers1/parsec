@@ -56,6 +56,20 @@ function hexRgb(hex: string): [number, number, number] {
   return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 }
 
+/** Where a point of the model lands in the picture `rasterise` makes of `tris`, as fractions of its width and height. */
+export function projector(tris: Triangles, opts: Pick<RenderOptions, "size" | "height" | "view">): (p: [number, number, number]) => [number, number] {
+  const view = opts.view ?? THUMB_VIEW;
+  const b = bounds(apply(view, tris));
+  const W = opts.size, H = opts.height ?? opts.size;
+  const pad = 0.06 * W;
+  const k = Math.min((W - 2 * pad) / (b.size[0] || 1), (H - 2 * pad) / (b.size[1] || 1));
+  const ox = pad + (W - 2 * pad - b.size[0] * k) / 2, oy = pad + (H - 2 * pad - b.size[1] * k) / 2;
+  return (p) => {
+    const [x, y] = apply(view, new Float32Array(p));
+    return [(ox + (x - b.min[0]) * k) / W, (oy + (b.max[1] - y) * k) / H];
+  };
+}
+
 /** Render to RGBA pixels. Screen x right, y down; the view matrix maps model space so +z points at the viewer. */
 export function rasterise(tris: Triangles, opts: RenderOptions): Uint8ClampedArray {
   const ss = opts.supersample ?? 3;

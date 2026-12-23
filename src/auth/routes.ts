@@ -43,14 +43,14 @@ export const ROUTES: Record<string, RouteRule> = {
   // ---------- projects: what a project's own role allows is checked by the route ----------
   ...reads(
     "anyone",
-    "/api/project", "/api/overview", "/api/parts", "/api/queues", "/api/plates/:id", "/api/plates/:id/preview.bin", "/api/plates/:id/picture.png", "/api/colours", "/api/progress/pages", "/api/settings", "/api/renders/:file",
+    "/api/project", "/api/overview", "/api/parts", "/api/queues", "/api/plates/:id", "/api/plates/:id/preview.bin", "/api/plates/:id/picture.png", "/api/plates/:id/spots", "/api/colours", "/api/progress/pages", "/api/settings", "/api/renders/:file",
     "/api/stock", "/api/posts", "/api/timeline", "/api/photos/:file", "/api/steps", "/api/slicing", "/api/kits", "/api/hardware", "/api/sources", "/api/board", "/api/stages",
     "/api/projects", "/api/public/stats", "/api/materials", "/api/printer-library", "/api/filaments", "/api/invites/:token",
   ),
   // Needs edit in the project, which a role without projects.edit never has.
   ...reads("signed-in", "/api/events", "/api/plates/:id/3mf", "/api/uploads/:id", "/api/source-files", "/api/imports", "/api/imports/:id", "/api/imports/:id/plan", "/api/members", "/api/share-links"),
   ...reads("signed-in", "/files/stl/:name", "/files/thumbs/:name", "/files/booklet", "/files/booklet/page/:file", "/files/print-order"),
-  ...reads("signed-in", "/api/projects/setup", "/api/workspace", "/api/check-ins", "/api/dropoffs", "/api/jobs/:id", "/api/people"),
+  ...reads("signed-in", "/api/projects/setup", "/api/workspace", "/api/today", "/api/check-ins", "/api/dropoffs", "/api/jobs/:id", "/api/people"),
   ...reads("schedule.view", "/api/schedule"),
   "POST /api/projects": on("projects.create", "project.created"),
   "PUT /api/projects/order": on("projects.edit", "project.ordered"),
@@ -79,6 +79,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/plates/:id/send": on("printers.control", "plate.sent"),
   "POST /api/plates/:id/reprint": on("projects.edit", "plate.reprint"),
   "POST /api/plates/:id/check-in": on("projects.edit", "plate.checked_in"),
+  "POST /api/plates/:id/hold": on("projects.edit", "plate.changed"),
   "POST /api/plates/:id/dismiss": on("projects.edit", "plate.changed"),
   "PUT /api/plates/:id/layout": on("projects.edit", "plate.changed"),
   "POST /api/plates/:id/move": on("projects.edit", "plate.changed"),

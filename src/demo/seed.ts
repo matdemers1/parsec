@@ -257,7 +257,7 @@ PROJECTS.push(
  */
 function bigProject(): ProjectSpec {
   const AREAS = ["Keel", "Hull, port side", "Hull, starboard side", "Lower deck", "Cargo hold", "Engine room", "Boiler", "Propellers", "Rudder", "Main deck", "Railings", "Stairs", "Bridge", "Wheelhouse", "Cabins", "Windows", "Masts", "Rigging", "Cranes", "Lifeboats", "Funnels", "Lights", "Anchors", "Stand"];
-  const COLOURS = ["Black", "Jade White", "Gray", "Red", "Black", "Gray", "Jade White", "Blue Grey", "Brown", "Orange", "Cobalt Blue", "Gold"];
+  const COLOURS = ["Black", "Jade White", "Gray", "Red", "Black", "Gray", "Jade White", "Blue Gray", "Brown", "Orange", "Cobalt Blue", "Gold"];
   // `d` makes every section's a little different: the same bytes twice count as one file.
   const KINDS: { name: string; shape: (d: number) => Shape; qty: number }[] = [
     { name: "panel", shape: (d) => ({ box: [108 + d, 78, 14] }), qty: 40 },

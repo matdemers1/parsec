@@ -59,7 +59,7 @@ export function PartThumb({ elem, name, size = 56, className = "", v = "", base:
  * A still picture of a plate: its pieces on picture grey, or with `bed` where they print. A plate of a project you
  * can't open has none, so it shows its filament's colour.
  */
-export function PlatePicture({ plate, bed, className = "h-11 w-11 rounded-[11px]", dim }: { plate: { id: number; slug: string; hex?: string; project?: string; seq?: number } | null | undefined; bed?: boolean; className?: string; dim?: boolean }) {
+export function PlatePicture({ plate, bed, className = "h-11 w-11 rounded-[11px]", dim }: { plate: { id: number; slug: string; hex?: string | null; project?: string; seq?: number } | null | undefined; bed?: boolean; className?: string; dim?: boolean }) {
   const [failed, setFailed] = useState<number | null>(null);
   const show = plate?.slug && failed !== plate.id;
   return (

@@ -2,6 +2,7 @@ import { CONNECTION_NAME, ConnectionSettings, HostedPrintersNote } from "../comp
 import { BambuAccount } from "../components/BambuAccount.tsx";
 import { AlertsSettings } from "../components/AlertsSettings.tsx";
 import { HandsOnSettings } from "../components/HandsOnSettings.tsx";
+import { HowYouPrint } from "../components/HowYouPrint.tsx";
 import { PowerSettings } from "../components/PowerSettings.tsx";
 import { Relays } from "../components/Relays.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,7 +12,7 @@ import { Bar, Loading, Spinner } from "../components/bits.tsx";
 import { api, PLAN_BLURBS, type AccountPlan, type LibraryPrinter, type MyPrinter } from "../lib/api.ts";
 import { seesAdmin, useSession } from "../lib/session.tsx";
 import { useTheme, type Theme } from "../lib/theme.ts";
-import { PageHead, Panel, Pill } from "../components/ui.tsx";
+import { PageHead, Panel, Pill, SettingsCard } from "../components/ui.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { ACCESS_INFO, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
 import { BRAND, supportLine } from "../lib/brand.ts";
@@ -69,6 +70,9 @@ export default function Account() {
           {can("printers.manage") && caps.bambuCloud && <BambuAccount />}
           {can("printers.manage") && caps.relay && <Relays />}
           <AlertsSettings />
+          <SettingsCard id="print" title="How you print" note="Just for you. The other way stays in every plate's menu">
+            <HowYouPrint />
+          </SettingsCard>
           <HandsOnSettings />
           <PowerSettings />
           <Storage />

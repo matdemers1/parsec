@@ -8,7 +8,7 @@ import { previewPath } from "./library.ts";
 import { decodePaint, type PartPaint, type Tree } from "./paint.ts";
 import { decimate, encodePreview } from "./preview.ts";
 import type { PlateRow } from "./service.ts";
-import { mul, renderPng, rotX, rotZ } from "./render.ts";
+import { mul, projector, renderPng, rotX, rotZ } from "./render.ts";
 import { bounds, downRotation, fitMesh, orientedSize, readStl, type FitScale, type FitZones, type Triangles } from "./stl.ts";
 
 /**
@@ -185,6 +185,25 @@ function bedTriangles(bed: { x: number; y: number }): { tris: number[]; lines: n
   return { tris, lines };
 }
 
+/** The size and angle of a picture on the bed: from the front and a little to the side, as you'd stand at the printer. */
+const BED_SHOT = { size: 640, height: 460, view: mul(rotX(-Math.PI / 2 + 0.62), rotZ(-0.5)) };
+
+/**
+ * Where each piece sits in the picture `platePicture` draws on the bed, as fractions of its width and height, in the
+ * layout's order: what the plate check puts a button on (PARSEC-T-39.4).
+ */
+export async function plateSpots(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string; bed: { x: number; y: number } }): Promise<[number, number][] | null> {
+  const bin = await platePreview(sql, plate, opts);
+  if (!bin) return null;
+  const soup = soupFromPreview(readFileSync(bin));
+  const bed = bedTriangles(opts.bed).tris;
+  const tris = new Float32Array(soup.length + bed.length);
+  tris.set(soup);
+  tris.set(bed, soup.length);
+  const at = projector(tris, BED_SHOT);
+  return plate.layout.map((l) => at([l.x, l.y, l.h / 2]));
+}
+
 /**
  * A still picture of a plate: its pieces alone, or on their printer's bed. Drawn from the 3D copy above and kept beside
  * it, so a page can show dozens without drawing any in 3D.
@@ -210,11 +229,10 @@ export async function platePicture(sql: Sql, plate: PlateRow, opts: { filesDir: 
     tri.fill(palette.length + 1, n + 2);
   }
   const png = renderPng(tris, {
-    size: bed ? 640 : 320,
-    height: bed ? 460 : undefined,
+    size: 320,
+    view: BED_SHOT.view,
+    ...(bed ? BED_SHOT : {}),
     supersample: 2,
-    // From the front and a little to the side, as you'd stand at the printer.
-    view: mul(rotX(-Math.PI / 2 + 0.62), rotZ(-0.5)),
     colour: palette[0],
     colours: { palette: [...palette, "#3b3b3b", "#4c4c4c"], tri, flat: new Set([palette.length, palette.length + 1]) },
   });

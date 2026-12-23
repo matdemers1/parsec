@@ -89,7 +89,7 @@ export async function saveLayout(sql: Sql, project: Project, plateId: number, it
   const bad = problems(next.map((l) => ({ outline: place(fps.get(`${l.elem}|${l.down}`)!, l.x, l.y, l.rot, scale) })), pr.bed, pr.exclude, EDIT_MIN_GAP);
   if (bad.length) throw new LayoutProblem(bad);
   await sql.begin(async (tx) => {
-    await tx`update plates set layout = ${tx.json(next as never)}, pinned = true, edited_at = now() where id = ${p.id}`;
+    await tx`update plates set layout = ${tx.json(next as never)}, pinned = true, edited_at = now(), downloaded_at = null where id = ${p.id}`;
     await tx`insert into events (user_id, project_id, action, plate_id, before, after) values (${userId}, ${project.id}, 'plate_layout', ${p.id}, ${tx.json({ layout: p.layout } as never)}, ${tx.json({ pieces: next.length })})`;
   });
 }
@@ -161,7 +161,7 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
     const write = async (id: number, layout: LayoutItem[]) => {
       const t = totals(layout);
       await tx`update plates set layout = ${tx.json(layout as never)}, pieces = ${layout.length}, grams = ${t.grams}, seconds = ${t.seconds}, lego_colours = ${t.colours},
-        filament_grams = ${t.each}, pinned = true, edited_at = now() where id = ${id}`;
+        filament_grams = ${t.each}, pinned = true, edited_at = now(), downloaded_at = null where id = ${id}`;
       await tx`delete from plate_items where plate_id = ${id}`;
       for (const [elem, count] of t.items) await tx`insert into plate_items (plate_id, project_id, elem, count) values (${id}, ${project.id}, ${elem}, ${count})`;
     };
@@ -226,7 +226,7 @@ export async function movePlate(sql: Sql, project: Project, plateId: number, pri
     const [{ lo, hi }] = await tx<{ lo: number | null; hi: number | null }[]>`
       select min(position)::float as lo, max(position)::float as hi from plates where project_id = ${project.id} and printer_id = ${printerId} and status = 'queued'`;
     const position = at === "next" ? (lo ?? p.position) - 1 : (hi ?? p.position) + 1;
-    await tx`update plates set printer_id = ${printerId}, seq = ${seq}, position = ${position}, layout = ${tx.json(layout as never)}, pinned = true, edited_at = now() where id = ${p.id}`;
+    await tx`update plates set printer_id = ${printerId}, seq = ${seq}, position = ${position}, layout = ${tx.json(layout as never)}, pinned = true, edited_at = now(), downloaded_at = null where id = ${p.id}`;
     await tx`insert into events (user_id, project_id, action, plate_id, before, after) values (${userId}, ${project.id}, 'plate_printer', ${p.id},
       ${tx.json({ printerId: p.printer_id, seq: p.seq } as never)}, ${tx.json({ printerId, seq, at } as never)})`;
     return { id: p.id, printerId, printer: pr.name, seq };
@@ -242,6 +242,9 @@ export async function movePlate(sql: Sql, project: Project, plateId: number, pri
  */
 export async function followFilament(sql: Sql, projectId: number, elems: string[]) {
   if (!elems.length) return { recoloured: 0, unpinned: 0, printed: [] as string[] };
+  // A file taken before the change is the old colour: let the re-plan have those plates.
+  await sql`update plates p set downloaded_at = null, hold_until = null where p.project_id = ${projectId} and p.status = 'queued'
+    and exists (select 1 from plate_items i where i.plate_id = p.id and i.elem in ${sql(elems)})`;
   const kept = await sql<{ id: number; filament_code: string; codes: string[]; colours: string[] }[]>`
     select p.id, coalesce(array_to_string(p.filaments, '+'), p.filament_code) as filament_code,
       array_agg(distinct coalesce(array_to_string(pt.palette, '+'), pt.filament_code)) as codes, array_agg(distinct pt.colour) as colours

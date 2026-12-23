@@ -18,19 +18,21 @@ document.addEventListener("focusin", (e) => (lastFocus = e.target as HTMLElement
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
-const WIDTH = { sm: "sm:max-w-md", md: "sm:max-w-lg", lg: "sm:max-w-3xl" };
+const WIDTH = { sm: "sm:max-w-md", md: "sm:max-w-lg", lg: "sm:max-w-3xl", xl: "sm:max-w-[960px]" };
 
 /**
  * A window over the page: a sheet from the bottom on a phone, centred on a desktop, or a drawer from the right with
  * `side`. Keeps the keyboard inside, closes on Escape or a click outside (unless `busy`), and gives focus back.
  */
-export function Dialog({ title, sub, label, width = "md", side, busy, must, role = "dialog", onClose, children }: {
+export function Dialog({ title, sub, label, width = "md", side, bare, busy, must, role = "dialog", onClose, children }: {
   title: ReactNode;
   sub?: ReactNode;
   /** Its name for a screen reader, when `title` isn't plain text. */
   label?: string;
   width?: keyof typeof WIDTH;
   side?: boolean;
+  /** No header and no padding: the window draws its own (two panes, a picture). Its close button floats over it. */
+  bare?: boolean;
   /** Something is under way: it can't be closed until that ends. */
   busy?: boolean;
   /** It wants an answer: no close button, and Escape or a click outside does nothing. Its own buttons are the way out. */
@@ -97,22 +99,27 @@ export function Dialog({ title, sub, label, width = "md", side, busy, must, role
         aria-modal
         aria-label={label}
         aria-labelledby={label ? undefined : id}
-        className={`w-full overflow-y-auto border-edge-strong p-5 shadow-2xl outline-none ${side ? "h-full max-w-2xl border-l bg-surface-canvas" : `max-h-[90vh] rounded-t-2xl border bg-surface-raised pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-5 ${WIDTH[width]}`}`}
+        className={`relative w-full overflow-y-auto shadow-2xl outline-none ${bare ? "" : "border-edge-strong p-5"} ${side ? "h-full max-w-2xl border-l bg-surface-canvas" : `max-h-[94vh] rounded-t-[28px] bg-surface-raised sm:max-h-[90vh] sm:rounded-[28px] ${bare ? "pb-[env(safe-area-inset-bottom)] sm:pb-0" : "pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6"} ${WIDTH[width]}`}`}
       >
-        <div className="mb-4 flex items-start gap-3">
+        {bare && !must && (
+          <button type="button" className="icon-btn absolute right-4 top-4 z-10 rounded-full bg-surface-control text-fg-secondary" aria-label="Close" disabled={busy} onClick={onClose}>
+            <Icon name="close" className="h-4 w-4" />
+          </button>
+        )}
+        <div className={bare ? "sr-only" : "mb-4 flex items-start gap-3"}>
           <div className="min-w-0 flex-1 space-y-1">
             <h2 id={id} className="break-words text-lg font-semibold leading-snug">
               {title}
             </h2>
             {sub && <div className="text-sm text-fg-secondary">{sub}</div>}
           </div>
-          {!must && (
+          {!must && !bare && (
             <button type="button" className="icon-btn -mr-1.5 -mt-1" aria-label="Close" disabled={busy} onClick={onClose}>
               <Icon name="close" className="h-4 w-4" />
             </button>
           )}
         </div>
-        <div className="space-y-4">{children}</div>
+        {bare ? children : <div className="space-y-4">{children}</div>}
       </div>
     </div>,
     document.body,

@@ -3,7 +3,8 @@ import { Link, useParams } from "react-router-dom";
 import { Bar, Empty, Loading, PlateLink } from "../components/bits.tsx";
 import { CameraStill, LiveCamera } from "../components/Camera.tsx";
 import { Icon, PrintersTabs } from "../components/Layout.tsx";
-import { RecentJobs, SendPlateDialog, Timelapses, type SendablePlate } from "../components/printerJobs.tsx";
+import { StartWindow } from "../components/StartPlate.tsx";
+import { RecentJobs, Timelapses, type SendablePlate } from "../components/printerJobs.tsx";
 import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintButtons, SpeedControl, TemperaturesPanel, usePrinterCommand } from "../components/printerControls.tsx";
 import { clock, PageHead, Panel, Pill, ProjectDot, type Tone } from "../components/ui.tsx";
 import type { ScheduleSlot, WorkspacePrinter } from "../lib/api.ts";
@@ -93,7 +94,7 @@ function SendButton({ printer, live, plate, primary }: { printer: { id: number; 
         <Icon name="play" className="h-3.5 w-3.5" />
         Send
       </button>
-      {open && live && <SendPlateDialog printer={printer} live={live} plate={plate} onClose={() => setOpen(false)} />}
+      {open && live && <StartWindow printer={printer} live={live} plate={{ ...plate, slots: plate.slots?.map((x) => ({ code: "", ...x })) ?? null }} onClose={() => setOpen(false)} />}
     </>
   );
 }

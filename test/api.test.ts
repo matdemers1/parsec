@@ -304,6 +304,51 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect((await req(`/api/plates/${p.id}/failed`, { method: "POST", cookie })).status).toBe(200);
   });
 
+  it("Today: what's next, a taken 3MF, a plate put off, and why a print failed (PARSEC-P-39)", async () => {
+    expect((await req("/api/today")).status).toBe(401);
+    const day = await j(req("/api/today", { cookie }));
+    expect(day.days).toHaveLength(3);
+    expect(day.printers).toBeGreaterThan(0);
+
+    const p = await front("x1c");
+    const col = async () => (await sql<{ status: string; downloaded: boolean; held: boolean; failedAt: number[] | null; failReason: string | null }[]>`
+      select status, downloaded_at is not null as downloaded, hold_until is not null as held, failed_at as "failedAt", fail_reason as "failReason" from plates where id = ${p.id}`)[0];
+    // Taking the file marks the plate, and a re-plan leaves it alone: it may be on a printer already.
+    await sql`update plates set downloaded_at = now() where id = ${p.id}`;
+    await req("/api/plan", { method: "POST", cookie });
+    expect((await col())?.status).toBe("queued");
+
+    // Put off, up to two days, and taken back. Only by someone who can edit.
+    const hold = (until: string | null, more: object = { cookie }) => req(`/api/p/freighter/plates/${p.id}/hold`, { method: "POST", ...more, json: { until } });
+    expect((await hold(new Date(Date.now() + 3600_000).toISOString(), {})).status).toBe(401);
+    expect((await hold(new Date(Date.now() + 72 * 3600_000).toISOString())).status).toBe(400);
+    expect((await hold(new Date(Date.now() + 3600_000).toISOString())).status).toBe(200);
+    expect((await col()).held).toBe(true);
+    expect((await hold(null)).status).toBe(200);
+    expect((await col()).held).toBe(false);
+
+    await req(`/api/plates/${p.id}/start`, { method: "POST", cookie });
+    const done = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
+    const { items } = await j(req(`/api/plates/${p.id}`));
+    const answer = { outcome: "some", failed: [{ elem: items[0].elem, count: 1 }], at: [0], reason: "lifted" };
+    expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { ...answer, reason: "gremlins" } })).status).toBe(400);
+    expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: answer })).status).toBe(200);
+    expect(await col()).toMatchObject({ failedAt: [0], failReason: "lifted" });
+    // Everything back as it was for the tests after this one.
+    await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good", failed: [{ elem: items[0].elem, count: 0 }] } });
+    expect(await col()).toMatchObject({ failedAt: null, failReason: null });
+    expect((await req(`/api/events/${done.eventId}/undo`, { method: "POST", cookie })).status).toBe(200);
+    expect((await req(`/api/plates/${p.id}/failed`, { method: "POST", cookie })).status).toBe(200);
+  });
+
+  it("how you print is kept for you (PARSEC-T-39.3)", async () => {
+    expect((await j(req("/api/auth/session", { cookie }))).printFrom).toBe("studio");
+    expect((await req("/api/me", { method: "PATCH", cookie, json: { printFrom: "app" } })).status).toBe(200);
+    expect((await j(req("/api/auth/session", { cookie }))).printFrom).toBe("app");
+    expect((await req("/api/me", { method: "PATCH", cookie, json: { printFrom: "fax" } })).status).toBe(400);
+    await req("/api/me", { method: "PATCH", cookie, json: { printFrom: "studio" } });
+  });
+
   it("a scale change re-plans: 300% holds 14 part types out", async () => {
     const r = await j(req("/api/settings", { method: "PATCH", cookie, json: { scale: 3 } }));
     expect(r.needsSplit).toHaveLength(14);
@@ -1102,6 +1147,13 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
   it("the 3MF places every piece exactly where the layout says", async () => {
     const p = await plate(a);
     const res = await req(`${P}/plates/${a}/3mf`, { cookie: owner });
+    // Where every piece sits in the picture, for tapping the ones that failed (PARSEC-T-39.4).
+    const [{ pieces }] = await sql<{ pieces: number }[]>`select pieces from plates where id = ${a}`;
+    const { spots } = await j(req(`${P}/plates/${a}/spots`, { cookie: owner }));
+    expect(spots).toHaveLength(pieces);
+    expect(spots.flat().every((v: number) => v >= 0 && v <= 1)).toBe(true);
+    // Taken: it's probably printing from Bambu Studio, so the plate remembers (PARSEC-T-39.3).
+    expect((await sql`select 1 from plates where id = ${a} and downloaded_at is not null`).length).toBe(1);
     expect(res.status).toBe(200);
     const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
     const model = strFromU8(files["3D/3dmodel.model"]);

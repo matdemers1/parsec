@@ -163,9 +163,13 @@ async function loadedFilaments(sql: Sql, projectId: number, printerIds: number[]
   return loaded;
 }
 
-/** Plates a re-plan leaves alone (PARSEC-T-8.3): printing, done, pinned, or holding a pinned part. */
+/**
+ * Plates a re-plan leaves alone (PARSEC-T-8.3): printing, done, pinned, or holding a pinned part. Also one whose file
+ * was just taken, as it's probably being printed from Bambu Studio, and one put off to save a trip (PARSEC-P-39).
+ * Never null: it's used under `not` too, and `not null` would leave every plate in place beside its replacement.
+ */
 const KEPT = (projectId: number, tx: Sql) => tx`
-  p.project_id = ${projectId} and (p.status <> 'queued' or p.pinned
+  p.project_id = ${projectId} and (p.status <> 'queued' or p.pinned or coalesce(p.downloaded_at > now() - interval '3 hours', false) or coalesce(p.hold_until > now(), false)
     or exists (select 1 from plate_items i join parts pt on pt.project_id = i.project_id and pt.elem = i.elem where i.plate_id = p.id and pt.pinned))`;
 
 export interface ReplanResult {
@@ -322,6 +326,13 @@ export interface PlateRow {
   /** When someone said how the finished plate went; null on a done plate is waiting for an answer. */
   checked_at?: Date | null;
   outcome?: CheckInOutcome | null;
+  /** When its 3MF was last taken (PARSEC-T-39.3). */
+  downloaded_at?: Date | null;
+  /** Not started before then (PARSEC-T-39.1). */
+  hold_until?: Date | null;
+  /** The pieces that failed, as places in `layout`, and what went wrong (PARSEC-T-39.4). */
+  failed_at?: number[] | null;
+  fail_reason?: FailReason | null;
 }
 
 export type PlateAction = "start" | "done" | "failed";
@@ -343,18 +354,18 @@ export async function plateAction(sql: Sql, projectId: number, id: number, actio
       const [busy] = await tx<{ seq: number; project: string }[]>`
         select p.seq, pr.name as project from plates p join projects pr on pr.id = p.project_id where p.printer_id = ${p.printer_id} and p.status = 'printing'`;
       if (busy) throw new ConflictError(`plate ${busy.seq}${busy.project ? ` (${busy.project})` : ""} is already printing on this printer; finish or fail it first`);
-      await tx`update plates set status = 'printing', started_at = now() where id = ${id}`;
+      await tx`update plates set status = 'printing', started_at = now(), hold_until = null where id = ${id}`;
     } else if (action === "done") {
       if (p.status === "done") throw new ConflictError("plate is already done");
       // A fresh plate off the bed: the check-in asks how it went (PARSEC: print check-in).
-      await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now(), checked_at = null, outcome = null where id = ${id}`;
+      await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now(), checked_at = null, outcome = null, failed_at = null, fail_reason = null where id = ${id}`;
       await chargePlate(tx as unknown as Sql, id);
     } else {
       if (p.status !== "printing") throw new ConflictError("only a printing plate can fail");
       // Back to the front of the same queue.
       const [{ front }] = await tx<{ front: number | null }[]>`
         select min(position)::float as front from plates where project_id = ${projectId} and printer_id = ${p.printer_id} and status = 'queued'`;
-      await tx`update plates set status = 'queued', started_at = null, fail_count = fail_count + 1, position = ${(front ?? p.position) - 1} where id = ${id}`;
+      await tx`update plates set status = 'queued', started_at = null, downloaded_at = null, fail_count = fail_count + 1, position = ${(front ?? p.position) - 1} where id = ${id}`;
     }
     const [after] = await tx<PlateRow[]>`select * from plates where id = ${id}`;
     const [ev] = await tx<{ id: number }[]>`
@@ -423,27 +434,32 @@ async function markReprints(tx: Sql, projectId: number, plateId: number, items: 
 }
 
 export type CheckInOutcome = "good" | "some";
+export const FAIL_REASONS = ["lifted", "stringy", "snapped", "supports", "other"] as const;
+export type FailReason = (typeof FAIL_REASONS)[number];
 
 /**
  * How a finished plate went (PARSEC: print check-in). "good": every piece is fine. "some": the pieces in `failed`
  * (part and how many) came out unusable, so they're sent to print again, all in one re-plan. Answering again replaces
  * the last answer: a part left out of "failed" keeps the reprint it has; one given with 0 has it taken back, which
- * "good" may do too. Nothing re-plans when no count changes.
+ * "good" may do too. Nothing re-plans when no count changes. `more.at` says exactly which pieces (places in the
+ * plate's layout) and `more.reason` what went wrong, both optional.
  */
-export async function checkInPlate(sql: Sql, projectId: number, plateId: number, outcome: CheckInOutcome, failed: { elem: string; count: number }[], userId: string | null) {
+export async function checkInPlate(sql: Sql, projectId: number, plateId: number, outcome: CheckInOutcome, failed: { elem: string; count: number }[], userId: string | null, more: { at?: number[]; reason?: FailReason | null } = {}) {
   // Every part given is set as given, 0 included: changing an answer can take a part's reprint back.
   const items = failed;
   const any = items.some((f) => f.count > 0);
   if (outcome === "some" && !any) throw new ConflictError("say which pieces failed, or answer that it all went well");
   if (outcome === "good" && any) throw new ConflictError("some pieces are marked failed: answer 'some', or take them off");
   const label = await sql.begin(async (tx) => {
-    const [p] = await tx<{ status: string; seq: number }[]>`select status, seq from plates where id = ${plateId} and project_id = ${projectId} for update`;
+    const [p] = await tx<{ status: string; seq: number; layout: LayoutItem[] }[]>`select status, seq, layout from plates where id = ${plateId} and project_id = ${projectId} for update`;
     if (!p) throw new ConflictError("no such plate");
     if (p.status !== "done") throw new ConflictError(`plate is ${p.status}: check in once it's done`);
-    await tx`update plates set checked_at = now(), outcome = ${outcome} where id = ${plateId}`;
+    const at = any ? [...new Set(more.at ?? [])].filter((i) => i < p.layout.length) : [];
+    const reason = any ? (more.reason ?? null) : null;
+    await tx`update plates set checked_at = now(), outcome = ${outcome}, failed_at = ${at.length ? at : null}, fail_reason = ${reason} where id = ${plateId}`;
     // No plate_id, like a reprint: a check-in isn't a change to undo, and mustn't block undoing the plate's "done".
     await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'check_in',
-      ${tx.json({ plateId, plate: p.seq, outcome, failed: items.filter((f) => f.count > 0) })})`;
+      ${tx.json({ plateId, plate: p.seq, outcome, failed: items.filter((f) => f.count > 0), ...(reason ? { reason } : {}) })})`;
     return items.length ? markReprints(tx as unknown as Sql, projectId, plateId, items, userId) : null;
   });
   return { outcome, replan: label ? await replan(sql, projectId, userId, label) : null };

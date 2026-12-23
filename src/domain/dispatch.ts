@@ -18,6 +18,8 @@
  * 10. A shared printer is its owner's first (PARSEC-P-19, 8 Dec 2026): projects of people it's shared with ("guests")
  *     queue after every project of the owner's, late or not; among themselves rules 2-6 apply.
  *
+ * 11. A plate put off to save a trip (PARSEC-T-39.1) keeps its place and its printer waits for it.
+ *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
 
@@ -34,6 +36,10 @@ export interface DPlate {
   pieces: number;
   /** Its filament is short on the shelf: it waits (rule 5). */
   short: boolean;
+  /** Not started before then (ms): put off to save a trip (rule 11). */
+  notBefore?: number | null;
+  /** When its 3MF was last taken. */
+  downloadedAt?: string | null;
 }
 
 export interface Lane {
@@ -126,7 +132,8 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
       }
     }
     const plate = head(pick);
-    const start = input.startable ? input.startable(t) : t;
+    const ready = Math.max(t, plate.notBefore ?? 0);
+    const start = input.startable ? input.startable(ready) : ready;
     if (start >= until) break;
     pick.i++;
     const swap = filament !== null && plate.filamentCode !== filament;

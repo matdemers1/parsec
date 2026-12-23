@@ -7,7 +7,7 @@ import { useProject } from "../lib/project.tsx";
 import { projectColour } from "../lib/projectColour.ts";
 import { seesAdmin, useSession } from "../lib/session.tsx";
 import { TwoStep } from "../pages/Account.tsx";
-import { useWorkspace } from "../lib/workspace.ts";
+import { useToday } from "../lib/today.ts";
 import { AccountButton, Avatar, useWho } from "./Account.tsx";
 import { Dialog, dialogOpen } from "./dialog.tsx";
 import { needsYou, PrintersPanel, RailCards, usePrinterCards } from "./PrinterCards.tsx";
@@ -112,8 +112,8 @@ function readRail() {
 
 /** Things to do right now, for the number beside Today. */
 function useNow() {
-  const ws = useWorkspace();
-  return ws.data?.attention.filter((a) => ["ask", "checkin", "idle"].includes(a.kind) || (a.kind === "finishing" && a.severity === "warn")).length ?? 0;
+  // A plate whose file you've taken is on its way: it isn't counted.
+  return useToday().data?.todo.filter((t) => !t.taken).length ?? 0;
 }
 
 /**

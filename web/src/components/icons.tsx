@@ -1,5 +1,5 @@
 import {
-  Archive, ArrowLeft, ArrowLeftRight, ArrowRight, Bell, BookOpen, Bookmark, Bot, Box, CalendarDays, Camera, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, ChevronUp, Circle, CircleAlert, CircleCheck, CircleDashed, Clock, Cloud, Code, Copy, Cylinder, DoorOpen, Download, Droplet, Ellipsis, ExternalLink, Eye, Fan, Flag, FolderDown, FolderOpen, GripVertical, Hand, House, Inbox, Info, KeyRound, LayoutGrid, Library, Lightbulb, Link as LinkIcon, List, ListFilter, ListStart, Lock, LogIn, LogOut, Mail, Maximize2, Menu, MessageCircleWarning, Minus, Monitor, Moon, PackagePlus, PanelLeftClose, PanelLeftOpen, Pause, Pencil, Play, Plug, Plus, Printer, Repeat, RotateCcw, ScanBarcode, Search, Send, Settings, Share2, ShoppingCart, SlidersHorizontal, Sparkles, Square, Sun, Thermometer, Trash2, TriangleAlert, Truck, Undo2, Upload, User, UserPlus, Users, Wifi, Wrench, X,
+  Archive, ArrowLeft, ArrowLeftRight, ArrowRight, Bell, BookOpen, Bookmark, Bot, Box, CalendarDays, Camera, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, ChevronUp, Circle, CircleAlert, CircleCheck, CircleDashed, Clock, Cloud, Code, Coffee, Copy, Cylinder, DoorOpen, Download, Droplet, Ellipsis, ExternalLink, Eye, Fan, Flag, FolderDown, FolderOpen, GripVertical, Hand, House, Inbox, Info, KeyRound, LayoutGrid, Library, Lightbulb, Link as LinkIcon, List, ListFilter, ListStart, Lock, LogIn, LogOut, Mail, Maximize2, Menu, MessageCircleWarning, Minus, Monitor, Moon, PackagePlus, PanelLeftClose, PanelLeftOpen, Pause, Pencil, Play, Plug, Plus, Printer, Repeat, RotateCcw, ScanBarcode, Search, Send, Settings, Share2, ShoppingCart, SlidersHorizontal, Sparkles, Square, Sun, Thermometer, Trash2, TriangleAlert, Truck, Undo2, Upload, User, UserPlus, Users, Wifi, Wrench, X,
   type LucideIcon,
 } from "lucide-react";
 
@@ -26,6 +26,7 @@ const ICONS = {
   close: X,
   cloud: Cloud,
   code: Code,
+  coffee: Coffee,
   collapse: PanelLeftClose,
   copy: Copy,
   dashed: CircleDashed,

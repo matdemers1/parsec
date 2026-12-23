@@ -37,7 +37,8 @@ import Admin from "./pages/Admin.tsx";
 import NotFound from "./pages/NotFound.tsx";
 import Stock from "./pages/Stock.tsx";
 import Timeline from "./pages/Timeline.tsx";
-import { DropOffs, Schedule, WorkspaceHome } from "./pages/Workspace.tsx";
+import { Today } from "./pages/Today.tsx";
+import { DropOffs, Schedule } from "./pages/Workspace.tsx";
 import { PrinterPage, Printers } from "./pages/Printers.tsx";
 import { Stats } from "./pages/Stats.tsx";
 
@@ -90,7 +91,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route key={p} path={`/${p}`} element={<LegacyRedirect />} />
               ))}
               <Route element={<Layout />}>
-                <Route path="/" element={<WorkspaceHome />} />
+                <Route path="/" element={<Today />} />
                 <Route path="/p/:slug" element={<ProjectFrame />}>
                   {projectPages}
                 </Route>

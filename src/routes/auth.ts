@@ -290,13 +290,15 @@ export function authRoutes(oidc: () => OidcClient | null) {
     const due = c.get("twoFactorDue") ?? null;
     const m = await maintenanceState(sql);
     const [roleRow] = await sql<{ name: string }[]>`select r.name from users u join roles r on r.id = u.role where u.id = ${userId}`;
-    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; role: SiteRole }[]>`
-      select u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.role,
+    const [u] = await sql<{ email: string; display_name: string; totp: Date | null; has_password: boolean; linked: number; role: SiteRole; print_from: "studio" | "app" }[]>`
+      select u.print_from, u.email, u.display_name, c.totp_confirmed_at as totp, c.password_hash is not null as has_password, u.role,
         (select count(*)::int from identities i where i.user_id = u.id) as linked
       from users u left join credentials c on c.user_id = u.id where u.id = ${userId}`;
     return c.json({
       authenticated: true,
       user: { id: userId, email: u.email, displayName: u.display_name },
+      // How they like to print (PARSEC-T-39.3): the plate's file for Bambu Studio, or started from here.
+      printFrom: u.print_from,
       hasPassword: u.has_password === true,
       totpEnrolled: u.totp !== null,
       d3AuthLinked: u.linked > 0,

@@ -1,5 +1,5 @@
 import type { Sql } from "../db/index.ts";
-import { dispatch, type DPlate, type Lane, type Slot } from "./dispatch.ts";
+import { dispatch, type DispatchInput, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
 import { listProjects } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
@@ -44,6 +44,8 @@ interface PlateRow {
   grams: number;
   seconds: number;
   startedAt: Date | null;
+  holdUntil: Date | null;
+  downloadedAt: Date | null;
   /** A multi-colour plate's filaments in slot order (PARSEC-T-22.5); null for one colour. */
   slots: { code: string; name: string; hex: string }[] | null;
 }
@@ -51,7 +53,7 @@ interface PlateRow {
 async function plates(sql: Sql, where: ReturnType<Sql>, order: ReturnType<Sql>, limit?: number): Promise<PlateRow[]> {
   return sql<PlateRow[]>`
     select p.id, p.seq, p.printer_id as "printerId", pj.id as "projectId", pj.slug, pj.name as project, p.filament_code as "filamentCode",
-      coalesce(f.name, p.filament_code) as filament, coalesce(f.hex, '#888888') as hex, p.pieces, p.grams, p.seconds, p.started_at as "startedAt",
+      coalesce(f.name, p.filament_code) as filament, coalesce(f.hex, '#888888') as hex, p.pieces, p.grams, p.seconds, p.started_at as "startedAt", p.hold_until as "holdUntil", p.downloaded_at as "downloadedAt",
       (select json_agg(json_build_object('code', u.c, 'name', coalesce(ff.name, u.c), 'hex', coalesce(ff.hex, '#888888')) order by u.o)
         from unnest(p.filaments) with ordinality as u(c, o) left join filaments ff on ff.code = u.c) as slots
     from plates p join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code
@@ -64,7 +66,7 @@ const lateFor = (due: string | null, eta: string) => due !== null && new Date(et
 type Listed = Awaited<ReturnType<typeof listProjects>>[number];
 
 /** Each active project with its overview, stock and whether it will miss its due date. */
-async function health(sql: Sql, projects: Listed[]) {
+export async function health(sql: Sql, projects: Listed[]) {
   const out = new Map<number, { p: Listed; o: Awaited<ReturnType<typeof overview>>; short: Awaited<ReturnType<typeof projectStock>>; late: boolean; done: boolean }>();
   for (const p of projects) {
     const o = await overview(sql, p.id);
@@ -75,7 +77,7 @@ async function health(sql: Sql, projects: Listed[]) {
   return out;
 }
 
-type Health = Awaited<ReturnType<typeof health>>;
+export type Health = Awaited<ReturnType<typeof health>>;
 
 const brief = (p: PlateRow) => ({ id: p.id, seq: p.seq, projectId: p.projectId, slug: p.slug, project: p.project, filamentCode: p.filamentCode, filament: p.filament, hex: p.hex, slots: p.slots, pieces: p.pieces, grams: p.grams, hours: p.seconds / 3600 });
 const slotView = (s: Slot) => ({
@@ -97,6 +99,7 @@ const slotView = (s: Slot) => ({
   materialChange: s.materialChange,
   material: s.material,
   why: s.why,
+  downloadedAt: s.plate.downloadedAt ?? null,
   ...(s.waits ? { waits: true } : {}),
 });
 
@@ -104,7 +107,7 @@ const slotView = (s: Slot) => ({
  * Each of the user's printers: what's on it, when it's free, and what it prints after that across projects, by the
  * agreed rules (dispatch.ts), out to `horizonHours`.
  */
-async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number; countWaiting?: boolean }) {
+export async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number; countWaiting?: boolean; ignoreShort?: boolean }) {
   const printers = await userPrinters(sql, userId);
   const ids = printers.map((p) => p.id);
   const now = Date.now();
@@ -129,8 +132,8 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
   const ownedBy = (projectId: number, userId: string) => owners.has(`${projectId}:${userId}`);
   const printing = ids.length ? await plates(sql, sql`p.printer_id = any(${ids}::int[]) and p.status = 'printing'`, sql`p.printer_id`) : [];
   const live = ids.length
-    ? await sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; updated_at: Date }[]>`
-        select s.printer_id, s.connected, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.updated_at from printer_status s
+    ? await sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; state: string | null; updated_at: Date }[]>`
+        select s.printer_id, s.connected, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.state, s.updated_at from printer_status s
         where s.printer_id = any(${ids}::int[]) and exists (select 1 from printers w where w.id = s.printer_id and w.connection <> 'none')`
     : [];
   const liveBy = new Map(live.map((l) => [l.printer_id, l]));
@@ -173,11 +176,11 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
         first: x.p.runout,
         material: x.p.material,
         // A run-out plate finishes the spool that's in the AMS, whatever the shelf says.
-        plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, slots: q.slots, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: !x.p.runout && short.has(q.filamentCode) })),
+        plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, slots: q.slots, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: !opts.ignoreShort && !x.p.runout && short.has(q.filamentCode), notBefore: q.holdUntil?.getTime() ?? null, downloadedAt: q.downloadedAt?.toISOString() ?? null })),
       });
     }
     const spoolGrams = Math.max(1000, ...[...all.values()].map((x) => x.o.settings.spoolGrams ?? 1000));
-    const d = dispatch({
+    const input: DispatchInput = {
       startAt,
       loadedFilament: last?.filament_code ?? null,
       loadedMaterial: last ? (material.get(last.project_id) ?? last.material) : null,
@@ -187,11 +190,13 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
       spoolGrams,
       startable: startableBy.get(pr.ownerId),
       countWaiting: opts.countWaiting,
-    });
+    };
+    const d = dispatch(input);
     const started = now_?.startedAt ? now_.startedAt.getTime() : null;
     const progress = l?.connected && l.percent !== null ? l.percent / 100 : started && finishAt ? Math.min(0.99, Math.max(0, (now - started) / (finishAt - started))) : null;
     out.push({
       printer: pr,
+      input,
       live: l ?? null,
       printing: now_ ? { ...brief(now_), ...(all.has(now_.projectId) && (all.get(now_.projectId)!.p.role || all.get(now_.projectId)!.p.public || pr.access === "owner") ? {} : { slug: "", project: "Someone else's project" }), startedAt: now_.startedAt, finishAt: finishAt ? new Date(finishAt).toISOString() : null, progress, overdue } : null,
       freeAt: new Date(startAt).toISOString(),
@@ -203,10 +208,10 @@ async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHou
   return out;
 }
 
-type Timeline = Awaited<ReturnType<typeof timelines>>[number];
+export type Timeline = Awaited<ReturnType<typeof timelines>>[number];
 
 /** A printer's place in /printers/<ref>: its code, and for one shared with you its id too, as codes are only unique per owner. */
-const printerRef = (p: { id: number; code: string; access: string }) => (p.access === "owner" ? p.code : `${p.code}-${p.id}`);
+export const printerRef = (p: { id: number; code: string; access: string }) => (p.access === "owner" ? p.code : `${p.code}-${p.id}`);
 
 /**
  * Finish dates from the shared queues (PARSEC-T-16.8): each project finishes when its last plate does on the user's
@@ -217,7 +222,7 @@ const printerRef = (p: { id: number; code: string; access: string }) => (p.acces
  * Plates waiting for filament count too (PARSEC-T-38.4), after everything that can print now, as if the filament had
  * arrived by then; `needsFilament` says the date depends on it.
  */
-async function settleFinish(sql: Sql, userId: string, h: Health) {
+export async function settleFinish(sql: Sql, userId: string, h: Health) {
   for (let pass = 0; pass < 2; pass++) {
     const tl = await timelines(sql, userId, h, { horizonHours: 24 * 730, maxPlates: 5000, countWaiting: true });
     const ends = new Map<number, number>();

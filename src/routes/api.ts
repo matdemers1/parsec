@@ -10,7 +10,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
-import { platePicture, platePreview } from "../domain/platePreview.ts";
+import { platePicture, platePreview, plateSpots } from "../domain/platePreview.ts";
 import {
   colourReport,
   ConflictError,
@@ -21,7 +21,7 @@ import {
   projectModel,
   replan,
   reprintPieces,
-  checkInPlate,
+  checkInPlate, FAIL_REASONS,
   pendingCheckIns,
   setProjectMaterial,
   undo,
@@ -85,6 +85,7 @@ import { SendInput, sendRefusal, startSend, nozzleMapFor } from "../domain/sendP
 import { attachRelayPrinter, createPairing, detachRelayPrinter, listRelays, renameRelay, revokeRelay } from "../domain/relay.ts";
 import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn } from "../domain/handsOn.ts";
 import { powerRate } from "../domain/stats.ts";
+import { holdPlate, today } from "../domain/today.ts";
 import { alertSettings, parseBarkUrl, saveAlertSettings, sendBark, sendWeb, vapidKeys } from "../domain/alerts.ts";
 import { downloadFromPrinter, listTimelapses, safeName } from "../domain/printerFiles.ts";
 import { backendFromEnv } from "../domain/slicing.ts";
@@ -157,6 +158,12 @@ const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: stri
   failCount: p.fail_count,
   /** Kept as is through re-plans (PARSEC-T-8.3); edited by hand in the plate editor. */
   pinned: p.pinned,
+  /** When its 3MF was last taken, and until when it's put off (PARSEC-P-39). */
+  downloadedAt: p.downloaded_at ?? null,
+  holdUntil: p.hold_until ?? null,
+  /** Which pieces failed (places in the layout) and why, when someone said. */
+  failedAt: p.failed_at ?? null,
+  failReason: p.fail_reason ?? null,
   editedAt: p.edited_at,
   startedAt: p.started_at,
   doneAt: p.done_at,
@@ -506,10 +513,23 @@ function projectRoutes() {
       .object({
         outcome: z.enum(["good", "some"]),
         failed: z.array(z.object({ elem: z.string().min(1).max(40), count: z.number().int().min(0) })).max(500).default([]),
+        // Which pieces exactly (their places in the plate's layout) and what went wrong; both optional (PARSEC-T-39.4).
+        at: z.array(z.number().int().min(0)).max(2000).optional(),
+        reason: z.enum(FAIL_REASONS).nullable().optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!b.success) return c.json({ error: "send outcome (good or some) and, for some, failed: [{elem, count}]" }, 400);
-    return c.json(await checkInPlate(sql, pid(c), Number(param(c, "id")), b.data.outcome, b.data.failed, uid(c)));
+    return c.json(await checkInPlate(sql, pid(c), Number(param(c, "id")), b.data.outcome, b.data.failed, uid(c), { at: b.data.at, reason: b.data.reason }));
+  });
+
+  /** Don't start this plate before `until` (within two days), so it joins the next visit; null takes it back (PARSEC-T-39.1). */
+  r.post("/plates/:id/hold", editOrHost, async (c) => {
+    const b = z.object({ until: z.string().datetime().nullable() }).safeParse(await c.req.json().catch(() => null));
+    if (!b.success) return c.json({ error: "send until: a time, or null" }, 400);
+    const until = b.data.until ? new Date(b.data.until) : null;
+    if (until && (until.getTime() < Date.now() || until.getTime() > Date.now() + 48 * 3600_000)) return c.json({ error: "put it off by two days at most" }, 400);
+    if (!(await holdPlate(sql, pid(c), Number(param(c, "id")), until))) return c.json({ error: "only a plate that hasn't started can wait" }, 409);
+    return c.json({ ok: true });
   });
 
   /** "It printed fine": dismiss the watcher's question about this plate. */
@@ -539,6 +559,8 @@ function projectRoutes() {
     if (!p) return c.json({ error: "no such plate" }, 404);
     const dirs = projectDirs(c.get("project"));
     const f = await plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE });
+    // Taken to print from Bambu Studio: Today says so, and a re-plan leaves it alone for a few hours (PARSEC-T-39.3).
+    if (p.status === "queued") await sql`update plates set downloaded_at = now() where id = ${p.id} and status = 'queued'`;
     return sendFile(c, f.path, "model/3mf", f.name, "private, no-store");
   });
 
@@ -562,6 +584,16 @@ function projectRoutes() {
     const path = await platePicture(sql, p, { filesDir: dirs.files, dataDir: dirs.data, bed });
     if (!path) return c.json({ error: "no pieces to show" }, 404);
     return sendFile(c, path, "image/png", undefined, "private, max-age=600");
+  });
+
+  /** Where each piece sits in that picture on the bed, as fractions of it, in the layout's order (PARSEC-T-39.4). */
+  r.get("/plates/:id/spots", pub, async (c) => {
+    const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
+    if (!p) return c.json({ error: "no such plate" }, 404);
+    const dirs = projectDirs(c.get("project"));
+    const [bed] = await sql<{ x: number; y: number }[]>`select bed_x::float as x, bed_y::float as y from printers where id = ${p.printer_id}`;
+    const spots = await plateSpots(sql, p, { filesDir: dirs.files, dataDir: dirs.data, bed });
+    return spots ? c.json({ spots }) : c.json({ error: "no pieces to show" }, 404);
   });
 
   /**
@@ -1211,9 +1243,12 @@ function accountRoutes() {
     return c.json({ ok: true });
   });
 
-  /** Finished plates waiting to be checked, in every project this person edits (print check-in). */
+  /** Every drop-off link of the projects you own (PARSEC-T-45.3). */
   r.get("/dropoffs", requireUser, async (c) => c.json({ links: await myShareLinks(sql, c.get("userId")!, config.secretKey) }));
+  /** Finished plates waiting to be checked, in every project this person edits (print check-in). */
   r.get("/check-ins", requireUser, async (c) => c.json({ plates: await pendingCheckIns(sql, c.get("userId")!) }));
+  /** Today (PARSEC-T-39.1): what needs you now, the visits to the printers over the next days, what to have ready. */
+  r.get("/today", requireUser, async (c) => c.json(await today(sql, c.get("userId")!)));
   /** The workshop at a glance (PARSEC-T-16.3): your projects, your printers, and what needs you next. */
   r.get("/workspace", requireUser, async (c) => c.json(await workspace(sql, c.get("userId")!)));
 
@@ -1925,8 +1960,11 @@ function accountRoutes() {
 
   /** Your own name (PARSEC-T-34.6). */
   r.patch("/me", requireUser, async (c) => {
-    const b = z.object({ displayName: z.string().trim().max(80) }).safeParse(await body(c));
+    const b = z.object({ displayName: z.string().trim().max(80).optional(), printFrom: z.enum(["studio", "app"]).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
+    // How they like to print: the file for Bambu Studio, or started from here (PARSEC-T-39.3).
+    if (b.data.printFrom) await sql`update users set print_from = ${b.data.printFrom} where id = ${c.get("userId")!}`;
+    if (b.data.displayName === undefined) return c.json({ ok: true, printFrom: b.data.printFrom });
     const [cur] = await sql<{ display_name: string }[]>`select display_name from users where id = ${c.get("userId")!}`;
     await sql`update users set display_name = ${b.data.displayName} where id = ${c.get("userId")!}`;
     await audit(sql, { actorId: c.get("userId"), action: "user.renamed", targetUserId: c.get("userId"), detail: { from: cur?.display_name ?? "", to: b.data.displayName } });

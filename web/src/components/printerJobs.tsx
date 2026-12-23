@@ -1,15 +1,14 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { hours, plateNo } from "../lib/format.ts";
-import { gramsLeft, gramsText, printerRef, usePrintersLive, type AmsTray, type PrinterLive, type Telemetry } from "../lib/printers.ts";
-import { useToast } from "../lib/toast.tsx";
+import { printerRef, usePrintersLive, type Telemetry } from "../lib/printers.ts";
 import { Icon } from "./Layout.tsx";
 import { CloudPrintDialog } from "./printerConnection.tsx";
+import { StartWindow } from "./StartPlate.tsx";
 import { clock, dayMonth, Panel, Pill, type Tone } from "./ui.tsx";
 import { BRAND } from "../lib/brand.ts";
-import { Check, Dialog, DialogActions, Switch } from "./dialog.tsx";
 
 /**
  * Sending a plate to its printer, the printer's job history and its timelapses (PARSEC-T-17.5).
@@ -28,206 +27,6 @@ export interface SendablePlate {
   supports?: string[];
   /** A multi-colour plate's filaments in slot order (PARSEC-T-22.5); each needs its own tray. */
   slots?: { name: string; hex: string }[] | null;
-}
-
-type Tray = { unit: number; slot: number } | "external";
-const SEND_STEPS = [
-  ["slicing", "Slicing"],
-  ["uploading", "Uploading to the printer"],
-  ["starting", "Starting the print"],
-  ["sent", "Printing"],
-] as const;
-
-/** Colour distance, to guess which loaded spool is the plate's filament. */
-const dist = (a: string, b: string) => {
-  const p = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const [x, y] = [p(a), p(b)];
-  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
-};
-
-export function SendPlateDialog({ printer, live, plate, onClose }: { printer: { id: number; name: string }; live: PrinterLive; plate: SendablePlate; onClose: () => void }) {
-  const t = live.telemetry!;
-  const qc = useQueryClient();
-  const toast = useToast();
-  const loaded: { tray: Tray; label: string; t: AmsTray }[] = [
-    ...t.ams.units.flatMap((u) => u.trays.filter((x) => !x.empty).map((x) => ({ tray: { unit: u.id, slot: x.slot } as Tray, label: `${u.name}${u.nozzle ? ` (${u.nozzle} nozzle)` : ""} · slot ${x.slot + 1}`, t: x }))),
-    ...(t.ams.external && !t.ams.external.empty ? [{ tray: "external" as Tray, label: "External spool", t: t.ams.external }] : []),
-  ];
-  // A tray for each of the plate's filaments, guessed by colour, no tray twice (PARSEC-T-22.5).
-  const want = plate.slots?.length ? plate.slots : [{ name: plate.filament, hex: plate.hex }];
-  const [picks, setPicks] = useState<number[]>(() => {
-    const taken = new Set<number>();
-    return want.map((w) => {
-      const free = loaded.map((l, i) => ({ l, i })).filter(({ l, i }) => !taken.has(i) && (want.length === 1 || l.tray !== "external"));
-      const best = free.sort((a, b) => (a.l.t.colour ? dist(a.l.t.colour, w.hex) : 999) - (b.l.t.colour ? dist(b.l.t.colour, w.hex) : 999))[0];
-      if (best) taken.add(best.i);
-      return best ? best.i : -1;
-    });
-  });
-  const [bedClear, setBedClear] = useState(false);
-  const [bedLeveling, setBedLeveling] = useState(true);
-  const [flowCali, setFlowCali] = useState(false);
-  const [timelapse, setTimelapse] = useState(!!t.camera.timelapse);
-  const [sendId, setSendId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const send = useQuery({
-    queryKey: ["printers", printer.id, "send", sendId],
-    queryFn: () => api<{ status: string; error: string | null }>(`/api/printers/${printer.id}/sends/${sendId}`),
-    enabled: sendId !== null,
-    refetchInterval: (q) => (q.state.data && ["sent", "failed"].includes(q.state.data.status) ? false : 1500),
-  });
-  const status = send.data?.status;
-  useEffect(() => {
-    if (status === "sent") {
-      toast({ text: `${plate.project} ${plateNo(plate.seq)} is on ${printer.name}.`, tone: "good" });
-      void qc.invalidateQueries();
-    }
-  }, [status, plate, printer.name, qc, toast]);
-  const idle = !["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
-  const card = cardProblem(t.storage, printer.name);
-  const chosen = picks.map((i) => loaded[i]);
-  const ready = chosen.every(Boolean) && new Set(picks).size === picks.length;
-  const go = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api<{ sendId: number }>(`/api/p/${plate.slug}/plates/${plate.id}/send`, { method: "POST", json: { bedClear: true, tray: chosen[0].tray, ...(want.length > 1 ? { trays: chosen.map((c) => c.tray) } : {}), bedLeveling, flowCali, timelapse } });
-      setSendId(r.sendId);
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  };
-  const step = SEND_STEPS.findIndex(([s]) => s === status);
-  return (
-    <Dialog title={`Send ${plateNo(plate.seq)} to ${printer.name}`} busy={busy && sendId === null} onClose={onClose}>
-        <div className="flex items-center gap-3 rounded-lg bg-surface-sunken px-3 py-2.5 text-sm">
-          <span className="h-4 w-4 shrink-0 rounded-full filament-edge" style={{ background: plate.hex }} />
-          <div className="min-w-0">
-            <div className="truncate font-medium">{plate.project}</div>
-            <div className="text-xs text-fg-muted">
-              {plate.filament} · {plate.pieces} {plate.pieces === 1 ? "piece" : "pieces"} · {hours(plate.hours)}
-            </div>
-          </div>
-        </div>
-        {sendId === null ? (
-          <>
-            <div className="space-y-2">
-              <div className="label">Before it starts</div>
-              <Check checked={bedClear} onChange={setBedClear} label="The bed is clear and the plate is in place" />
-              {plate.supports && (
-                <div className="flex items-center gap-2 text-sm text-fg-secondary">
-                  <Icon name="check" className="h-4 w-4" />
-                  {plate.supports.length ? `Supports on for ${plate.supports.join(", ")}` : "No supports"}
-                </div>
-              )}
-              {card && (
-                <div className="flex items-start gap-2 text-sm text-status-bad">
-                  <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0" />
-                  {card}
-                </div>
-              )}
-              <div className={`flex items-center gap-2 text-sm ${idle ? "text-fg-secondary" : "text-status-bad"}`}>
-                <Icon name={idle ? "check" : "alert"} className="h-4 w-4" />
-                {idle ? `${printer.name} is free` : `${printer.name} is busy with a print`}
-              </div>
-            </div>
-            <div className="space-y-2">
-              <div className="label">{want.length > 1 ? `Filaments (${want.length})` : "Filament"}</div>
-              {loaded.length === 0 ? (
-                <p className="text-sm text-status-bad">Nothing is loaded on {printer.name}.</p>
-              ) : (
-                want.map((w, k) => (
-                  <div key={k} className="space-y-1">
-                    {want.length > 1 && (
-                      <div className="flex items-center gap-2 text-xs text-fg-secondary">
-                        <span className="h-3 w-3 rounded-full filament-edge" style={{ background: w.hex }} /> {k + 1}. {w.name}
-                      </div>
-                    )}
-                    <select
-                      value={picks[k]}
-                      onChange={(e) => setPicks(picks.map((x, j) => (j === k ? Number(e.target.value) : x)))}
-                      aria-label={want.length > 1 ? `Which spool prints ${w.name}` : "Which spool prints it"}
-                      className="input"
-                    >
-                      {picks[k] === -1 && <option value={-1}>Pick a spool…</option>}
-                      {loaded.map((l, i) =>
-                        want.length > 1 && l.tray === "external" ? null : (
-                          <option key={i} value={i}>
-                            {l.label}: {l.t.brand ?? l.t.type ?? "untagged spool"}
-                            {l.t.remain !== null ? ` · ${l.t.remain}% left (${gramsText(gramsLeft(l.t)!)})` : ""}
-                          </option>
-                        ),
-                      )}
-                    </select>
-                    {chosen[k]?.t.colour && (
-                      <div className="flex items-center gap-2 text-xs text-fg-muted">
-                        <span className="h-3 w-3 rounded-full filament-edge" style={{ background: chosen[k].t.colour! }} /> loaded · plate wants
-                        <span className="h-3 w-3 rounded-full filament-edge" style={{ background: w.hex }} /> {w.name}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-              {want.length > 1 && new Set(picks).size !== picks.length && <p className="text-xs text-status-bad">Each filament needs its own spool.</p>}
-            </div>
-            <div className="space-y-2.5">
-              <div className="label">Options</div>
-              {(
-                [
-                  ["Bed levelling", bedLeveling, setBedLeveling, null],
-                  ["Flow calibration", flowCali, setFlowCali, "A few extra minutes; usually off for a filament you've used before"],
-                  ["Timelapse", timelapse, setTimelapse, null],
-                ] as const
-              ).map(([label, v, set, sub]) => (
-                <div key={label} className="flex items-center gap-3">
-                  <div className="flex-1">
-                    <div className="text-sm">{label}</div>
-                    {sub && <div className="text-xs text-fg-muted">{sub}</div>}
-                  </div>
-                  <Switch on={v} onChange={set} label={label} />
-                </div>
-              ))}
-            </div>
-            {error && <p className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">{error}</p>}
-            <DialogActions note={`${BRAND.name} slices it, puts it on the printer over the LAN, then starts it.`}>
-              <button className="btn-ghost" onClick={onClose}>
-                Cancel
-              </button>
-              <button className="btn-primary" disabled={!bedClear || !idle || !!card || !ready || busy} onClick={() => void go()}>
-                <Icon name="play" className="h-4 w-4" />
-                Send and start
-              </button>
-            </DialogActions>
-          </>
-        ) : (
-          <>
-            <ol className="space-y-2">
-              {SEND_STEPS.map(([s, label], i) => {
-                const done = status === "sent" || (step > i && status !== "failed");
-                const now = step === i && status !== "sent";
-                return (
-                  <li key={s} className={`flex items-center gap-3 text-sm ${done ? "text-fg" : now ? "font-medium text-fg" : "text-fg-muted"}`}>
-                    <span className={`grid h-5 w-5 place-items-center rounded-full ${done ? "bg-status-good/20 text-status-good" : now ? "bg-accent-teal text-fg-on-accent" : "bg-surface-sunken"}`}>
-                      {done ? <Icon name="check" className="h-3 w-3" /> : now ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" /> : null}
-                    </span>
-                    {label}
-                  </li>
-                );
-              })}
-            </ol>
-            {status === "failed" && <p className="rounded-lg border border-status-bad/40 bg-status-bad/10 px-3 py-2 text-sm text-status-bad">Not sent: {send.data?.error}</p>}
-            {status === "slicing" && <p className="text-xs text-fg-muted">Slicing can take a few minutes for a full plate. You can close this; it carries on.</p>}
-            <DialogActions>
-              <button className="btn-ghost" onClick={onClose}>
-                {status === "sent" || status === "failed" ? "Close" : "Close, keep going"}
-              </button>
-            </DialogActions>
-          </>
-        )}
-    </Dialog>
-  );
 }
 
 interface Job {
@@ -433,7 +232,7 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
           Send to {printer.name}
         </button>
         {why && <span className="order-last basis-full text-right text-xs text-fg-muted">{why}</span>}
-        {open && mine && <SendPlateDialog printer={printer} live={mine} plate={plate} onClose={() => setOpen(false)} />}
+        {open && mine && <StartWindow printer={printer} live={mine} plate={{ ...plate, slots: plate.slots?.map((x) => ({ code: "", ...x })) ?? null }} onClose={() => setOpen(false)} />}
       </>
     );
   return (
@@ -457,7 +256,7 @@ export function PlateSendPanel({ plate, printer, compact = false }: { plate: Sen
         <Icon name="play" className="h-4 w-4" />
         Send to {printer.name}
       </button>
-      {open && mine && <SendPlateDialog printer={printer} live={mine} plate={plate} onClose={() => setOpen(false)} />}
+      {open && mine && <StartWindow printer={printer} live={mine} plate={{ ...plate, slots: plate.slots?.map((x) => ({ code: "", ...x })) ?? null }} onClose={() => setOpen(false)} />}
     </div>
   );
 }
