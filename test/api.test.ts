@@ -23,7 +23,7 @@ import { serialProbe } from "../src/domain/printers.ts";
 import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
 import { decodePreview } from "../src/shared/preview.ts";
-import { bambuProject, box } from "./helpers.ts";
+import { bambuProject, paintedProject, box } from "./helpers.ts";
 import { projectDirs } from "../src/domain/projects.ts";
 import { place, problems } from "../src/shared/geom.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
@@ -2132,7 +2132,7 @@ describe("the guided New project flow (PARSEC-T-6.7)", () => {
     expect(colours.every((c) => /^#[0-9A-F]{6}$/.test(c as string))).toBe(true);
 
     // The plates it would make, before anything is planned for real.
-    const plan = await j(req(`${P}/imports/${d.id}/plan`, { cookie: owner }));
+    const plan = await j(req(`${P}/imports/${d.id}/plan?outlines=1`, { cookie: owner }));
     expect(plan.plates.length).toBeGreaterThan(0);
     expect(plan.printers.length).toBeGreaterThan(0);
     const pieces = plan.plates.reduce((a: number, x: { pieces: number }) => a + x.pieces, 0);
@@ -2161,6 +2161,77 @@ describe("the guided New project flow (PARSEC-T-6.7)", () => {
     // A created project can't be thrown away through the flow, nor finished twice.
     expect((await req(`${P}/setup`, { method: "DELETE", cookie: owner })).status).toBe(403);
     expect((await req(`${P}/setup/finish`, { method: "POST", cookie: owner, json: {} })).status).toBe(409);
+  });
+
+  it("promises the date it ends up with, moves nobody else's plates, and takes its address from its last name (PARSEC-T-42.1)", async () => {
+    const p = await j(req("/api/projects", { method: "POST", cookie: owner, json: { name: "deer final v3", setup: true } }));
+    const P = `/api/p/${p.slug}`;
+    const up = await j(req(`${P}/source-files?name=badge.3mf`, { method: "POST", cookie: owner, body: paintedProject() }));
+    const d = await j(req(`${P}/imports`, { method: "POST", cookie: owner, json: { paths: [up.path] } }));
+    const I = `${P}/imports/${d.id}`;
+    const everyPlate = () => sql`select id, project_id, printer_id, position, status, filament_code, seq from plates order by id`;
+    const before = await everyPlate();
+    const plan = await j(req(`${I}/plan`, { cookie: owner }));
+    expect(await everyPlate()).toEqual(before);
+    expect((await sql<{ setup: boolean }[]>`select setup from projects where id = ${p.id}`)[0].setup).toBe(true);
+    expect(plan.now).toBeNull();
+    expect(plan.footprints).toBeUndefined();
+    expect(plan.plates.every((x: { added: boolean }) => x.added)).toBe(true);
+    expect(Date.parse(plan.finish)).toBeGreaterThan(Date.now());
+    const need = plan.filaments.reduce((a: number, f: { grams: number }) => a + f.grams, 0);
+    expect(need).toBeCloseTo(plan.plates.reduce((a: number, x: { grams: number }) => a + x.grams, 0), 0);
+
+    // A picture of a plate that isn't saved anywhere.
+    const first = plan.plates[0];
+    const pic = await req(`${I}/picture`, { method: "POST", cookie: owner, json: { printerId: first.printerId, filaments: (first.filaments ?? [first.filament]).map((f: { code: string }) => f.code), layout: first.layout } });
+    expect(pic.headers.get("content-type")).toBe("image/png");
+    expect((await req(`${I}/picture`, { method: "POST", json: {} })).status).toBe(401);
+
+    // One of the file's colours to another filament: the painted badge's slot follows, and so does the plain cube.
+    type P = { name: string; elem: string; filament: string; palette: { code: string }[] | null; sourceColour: string; sourcePalette: string[] | null; supports: boolean; fixedDown: boolean };
+    const parts = async (): Promise<P[]> => (await j(req(I, { cookie: owner }))).parts;
+    const badge = (await parts()).find((x) => x.sourcePalette)!;
+    const cube = (await parts()).find((x) => !x.sourcePalette)!;
+    expect(badge.sourcePalette).toContain(cube.sourceColour);
+    const at = badge.sourcePalette!.indexOf(cube.sourceColour);
+    const set = (filaments: unknown[]) => req(I, { method: "PATCH", cookie: owner, json: { filaments } });
+    expect((await set([{ colour: cube.sourceColour, code: "10200" }])).status).toBe(200);
+    expect((await parts()).find((x) => x.elem === cube.elem)!.filament).toBe("10200");
+    expect((await parts()).find((x) => x.elem === badge.elem)!.palette![at].code).toBe("10200");
+    // All of it in one, then one colour of the badge back on its own.
+    expect((await set([{ code: "10101" }])).status).toBe(200);
+    expect((await parts()).every((x) => x.filament === "10101" && x.palette === null)).toBe(true);
+    expect((await set([{ elems: [badge.elem], slot: at + 1, code: "10200" }])).status).toBe(200);
+    expect((await parts()).find((x) => x.elem === badge.elem)!.palette!.map((x) => x.code)).toEqual(badge.sourcePalette!.map((_, i) => (i === at ? "10200" : "10101")));
+    expect((await set([{ code: "nope" }])).status).toBe(403);
+    expect((await set([{ elems: [cube.elem], slot: 4, code: "10200" }])).status).toBe(403);
+    // How one prints, and whom to thank.
+    expect((await req(`${I}/parts/${encodeURIComponent(cube.elem)}`, { method: "PATCH", cookie: owner, json: { supports: true, noBrim: true } })).status).toBe(200);
+    expect((await parts()).find((x) => x.elem === cube.elem)).toMatchObject({ supports: true, noBrim: true });
+    expect((await req(I, { method: "PATCH", cookie: owner, json: { source: { url: "https://example.com/badge", designer: "Someone" } } })).status).toBe(200);
+
+    // Another filament: colours are matched again from the file.
+    expect((await req(`${P}/project`, { method: "PATCH", cookie: owner, json: { name: "Deer badge", material: "petg-hf" } })).status).toBe(200);
+    expect((await parts()).every((x) => /^33/.test(x.filament))).toBe(true);
+
+    const last = await j(req(`${I}/plan`, { cookie: owner }));
+    const made = await j(req(`${P}/setup/finish`, { method: "POST", cookie: owner, json: { importId: d.id } }));
+    expect(made).toEqual({ slug: "deer-badge", plates: last.platesLeft });
+    const o = await j(req(`/api/p/${made.slug}/overview`, { cookie: owner }));
+    expect(Math.abs(Date.parse(o.eta.date) - Date.parse(last.finish))).toBeLessThan(60_000);
+    expect((await req(I, { method: "PATCH", cookie: owner, json: { source: null } })).status).toBe(404);
+
+    // More files for it: the date beside the one it has now, and only the new pieces' filament.
+    const Q = `/api/p/${made.slug}`;
+    const more = await j(req(`${Q}/source-files?name=deer.3mf`, { method: "POST", cookie: owner, body: bambuProject() }));
+    const add = await j(req(`${Q}/imports`, { method: "POST", cookie: owner, json: { paths: [more.path] } }));
+    const added = await j(req(`${Q}/imports/${add.id}/plan`, { cookie: owner }));
+    expect(added.now.plates).toBe(last.platesLeft);
+    expect(Math.abs(Date.parse(added.now.finish) - Date.parse(o.eta.date))).toBeLessThan(60_000);
+    expect(Date.parse(added.finish)).toBeGreaterThanOrEqual(Date.parse(added.now.finish) - 60_000);
+    expect(added.platesLeft).toBeGreaterThan(last.platesLeft);
+    expect(added.plates.some((x: { added: boolean }) => x.added)).toBe(true);
+    expect((await sql`select 1 from plates where project_id = ${p.id} and status = 'queued'`).length).toBe(last.platesLeft);
   });
 
   it("cancelling deletes the project and its uploads", async () => {

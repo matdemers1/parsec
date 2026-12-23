@@ -28,7 +28,7 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 |---|---|
 | `GET /api/projects` | Projects you can see: `slug`, `name`, `kind`, `public`, `material`, `role` |
 | `POST /api/projects` | `{ name, public?, printerIds?, material? }` → `{ id, slug, name, material }`. Gets all your printers unless you list ids. `material` is `"pla-basic"` (default), `"petg-hf"` or any line in `GET /api/materials`, by key or name (`"bambu-pla-matte"`, `"Bambu PLA Matte"`) |
-| `GET /api/projects/setup` | Projects you're still setting up in the guided New project flow (made with `setup: true` on `POST /api/projects`): hidden from lists and visitors until `POST /api/p/<slug>/setup/finish` `{ importId? }` commits the import and creates it; `DELETE /api/p/<slug>/setup` throws one away with its uploads |
+| `GET /api/projects/setup` | Projects you're still setting up in the guided New project flow (made with `setup: true` on `POST /api/projects`): hidden from lists and visitors until `POST /api/p/<slug>/setup/finish` `{ importId? }` commits the import, creates it and answers its address (`slug`), which follows the name it ended up with; `DELETE /api/p/<slug>/setup` throws one away with its uploads |
 | `GET /api/dropoffs` | `{ links }`: the drop-off links of every project you own: `id`, `name`, `url`, `slug`, `project`, `lastUsedAt`, `sends` (added to the project), `waiting` (sent, nobody has looked), `bytes`, `maxBytes` |
 | `GET /api/today` | The day as the Today page shows it: `todo` (what needs you now, first things first: a print that stopped, a free printer with its next plate, a plate to check), `days` (today and two more: `visits`, `events`, hands-on `minutes`, the longest `free` stretch), `buy` (short filaments and when each is needed), `trip` (a plate worth putting off to save a visit) and `held` (plates put off) |
 | `GET /api/schedule?days=&waiting=1` | Each printer's plan for the next `days` (14 at most): `slots` with when and why (`waiting=1` adds the plates waiting for filament after the rest, marked `waits`), what's `loaded`, times blocked out (`blocks`), and `cleaned` (the last clean and the hours printed since; null until one is noted) |
@@ -140,8 +140,13 @@ From Bambu Studio 2.09's `filaments_color_codes.json`. There is no PETG HF Light
 
 3. **Review.** `GET imports/:id`: each part's size, quantity, section, filament, preset, which printers fit it, and its
    sliced grams and hours (`slicing: "slicing"` until done, usually a minute or two). Change a part with
-   `PATCH imports/:id/parts/:elem` `{ name?, qty?, preset?: "strength"|"standard", filament? (a code of the project's material), down?, section? }`, or take
+   `PATCH imports/:id/parts/:elem` `{ name?, qty?, preset?: "strength"|"standard", filament? (a code of the project's material), down?, section?, supports?, noBrim? }`, or take
    parts out with `POST imports/:id/drop` `{ elems: [...] }`.
+
+   Colours all at once: `PATCH imports/:id` `{ filaments: [{ code, colour?, elems?, slot? }], source? }`. `colour` is one of
+   the file's own colours (`sourceColour`, or `null` for parts it gave none), so everything it had in that colour follows,
+   in parts with several colours too; `elems` names parts instead, with `slot` for one colour of a painted part; neither
+   means everything. `source` sets the credit, `null` takes it off.
 
    **Manifest CSV.** A header row, then one row per STL; columns by name, any order, comma or semicolon. `file` is
    required; the rest are optional: `name`, `qty`, `section`, `filament`, `preset` (`Strength` or `Standard`). The
@@ -156,8 +161,10 @@ From Bambu Studio 2.09's `filaments_color_codes.json`. There is no PETG HF Light
    latch.stl,Latch,8,Hardware,PETG HF Orange,Standard
    ```
 
-   `GET imports/:id/plan` shows the plates it would make if committed now (per printer, with layouts and piece outlines), without saving anything;
-   each part also carries `sourceColour`, the colour the file gave it, so `PUT materials` `{ code, elems }` can set a whole file colour at once.
+   `GET imports/:id/plan` says what would happen if it went in now, and saves nothing: every plate (`plates`, `added`
+   on those with new parts), when the project would be done (`finish`, and `now` without the draft), what filament the
+   parts need against the shelf, and which parts are too big. `?outlines=1` adds piece outlines. `POST imports/:id/picture`
+   `{ printerId, filaments, layout }` draws one of those plates as a PNG.
 4. **Commit** with `POST imports/:id/commit`: the parts join the project and the plates are re-planned. Or
    `POST imports/:id/discard`.
 

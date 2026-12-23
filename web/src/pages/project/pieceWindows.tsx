@@ -82,24 +82,28 @@ export const sideName = (down: string) => SIDES.find((s) => s[0] === down)?.[1] 
 
 /** Which side goes on the bed, picked from pictures of it. */
 export function SideWindow({ part: p, onClose }: { part: Part; onClose: () => void }) {
-  const { base } = useProject();
   const save = usePiece();
+  return <SidePicker elem={p.elem} name={partName(p)} down={p.down} hex={p.hex} busy={save.isPending} onClose={onClose} onPick={(id, name) => save.mutate({ elem: p.elem, change: { down: id }, say: `${partName(p)} prints ${name.toLowerCase()}` }, { onSuccess: onClose })} />;
+}
+
+export function SidePicker({ elem, name: piece, down, hex, busy, onPick, onClose }: { elem: string; name: string; down: string; hex: string; busy: boolean; onPick: (down: string, name: string) => void; onClose: () => void }) {
+  const { base } = useProject();
   return (
-    <Dialog title={`Which way up does ${partName(p)} print?`} sub="It rests on the bed as shown. Flat and wide sticks best, and saves supports." width="md" busy={save.isPending} onClose={onClose}>
+    <Dialog title={`Which way up does ${piece} print?`} sub="It rests on the bed as shown. Flat and wide sticks best, and saves supports." width="md" busy={busy} onClose={onClose}>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {SIDES.map(([id, name]) => (
           <button
             key={id}
             type="button"
-            aria-pressed={p.down === id}
-            disabled={save.isPending}
-            onClick={() => (p.down === id ? onClose() : save.mutate({ elem: p.elem, change: { down: id }, say: `${partName(p)} prints ${name.toLowerCase()}` }, { onSuccess: onClose }))}
-            className={`rounded-2xl p-3 text-left ${p.down === id ? "bg-surface-selected" : "bg-surface-sunken hover:bg-surface-control"}`}
+            aria-pressed={down === id}
+            disabled={busy}
+            onClick={() => (down === id ? onClose() : onPick(id, name))}
+            className={`rounded-2xl p-3 text-left ${down === id ? "bg-surface-selected" : "bg-surface-sunken hover:bg-surface-control"}`}
           >
-            <img src={`${base}/renders/${encodeURIComponent(p.elem)}.png?down=${encodeURIComponent(id)}&v=${encodeURIComponent(p.hex)}`} alt="" className="mx-auto h-24 w-24 object-contain" loading="lazy" />
+            <img src={`${base}/renders/${encodeURIComponent(elem)}.png?down=${encodeURIComponent(id)}&v=${encodeURIComponent(hex)}`} alt="" className="mx-auto h-24 w-24 object-contain" loading="lazy" />
             <span className="mt-2 flex items-center gap-1.5 text-sm font-medium">
               {name}
-              {p.down === id && <Icon name="check" className="h-4 w-4" />}
+              {down === id && <Icon name="check" className="h-4 w-4" />}
             </span>
           </button>
         ))}

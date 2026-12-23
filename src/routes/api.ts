@@ -16,8 +16,8 @@ import {
   ConflictError,
   overview,
   plateAction,
-  previewImportPlan,
   printedByElem,
+  filamentMap,
   projectModel,
   replan,
   reprintPieces,
@@ -60,7 +60,8 @@ import {
   updateProject,
 } from "../domain/projects.ts";
 import { forgetSlices, retryFailed, sliceStatus } from "../domain/slicing.ts";
-import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, editDraftPart, sources } from "../domain/imports.ts";
+import { draftPlan } from "../domain/draftPlan.ts";
+import { commitDraft, createDraft, discardDraft, draft, dropDraftParts, draftDir, editDraftPart, setDraftFilaments, setDraftSource, sources } from "../domain/imports.ts";
 import { ZipError, ZipLimitError } from "../domain/zipread.ts";
 import { jobAnswer, waitFor, WorkPending } from "../work/jobs.ts";
 import { appendChunk, CHUNK_MAX, completeUpload, listFiles, putFile, startUpload, UploadConflict, uploadState } from "../domain/uploads.ts";
@@ -177,10 +178,6 @@ const plateView = (p: PlateRow, filaments: Map<string, { name: string; hex: stri
   items: Object.entries(p.layout.reduce<Record<string, number>>((a, l) => ((a[l.elem] = (a[l.elem] ?? 0) + 1), a), {})).map(([elem, count]) => ({ elem, count })),
 });
 
-async function filamentMap() {
-  return new Map((await sql<{ code: string; name: string; hex: string }[]>`select code, name, hex from filaments`).map((f) => [f.code, { name: f.name, hex: f.hex }]));
-}
-
 async function stepNames(projectId: number): Promise<StepNames> {
   const rows = await sql<{ id: number; name: string; section: string }[]>`
     select b.id, b.name, s.name as section from build_steps b join sections s on s.id = b.section_id where b.project_id = ${projectId} and b.booklet_step is null`;
@@ -275,7 +272,7 @@ function projectRoutes() {
     const printed = await printedByElem(sql, pid(c));
     const planned = new Map((await sql<{ elem: string; n: number }[]>`select elem, sum(count - scrapped)::int as n from plate_items where project_id = ${pid(c)} group by elem`).map((x) => [x.elem, x.n]));
     const hex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${pid(c)}`).map((x) => [x.lego, x.lego_hex]));
-    const filaments = await filamentMap();
+    const filaments = await filamentMap(sql);
     const code = new Map(printers.map((p) => [p.id, p.code]));
     // Generic parts are grouped by the board section they're first used in.
     const generic = c.get("project").kind !== "falcon";
@@ -333,7 +330,7 @@ function projectRoutes() {
   r.get("/queues", pub, async (c) => {
     const limit = Math.min(Number(c.req.query("limit") ?? 12), 1000);
     const done = Math.min(Number(c.req.query("done") ?? 3), 1000);
-    const [filaments, names, steps] = [await filamentMap(), await printerNames(), await stepNames(pid(c))];
+    const [filaments, names, steps] = [await filamentMap(sql), await printerNames(), await stepNames(pid(c))];
     // What each printer has loaded, for the "fits what's loaded" filter: only for someone signed in who can see the printer.
     const loaded = c.get("userId") ? await loadedSpools(sql, c.get("userId")!) : new Map();
     const out = [];
@@ -393,7 +390,7 @@ function projectRoutes() {
     const s = c.get("project").settings;
     // Outlines for the editor: each piece's footprint at 1:1, keyed elem|down; draw it at `scale`, turned by `rot`.
     const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
-    const view = plateView(p, await filamentMap(), await printerNames(), await stepNames(pid(c)), s.checkIn);
+    const view = plateView(p, await filamentMap(sql), await printerNames(), await stepNames(pid(c)), s.checkIn);
     const scrapped = new Map((await sql<{ elem: string; scrapped: number }[]>`select elem, scrapped from plate_items where plate_id = ${p.id}`).map((r) => [r.elem, r.scrapped]));
     const parts = new Map((await sql<{ elem: string; name: string; supports: boolean }[]>`select elem, name, supports from parts where project_id = ${pid(c)} and elem in ${sql([...new Set(p.layout.map((l) => l.elem)), ""])}`).map((r) => [r.elem, r]));
     // While it prints on a watched printer: how far along it is, from the printer's last report.
@@ -534,7 +531,7 @@ function projectRoutes() {
     const result = await plateAction(sql, pid(c), Number(param(c, "id")), param(c, "action") as PlateAction, uid(c));
     // Answered by hand: the watcher's "did it fail?" for this plate is settled.
     await sql`update printer_status set prompt = null, prompt_plate_id = null where prompt_plate_id = ${result.plate.id}`;
-    return c.json({ plate: plateView(result.plate, await filamentMap(), await printerNames(), await stepNames(pid(c))), eventId: result.eventId, undoSeconds: UNDO_WINDOW_MS / 1000 });
+    return c.json({ plate: plateView(result.plate, await filamentMap(sql), await printerNames(), await stepNames(pid(c))), eventId: result.eventId, undoSeconds: UNDO_WINDOW_MS / 1000 });
   });
 
   /** Print some of a plate's pieces again (`count` of `elem`; 0 takes it back). Re-plans, so they're queued. */
@@ -988,7 +985,7 @@ function projectRoutes() {
         from slice_jobs where project_id = ${pid(c)} and material = ${c.get("project").material} and elem in ${sql(rows.length ? rows.map((r) => r.elem as string) : [""])} group by elem`).map((j) => [j.elem, j.status]),
     );
     const code = new Map(printers.map((p) => [p.id, p.code]));
-    const fil = await filamentMap();
+    const fil = await filamentMap(sql);
     const views = buildParts(rows as never, slices, s, printers);
     return c.json({
       ...d,
@@ -1002,6 +999,10 @@ function projectRoutes() {
         qty: p.qty,
         size: p.size.map((v) => v * s.scale),
         down: p.down,
+        // Laid out in its file, or by hand: it only prints on that side.
+        fixedDown: p.fixedDown,
+        supports: p.supports,
+        noBrim: p.noBrim,
         preset: p.preset,
         filament: p.filament,
         printers: p.fit.printers.map((id) => code.get(id)!),
@@ -1020,39 +1021,50 @@ function projectRoutes() {
   });
 
   /**
-   * The plates this import would make if it were committed now (PARSEC-T-6.7), per printer, each with its layout and
-   * piece outlines, so the New project flow can show them before anything is planned for real. Writes nothing.
+   * What this draft would become if it went in now (PARSEC-T-6.7, PARSEC-T-42.1): its plates per printer with their
+   * layouts, when the project would be done, and its filament against the shelf. Writes nothing.
    */
   r.get("/imports/:id/plan", edit, async (c) => {
     const d = await draft(sql, c.get("project"), Number(param(c, "id")));
     if (d.status !== "draft") return c.json({ error: `this import was already ${d.status}` }, 409);
-    const { s, printers, parts, result } = await previewImportPlan(sql, pid(c), d.id);
-    const fil = await filamentMap();
-    const byElem = new Map(parts.map((p) => [p.elem, p]));
-    const layouts = result.plates.flatMap((p) => p.layout);
-    const fps = await footprints(sql, c.get("project"), layouts).catch(() => new Map<string, unknown>());
-    const pending = await sql<{ n: number }[]>`
-      select count(distinct elem)::int as n from slice_jobs where project_id = ${pid(c)} and status in ('queued', 'running') and elem in ${sql(d.elems.length ? d.elems : [""])}`;
-    return c.json({
-      scale: s.scale,
-      spacing: s.spacingMm,
-      slicing: pending[0].n,
-      printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name, bed: p.bed, exclude: p.exclude, paused: !!p.paused })),
-      plates: result.plates.map((p) => ({
-        printerId: p.printerId,
-        filament: { code: p.filamentCode, ...(fil.get(p.filamentCode) ?? { name: p.filamentCode, hex: "#888888" }) },
-        filaments: p.filaments?.map((code) => ({ code, ...(fil.get(code) ?? { name: code, hex: "#888888" }) })) ?? null,
-        preset: p.preset,
-        grams: p.grams,
-        hours: p.seconds / 3600,
-        pieces: p.layout.length,
-        items: [...p.items].map(([elem, count]) => ({ elem, name: byElem.get(elem)?.name ?? elem, count, section: byElem.get(elem)?.steps ?? "" })),
-        layout: p.layout,
-      })),
-      footprints: Object.fromEntries(fps),
-      needsSplit: result.needsSplit.map((p) => ({ elem: p.elem, name: p.name, qty: p.qty })),
-      waiting: result.waiting.map((p) => ({ elem: p.elem, name: p.name, qty: p.qty })),
-    });
+    return c.json(await draftPlan(sql, c.get("project"), d.id, { outlines: c.req.query("outlines") === "1" }));
+  });
+
+  /** A picture of one of those plates on its printer's bed. The plate isn't saved anywhere, so the page sends it back. */
+  r.post("/imports/:id/picture", edit, async (c) => {
+    const d = await draft(sql, c.get("project"), Number(param(c, "id")));
+    const b = z
+      .object({
+        printerId: z.number().int(),
+        filaments: z.array(z.string().max(20)).min(1).max(16),
+        layout: z.array(z.object({ elem: z.string().max(200), x: z.number(), y: z.number(), w: z.number(), d: z.number(), h: z.number(), rot: z.number(), down: z.enum(DOWNS) })).min(1).max(1000),
+      })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const pr = (await projectPrinters(sql, pid(c))).find((p) => p.id === b.data.printerId);
+    if (!pr) return c.json({ error: "that printer isn't one of this project's" }, 400);
+    const { s } = await projectModel(sql, pid(c));
+    const dirs = projectDirs(c.get("project"));
+    const plate = { id: 0, project_id: pid(c), scale: s.scale, layout: b.data.layout, filament_code: b.data.filaments[0], filaments: b.data.filaments.length > 1 ? b.data.filaments : null };
+    const path = await platePicture(sql, plate, { filesDir: dirs.files, dataDir: draftDir(c.get("project"), d.id), bed: pr.bed });
+    if (!path) return c.json({ error: "no pieces to show" }, 404);
+    return sendFile(c, path, "image/png", undefined, "private, no-store");
+  });
+
+  /** Colours for many of a draft's pieces at once, by the colour the file gave them, and who to credit (PARSEC-T-42.1). */
+  r.patch("/imports/:id", edit, async (c) => {
+    const b = z
+      .object({
+        filaments: z.array(z.object({ code: z.string().min(1).max(20), colour: z.string().regex(/^#[0-9a-f]{6}/i).nullable().optional(), elems: z.array(z.string()).max(5000).optional(), slot: z.number().int().min(1).max(16).optional() })).max(500).optional(),
+        source: importSource.nullable().optional(),
+      })
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const d = await draft(sql, c.get("project"), Number(param(c, "id")));
+    if (d.status !== "draft") return c.json({ error: `this import was already ${d.status}` }, 409);
+    if (b.data.filaments?.length) await setDraftFilaments(sql, c.get("project"), d.id, b.data.filaments);
+    if (b.data.source !== undefined) await setDraftSource(sql, c.get("project"), d.id, b.data.source);
+    return c.json({ ok: true });
   });
 
   r.patch("/imports/:id/parts/:elem", edit, async (c) => {
@@ -1064,6 +1076,8 @@ function projectRoutes() {
         filament: z.string().min(1).max(20).optional(),
         down: z.enum(["-y", "+y", "-z", "+z", "-x", "+x"]).optional(),
         section: z.string().trim().min(1).max(80).optional(),
+        supports: z.boolean().optional(),
+        noBrim: z.boolean().optional(),
       })
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
@@ -1129,9 +1143,9 @@ function projectRoutes() {
     const b = z.object({ importId: z.number().int().optional() }).safeParse((await body(c)) ?? {});
     if (!b.success) return bad(c, b.error);
     const planned = b.data.importId ? await commitDraft(sql, p, b.data.importId, uid(c)) : null;
-    await finishSetup(sql, p.id);
+    const slug = await finishSetup(sql, p);
     await sql`insert into events (user_id, project_id, action, after) values (${uid(c)}, ${p.id}, 'project_setup_done', ${sql.json({ import: b.data.importId ?? null })})`;
-    return c.json({ slug: p.slug, plates: planned?.plates ?? 0 });
+    return c.json({ slug, plates: planned?.plates ?? 0 });
   });
 
   /** Cancel it: a project still being set up is deleted with its uploads. */

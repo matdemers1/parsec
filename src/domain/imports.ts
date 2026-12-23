@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { stlPath } from "./assets.ts";
 import { falconImporter } from "./importers/falcon.ts";
@@ -5,7 +7,8 @@ import { folderImporter } from "./importers/folder.ts";
 import { threemfImporter } from "./importers/threemf.ts";
 import type { ImportedPart, Importer, ManifestFilament } from "./importers/types.ts";
 import { defaultFilament, ensureColour, isLegacy, materialName, scopedColour } from "./materials.ts";
-import { COLOUR_WARN, nearestFilament } from "./importers/threemf.ts";
+import { nearestFilament } from "./importers/threemf.ts";
+import { COLOUR_WARN } from "../shared/colour.ts";
 import { zipImporter } from "./importers/zip.ts";
 import { Forbidden, NotFound, projectById, projectDirs, type Project } from "./projects.ts";
 import { registerWork, runWork } from "../work/jobs.ts";
@@ -98,7 +101,7 @@ async function createDraftNow(sql: Sql, project: Project, userId: string | null,
   const fallbackColour = async () => (fallback ??= (await defaultFilament(sql, project.material, { projectId: project.id })) ?? (await ensureColour(sql, project.material, "#000000", colourOwner, "Black")));
   for (const p of parts) {
     if (existing.has(p.stl)) {
-      warnings.push(`${p.stl} is already a part; skipped`);
+      warnings.push(`${p.stl} is already in the project, so it was skipped`);
       continue;
     }
     const path = stlPath(projectDirs(project).files, p.stl);
@@ -114,7 +117,7 @@ async function createDraftNow(sql: Sql, project: Project, userId: string | null,
       continue;
     }
     if (tris.length === 0) {
-      warnings.push(`${p.stl}: empty mesh`);
+      warnings.push(`${basename(p.stl)} has no shape in it, so it was skipped`);
       continue;
     }
     // The file's colour, as a colour of the project's material: matched by the importer, else added (PARSEC-T-22.2).
@@ -170,11 +173,13 @@ export interface DraftEdit {
   filament?: string;
   down?: Down;
   section?: string;
+  supports?: boolean;
+  noBrim?: boolean;
 }
 
 /** Edit a draft part. A new orientation drops its slices and queues new ones. */
 export async function editDraftPart(sql: Sql, project: Project, importId: number, elem: string, e: DraftEdit) {
-  const [p] = await sql<{ down: Down }[]>`select down from parts where project_id = ${project.id} and import_id = ${importId} and elem = ${elem}`;
+  const [p] = await sql<{ down: Down; supports: boolean; no_brim: boolean }[]>`select down, supports, no_brim from parts where project_id = ${project.id} and import_id = ${importId} and elem = ${elem}`;
   if (!p) throw new NotFound("no such draft part");
   if (e.down && !DOWNS.includes(e.down)) throw new Forbidden("bad orientation");
   if (e.filament) {
@@ -189,14 +194,86 @@ export async function editDraftPart(sql: Sql, project: Project, importId: number
       filament_code = coalesce(${e.filament ?? null}, filament_code),
       palette = case when palette is null or ${e.filament ?? null}::text is null then palette else array_cat(array[${e.filament ?? null}::text], palette[2:]) end,
       down = coalesce(${e.down ?? null}, down),
+      fixed_down = fixed_down or ${e.down !== undefined},
+      supports = coalesce(${e.supports ?? null}, supports),
+      no_brim = coalesce(${e.noBrim ?? null}, no_brim),
       steps = coalesce(${e.section ?? null}, steps)
     where project_id = ${project.id} and elem = ${elem}`;
   if (e.section !== undefined) await renumberSections(sql, project.id, importId);
   if (e.filament) await syncColours(sql, project.id);
-  if (e.down && e.down !== p.down) {
+  if ((e.down && e.down !== p.down) || (e.supports !== undefined && e.supports !== p.supports) || (e.noBrim !== undefined && e.noBrim !== p.no_brim)) {
     await forgetSlices(sql, project.id, elem);
     await ensureSlices(sql, project.id);
   }
+}
+
+/** A colour for some of a draft's pieces: those the file gave `colour` (null: none), the ones named, or all of them. */
+export interface DraftFilament {
+  code: string;
+  colour?: string | null;
+  elems?: string[];
+  /** With `elems`: which colour of a piece with several, 1 for its main one. */
+  slot?: number;
+}
+
+/**
+ * Sets filaments on a draft (PARSEC-T-42.1). Only the draft's pieces change and nothing is planned, so a project
+ * somebody is adding files to stays as it is until they do. One colour for everything also drops what was painted on.
+ */
+export async function setDraftFilaments(sql: Sql, project: Project, importId: number, changes: DraftFilament[]) {
+  const names = new Map<string, string>();
+  for (const { code } of changes) {
+    const f = names.has(code) ? null : await scopedColour(sql, code, { projectId: project.id }, project.material);
+    if (!f && !names.has(code)) throw new Forbidden(`unknown filament: not a ${materialName(project.material)} colour code`);
+    if (f) names.set(code, f.name);
+  }
+  const recut = await sql.begin(async (tx) => {
+    const rows = await tx<{ elem: string; filament_code: string; palette: string[] | null; source_colour: string | null; source_palette: string[] | null }[]>`
+      select elem, filament_code, palette, source_colour, source_palette from parts where project_id = ${project.id} and import_id = ${importId} for update`;
+    const out: string[] = [];
+    // Pieces by what they end up as, so a file with thousands takes a statement per colour, not per piece.
+    const plain = new Map<string, string[]>();
+    for (const r of rows) {
+      const full = r.source_palette ?? null;
+      const was = r.palette ?? [r.filament_code];
+      let now = was;
+      const slots = () => (full && now.length !== full.length ? full.map(() => now[0]) : [...now]);
+      for (const c of changes) {
+        if (c.elems) {
+          if (!c.elems.includes(r.elem)) continue;
+          const at = (c.slot ?? 1) - 1;
+          const next = at > 0 ? slots() : [...now];
+          if (at >= next.length) throw new Forbidden(`${r.elem} prints in ${next.length} colour${next.length === 1 ? "" : "s"}`);
+          next[at] = c.code;
+          now = next;
+        } else if (c.colour === undefined) now = [c.code];
+        else if (full && c.colour !== null) {
+          if (!full.some((h) => same(h, c.colour!))) continue;
+          const next = slots();
+          full.forEach((h, i) => same(h, c.colour!) && (next[i] = c.code));
+          now = next;
+        } else if ((c.colour === null && r.source_colour === null) || (c.colour !== null && r.source_colour !== null && same(r.source_colour, c.colour))) now = [c.code];
+      }
+      if (now.length === was.length && now.every((x, i) => x === was[i])) continue;
+      if (now.length === 1 && was.length === 1) plain.set(now[0], [...(plain.get(now[0]) ?? []), r.elem]);
+      else {
+        if (now.length !== was.length) out.push(r.elem);
+        await tx`update parts set filament_code = ${now[0]}, colour = ${names.get(now[0]) ?? sql`colour`}, palette = ${now.length > 1 ? now : null} where project_id = ${project.id} and elem = ${r.elem}`;
+      }
+    }
+    for (const [code, elems] of plain) await tx`update parts set filament_code = ${code}, colour = ${names.get(code)!} where project_id = ${project.id} and elem = any(${elems}::text[])`;
+    return out;
+  });
+  await syncColours(sql, project.id);
+  // A piece that gained or lost its painted colours prints differently.
+  for (const elem of recut) await forgetSlices(sql, project.id, elem);
+  if (recut.length) await ensureSlices(sql, project.id);
+}
+const same = (a: string, b: string) => a.slice(0, 7).toLowerCase() === b.slice(0, 7).toLowerCase();
+
+/** Whose model it is, for credit; null when nobody says. */
+export async function setDraftSource(sql: Sql, project: Project, importId: number, source: ImportSource | null) {
+  await sql`update imports set source = ${source ? sql.json(source as never) : null} where id = ${importId} and project_id = ${project.id}`;
 }
 
 /** Sections are build order: each distinct section in a draft gets its own page number after what's committed. */
@@ -211,6 +288,9 @@ export async function dropDraftParts(sql: Sql, project: Project, importId: numbe
   await sql`delete from parts where project_id = ${project.id} and import_id = ${importId} and elem in ${sql(elems)}`;
 }
 
+/** Pictures of the plates a draft would make, kept while it is one. */
+export const draftDir = (project: Project, importId: number) => join(projectDirs(project).data, "drafts", String(importId));
+
 export async function commitDraft(sql: Sql, project: Project, importId: number, userId: string | null) {
   const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from parts where project_id = ${project.id} and import_id = ${importId}`;
   if (n === 0) throw new Forbidden("nothing left in this import to commit");
@@ -218,6 +298,7 @@ export async function commitDraft(sql: Sql, project: Project, importId: number, 
   await placeImported(sql, project.id, importId);
   await sql`update parts set from_import = import_id, import_id = null where project_id = ${project.id} and import_id = ${importId}`;
   await sql`update imports set status = 'committed', committed_at = now() where id = ${importId}`;
+  rmSync(draftDir(project, importId), { recursive: true, force: true });
   await sql`insert into events (user_id, project_id, action, after) values (${userId}, ${project.id}, 'import', ${sql.json({ import: importId, parts: n })})`;
   return replan(sql, project.id, userId, `import ${importId}`);
 }
@@ -233,4 +314,5 @@ export async function sources(sql: Sql, projectId: number) {
 export async function discardDraft(sql: Sql, project: Project, importId: number) {
   await sql`delete from parts where project_id = ${project.id} and import_id = ${importId}`;
   await sql`update imports set status = 'discarded' where id = ${importId} and project_id = ${project.id}`;
+  rmSync(draftDir(project, importId), { recursive: true, force: true });
 }

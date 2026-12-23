@@ -163,6 +163,17 @@ export const slugify = (s: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "project";
 
+/** An address for a project of this name that nothing else has. */
+async function freeSlug(sql: Sql, name: string): Promise<string> {
+  const base = slugify(name);
+  let slug = base;
+  // On hosted Parsec many customers share one server: every slug gets a short random ending, so two "Shelf brackets"
+  // never collide and a name taken by someone else is neither revealed by a -2 nor guessable (PARSEC-T-23.3).
+  if (edition() === "hosted") do slug = `${base.slice(0, 33)}-${randomBytes(4).toString("hex").slice(0, 6)}`; while ((await sql`select 1 from projects where slug = ${slug}`).length > 0);
+  else for (let i = 2; (await sql`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
+  return slug;
+}
+
 /** A new, empty project owned by `userId`, printing on the given printers (theirs). */
 /** A new project's planner may pull pieces from this many steps ahead (the booklet's 40 pages is far too loose for a few sections). */
 export const GENERIC_LOOKAHEAD = 3;
@@ -175,12 +186,7 @@ export async function createProject(
   return sql.begin(async (tx) => {
     const [u] = await tx<{ ok: boolean }[]>`select user_can(${userId}, 'projects.create') as ok`;
     if (!u?.ok) throw new Forbidden("your account can't create projects; ask an admin to make you a Maker");
-    const base = slugify(input.name);
-    let slug = base;
-    // On hosted Parsec many customers share one server: every slug gets a short random ending, so two "Shelf brackets"
-    // never collide and a name taken by someone else is neither revealed by a -2 nor guessable (PARSEC-T-23.3).
-    if (edition() === "hosted") do slug = `${base.slice(0, 33)}-${randomBytes(4).toString("hex").slice(0, 6)}`; while ((await tx`select 1 from projects where slug = ${slug}`).length > 0);
-    else for (let i = 2; (await tx`select 1 from projects where slug = ${slug}`).length > 0; i++) slug = `${base}-${i}`;
+    const slug = await freeSlug(tx as unknown as Sql, input.name);
     // A new project goes to the bottom of the list (PARSEC-T-16.3).
     const [p] = await tx<ProjectRow[]>`
       insert into projects (slug, name, public, material, settings, due_date, setup, rank)
@@ -210,16 +216,22 @@ export async function updateProject(sql: Sql, projectId: number, patch: { name?:
 
 /** Projects the user is still setting up in the guided flow (PARSEC-T-6.7), newest first, to resume or throw away. */
 export async function setupProjects(sql: Sql, userId: string) {
-  return sql<{ id: number; slug: string; name: string; createdAt: Date; imports: number }[]>`
+  return sql<{ id: number; slug: string; name: string; createdAt: Date; imports: number; pieces: number; picture: string | null }[]>`
     select p.id, p.slug, p.name, p.created_at as "createdAt",
-      (select count(*)::int from imports i where i.project_id = p.id and i.status = 'draft') as imports
+      (select count(*)::int from imports i where i.project_id = p.id and i.status = 'draft') as imports,
+      (select coalesce(sum(a.qty), 0)::int from parts a where a.project_id = p.id) as pieces,
+      (select a.elem from parts a where a.project_id = p.id order by a.vol_mm3 desc, a.elem limit 1) as picture
     from projects p join project_members m on m.project_id = p.id and m.user_id = ${userId} and m.role = 'owner'
     where p.setup order by p.id desc`;
 }
 
 /** The guided flow is done: the project shows up everywhere, at the bottom of the list (PARSEC-T-6.7). */
-export async function finishSetup(sql: Sql, projectId: number) {
-  await sql`update projects set setup = false, rank = (select coalesce(max(rank), 0) + 1 from projects) where id = ${projectId} and setup`;
+export async function finishSetup(sql: Sql, project: Project): Promise<string> {
+  // Its address came from the file it was made from: the name it ended up with is a better one, and nobody has a link yet.
+  const [{ name }] = await sql<{ name: string }[]>`select name from projects where id = ${project.id}`;
+  const slug = new RegExp(`^${slugify(name)}(-[0-9a-f]{1,6})?$`).test(project.slug) ? project.slug : await freeSlug(sql, name);
+  await sql`update projects set setup = false, slug = ${slug}, rank = (select coalesce(max(rank), 0) + 1 from projects) where id = ${project.id} and setup`;
+  return slug;
 }
 
 /** Cancel the guided flow: a project still being set up goes, with its uploads. Created projects are never deleted here. */

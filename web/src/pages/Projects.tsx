@@ -1,15 +1,16 @@
+import { BeingSetUp, SavedCopy } from "../components/setup.tsx";
 import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, type DragEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Bar, Empty, Loading, PlatePicture } from "../components/bits.tsx";
-import { Dialog, DialogActions, Field, Menu, MenuItem, useAsk } from "../components/dialog.tsx";
+import { Dialog, DialogActions, Field, Menu, MenuItem } from "../components/dialog.tsx";
 import { Icon } from "../components/icons.tsx";
 import { usePatchProject } from "../components/projectFields.tsx";
 import { PageHead, SearchField, Tabs } from "../components/ui.tsx";
-import { api, type ProjectFace, type Role, type SetupProject, type Workspace, type WorkspaceProject } from "../lib/api.ts";
+import { api, type ProjectFace, type Role, type Workspace, type WorkspaceProject } from "../lib/api.ts";
 import { int, kg, pieces } from "../lib/format.ts";
 import { materialLabel } from "../lib/materials.ts";
 import { holdFiles } from "../lib/newProject.ts";
@@ -285,81 +286,6 @@ function Finished({ done, away }: { done: WorkspaceProject[]; away: Archived[] }
       </ul>
       <p className="px-1 text-[13px] text-fg-secondary">Finished projects keep their files, plates and history. Add files or pieces to one to print more of it.</p>
     </>
-  );
-}
-
-/** Opens a project somebody downloaded, from here or another install (PARSEC-T-36.5): it comes in as a new one of yours. */
-function SavedCopy({ className = "btn-ghost", children }: { className?: string; children: ReactNode }) {
-  const toast = useToast();
-  const qc = useQueryClient();
-  const nav = useNavigate();
-  const pick = useRef<HTMLInputElement>(null);
-  const open = useMutation({
-    mutationFn: (file: File) => api<{ slug: string; rows: Record<string, number> }>("/api/projects/import", { method: "POST", body: file, headers: { "Content-Type": "application/zip" } }),
-    onSuccess: async (r) => {
-      toast({ text: "It's here, as a new project of yours. Its plates are planned for your printers.", tone: "good" });
-      await qc.invalidateQueries();
-      nav(`/p/${r.slug}`);
-    },
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  return (
-    <>
-      <button className={className} disabled={open.isPending} title="A copy downloaded from a project, here or on another server" onClick={() => pick.current?.click()}>
-        {open.isPending ? "Opening it" : children}
-      </button>
-      <input
-        ref={pick}
-        type="file"
-        accept=".zip,application/zip"
-        aria-label="A saved copy of a project"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) open.mutate(file);
-        }}
-      />
-    </>
-  );
-}
-
-/** Projects still in the guided New project flow (PARSEC-T-6.7): carry on, or throw away. */
-function BeingSetUp() {
-  const { confirm } = useAsk();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const list = useQuery({ queryKey: ["projects-setup"], queryFn: () => api<SetupProject[]>("/api/projects/setup") });
-  const drop = useMutation({
-    mutationFn: (slug: string) => api(`/api/p/${slug}/setup`, { method: "DELETE" }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["projects-setup"] }),
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  if (!list.data?.length) return null;
-  return (
-    <section className="space-y-2">
-      <h2 className="px-1 text-sm font-medium text-fg-secondary">Still being set up</h2>
-      <ul className="space-y-2.5">
-        {list.data.map((p) => (
-          <li key={p.id} className="card flex flex-wrap items-center gap-x-4 gap-y-2 !rounded-2xl py-3 pl-4 pr-3">
-            <div className="min-w-0 flex-1 basis-40">
-              <div className="truncate text-[15px] font-semibold">{p.name}</div>
-              <div className="text-[13px] text-fg-secondary">{p.imports ? `File read ${longDay(p.createdAt)}` : `Started ${longDay(p.createdAt)}, no files yet`}</div>
-            </div>
-            <button
-              className="btn-quiet"
-              onClick={async () => (await confirm({ title: `Delete ${p.name}?`, body: "The project and the files you gave it are deleted. This can't be undone.", action: "Delete it", cancel: "Keep it", bad: true })) && drop.mutate(p.slug)}
-            >
-              Delete it
-            </button>
-            <Link className="btn-ghost" to={`/p/${p.slug}/setup`}>
-              <Icon name="right" className="h-4 w-4" />
-              Carry on
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

@@ -8,8 +8,9 @@ import { chargePlate, unchargePlate } from "./shelf.ts";
 import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { ensureSlices, sliceSeedDir } from "./slicing.ts";
 import { cannotPrint } from "./bambuProfiles.ts";
+import { colourDistance } from "../shared/colour.ts";
 import type { Poly } from "../shared/geom.ts";
-import { attachNeeds, placeImported, stageReport } from "./steps.ts";
+import { attachNeeds, stageReport } from "./steps.ts";
 import { stlPath } from "./assets.ts";
 import { footprintCached } from "./footprint.ts";
 import { DEFAULT_MATERIAL, MATERIALS, bambuColourLists, ensureColour, hasBambuColours, isLegacy, knownMaterial, materialFilaments, materialName, sameColour, type Material } from "./materials.ts";
@@ -38,6 +39,11 @@ export async function seedFilaments(sql: Sql, seedDir: string) {
         on conflict (code) do update set name = excluded.name, hex = excluded.hex, material = excluded.material`;
     }
   }
+}
+
+/** Every filament's name and colour, by code. */
+export async function filamentMap(sql: Sql): Promise<Map<string, { name: string; hex: string }>> {
+  return new Map((await sql<{ code: string; name: string; hex: string }[]>`select code, name, hex from filaments`).map((f) => [f.code, { name: f.name, hex: f.hex }]));
 }
 
 /** Kilograms per LEGO colour at the current settings. */
@@ -88,12 +94,21 @@ export async function setProjectMaterial(sql: Sql, projectId: number, material: 
       twin.set(f.code, { code, name: f.name, hex: f.hex });
     }
   }
+  // Pieces still being looked over go back to the colour their file gave them, so a poor match in the old filament
+  // doesn't become a worse one in the new.
+  const again = new Map<string, Filament>();
+  for (const { hex } of await sql<{ hex: string }[]>`select distinct source_colour as hex from parts where project_id = ${projectId} and import_id is not null and source_colour is not null and palette is null`) {
+    const near = hasBambuColours(material) ? palette.map((f) => ({ f, d: colourDistance(hex, f.hex) })).sort((a, b) => a.d - b.d)[0]?.f : undefined;
+    if (near) again.set(hex, near);
+  }
   await sql.begin(async (tx) => {
     await tx`update projects set material = ${material} where id = ${projectId}`;
     for (const [from, to] of twin) {
       await tx`update parts set filament_code = ${to.code}, colour = ${to.name} where project_id = ${projectId} and filament_code = ${from}`;
       await tx`update parts set palette = array_replace(palette, ${from}, ${to.code}) where project_id = ${projectId} and ${from} = any(palette)`;
     }
+    for (const [hex, to] of again)
+      await tx`update parts set filament_code = ${to.code}, colour = ${to.name} where project_id = ${projectId} and import_id is not null and source_colour = ${hex} and palette is null`;
     await tx`delete from part_slices where project_id = ${projectId}`;
     // Jobs for the old material go; a running one drops itself when it finishes (runJob).
     await tx`delete from slice_jobs where project_id = ${projectId} and status <> 'running'`;
@@ -211,39 +226,43 @@ async function replanNow(sql: Sql, projectId: number, userId: string | null = nu
   return sql.begin(async (tx) => {
     // One planner per project at a time.
     await tx`select pg_advisory_xact_lock(4242, ${projectId})`;
-    const t = tx as unknown as Sql;
-    const { result, ahead } = await planKept(t, projectId, s, printers, parts, map);
-    const [old] = await tx<{ n: number; grams: number; seconds: number }[]>`
-      select count(*)::int as n, coalesce(sum(grams), 0)::float as grams, coalesce(sum(seconds), 0)::float as seconds from plates p
-      where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
-    const kept = ahead.filter((p) => p.status === "queued").length;
-    const summary = {
-      kept,
-      before: { plates: old.n, grams: old.grams, hours: old.seconds / 3600 },
-      after: { plates: result.plates.length, grams: result.plates.reduce((a, p) => a + p.grams, 0), hours: result.plates.reduce((a, p) => a + p.seconds, 0) / 3600 },
-    };
-    const needsSplit = result.needsSplit.map((p) => p.elem);
-    const waiting = result.waiting.map((p) => p.elem);
-    if (opts.dryRun) return { removed: 0, plates: result.plates.length, needsSplit, waiting, swaps: filamentSwaps(result.plates), ...summary, dryRun: true };
-    const removed = await tx`delete from plates p where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
-    const seqRows = await tx<{ printer_id: number; seq: number; pos: number }[]>`
-      select printer_id, coalesce(max(seq), 0)::int as seq, coalesce(max(position), 0)::float as pos from plates where project_id = ${projectId} group by printer_id`;
-    const next = new Map(seqRows.map((r) => [r.printer_id, { seq: r.seq, pos: r.pos }]));
-    for (const p of result.plates) {
-      const n = next.get(p.printerId) ?? { seq: 0, pos: 0 };
-      next.set(p.printerId, n);
-      n.seq++;
-      n.pos++;
-      const [row] = await tx<{ id: number }[]>`
-        insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, step_id, filaments, filament_grams)
-        values (${projectId}, ${p.printerId}, ${p.filamentCode}, ${p.legoColours}, ${p.preset}, ${n.pos}, ${n.seq}, ${s.scale}, ${p.grams}, ${p.seconds}, ${p.minPage},
-          ${p.layout.length}, ${tx.json(p.layout as never)}, ${stepAt[p.minPage] ?? null}, ${p.filaments ?? null}, ${p.filamentGrams ?? null})
-        returning id`;
-      for (const [elem, count] of p.items) await tx`insert into plate_items (plate_id, project_id, elem, count) values (${row.id}, ${projectId}, ${elem}, ${count})`;
-    }
-    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'replan', ${tx.json({ reason, removed: removed.count, plates: result.plates.length, kept, needsSplit })})`;
-    return { removed: removed.count, plates: result.plates.length, needsSplit, waiting, swaps: filamentSwaps(result.plates), ...summary };
+    return (await writePlan(tx as unknown as Sql, projectId, { s, printers, parts, stepAt }, map, userId, reason, opts.dryRun)).summary;
   });
+}
+
+/** The plan as rows: what the planner makes of it takes the place of every queued plate that doesn't stay. */
+export async function writePlan(t: Sql, projectId: number, { s, printers, parts, stepAt }: Awaited<ReturnType<typeof projectModel>>, map: Map<string, string>, userId: string | null, reason: string, dryRun = false) {
+  const { result, ahead } = await planKept(t, projectId, s, printers, parts, map);
+  const [old] = await t<{ n: number; grams: number; seconds: number }[]>`
+    select count(*)::int as n, coalesce(sum(grams), 0)::float as grams, coalesce(sum(seconds), 0)::float as seconds from plates p
+    where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
+  const kept = ahead.filter((p) => p.status === "queued").length;
+  const summary = {
+    kept,
+    before: { plates: old.n, grams: old.grams, hours: old.seconds / 3600 },
+    after: { plates: result.plates.length, grams: result.plates.reduce((a, p) => a + p.grams, 0), hours: result.plates.reduce((a, p) => a + p.seconds, 0) / 3600 },
+  };
+  const needsSplit = result.needsSplit.map((p) => p.elem);
+  const waiting = result.waiting.map((p) => p.elem);
+  if (dryRun) return { result, summary: { removed: 0, plates: result.plates.length, needsSplit, waiting, swaps: filamentSwaps(result.plates), ...summary, dryRun: true } satisfies ReplanResult };
+  const removed = await t`delete from plates p where p.project_id = ${projectId} and p.status = 'queued' and not (${KEPT(projectId, t)})`;
+  const seqRows = await t<{ printer_id: number; seq: number; pos: number }[]>`
+    select printer_id, coalesce(max(seq), 0)::int as seq, coalesce(max(position), 0)::float as pos from plates where project_id = ${projectId} group by printer_id`;
+  const next = new Map(seqRows.map((r) => [r.printer_id, { seq: r.seq, pos: r.pos }]));
+  for (const p of result.plates) {
+    const n = next.get(p.printerId) ?? { seq: 0, pos: 0 };
+    next.set(p.printerId, n);
+    n.seq++;
+    n.pos++;
+    const [row] = await t<{ id: number }[]>`
+      insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, step_id, filaments, filament_grams)
+      values (${projectId}, ${p.printerId}, ${p.filamentCode}, ${p.legoColours}, ${p.preset}, ${n.pos}, ${n.seq}, ${s.scale}, ${p.grams}, ${p.seconds}, ${p.minPage},
+        ${p.layout.length}, ${t.json(p.layout as never)}, ${stepAt[p.minPage] ?? null}, ${p.filaments ?? null}, ${p.filamentGrams ?? null})
+      returning id`;
+    for (const [elem, count] of p.items) await t`insert into plate_items (plate_id, project_id, elem, count) values (${row.id}, ${projectId}, ${elem}, ${count})`;
+  }
+  await t`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'replan', ${t.json({ reason, removed: removed.count, plates: result.plates.length, kept, needsSplit })})`;
+  return { result, summary: { removed: removed.count, plates: result.plates.length, needsSplit, waiting, swaps: filamentSwaps(result.plates), ...summary } satisfies ReplanResult };
 }
 
 /**
@@ -267,35 +286,6 @@ async function planKept(t: Sql, projectId: number, s: Settings, printers: Printe
     ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
     : { plates: [], needsSplit: printers.length ? [] : parts, waiting: printers.length ? parts : [], hours: new Map<number, number>() };
   return { result, ahead };
-}
-
-/**
- * The plates a project would get if an import were committed now (PARSEC-T-6.7): the draft goes onto the board and
- * out of draft inside a transaction, the planner runs as it would on commit, and everything is rolled back.
- */
-export async function previewImportPlan(sql: Sql, projectId: number, importId: number) {
-  class Rollback extends Error {
-    constructor(readonly value: Awaited<ReturnType<typeof inside>>) {
-      super("preview");
-    }
-  }
-  const inside = async (t: Sql) => {
-    await placeImported(t, projectId, importId);
-    await t`update parts set import_id = null where project_id = ${projectId} and import_id = ${importId}`;
-    const { s, printers, parts } = await projectModel(t, projectId);
-    await ensureColourMap(t, projectId, parts);
-    const { result } = await planKept(t, projectId, s, printers, parts, await colourMap(t, projectId));
-    return { s, printers, parts, result };
-  };
-  try {
-    await sql.begin(async (tx) => {
-      throw new Rollback(await inside(tx as unknown as Sql));
-    });
-  } catch (e) {
-    if (e instanceof Rollback) return e.value;
-    throw e;
-  }
-  throw new Error("unreachable");
 }
 
 export interface PlateRow {

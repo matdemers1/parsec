@@ -101,6 +101,8 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/uploads/:id/complete": on("projects.edit", "import.started"),
   "POST /api/source-files": on("projects.edit", "import.started"),
   "POST /api/imports": on("projects.edit", "import.started"),
+  "PATCH /api/imports/:id": on("projects.edit", "import.changed"),
+  "POST /api/imports/:id/picture": quiet("projects.edit", "draws a picture, changes nothing"),
   "PATCH /api/imports/:id/parts/:elem": on("projects.edit", "import.changed"),
   "POST /api/imports/:id/drop": on("projects.edit", "import.changed"),
   "POST /api/imports/:id/commit": on("projects.edit", "import.committed"),

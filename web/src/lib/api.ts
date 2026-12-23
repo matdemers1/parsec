@@ -844,36 +844,15 @@ export interface LayoutItem {
   down: string;
 }
 
-/** The plates an import would make if it were committed now: GET /api/p/<slug>/imports/<id>/plan. */
-export interface ImportPlan {
-  scale: number;
-  spacing: number;
-  /** Parts still slicing: grams and hours firm up as they finish. */
-  slicing: number;
-  printers: { id: number; code: string; name: string; bed: { x: number; y: number; z: number }; exclude: { x: number; y: number; w: number; h: number }[]; paused: boolean }[];
-  plates: {
-    printerId: number;
-    filament: Filament;
-    /** A multi-colour plate's filaments (PARSEC-T-22.5). */
-    filaments?: Filament[] | null;
-    preset: "strength" | "standard";
-    grams: number;
-    hours: number;
-    pieces: number;
-    items: { elem: string; name: string; count: number; section: string }[];
-    layout: LayoutItem[];
-  }[];
-  footprints: Record<string, [number, number][][]>;
-  needsSplit: { elem: string; name: string; qty: number }[];
-  waiting: { elem: string; name: string; qty: number }[];
-}
-
 export interface SetupProject {
   id: number;
   slug: string;
   name: string;
   createdAt: string;
   imports: number;
+  /** In the files it has read, and the biggest of them. */
+  pieces: number;
+  picture: string | null;
 }
 
 // ---------- common prints and run-out prints (PARSEC-T-14.3) ----------

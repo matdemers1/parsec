@@ -42,7 +42,10 @@ export function mainState(tree: Tree): number {
   return [...share].sort((a, b) => b[1] - a[1])[0][0];
 }
 
-export async function platePreview(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string }): Promise<string | null> {
+/** What a picture needs of a plate: one from the queue, or one a draft import would make. */
+export type DrawnPlate = Pick<PlateRow, "id" | "project_id" | "scale" | "layout" | "filament_code" | "filaments">;
+
+export async function platePreview(sql: Sql, plate: DrawnPlate, opts: { filesDir: string; dataDir: string }): Promise<string | null> {
   if (!plate.layout.length) return null;
   const elems = [...new Set(plate.layout.map((l) => l.elem))];
   const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; fit_zones: FitZones; library_file_id: number | null; slug: string | null; file_id: number | null; mtime: Date | null; filament_code: string | null; palette: string[] | null; paint: string | null }[]>`
@@ -208,7 +211,7 @@ export async function plateSpots(sql: Sql, plate: PlateRow, opts: { filesDir: st
  * A still picture of a plate: its pieces alone, or on their printer's bed. Drawn from the 3D copy above and kept beside
  * it, so a page can show dozens without drawing any in 3D.
  */
-export async function platePicture(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string; bed?: { x: number; y: number } | null }): Promise<string | null> {
+export async function platePicture(sql: Sql, plate: DrawnPlate, opts: { filesDir: string; dataDir: string; bed?: { x: number; y: number } | null }): Promise<string | null> {
   const bin = await platePreview(sql, plate, opts);
   if (!bin) return null;
   const out = bin.replace(/\.bin$/, opts.bed ? "-bed.png" : ".png");

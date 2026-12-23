@@ -194,7 +194,7 @@ export async function shareStatus(sql: Sql, link: ShareLink, project: Project) {
       sentAt: i.createdAt,
       note: i.note,
       files: i.paths.map((p) => p.split("/").pop() ?? p),
-      warnings: i.warnings.filter((w) => !/already a part/.test(w)),
+      warnings: i.warnings.filter((w) => !/already in the project/.test(w)),
       pieces: total,
       printed: done,
       /** Every piece was taken out of the project by the owner. */

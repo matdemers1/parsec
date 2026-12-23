@@ -11,7 +11,8 @@ import { api, type MyPrinter, type Settings as S } from "../../lib/api.ts";
 import { date } from "../../lib/format.ts";
 import { useProject } from "../../lib/project.tsx";
 import { useToast } from "../../lib/toast.tsx";
-import { SourceLine, type ModelSource } from "../ImportReview.tsx";
+import { SourceLine } from "../../components/SourceLine.tsx";
+import type { ModelSource } from "../../lib/draft.ts";
 import { PeopleCard } from "./people.tsx";
 
 /** A project's settings, for its owners (PARSEC-T-41.5): one row each, with what you'd change on the right. */

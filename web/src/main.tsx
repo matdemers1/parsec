@@ -13,8 +13,7 @@ import Account from "./pages/Account.tsx";
 import Steps from "./pages/project/Steps.tsx";
 import Changes from "./pages/Changes.tsx";
 import Booklet from "./pages/project/Booklet.tsx";
-import Import from "./pages/Import.tsx";
-import ImportReview from "./pages/ImportReview.tsx";
+import { AddFiles, AddReview } from "./pages/AddFiles.tsx";
 import Invite from "./pages/Invite.tsx";
 import ResetPassword from "./pages/ResetPassword.tsx";
 import { KitPage } from "./pages/Kits.tsx";
@@ -63,8 +62,6 @@ const projectPages = (
     <Route path="parts" element={gate(<Pieces />)} />
     <Route path="colours" element={<Navigate to="../stock" replace />} />
     <Route path="materials" element={<Navigate to="../stock" replace />} />
-    <Route path="import" element={gate(<Import />)} />
-    <Route path="import/:id" element={gate(<ImportReview />)} />
     <Route path="stock" element={gate(<Filament />)} />
     <Route path="log" element={gate(<Activity />)} />
     <Route path="build" element={gate(<Booklet />)} />
@@ -99,8 +96,11 @@ createRoot(document.getElementById("root")!).render(
                 </Route>
                 <Route path="/projects" element={<Projects />} />
                 <Route path="/projects/new" element={<NewProjectStart />} />
-                {/* The guided New project flow (PARSEC-T-6.7): beside the project frame, which a draft has no use for. */}
+                {/* The guided New project flow (PARSEC-T-6.7): beside the project frame, which a draft has no use for, and
+                    so is adding files to a project that's going. */}
                 <Route path="/p/:slug/setup" element={<ProjectSetup />} />
+                <Route path="/p/:slug/import" element={gate(<AddFiles />)} />
+                <Route path="/p/:slug/import/:id" element={gate(<AddReview />)} />
                 <Route path="/schedule" element={<Navigate to="/printers?view=schedule" replace />} />
                 <Route path="/printers" element={<Printers />} />
                 <Route path="/stats" element={<Stats />} />

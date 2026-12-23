@@ -2,7 +2,8 @@ import { hostname } from "node:os";
 import type { Sql } from "../db/index.ts";
 
 /**
- * Work that leaves the web process on hosted (PARSEC-T-25.3): reading imports and re-planning (nesting) projects.
+ * Work that leaves the web process on hosted (PARSEC-T-25.3): reading imports, re-planning (nesting) projects and
+ * trying out a draft import's plan.
  *
  * PARSEC_ROLE says what this process does: `all` (the default, and self-hosted: one process does everything, as
  * before), `web` (serves requests and sends plates; hands work to the worker) or `worker` (claims work, runs the slice
@@ -10,7 +11,7 @@ import type { Sql } from "../db/index.ts";
  * on a web process, queues a work_jobs row and waits for the worker's answer, without blocking the event loop.
  */
 export type Role = "all" | "web" | "worker";
-export type WorkKind = "import" | "replan";
+export type WorkKind = "import" | "replan" | "draft";
 
 let roleOverride: Role | null = null;
 export function role(): Role {
