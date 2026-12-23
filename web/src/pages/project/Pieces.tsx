@@ -208,14 +208,14 @@ function Rows({ list, on, picked, onOpen }: { list: Part[]; on: Map<string, Plat
           <li key={p.elem} className={`flex cursor-pointer items-center gap-3 rounded-[14px] px-3 py-2 sm:gap-4 sm:px-4 ${picked === p.elem ? "bg-surface-control" : "hover:bg-surface-raised"}`} onClick={() => onOpen(p)}>
             <PartThumb elem={p.elem} name={partName(p)} size={48} className="!bg-transparent !p-0" v={falcon ? "" : `${p.hex}${p.down}`} />
             <div className="min-w-0 flex-1">
-              <button className="block max-w-full truncate text-left text-[15px] font-semibold" aria-current={picked === p.elem || undefined} onClick={(e) => (e.stopPropagation(), onOpen(p))}>
+              <button className="line-clamp-2 max-w-full break-words text-left text-[15px] font-semibold leading-snug" title={partName(p)} aria-current={picked === p.elem || undefined} onClick={(e) => (e.stopPropagation(), onOpen(p))}>
                 {partName(p)}
               </button>
               <div className="text-[13px] text-fg-secondary tabular">
                 {int(p.printed)} of {int(p.qty)} printed
               </div>
             </div>
-            <div className="hidden w-32 shrink-0 md:block">
+            <div className="hidden w-32 shrink-0 md:block xl:w-20 2xl:w-32">
               <Dots p={p} />
             </div>
             <div className="hidden w-32 shrink-0 sm:block">

@@ -40,6 +40,10 @@ const FILTER_KEYS: FilterKey[] = [...SERVER_KEYS, "last"];
 /** Something went wrong, or someone tried what they may not: worth an eye. */
 const AMBER = new Set(["auth.failed", "auth.locked"]);
 
+/** Where it happened and with which token, unless the sentence already says so. */
+const beside = (e: AuditEntry) =>
+  [...[e.project, e.printer].filter((x) => x && !plain(e).includes(x)), e.tokenId !== null && (e.token ? `token “${e.token}”` : "with a token")].filter(Boolean).join(", ");
+
 const NARROW = "w-auto max-w-[132px]";
 
 export function ActivityPage() {
@@ -223,7 +227,7 @@ export function ActivityPage() {
                 {d.entries.map((e) => (
                   <li key={e.id} id={`entry-${e.id}`}>
                     <button
-                      className={`grid min-h-[32px] w-full grid-cols-[64px_minmax(0,1fr)] items-center gap-x-3 px-3.5 py-1 text-left text-[13px] sm:grid-cols-[64px_minmax(90px,150px)_minmax(0,1.6fr)_minmax(0,1fr)] ${e.id === entryId ? "bg-surface-control" : "hover:bg-surface-sunken"}`}
+                      className={`grid min-h-[32px] w-full grid-cols-[64px_minmax(0,1fr)] items-center gap-x-3 px-3.5 py-1 text-left text-[13px] sm:grid-cols-[64px_minmax(90px,150px)_minmax(0,1fr)_fit-content(35%)] ${e.id === entryId ? "bg-surface-control" : "hover:bg-surface-sunken"}`}
                       aria-current={e.id === entryId || undefined}
                       onClick={() => change({ entry: e.id === entryId ? "" : String(e.id) })}
                     >
@@ -234,7 +238,7 @@ export function ActivityPage() {
                       <span className={`col-start-2 truncate sm:col-start-auto ${AMBER.has(e.action) ? "text-status-warn" : "text-fg-secondary"}`} title={plain(e)}>
                         {plain(e)}
                       </span>
-                      <span className="col-start-2 truncate text-fg-muted empty:hidden sm:col-start-auto">{[e.project, e.printer, e.tokenId !== null && (e.token ? `token “${e.token}”` : "with a token")].filter(Boolean).join(", ")}</span>
+                      <span className="col-start-2 truncate text-fg-muted empty:hidden sm:col-start-auto">{beside(e)}</span>
                     </button>
                   </li>
                 ))}
