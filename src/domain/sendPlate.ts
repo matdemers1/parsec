@@ -180,13 +180,13 @@ async function runSend(deps: SendDeps, id: number, plate: PlateRow, prefix: stri
     await status("starting");
     const payload = projectFile(prefix, file, input);
     await deps.command!(plate.printer_id, [payload]);
-    await sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok) values (${plate.printer_id}, ${userId}, 'send', ${`Sent plate #${String(plate.seq).padStart(4, "0")} and started it`}, ${sql.json(payload as never)}, true)`;
+    await sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok) values (${plate.printer_id}, ${userId}, 'send', ${`Sent plate ${plate.seq} and started it`}, ${sql.json(payload as never)}, true)`;
     await status("sent");
   } catch (e) {
     const msg = (e as Error).message;
     await status("failed", { error: msg }).catch(() => {});
     // The send runs after its request returned; the request's context (and id) carries over (PARSEC-T-21.2).
     void diag(sql, "send.failed", { level: "error", printerId: plate.printer_id, userId, message: msg, detail: { sendId: id, plateId: plate.id, file, err: e } });
-    await sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok, error) values (${plate.printer_id}, ${userId}, 'send', ${`Send plate #${String(plate.seq).padStart(4, "0")}`}, ${sql.json({ file } as never)}, false, ${msg})`.catch(() => {});
+    await sql`insert into printer_commands (printer_id, user_id, kind, label, payload, ok, error) values (${plate.printer_id}, ${userId}, 'send', ${`Send plate ${plate.seq}`}, ${sql.json({ file } as never)}, false, ${msg})`.catch(() => {});
   }
 }

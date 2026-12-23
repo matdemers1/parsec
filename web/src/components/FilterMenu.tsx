@@ -6,6 +6,8 @@ export interface FilterOption {
   id: string;
   label: string;
   n?: number;
+  /** Its color, for filaments. */
+  hex?: string;
 }
 
 const ROW = "flex min-h-[40px] w-full items-center gap-3 rounded-[10px] px-3 text-left text-sm font-medium hover:bg-surface-control";
@@ -37,6 +39,7 @@ export function FilterMenu({ any, many, options, value, onChange, one, foot }: {
                   <span className={`grid h-5 w-5 shrink-0 place-items-center ${one ? "rounded-full border-[1.5px]" : "rounded-md"} ${on ? (one ? "border-fg" : "bg-fg text-surface-canvas") : `border-fg-muted ${one ? "" : "border-[1.5px]"}`}`}>
                     {on && (one ? <span className="h-2.5 w-2.5 rounded-full bg-fg" /> : <Icon name="check" className="h-3.5 w-3.5" weight={3} />)}
                   </span>
+                  {o.hex && <span className="h-3 w-3 shrink-0 rounded-full filament-edge" style={{ background: o.hex }} />}
                   <span className="min-w-0 flex-1 truncate">{o.label}</span>
                   {o.n !== undefined && <span className="tabular text-[13px] text-fg-secondary">{o.n}</span>}
                 </button>

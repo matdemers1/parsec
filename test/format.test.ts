@@ -13,8 +13,8 @@ describe("how numbers read on screen", () => {
     expect(hours(71.99)).toBe("3d");
   });
   it("gives a plate one name", () => {
-    expect(plateNo(42)).toBe("#0042");
-    expect(plateNo(12345)).toBe("#12345");
-    expect(plateName({ printer: "x1c", seq: 42 })).toBe("X1C #0042");
+    expect(plateNo(42)).toBe("plate 42");
+    expect(plateNo(12345)).toBe("plate 12345");
+    expect(plateName({ printer: "x1c", seq: 42 })).toBe("X1C plate 42");
   });
 });

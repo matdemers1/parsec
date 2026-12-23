@@ -2,6 +2,7 @@ import { focusCovered } from "./focus.ts";
 import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
+import { paces } from "./pace.ts";
 import { blocksFor, cleanedFor } from "./upkeep.ts";
 import { listProjects, projectFaces } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
@@ -53,13 +54,16 @@ interface PlateRow {
 }
 
 async function plates(sql: Sql, where: ReturnType<Sql>, order: ReturnType<Sql>, limit?: number): Promise<PlateRow[]> {
-  return sql<PlateRow[]>`
+  const rows = await sql<PlateRow[]>`
     select p.id, p.seq, p.printer_id as "printerId", pj.id as "projectId", pj.slug, pj.name as project, p.filament_code as "filamentCode",
       coalesce(f.name, p.filament_code) as filament, coalesce(f.hex, '#888888') as hex, p.pieces, p.grams, p.seconds, p.started_at as "startedAt", p.hold_until as "holdUntil", p.downloaded_at as "downloadedAt",
       (select json_agg(json_build_object('code', u.c, 'name', coalesce(ff.name, u.c), 'hex', coalesce(ff.hex, '#888888')) order by u.o)
         from unnest(p.filaments) with ordinality as u(c, o) left join filaments ff on ff.code = u.c) as slots
     from plates p join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code
     where ${where} order by ${order} ${limit ? sql`limit ${limit}` : sql``}`;
+  // What a plate really takes on its printer, going by its last prints (PARSEC-T-45.1).
+  const pace = await paces(sql, [...new Set(rows.map((r) => r.printerId))]);
+  return rows.map((r) => ({ ...r, seconds: Math.round(r.seconds * (pace.get(r.printerId)?.factor ?? 1)) }));
 }
 
 /** Due date (YYYY-MM-DD) vs. estimated finish (ISO): late when it finishes after the end of the due day. */

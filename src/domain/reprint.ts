@@ -15,6 +15,7 @@ import { projectModel } from "./service.ts";
 import { fitMesh, readStl, writeStl, type FitScale, type FitZones } from "./stl.ts";
 import { addGeneratedFile } from "./uploads.ts";
 import { health, settleFinish, timelines } from "./workspace.ts";
+import { paces } from "./pace.ts";
 
 /** The Library's first page (PARSEC-P-44): the prints you make again, and every kit you can see, with what's needed to pick one. */
 
@@ -73,6 +74,7 @@ export async function whenNext(sql: Sql, userId: string, itemId: number, count: 
   const h = await health(sql, active);
   await settleFinish(sql, userId, h);
   const tl = await timelines(sql, userId, h, { horizonHours: 24 * 30, maxPlates: 3 });
+  const pace = await paces(sql, tl.map((x) => x.printer.id));
   return tl
     .filter((x) => x.printer.access === "owner")
     .flatMap((x) => {
@@ -87,7 +89,7 @@ export async function whenNext(sql: Sql, userId: string, itemId: number, count: 
       const n = Math.max(1, Math.min(pieces, Math.ceil(room / (bed.x * bed.y * 0.85))));
       const lane: Lane = {
         projectId: -1, slug: "", project: "", late: false, rank: -1, first: true, material,
-        plates: Array.from({ length: n }, (_, i) => ({ id: -1 - i, seq: 0, filamentCode: "", filament: "", hex: "", seconds: seconds / n, grams: grams / n, pieces: Math.ceil(pieces / n), short: false })),
+        plates: Array.from({ length: n }, (_, i) => ({ id: -1 - i, seq: 0, filamentCode: "", filament: "", hex: "", seconds: (seconds / n) * (pace.get(x.printer.id)?.factor ?? 1), grams: grams / n, pieces: Math.ceil(pieces / n), short: false })),
       };
       const d = dispatch({ ...x.input, lanes: [lane, ...x.input.lanes], maxPlates: n + 1 });
       const mine = d.slots.filter((s) => s.projectId === -1);

@@ -88,6 +88,10 @@ export interface StatsPrinter {
     lastSync: { at: string; error: string | null; copied: number; errors: string[] } | null;
   };
   storage: string | null;
+  /** Its last clean, and the hours printed since; null when nobody has noted one. */
+  cleaned: { at: string; hours: number } | null;
+  /** How long its prints take against their plans, which finish times go by; null until there are enough of them. */
+  pace: { factor: number; prints: number } | null;
 }
 
 export interface StatsCheck {

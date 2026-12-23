@@ -44,7 +44,7 @@ import { DropOffs } from "./pages/DropOffs.tsx";
 import { AddPrinter } from "./pages/AddPrinter.tsx";
 import { PrinterPage } from "./pages/PrinterPage.tsx";
 import { Printers } from "./pages/Printers.tsx";
-import { Stats } from "./pages/Stats.tsx";
+import { Stats } from "./pages/stats/Stats.tsx";
 
 // Browser errors go to Admin → Diagnostics (PARSEC-T-21.2).
 installDiagnostics();

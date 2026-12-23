@@ -11,7 +11,7 @@ import { Spool } from "../../components/Spool.tsx";
 import { PageHead, SearchField, Segmented } from "../../components/ui.tsx";
 import { api, type AmsSpool, type CommonItem, type CommonPlate, type CommonView } from "../../lib/api.ts";
 import { putAway, readAway, spoolKey, fitting, useCommon, useCommonActions } from "../../lib/common.ts";
-import { hours, int, kg, plateNo } from "../../lib/format.ts";
+import { hours, int, kg } from "../../lib/format.ts";
 import { count, inserts, mb, modelFinds, sizeMm, useKits, useLibraries, whereFits, type KitCard, type LibFile, type LibraryData, type LibrarySummary } from "../../lib/library.ts";
 import { usePrintersLive } from "../../lib/printers.ts";
 import { inShort } from "../../lib/road.ts";
@@ -294,7 +294,7 @@ function InLine({ plates, items }: { plates: CommonPlate[]; items: CommonItem[] 
     <ul className="card divide-y divide-edge px-4" aria-label="Next in line">
       {plates.map((p) => {
         const slot = sched.data?.printers.find((x) => x.id === p.printerId)?.slots.find((s) => s.id === p.id);
-        const name = p.names.join(", ") || `Plate ${plateNo(p.seq)}`;
+        const name = p.names.join(", ") || `Plate ${p.seq}`;
         const item = items.find((i) => p.names.includes(i.title));
         return (
           <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 py-3.5">
@@ -400,7 +400,7 @@ function SpoolCard({ s, d, first, onAway }: { s: AmsSpool; d: CommonView; first:
             {queued ? (
               <>
                 <Link className="font-semibold text-fg hover:underline" to={`/p/${queued.slug}/plates/${queued.id}`}>
-                  {queued.names.join(", ") || `Plate ${plateNo(queued.seq)}`}
+                  {queued.names.join(", ") || `Plate ${queued.seq}`}
                 </Link>{" "}
                 is next on it, and takes {kg(queued.grams)}.
               </>

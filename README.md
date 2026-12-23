@@ -106,6 +106,15 @@ Coding agents: follow [AGENTS.md](AGENTS.md).
 - **On the printer**: LAN Only mode plus Developer Mode (current firmware). That disconnects it from Bambu Cloud and the
   Handy app; prints go from Bambu Studio on the local network.
 
+## Stats
+
+- **Answers** (`/stats`): are prints coming out right, which printer fails most, what a print costs, how long finished
+  beds wait, whether estimates hold, when each printer was last cleaned. Each opens its charts. With too few prints it
+  says so instead of guessing.
+- **Every print**: one table to search and filter, with each print's readings, log, print file and timelapse.
+- **Your month**: a month in five figures, with a few lines to share.
+- **Finish times learn**: once a printer has eight watched prints, finish times go by how long it really takes.
+
 ## Home Assistant (P-32)
 
 `integrations/home-assistant/` has a Home Assistant integration that follows your printers through Parsec (status,

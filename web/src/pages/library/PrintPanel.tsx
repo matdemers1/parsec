@@ -116,7 +116,7 @@ export function PrintPanel({ item, d, onClose }: { item: CommonItem; d: CommonVi
           </button>
           {at?.before && (
             <p className="text-[13px] text-fg-secondary">
-              {at.before.project}'s plate {plateNo(at.before.seq)} moves back to {inShort(at.before.start)}.
+              {at.before.project}'s {plateNo(at.before.seq)} moves back to {inShort(at.before.start)}.
             </p>
           )}
         </>

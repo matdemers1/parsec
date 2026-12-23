@@ -4,7 +4,7 @@ export { hours, pieces, plateNo };
 export const kg = (g: number) => (g >= 10_000 ? `${(g / 1000).toFixed(0)} kg` : g >= 1000 ? `${(g / 1000).toFixed(1)} kg` : `${Math.round(g)} g`);
 export const int = (n: number) => Math.round(n).toLocaleString("en-US");
 export const pct = (n: number, digits = 1) => `${n.toFixed(digits)}%`;
-/** Plate number with its printer's code, e.g. 'X1C #0042'. */
+/** Plate number with its printer's code, e.g. 'X1C plate 42'. */
 export const plateName = (p: { printer: string; seq: number }) => `${p.printer.toUpperCase()} ${plateNo(p.seq)}`;
 export const date = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 export const ago = (iso: string) => {

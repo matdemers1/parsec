@@ -125,6 +125,8 @@ no entry.
 - `src/domain/` all the logic: planner/packing/nesting, importers (`importers/`), slicing, 3MF writing, watcher,
   printer commands, library and kits, stats. `src/bambu/cloud.ts` is the only place for Bambu cloud API calls.
 - `src/auth/` passwords, TOTP, sessions, RBAC, tokens, OIDC, Turnstile. `src/obs/` logging and request context.
+  `pace.ts` learns how long a printer takes against its plans; `plates()` in `workspace.ts` and `whenNext` in
+  `reprint.ts` both apply it, so screens get times that already count it: never multiply again.
 - `src/shared/` code shared with the web app (geometry, telemetry, stats). `src/cli/main.ts` the CLI.
 - `src/demo/` demo data (`parsec demo`, PARSEC-T-37.1): `seed.ts` fills a fresh install through the domain functions,
   then moves times into the past; `shapes.ts` makes the STLs. Use it to check screens and for browser tests. When a

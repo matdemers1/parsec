@@ -223,6 +223,8 @@ const job = (over: Partial<StatsJob> = {}): StatsJob => ({
 const printer: StatsPrinter = {
   id: 1, name: "R2D2", model: "x1c", code: "x1c", printHours: 1339, printHoursAt: null, firmware: null, nozzle: null, care: {}, clockOffsetMin: 480, connected: true,
   watchedSince: "2026-12-05T23:00:00.000Z", storage: "card",
+  cleaned: null,
+  pace: null,
   archive: { files: 0, filesGone: 0, copied: 0, copiedBytes: 0, pending: 0, pendingBytes: 0, recordings: 0, recordingBytes: 0, rawDays: 0, rawBytes: 0, samples: 0, logEntries: 0, oldestTimelapse: null, lastSync: null },
 };
 const plate = (over: Partial<{ id: number; seq: number; doneAt: string }> = {}) => ({ id: 10, seq: 1, printerId: 1, doneAt: "2026-12-08T14:05:00.000Z", startedAt: null, seconds: 14400, grams: 100, pieces: 3, project: "X", slug: "x", filament: "Black", hex: "#000", jobId: 1, ...over });

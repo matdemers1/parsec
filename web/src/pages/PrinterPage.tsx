@@ -552,7 +552,7 @@ function History({ printer, live: l, mine }: { printer: WorkspacePrinter; live: 
         <section className="card min-w-0 p-5">
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="text-[17px] font-semibold">Prints</h2>
-            <Link to="/stats" className="text-sm font-medium hover:underline">
+            <Link to={`/stats?tab=prints&printer=${printer.id}`} className="text-sm font-medium hover:underline">
               {jobs.length > 10 ? `All ${jobs.length} in Stats` : "Stats"}
             </Link>
           </div>

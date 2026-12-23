@@ -264,6 +264,7 @@ export function Lines({ series, height = 180, format = (v: number) => v.toFixed(
   const all = series.flatMap((s) => s.points);
   const ts = all.map((p) => p.t);
   const vs = all.map((p) => p.v).filter((v): v is number => v !== null);
+  if (!vs.length) return <p className="text-sm text-fg-secondary">No readings yet.</p>;
   const t0 = Math.min(...ts);
   const t1 = Math.max(...ts);
   const lo0 = yMin ?? Math.min(...vs);
@@ -281,7 +282,6 @@ export function Lines({ series, height = 180, format = (v: number) => v.toFixed(
   const days = (t1 - t0) / 86400_000;
   const tlabel = (t: number) => new Date(t).toLocaleString(undefined, days > 2 ? { month: "short", day: "numeric" } : { hour: "numeric", minute: "2-digit" });
   const nearest = (t: number) => series.map((s) => s.points.reduce<{ t: number; v: number | null } | null>((best, p) => (!best || Math.abs(p.t - t) < Math.abs(best.t - t) ? p : best), null));
-  if (!vs.length) return <p className="text-sm text-fg-muted">No readings yet.</p>;
   return (
     <div className="space-y-2">
       <div ref={ref} className="relative" onMouseLeave={() => setHover(null)}>
@@ -451,6 +451,66 @@ export function HBar({ label, value, of, colour, right }: { label: ReactNode; va
         <div className="h-2.5 rounded-r" style={{ width: `${of > 0 ? Math.max(1, (value / of) * 100) : 0}%`, background: colour }} />
       </div>
       <div className="whitespace-nowrap text-right tabular-nums text-fg-secondary">{right}</div>
+    </div>
+  );
+}
+
+/* Small ones, for a card that answers a question: no axes, the numbers are said beside them. */
+
+/** A line on two quiet guides, its last point marked. Gaps are left out. */
+export function TinyLine({ points, lo, hi, label, height = 92 }: { points: (number | null)[]; lo: number; hi: number; label: string; height?: number }) {
+  const [ref, width] = useWidth();
+  const at = points.flatMap((v, i) => (v === null ? [] : [[8 + (i * (width - 16)) / Math.max(1, points.length - 1), 8 + (1 - (v - lo) / (hi - lo || 1)) * (height - 16)] as const]));
+  return (
+    <div ref={ref} className="min-w-0">
+      {width > 0 && (
+        <svg width={width} height={height} role="img" aria-label={label} className="block">
+          <path d={`M0 8H${width}M0 ${height - 8}H${width}`} stroke="var(--chart-grid)" />
+          <path d={at.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join("")} fill="none" stroke="var(--series-1)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
+          {at.length > 0 && <circle cx={at[at.length - 1][0]} cy={at[at.length - 1][1]} r={5} fill="var(--series-1)" />}
+        </svg>
+      )}
+    </div>
+  );
+}
+
+/** Columns side by side, one per value; hover or a screen reader gets each. */
+export function TinyBars({ values, titles, height = 76 }: { values: number[]; titles: string[]; height?: number }) {
+  const max = Math.max(...values, 0);
+  return (
+    <div className="flex items-end gap-[3px] sm:gap-1" style={{ height }}>
+      {values.map((v, i) => (
+        <div key={i} title={titles[i]} className="flex h-full min-w-0 flex-1 items-end">
+          <div className="w-full rounded-t-[3px]" style={{ height: v > 0 ? Math.max(3, (v / max) * height) : 2, background: v > 0 ? "var(--series-1)" : "rgb(var(--border-strong))" }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A name, a bar and its figure on one line. */
+export function NameBar({ name, share, value, colour = "var(--series-1)", edge }: { name: ReactNode; share: number; value: ReactNode; colour?: string; edge?: boolean }) {
+  return (
+    <div className="grid h-8 grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 text-sm">
+      <span className="truncate">{name}</span>
+      <span className="h-2.5 overflow-hidden rounded-full bg-surface-control">
+        <span className={`block h-full rounded-full ${edge ? "filament-edge" : ""}`} style={{ width: `${Math.max(share > 0 ? 3 : 0, Math.min(1, share) * 100)}%`, background: colour }} />
+      </span>
+      <span className="min-w-[2.75rem] text-right font-semibold tabular">{value}</span>
+    </div>
+  );
+}
+
+/** Days in columns of a week, darker for more; for a card. */
+export function TinyDays({ days, format }: { days: { day: string; value: number }[]; format: (v: number) => string }) {
+  if (!days.length) return null;
+  const max = Math.max(...days.map((d) => d.value)), lead = (new Date(`${days[0].day}T12:00:00`).getDay() + 6) % 7;
+  return (
+    <div className="grid grid-flow-col grid-rows-7 gap-1" role="img" aria-label="Print time each day">
+      {Array.from({ length: lead }, (_, i) => <span key={-i - 1} />)}
+      {days.map((d) => (
+        <span key={d.day} title={`${new Date(`${d.day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}: ${d.value ? format(d.value) : "nothing"}`} className={`h-2.5 rounded-[3px] ${d.value ? "" : "bg-surface-control"}`} style={d.value ? { background: SEQ[Math.min(4, Math.floor((d.value / max) * 5 - 1e-9))] } : undefined} />
+      ))}
     </div>
   );
 }

@@ -9,7 +9,7 @@ import type { AmsSpool, CommonView, ScheduleView, Shelf } from "../../lib/api.ts
 import { BRAND } from "../../lib/brand.ts";
 import { useTrayName } from "../../lib/colourName.ts";
 import { fitting, putAway, readAway, spoolKey, useCommon, useCommonActions } from "../../lib/common.ts";
-import { hours, kg, plateNo } from "../../lib/format.ts";
+import { hours, kg } from "../../lib/format.ts";
 import { usePrintersLive, type PrinterLive } from "../../lib/printers.ts";
 import { shortWhen } from "../../lib/road.ts";
 import { loadedTrays, soft } from "../../lib/today.ts";
@@ -144,7 +144,7 @@ function UseUp({ s, common, onAway }: { s: AmsSpool; common: CommonView; onAway:
       <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-edge pt-4">
         {queued ? (
           <p className="min-w-0 flex-1 text-[15px] text-fg-secondary">
-            {queued.names.join(", ") || `Plate ${plateNo(queued.seq)}`} is next on {s.printer} for it.{" "}
+            {queued.names.join(", ") || `Plate ${queued.seq}`} is next on {s.printer} for it.{" "}
             <Link className="font-semibold text-fg hover:underline" to={`/p/${queued.slug}/plates/${queued.id}`}>
               Open the plate
             </Link>

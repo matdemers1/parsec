@@ -417,7 +417,7 @@ async function markReprints(tx: Sql, projectId: number, plateId: number, items: 
     if (!p) throw new ConflictError(`plate has no ${elem}`);
     if (p.status === "queued") throw new ConflictError("this plate hasn't printed yet");
     if (count > p.n) throw new ConflictError(`the plate only has ${p.n} of ${elem}`);
-    name = `${p.code.toUpperCase()} #${String(p.seq).padStart(4, "0")}`;
+    name = `${p.code.toUpperCase()} plate ${p.seq}`;
     // A check-in lists every part on the plate: only the ones that change are news.
     if (p.scrapped === count) continue;
     await tx`update plate_items set scrapped = ${count} where plate_id = ${plateId} and elem = ${elem}`;

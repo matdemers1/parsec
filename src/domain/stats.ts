@@ -3,7 +3,9 @@ import type { JobDetail, JobEnergy, JobSummary, PrinterSeries, StatsCheck, Stats
 import { DEFAULT_POWER_RATE, roughEnergy } from "./power.ts";
 import { lastSync } from "./printerArchive.ts";
 import type { RawArchive } from "./history.ts";
+import { paces } from "./pace.ts";
 import { reachablePrinters } from "./sharing.ts";
+import { cleanedFor } from "./upkeep.ts";
 import { familyPrefix, printErrorIssue } from "./telemetry.ts";
 import { BRAND } from "../brand.ts";
 import { hours, plateNo } from "../shared/format.ts";
@@ -233,6 +235,9 @@ export async function stats(sql: Sql, userId: string, raw?: RawArchive): Promise
     : [];
   const counters = printHoursRows.map((r) => ({ printerId: r.printer_id, at: r.at.toISOString(), printHours: r.h }));
 
+  const cleaned = await cleanedFor(sql, ids);
+  const pace = await paces(sql, ids);
+
   const printers: StatsPrinter[] = printerRows.map((r) => {
     const id = Number(r.id);
     const rep = (r.report ?? {}) as Record<string, unknown>;
@@ -260,6 +265,8 @@ export async function stats(sql: Sql, userId: string, raw?: RawArchive): Promise
       connected: !!r.connected,
       watchedSince: iso(r.watched_since as Date | null),
       storage: typeof rep.sdcard === "boolean" ? (rep.sdcard ? "card" : "no card") : null,
+      cleaned: cleaned.has(id) ? { at: cleaned.get(id)!.at.toISOString(), hours: cleaned.get(id)!.hours } : null,
+      pace: pace.get(id) ?? null,
       archive: {
         files: mine.reduce((a, f) => a + Number(f.n) - Number(f.gone), 0),
         filesGone: mine.reduce((a, f) => a + Number(f.gone), 0),
