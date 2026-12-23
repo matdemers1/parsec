@@ -30,6 +30,8 @@ export interface DemoOptions {
   secretKey: string;
   pepper: string;
   baseUrl: string;
+  /** Add a very large project and a crowded shelf (PARSEC-T-38.5), to see how the pages hold up. Takes a minute or two. */
+  big?: boolean;
   /** Progress lines. */
   log?: (line: string) => void;
 }
@@ -105,6 +107,8 @@ interface PartSpec {
   shape: Shape;
   qty: number;
   colour: string;
+  /** The section of the build it goes in. */
+  section?: string;
 }
 interface ProjectSpec {
   key: string;
@@ -247,8 +251,50 @@ PROJECTS.push(
   },
 );
 
+/**
+ * A build the size of the largest real ones: 7,505 pieces of 96 kinds in ten colours, about 450 plates on two printers,
+ * in 24 sections. Only with `big`.
+ */
+function bigProject(): ProjectSpec {
+  const AREAS = ["Keel", "Hull, port side", "Hull, starboard side", "Lower deck", "Cargo hold", "Engine room", "Boiler", "Propellers", "Rudder", "Main deck", "Railings", "Stairs", "Bridge", "Wheelhouse", "Cabins", "Windows", "Masts", "Rigging", "Cranes", "Lifeboats", "Funnels", "Lights", "Anchors", "Stand"];
+  const COLOURS = ["Black", "Jade White", "Gray", "Red", "Black", "Gray", "Jade White", "Blue Grey", "Brown", "Orange", "Cobalt Blue", "Gold"];
+  // `d` makes every section's a little different: the same bytes twice count as one file.
+  const KINDS: { name: string; shape: (d: number) => Shape; qty: number }[] = [
+    { name: "panel", shape: (d) => ({ box: [108 + d, 78, 14] }), qty: 40 },
+    { name: "rib", shape: (d) => ({ bracket: [18, 66 + d, 44, 4] }), qty: 64 },
+    { name: "pin", shape: (d) => ({ cylinder: [7, 20 + d] }), qty: 160 },
+    { name: "frame", shape: (d) => ({ tray: [104, 80 + d, 18, 2.4] }), qty: 48 },
+  ];
+  const parts: PartSpec[] = AREAS.flatMap((section, a) =>
+    KINDS.map((k, i) => ({
+      file: `${section.toLowerCase().replace(/[^a-z]+/g, "-")}-${k.name}.stl`,
+      shape: k.shape(a / 4),
+      qty: k.qty,
+      colour: COLOURS[(a + i * 3) % COLOURS.length],
+      section,
+    })),
+  );
+  parts[0].qty += 7_505 - parts.reduce((n, p) => n + p.qty, 0);
+  return { key: "ship", name: "Harbour freighter", owner: "alex", material: "pla-basic", done: 0.34, printers: ["x1c", "h2s"], due: 90, endedAgo: 3 * HOUR, public: true, parts };
+}
+
+/** What a workshop with a lot of filament has on the shelf: 40-odd colours of ten kinds. */
+const BIG_SHELF: [string, number, number[]][] = [
+  // [material, how many of its colours, spools of each: grams]
+  ["pla-basic", 14, [1000, 640]],
+  ["bambu-pla-matte", 6, [1000]],
+  ["bambu-pla-silk-plus", 5, [820]],
+  ["petg-hf", 7, [1000, 310]],
+  ["bambu-petg-translucent", 3, [450]],
+  ["bambu-asa", 4, [1000, 90]],
+  ["bambu-abs", 3, [700]],
+  ["bambu-tpu-for-ams", 2, [380]],
+  ["bambu-pa6-gf", 1, [900]],
+  ["bambu-pla-wood", 2, [500]],
+];
+
 /** How many days ago each project was started. */
-const CREATED: Record<string, number> = { ornaments: 75, boardgame: 70, shelves: 50, garden: 40, desk: 16, robot: 12, helmet: 6 };
+const CREATED: Record<string, number> = { ship: 88, ornaments: 75, boardgame: 70, shelves: 50, garden: 40, desk: 16, robot: 12, helmet: 6 };
 
 /** And one with nothing in it yet, for the empty screens. */
 const EMPTY_PROJECT = { name: "Lamp shades", owner: "alex" as Who };
@@ -352,6 +398,10 @@ export async function seedDemo(sql: Sql, o: DemoOptions): Promise<DemoResult> {
   await addSpools(sql, alex, { code: code("petg-hf", "Red"), grams: 1000, count: 1 });
   await sql`update spools set status = 'empty', emptied_at = ${new Date(now - 12 * DAY)}, grams = 0 where owner_id = ${alex} and code = ${code("petg-hf", "Forest Green")}`;
   await sql`update spools set added_at = ${new Date(now - 100 * DAY)}, weighed_at = ${new Date(now - 100 * DAY)} where owner_id = ${alex}`;
+  if (o.big) for (const c of ["Black", "Jade White", "Gray", "Red", "Orange"]) await addSpools(sql, alex, { code: code("pla-basic", c), grams: 1000, count: 6, note: "Case" });
+  if (o.big)
+    for (const [material, colours, spools] of BIG_SHELF)
+      for (const f of fil.filter((x) => x.material === material).slice(0, colours)) for (const grams of spools) await addSpools(sql, alex, { code: f.code, grams, count: 1 });
   await startShelf(sql, id.priya, [
     { code: code("pla-basic", "Orange"), grams: 700 },
     { code: code("pla-basic", "Black"), grams: 450 },
@@ -359,7 +409,8 @@ export async function seedDemo(sql: Sql, o: DemoOptions): Promise<DemoResult> {
 
   // Projects, through the import pipeline like a real upload.
   const project = {} as Record<string, Project>;
-  for (const spec of PROJECTS) {
+  const specs = o.big ? [...PROJECTS, bigProject()] : PROJECTS;
+  for (const spec of specs) {
     const ownerId = id[spec.owner];
     const p = await createProject(sql, ownerId, {
       name: spec.name,
@@ -377,6 +428,7 @@ export async function seedDemo(sql: Sql, o: DemoOptions): Promise<DemoResult> {
     for (const row of rows) {
       const part = byFile.get(row.stl.replace(/^.*\//, "").replace(/\.stl$/i, ""));
       if (part) await editDraftPart(sql, p, d.id, row.elem, { qty: part.qty, filament: code(spec.material, part.colour) });
+      if (part?.section) await sql`update parts set steps = ${part.section} where project_id = ${p.id} and elem = ${row.elem}`;
     }
     await commitDraft(sql, p, d.id, ownerId);
     await sql`update projects set created_at = ${new Date(now - CREATED[spec.key] * DAY)} where id = ${p.id}`;
@@ -399,7 +451,7 @@ export async function seedDemo(sql: Sql, o: DemoOptions): Promise<DemoResult> {
   const free = new Map<number, number>();
   const jobs: { printerId: number; plateId: number | null; name: string; start: number; end: number; result: string; grams: number; seconds: number; filament: string }[] = [];
   let plateCount = 0;
-  for (const spec of [...PROJECTS].sort((a, b) => a.endedAgo - b.endedAgo)) {
+  for (const spec of [...specs].sort((a, b) => a.endedAgo - b.endedAgo)) {
     const p = project[spec.key];
     const ownerId = id[spec.owner];
     const plates = await sql<{ id: number; printer_id: number; seq: number; seconds: number; grams: number; filament_code: string; position: number }[]>`
@@ -504,7 +556,7 @@ export async function seedDemo(sql: Sql, o: DemoOptions): Promise<DemoResult> {
       ...PEOPLE.map((p) => ({ name: p.name, email: p.email, role: p.role, status: "disabled" in p && p.disabled ? "turned off" : "active" })),
       ...REQUESTS.map((q) => ({ name: q.name, email: q.email, role: "member", status: "waiting to be let in" })),
     ],
-    projects: PROJECTS.length + 1,
+    projects: specs.length + 1,
     plates: Math.max(plates, plateCount),
     jobs: jobIds.length,
     seconds: (Date.now() - t0) / 1000,

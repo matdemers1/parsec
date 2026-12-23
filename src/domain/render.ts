@@ -41,7 +41,11 @@ export const THUMB_VIEW: Mat3 = mul(rotX(-Math.PI / 2 + 0.6), rotZ(-Math.PI / 4 
 
 export interface RenderOptions {
   size: number;
+  /** Not as tall as it is wide: a plate on its bed. */
+  height?: number;
   colour: string; // #rrggbb
+  /** A colour per triangle instead: an index into `palette` (a plate in its filaments). `flat` ones take no light. */
+  colours?: { palette: string[]; tri: Uint8Array; flat?: Set<number> };
   view?: Mat3;
   /** Anti-alias by rendering at this multiple and box-filtering down. */
   supersample?: number;
@@ -56,15 +60,16 @@ function hexRgb(hex: string): [number, number, number] {
 export function rasterise(tris: Triangles, opts: RenderOptions): Uint8ClampedArray {
   const ss = opts.supersample ?? 3;
   const N = opts.size * ss;
+  const H = (opts.height ?? opts.size) * ss;
   const t = apply(opts.view ?? THUMB_VIEW, tris);
   const b = bounds(t);
-  const span = Math.max(b.size[0], b.size[1]) || 1;
   const pad = 0.06 * N;
-  const k = (N - 2 * pad) / span;
+  const k = Math.min((N - 2 * pad) / (b.size[0] || 1), (H - 2 * pad) / (b.size[1] || 1));
   const ox = pad + ((N - 2 * pad) - b.size[0] * k) / 2;
-  const oy = pad + ((N - 2 * pad) - b.size[1] * k) / 2;
-  const zbuf = new Float32Array(N * N).fill(-Infinity);
-  const shade = new Float32Array(N * N).fill(-1);
+  const oy = pad + ((H - 2 * pad) - b.size[1] * k) / 2;
+  const zbuf = new Float32Array(N * H).fill(-Infinity);
+  const shade = new Float32Array(N * H).fill(-1);
+  const of = opts.colours ? new Uint8Array(N * H) : null;
   // Light from upper left, towards the viewer.
   const L = normalise([-0.45, 0.6, 0.66]);
   for (let i = 0; i < t.length; i += 9) {
@@ -77,9 +82,10 @@ export function rasterise(tris: Triangles, opts: RenderOptions): Uint8ClampedArr
     const n = normalise([ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]);
     // Two-sided: STL winding is not always trustworthy.
     const lambert = Math.abs(n[0] * L[0] + n[1] * L[1] + n[2] * L[2]);
-    const s = 0.38 + 0.62 * lambert;
+    const c = opts.colours?.tri[i / 9] ?? 0;
+    const s = opts.colours?.flat?.has(c) ? 1 : 0.38 + 0.62 * lambert;
     const minX = Math.max(0, Math.floor(Math.min(x1, x2, x3))), maxX = Math.min(N - 1, Math.ceil(Math.max(x1, x2, x3)));
-    const minY = Math.max(0, Math.floor(Math.min(y1, y2, y3))), maxY = Math.min(N - 1, Math.ceil(Math.max(y1, y2, y3)));
+    const minY = Math.max(0, Math.floor(Math.min(y1, y2, y3))), maxY = Math.min(H - 1, Math.ceil(Math.max(y1, y2, y3)));
     const area = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1);
     if (Math.abs(area) < 1e-9) continue;
     for (let py = minY; py <= maxY; py++) {
@@ -94,22 +100,26 @@ export function rasterise(tris: Triangles, opts: RenderOptions): Uint8ClampedArr
         if (z > zbuf[idx]) {
           zbuf[idx] = z;
           shade[idx] = s;
+          if (of) of[idx] = c;
         }
       }
     }
   }
-  const [r, g, bl] = hexRgb(opts.colour);
   // Very dark colours vanish on dark backgrounds; lift them to a charcoal.
   const lift = (c: number) => Math.max(c, 64);
-  const out = new Uint8ClampedArray(opts.size * opts.size * 4);
-  for (let y = 0; y < opts.size; y++) {
+  const inks = (opts.colours?.palette ?? [opts.colour]).map((h, i) => (opts.colours?.flat?.has(i) ? hexRgb(h) : (hexRgb(h).map(lift) as [number, number, number])));
+  const rows = opts.height ?? opts.size;
+  const out = new Uint8ClampedArray(opts.size * rows * 4);
+  for (let y = 0; y < rows; y++) {
     for (let x = 0; x < opts.size; x++) {
       let cr = 0, cg = 0, cb = 0, ca = 0;
       for (let sy = 0; sy < ss; sy++) {
         for (let sx = 0; sx < ss; sx++) {
-          const s = shade[(y * ss + sy) * N + (x * ss + sx)];
+          const at = (y * ss + sy) * N + (x * ss + sx);
+          const s = shade[at];
           if (s < 0) continue;
-          cr += lift(r) * s; cg += lift(g) * s; cb += lift(bl) * s; ca += 1;
+          const ink = inks[of ? of[at] : 0] ?? inks[0];
+          cr += ink[0] * s; cg += ink[1] * s; cb += ink[2] * s; ca += 1;
         }
       }
       const o = (y * opts.size + x) * 4;
@@ -173,5 +183,5 @@ export function encodePng(rgba: Uint8ClampedArray, w: number, h: number): Buffer
 }
 
 export function renderPng(tris: Triangles, opts: RenderOptions): Buffer {
-  return encodePng(rasterise(tris, opts), opts.size, opts.size);
+  return encodePng(rasterise(tris, opts), opts.size, opts.height ?? opts.size);
 }

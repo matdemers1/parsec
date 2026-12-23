@@ -253,7 +253,7 @@ projects and two months of printing history, including the awkward cases: a plat
 project short on filament, a printer that can't be reached, a failed backup, a locked account and two sign-up
 requests. Everyone is @example.com and shares one password, written to `[file]` (or printed); Alex Morgan is the
 admin. It refuses to run on an install that already has accounts, and no demo printer has a network address, so
-nothing reaches a real printer.
+nothing reaches a real printer. Add `--big` for a project of 7,505 pieces and a shelf of 45 colours as well.
 
 ### Bambu tooling (Mac, Bambu Studio installed)
 

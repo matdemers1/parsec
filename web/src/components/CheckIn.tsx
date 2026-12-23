@@ -245,9 +245,9 @@ export function CheckInBanner() {
   if (pending.length === 0) return null;
   const [p] = pending;
   return (
-    <div role="status" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-accent-ginger/40 bg-accent-ginger/10 px-4 py-2 text-sm">
-      <span>{pending.length === 1 ? `${p.printerName || p.printer.toUpperCase()} finished ${p.project} ${plateNo(p.seq)}. Did every piece come out right?` : `${pending.length} finished plates to check: did every piece come out right?`}</span>
-      <button type="button" className="btn-primary btn-sm" onClick={() => open()}>
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-accent-ginger/[0.14] py-2 pl-4 pr-2 text-sm">
+      <span className="min-w-0 flex-1">{pending.length === 1 ? `${p.printerName || p.printer.toUpperCase()} finished ${p.project} ${plateNo(p.seq)}. Did every piece come out right?` : `${pending.length} finished plates to check: did every piece come out right?`}</span>
+      <button type="button" className="btn-white btn-sm" onClick={() => open()}>
         Check {pending.length === 1 ? "it" : "them"}
       </button>
     </div>

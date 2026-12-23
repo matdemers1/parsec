@@ -1115,6 +1115,12 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
 
   it("shows the plate in 3D: every piece where the layout puts it, standing on the bed (Home)", async () => {
     const p = await plate(a);
+    for (const q of ["", "?bed=1"]) {
+      const pic = await req(`${P}/plates/${a}/picture.png${q}`, { cookie: owner });
+      expect(pic.status).toBe(200);
+      expect(pic.headers.get("content-type")).toBe("image/png");
+      expect(Buffer.from(await pic.arrayBuffer()).subarray(1, 4).toString()).toBe("PNG");
+    }
     const res = await req(`${P}/plates/${a}/preview.bin`, { cookie: owner });
     expect(res.status).toBe(200);
     const m = decodePreview(await res.arrayBuffer());
@@ -1861,6 +1867,9 @@ describe("drop-off links (PARSEC-REQ-032)", () => {
     HUMAN = (await j(req(`${S}/human`, { method: "POST", json: { human: "t" } }))).pass;
     const links = await j(req(`${P}/share-links`, { cookie: owner }));
     expect(links).toMatchObject([{ name: "Dad", url: made.url, sends: 0 }]);
+    // And in the list of every project's links (PARSEC-T-45.3), for people who own one.
+    expect((await req("/api/dropoffs")).status).toBe(401);
+    expect((await j(req("/api/dropoffs", { cookie: owner }))).links).toMatchObject([{ name: "Dad", url: made.url, project: "Dad's prints", sends: 0, waiting: 0 }]);
     const v = await j(req(S));
     expect(v).toMatchObject({ project: "Dad's prints", sender: "Dad", material: "PLA Basic", sends: [] });
     expect(v.printers.map((x: { name: string }) => x.name)).toEqual(["X1 Carbon", "H2S"]);

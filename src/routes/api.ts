@@ -10,7 +10,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
-import { platePreview } from "../domain/platePreview.ts";
+import { platePicture, platePreview } from "../domain/platePreview.ts";
 import {
   colourReport,
   ConflictError,
@@ -99,7 +99,7 @@ import { dropEmptyParts, kitGroups, printKit, projectHardware, removeGroup, setG
 import { deletePart, markStep, NeedsConfirm } from "../domain/steps.ts";
 import { addColour, allMaterials, deleteColour, materialName, parseMaterial, scopedColour, updateColour, userColours } from "../domain/materials.ts";
 import { cannotPrint, catalogue, nozzlesFor } from "../domain/bambuProfiles.ts";
-import { createShareLink, listShareLinks, revokeShareLink } from "../domain/share.ts";
+import { createShareLink, listShareLinks, myShareLinks, revokeShareLink } from "../domain/share.ts";
 import { PermissionDenied, requirePermission } from "../auth/rbac.ts";
 import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS, reachablePrinters, reaches, setPrinterShare } from "../domain/sharing.ts";
 import { audit, userCan } from "../auth/rbac.ts";
@@ -550,6 +550,18 @@ function projectRoutes() {
     const path = await platePreview(sql, p, { filesDir: dirs.files, dataDir: dirs.data });
     if (!path) return c.json({ error: "no pieces to show" }, 404);
     return sendFile(c, path, "application/octet-stream", undefined, "private, max-age=3600");
+  });
+
+  /** A still picture of the plate: its pieces, or with ?bed=1 its pieces on the printer's bed. */
+  r.get("/plates/:id/picture.png", pub, async (c) => {
+    const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
+    if (!p) return c.json({ error: "no such plate" }, 404);
+    const dirs = projectDirs(c.get("project"));
+    const onBed = c.req.query("bed") === "1";
+    const [bed] = onBed ? await sql<{ x: number; y: number }[]>`select bed_x::float as x, bed_y::float as y from printers where id = ${p.printer_id}` : [];
+    const path = await platePicture(sql, p, { filesDir: dirs.files, dataDir: dirs.data, bed });
+    if (!path) return c.json({ error: "no pieces to show" }, 404);
+    return sendFile(c, path, "image/png", undefined, "private, max-age=600");
   });
 
   /**
@@ -1200,6 +1212,7 @@ function accountRoutes() {
   });
 
   /** Finished plates waiting to be checked, in every project this person edits (print check-in). */
+  r.get("/dropoffs", requireUser, async (c) => c.json({ links: await myShareLinks(sql, c.get("userId")!, config.secretKey) }));
   r.get("/check-ins", requireUser, async (c) => c.json({ plates: await pendingCheckIns(sql, c.get("userId")!) }));
   /** The workshop at a glance (PARSEC-T-16.3): your projects, your printers, and what needs you next. */
   r.get("/workspace", requireUser, async (c) => c.json(await workspace(sql, c.get("userId")!)));

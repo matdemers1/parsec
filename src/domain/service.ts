@@ -575,7 +575,7 @@ export async function overview(sql: Sql, projectId: number) {
       gramsDone,
       gramsTotal: t.grams.mix,
     },
-    eta: { days: etaDays, date: new Date(Date.now() + etaDays * 86400_000).toISOString(), utilisation: util.value, learned: util.learned, remainingPrinterHours: remHours, handsOn: false as boolean },
+    eta: { days: etaDays, date: new Date(Date.now() + etaDays * 86400_000).toISOString(), utilisation: util.value, learned: util.learned, remainingPrinterHours: remHours, handsOn: false as boolean, /** The date counts plates whose filament isn't here yet. */ needsFilament: false as boolean },
     printers,
     swaps: filamentSwaps(allPlates),
     // Progress by stage (PARSEC-T-7.4): pieces and whole steps.

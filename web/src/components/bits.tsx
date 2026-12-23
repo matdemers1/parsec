@@ -1,13 +1,15 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { Icon } from "./icons.tsx";
 import { inkOn } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
 
-export function Bar({ value, of, colour = "rgb(var(--accent-teal))", className = "h-2" }: { value: number; of: number; colour?: string; className?: string }) {
+/** `edge`: the colour is a filament's, so it keeps its outline on any surface. */
+export function Bar({ value, of, colour = "rgb(var(--status-good))", className = "h-1.5", edge }: { value: number; of: number; colour?: string; className?: string; edge?: boolean }) {
   const w = of > 0 ? Math.min(100, (100 * value) / of) : 0;
   return (
-    <div className={`w-full overflow-hidden rounded-full bg-surface-sunken ${className}`} role="progressbar" aria-valuenow={value} aria-valuemax={of}>
-      <div className="h-full rounded-full transition-[width] duration-700 filament-edge" style={{ width: `${w}%`, background: colour, minWidth: value > 0 ? 3 : 0 }} />
+    <div className={`w-full overflow-hidden rounded-full bg-surface-control ${className}`} role="progressbar" aria-valuenow={value} aria-valuemax={of}>
+      <div className={`h-full rounded-full transition-[width] duration-700 ${edge ? "filament-edge" : ""}`} style={{ width: `${w}%`, background: colour, minWidth: value > 0 ? 3 : 0 }} />
     </div>
   );
 }
@@ -38,9 +40,9 @@ export function PlateFilaments({ filament, filaments }: { filament: { name: stri
 
 export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
-    <div className="card p-4">
+    <div className="card px-5 py-4">
       <div className="label">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular">{value}</div>
+      <div className="mt-1 text-[26px] font-semibold tabular">{value}</div>
       {sub && <div className="mt-0.5 text-xs text-fg-muted">{sub}</div>}
     </div>
   );
@@ -50,7 +52,27 @@ export function Stat({ label, value, sub }: { label: string; value: ReactNode; s
 export function PartThumb({ elem, name, size = 56, className = "", v = "", base: from }: { elem: string; name?: string; size?: number; className?: string; v?: string; /** The project it's from, off that project's own pages. */ base?: string }) {
   const project = useProject();
   const base = from ?? project.base;
-  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={name ?? `Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-lg bg-surface-viewer object-contain ${className}`} style={{ width: size, height: size }} />;
+  return <img src={`${base}/renders/${encodeURIComponent(elem)}.png${v ? `?v=${encodeURIComponent(v)}` : ""}`} alt={name ?? `Part ${elem}`} width={size} height={size} loading="lazy" className={`shrink-0 rounded-xl bg-surface-viewer object-contain p-[8%] ${className}`} style={{ width: size, height: size }} />;
+}
+
+/**
+ * A still picture of a plate: its pieces on picture grey, or with `bed` where they print. A plate of a project you
+ * can't open has none, so it shows its filament's colour.
+ */
+export function PlatePicture({ plate, bed, className = "h-11 w-11 rounded-[11px]", dim }: { plate: { id: number; slug: string; hex?: string; project?: string; seq?: number } | null | undefined; bed?: boolean; className?: string; dim?: boolean }) {
+  const [failed, setFailed] = useState<number | null>(null);
+  const show = plate?.slug && failed !== plate.id;
+  return (
+    <span className={`picture ${className} ${dim ? "opacity-60" : ""}`}>
+      {show ? (
+        <img src={`/api/p/${plate.slug}/plates/${plate.id}/picture.png${bed ? "?bed=1" : ""}`} alt="" loading="lazy" className={`${bed ? "h-full w-full p-[3%]" : "h-[86%] w-[86%]"} object-contain`} onError={() => setFailed(plate.id)} />
+      ) : plate?.hex ? (
+        <span className="h-1/3 w-1/3 rounded-full filament-edge" style={{ background: plate.hex }} />
+      ) : (
+        <Icon name="printer" className="h-2/5 w-2/5 text-fg-muted" />
+      )}
+    </span>
+  );
 }
 
 /** Nothing here yet: what this would hold, and the one thing to do about it. */

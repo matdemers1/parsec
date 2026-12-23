@@ -98,8 +98,8 @@ function securityHeaders(bambu: boolean): MiddlewareHandler {
       defaultSrc: ["'self'"],
       // Camera snapshots are fetched (to read when they were taken) and shown from an object URL.
       imgSrc: ["'self'", "data:", "blob:", ...(bambu ? ["https://*.geetest.com"] : [])],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", ...(bambu ? ["https://*.geetest.com"] : [])],
-      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      styleSrc: ["'self'", "'unsafe-inline'", ...(bambu ? ["https://*.geetest.com"] : [])],
+      fontSrc: ["'self'"],
       // WebAssembly compiles for the barcode reader on iPhone/iPad Safari (PARSEC-T-14.2); JavaScript eval stays off.
       // Cloudflare Turnstile on the sign-up and drop-off forms (PARSEC-P-18): its script, and the iframe it draws.
       scriptSrc: ["'self'", "'wasm-unsafe-eval'", "https://challenges.cloudflare.com", ...geetest],

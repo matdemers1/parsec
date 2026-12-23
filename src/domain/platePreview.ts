@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { decodePreview } from "../shared/preview.ts";
@@ -8,6 +8,7 @@ import { previewPath } from "./library.ts";
 import { decodePaint, type PartPaint, type Tree } from "./paint.ts";
 import { decimate, encodePreview } from "./preview.ts";
 import type { PlateRow } from "./service.ts";
+import { mul, renderPng, rotX, rotZ } from "./render.ts";
 import { bounds, downRotation, fitMesh, orientedSize, readStl, type FitScale, type FitZones, type Triangles } from "./stl.ts";
 
 /**
@@ -170,5 +171,55 @@ export async function platePreview(sql: Sql, plate: PlateRow, opts: { filesDir: 
   }
   mkdirSync(dir, { recursive: true });
   writeFileSync(out, encodePreview({ positions, triangles, min, max }, { palette, tri }));
+  return out;
+}
+
+/** The bed under a plate, as flat shapes: its surface and a line every 20 mm, a hair above it. */
+function bedTriangles(bed: { x: number; y: number }): { tris: number[]; lines: number } {
+  const quad = (x0: number, y0: number, x1: number, y1: number, z: number) => [x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z];
+  const tris = quad(0, 0, bed.x, bed.y, -0.6);
+  let lines = 0;
+  const w = 0.35;
+  for (let x = 0; x <= bed.x; x += 20, lines++) tris.push(...quad(x - w, 0, x + w, bed.y, -0.3));
+  for (let y = 0; y <= bed.y; y += 20, lines++) tris.push(...quad(0, y - w, bed.x, y + w, -0.3));
+  return { tris, lines };
+}
+
+/**
+ * A still picture of a plate: its pieces alone, or on their printer's bed. Drawn from the 3D copy above and kept beside
+ * it, so a page can show dozens without drawing any in 3D.
+ */
+export async function platePicture(sql: Sql, plate: PlateRow, opts: { filesDir: string; dataDir: string; bed?: { x: number; y: number } | null }): Promise<string | null> {
+  const bin = await platePreview(sql, plate, opts);
+  if (!bin) return null;
+  const out = bin.replace(/\.bin$/, opts.bed ? "-bed.png" : ".png");
+  if (existsSync(out)) return out;
+  const buf = readFileSync(bin);
+  const p = decodePreview(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer);
+  const soup = soupFromPreview(buf);
+  const palette = p.palette ?? ["#808080"];
+  const bed = opts.bed ? bedTriangles(opts.bed) : null;
+  const n = soup.length / 9;
+  const tris = new Float32Array(soup.length + (bed?.tris.length ?? 0));
+  tris.set(soup);
+  const tri = new Uint8Array(tris.length / 9);
+  if (p.colours) tri.set(p.colours);
+  if (bed) {
+    tris.set(bed.tris, soup.length);
+    tri.fill(palette.length, n, n + 2);
+    tri.fill(palette.length + 1, n + 2);
+  }
+  const png = renderPng(tris, {
+    size: bed ? 640 : 320,
+    height: bed ? 460 : undefined,
+    supersample: 2,
+    // From the front and a little to the side, as you'd stand at the printer.
+    view: mul(rotX(-Math.PI / 2 + 0.62), rotZ(-0.5)),
+    colour: palette[0],
+    colours: { palette: [...palette, "#3b3b3b", "#4c4c4c"], tri, flat: new Set([palette.length, palette.length + 1]) },
+  });
+  const tmp = `${out}.${process.pid}.tmp`;
+  writeFileSync(tmp, png);
+  renameSync(tmp, out);
   return out;
 }

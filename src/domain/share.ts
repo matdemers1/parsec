@@ -53,6 +53,20 @@ export async function listShareLinks(sql: Sql, projectId: number, secretKey: str
   return rows.map(({ sealed, ...r }) => ({ ...r, url: linkUrl(decryptSecret(sealed, secretKey)) }));
 }
 
+/** Every live drop-off link of the projects someone owns, with what's waiting to be looked at (PARSEC-T-45.3). */
+export async function myShareLinks(sql: Sql, userId: string, secretKey: string) {
+  const rows = await sql<{ id: number; name: string; sealed: string; createdAt: Date; lastUsedAt: Date | null; sends: number; waiting: number; bytes: number; maxBytes: number; slug: string; project: string; projectId: number }[]>`
+    select l.id, l.name, l.token_sealed as sealed, l.created_at as "createdAt", l.last_used_at as "lastUsedAt", l.max_bytes::float as "maxBytes",
+      pj.slug, pj.name as project, pj.id as "projectId",
+      (select count(*)::int from imports i where i.share_link_id = l.id and i.status = 'committed') as sends,
+      (select count(*)::int from imports i where i.share_link_id = l.id and i.status = 'draft') as waiting,
+      (select coalesce(sum(size), 0)::float from uploads u where u.share_link_id = l.id and u.status = 'complete') as bytes
+    from share_links l join projects pj on pj.id = l.project_id
+      join project_members m on m.project_id = pj.id and m.user_id = ${userId} and m.role = 'owner'
+    where l.revoked_at is null and pj.archived_at is null order by l.last_used_at desc nulls last, l.id desc`;
+  return rows.map(({ sealed, ...r }) => ({ ...r, url: linkUrl(decryptSecret(sealed, secretKey)) }));
+}
+
 export async function revokeShareLink(sql: Sql, projectId: number, id: number, userId: string | null) {
   const r = await sql`update share_links set revoked_at = now() where id = ${id} and project_id = ${projectId} and revoked_at is null`;
   if (r.count === 0) throw new NotFound("no such link");

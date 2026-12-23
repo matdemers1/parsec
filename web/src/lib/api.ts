@@ -181,6 +181,23 @@ export interface Plate {
 }
 
 /** A finished plate nobody has checked yet (print check-in), from any project you edit. */
+/** A drop-off link of any project you own (PARSEC-T-45.3). */
+export interface DropOffLink {
+  id: number;
+  name: string;
+  url: string;
+  slug: string;
+  project: string;
+  projectId: number;
+  createdAt: string;
+  lastUsedAt: string | null;
+  sends: number;
+  /** Sent files nobody has looked at yet. */
+  waiting: number;
+  bytes: number;
+  maxBytes: number;
+}
+
 export interface PendingCheckIn {
   id: number;
   seq: number;
@@ -271,7 +288,7 @@ export interface Overview {
     limited: { parts: number; pieces: number };
   };
   progress: { pieces: number; of: number; printable: number; percent: number; gramsDone: number; gramsTotal: number };
-  eta: { days: number; date: string; utilisation: number; learned: boolean; remainingPrinterHours: number; handsOn: boolean };
+  eta: { days: number; date: string; utilisation: number; learned: boolean; remainingPrinterHours: number; handsOn: boolean; /** The date counts plates whose filament isn't here yet (PARSEC-T-38.4). */ needsFilament: boolean };
   printers: { id: number; code: string; name: string; model: string; bed: Bed; exclude: Rect[]; paused: boolean; queued: Agg; printing: Agg; done: Agg }[];
   /** Filament swaps per printer id. */
   swaps: Record<string, number>;
@@ -659,6 +676,8 @@ export interface WorkspaceProject {
   late: boolean;
   progress: { pieces: number; of: number; percent: number };
   eta: string | null;
+  /** The finish date counts plates whose filament isn't on the shelf yet. */
+  needsFilament: boolean;
   printerHoursLeft: number;
   printers: { id: number; name: string; paused: boolean; queued: number; printing: number; hours: number }[];
   pausedOn: { id: number; name: string }[];

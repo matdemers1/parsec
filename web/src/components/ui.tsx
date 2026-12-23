@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { NavLink, useLocation } from "react-router-dom";
 import type { ProjectStatus, WorkspaceProject } from "../lib/api.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
+import { Icon } from "./icons.tsx";
 
 /*
  * Small pieces of the rebrand's look (PARSEC-T-16.4), shared by the workshop pages: page headings, status
@@ -12,10 +13,10 @@ import { projectColour, projectTint } from "../lib/projectColour.ts";
 export function PageHead({ title, sub, tab, children }: { title: ReactNode; sub?: ReactNode; tab?: boolean; children?: ReactNode }) {
   const Title = tab ? "h2" : "h1";
   return (
-    <div className="flex flex-wrap items-end gap-3">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
       <div className="min-w-[min(100%,20rem)] flex-1 space-y-1">
         <Title className={tab ? "title-tab" : "title"}>{title}</Title>
-        {sub && <p className="max-w-3xl text-sm text-fg-secondary">{sub}</p>}
+        {sub && <p className="max-w-3xl text-[15px] text-fg-secondary">{sub}</p>}
       </div>
       {children && <div className="flex flex-wrap gap-2">{children}</div>}
     </div>
@@ -25,18 +26,18 @@ export function PageHead({ title, sub, tab, children }: { title: ReactNode; sub?
 export type Tone = "good" | "warn" | "bad" | "muted" | "teal" | "ginger";
 
 const TONE: Record<Tone, string> = {
-  good: "bg-status-good/10 text-status-good",
-  warn: "bg-status-warn/10 text-status-warn",
-  bad: "bg-status-bad/10 text-status-bad",
-  muted: "bg-fg-muted/10 text-fg-muted",
-  teal: "bg-accent-teal/10 text-accent-teal",
-  ginger: "bg-accent-ginger/10 text-accent-ginger",
+  good: "bg-status-good/[0.14] text-status-good",
+  warn: "bg-status-warn/[0.14] text-status-warn",
+  bad: "bg-status-bad/[0.14] text-status-bad",
+  muted: "bg-surface-control text-fg-secondary",
+  teal: "bg-accent-teal/[0.14] text-accent-teal",
+  ginger: "bg-accent-ginger/[0.14] text-accent-ginger",
 };
 const DOT: Record<Tone, string> = { good: "bg-status-good", warn: "bg-status-warn", bad: "bg-status-bad", muted: "bg-fg-muted", teal: "bg-accent-teal", ginger: "bg-accent-ginger" };
 
 export function Pill({ tone = "muted", dot, children, title }: { tone?: Tone; dot?: boolean; children: ReactNode; title?: string }) {
   return (
-    <span className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium ${TONE[tone]}`} title={title}>
+    <span className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold leading-none ${TONE[tone]}`} title={title}>
       {dot && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT[tone]}`} />}
       {children}
     </span>
@@ -76,10 +77,14 @@ export function ProjectDot({ id, className = "h-2 w-2" }: { id: number; classNam
   return <span className={`inline-block shrink-0 rounded-full ${className}`} style={{ background: projectColour(id) }} />;
 }
 
+const SEG = "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-[13px] font-medium min-h-[32px] coarse:min-h-[38px]";
+const SEG_ON = "bg-surface-selected text-fg shadow-sm";
+const SEG_OFF = "text-fg-secondary hover:text-fg";
+
 /** Pick one of a few. For moving between pages or panels use LinkTabs or Tabs. */
-export function Segmented<T extends string>({ options, value, onChange, label }: { options: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string }) {
+export function Segmented<T extends string>({ options, value, onChange, label }: { options: { id: T; label: ReactNode }[]; value: T; onChange: (v: T) => void; label: string }) {
   return (
-    <div className="flex gap-0.5 rounded-lg bg-surface-control p-0.5" role="radiogroup" aria-label={label}>
+    <div className="inline-flex max-w-full rounded-[11px] bg-surface-sunken p-[3px]" role="radiogroup" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.id}
@@ -87,7 +92,7 @@ export function Segmented<T extends string>({ options, value, onChange, label }:
           role="radio"
           aria-checked={value === o.id}
           onClick={() => onChange(o.id)}
-          className={`flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium ${value === o.id ? "bg-surface-selected text-fg shadow-sm" : "text-fg-secondary hover:text-fg"}`}
+          className={`${SEG} flex-1 ${value === o.id ? SEG_ON : SEG_OFF}`}
         >
           {o.label}
         </button>
@@ -122,15 +127,13 @@ function TabStrip({ label, at, role, children }: { label: string; at: string; ro
   const mask = more.left || more.right ? `linear-gradient(to right, ${more.left ? "transparent, black 2.5rem" : "black"}, ${more.right ? "black calc(100% - 2.5rem), transparent" : "black"})` : undefined;
   const Strip = role ? "div" : "nav";
   return (
-    <div className="border-b border-edge">
-      <Strip ref={ref as never} role={role} onScroll={measure} className="relative -mb-px flex gap-5 overflow-x-auto pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ maskImage: mask, WebkitMaskImage: mask }} aria-label={label}>
-        {children}
-      </Strip>
-    </div>
+    <Strip ref={ref as never} role={role} onScroll={measure} className="relative flex w-fit max-w-full overflow-x-auto rounded-[11px] bg-surface-sunken p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ maskImage: mask, WebkitMaskImage: mask }} aria-label={label}>
+      {children}
+    </Strip>
   );
 }
 
-const TAB = (on: boolean) => `shrink-0 whitespace-nowrap border-b-2 pb-2.5 text-sm outline-offset-[-2px] ${on ? "border-accent-teal font-medium text-fg" : "border-transparent text-fg-muted hover:text-fg"}`;
+const TAB = (on: boolean) => `${SEG} shrink-0 ${on ? SEG_ON : SEG_OFF}`;
 
 /** Tabs between pages. Nothing when there's only one to show. */
 export function LinkTabs({ tabs, label }: { tabs: { to: string; label: string; end?: boolean }[]; label: string }) {
@@ -244,8 +247,8 @@ export function Panel({ title, right, children, className = "" }: { title?: Reac
     <section className={`card overflow-hidden ${className}`}>
       {title && (
         // The title keeps its own width, so a long note beside it wraps under it on a phone rather than over it.
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-edge px-5 py-3.5">
-          <h2 className="min-w-0 flex-auto font-semibold">{title}</h2>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pb-2 pt-4">
+          <h2 className="min-w-0 flex-auto text-[17px] font-semibold">{title}</h2>
           {right}
         </div>
       )}
@@ -275,5 +278,110 @@ export function ImportSteps({ step }: { step: 1 | 2 | 3 }) {
         );
       })}
     </ol>
+  );
+}
+
+// ---------- pieces of the redesign (PARSEC-P-38) ----------
+
+/** What waits for you, as a number: on a link, a tab, a heading. */
+export function Count({ n, label }: { n: number; label?: string }) {
+  if (!n) return null;
+  return (
+    <span className="grid min-w-[20px] shrink-0 place-items-center rounded-full bg-accent-ginger px-1.5 text-[11px] font-bold leading-5 text-fg-on-accent" aria-label={label}>
+      {n > 99 ? "99+" : n}
+    </span>
+  );
+}
+
+/** How far along, as a ring: where a bar has no room. */
+export function Ring({ value, size = 20, width = 3, colour = "rgb(var(--status-good))", label }: { /** 0–100 */ value: number; size?: number; width?: number; colour?: string; label?: string }) {
+  const r = (size - width) / 2;
+  const round = 2 * Math.PI * r;
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0 -rotate-90" fill="none" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      <circle cx={size / 2} cy={size / 2} r={r} stroke="rgb(var(--surface-control))" strokeWidth={width} />
+      {value > 0 && <circle cx={size / 2} cy={size / 2} r={r} stroke={colour} strokeWidth={width} strokeLinecap="round" strokeDasharray={`${(round * Math.min(100, value)) / 100} ${round}`} />}
+    </svg>
+  );
+}
+
+/** One setting: what it is and what it means on the left, the control on the right. */
+export function SettingRow({ title, note, children, id }: { title: ReactNode; note?: ReactNode; children?: ReactNode; id?: string }) {
+  return (
+    <div id={id} className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3 sm:flex-nowrap">
+      <div className="min-w-[min(100%,12rem)] flex-1">
+        <div className="text-[15px] font-medium">{title}</div>
+        {note && <div className="text-[13px] text-fg-secondary">{note}</div>}
+      </div>
+      {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  );
+}
+
+/** A card of settings under one heading. */
+export function SettingsCard({ title, note, right, id, children }: { title?: ReactNode; note?: ReactNode; right?: ReactNode; id?: string; children: ReactNode }) {
+  return (
+    <section id={id} className="card scroll-mt-20 px-6 pb-3 pt-5">
+      {(title || right) && (
+        <div className="mb-1 flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            {title && <h2 className="section">{title}</h2>}
+            {note && <p className="text-[13px] text-fg-secondary">{note}</p>}
+          </div>
+          {right}
+        </div>
+      )}
+      <div className="divide-y divide-edge">{children}</div>
+    </section>
+  );
+}
+
+/** Finds a row by a word of it. `/` puts you in it. */
+export function SearchField({ value, onChange, placeholder, className = "w-full sm:w-80", label }: { value: string; onChange: (v: string) => void; placeholder: string; className?: string; label?: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || document.activeElement?.matches("input, textarea, select, [contenteditable=true]")) return;
+      e.preventDefault();
+      input.current?.focus();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
+  return (
+    <label className={`relative block ${className}`}>
+      <Icon name="search" className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-fg-muted" />
+      <input ref={input} type="search" className="input pl-11" value={value} placeholder={placeholder} aria-label={label ?? placeholder} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (value ? onChange("") : input.current?.blur())} />
+    </label>
+  );
+}
+
+/** A filter with too many choices for chips: the choice reads as the button. */
+export function FilterSelect({ value, onChange, options, label }: { value: string; onChange: (v: string) => void; options: { id: string; label: string }[]; label: string }) {
+  return (
+    <span className="relative inline-flex">
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={`h-10 max-w-[13rem] cursor-pointer appearance-none truncate rounded-xl py-0 pl-3.5 pr-9 text-[13px] font-medium ${value ? "bg-surface-selected text-fg" : "bg-surface-sunken text-fg-secondary hover:text-fg"}`}>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <Icon name="down" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-muted" />
+    </span>
+  );
+}
+
+/** Chips you pick one of; the first is usually everything. */
+export function Chips<T extends string>({ options, value, onChange, label }: { options: { id: T; label: ReactNode; n?: number }[]; value: T; onChange: (v: T) => void; label: string }) {
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.id} type="button" className="chip" aria-pressed={value === o.id} onClick={() => onChange(o.id)}>
+          {o.label}
+          {o.n !== undefined && <span className="opacity-60">{o.n}</span>}
+        </button>
+      ))}
+    </div>
   );
 }

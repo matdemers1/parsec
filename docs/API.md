@@ -29,6 +29,7 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `GET /api/projects` | Projects you can see: `slug`, `name`, `kind`, `public`, `material`, `role` |
 | `POST /api/projects` | `{ name, public?, printerIds?, material? }` → `{ id, slug, name, material }`. Gets all your printers unless you list ids. `material` is `"pla-basic"` (default), `"petg-hf"` or any line in `GET /api/materials`, by key or name (`"bambu-pla-matte"`, `"Bambu PLA Matte"`) |
 | `GET /api/projects/setup` | Projects you're still setting up in the guided New project flow (made with `setup: true` on `POST /api/projects`): hidden from lists and visitors until `POST /api/p/<slug>/setup/finish` `{ importId? }` commits the import and creates it; `DELETE /api/p/<slug>/setup` throws one away with its uploads |
+| `GET /api/dropoffs` | `{ links }`: the drop-off links of every project you own: `id`, `name`, `url`, `slug`, `project`, `lastUsedAt`, `sends` (added to the project), `waiting` (sent, nobody has looked), `bytes`, `maxBytes` |
 | `GET /api/check-ins` | `{ plates }`: finished plates nobody has checked, newest first, in every project you can edit that asks (14 days back): `id`, `seq`, `slug`, `project`, `printerName`, `pieces`, `doneAt`, `items [{ elem, name, count, reprint }]`. Answer each with `POST /api/p/:slug/plates/:id/check-in` |
 | `GET /api/printers` | Your printers: `id`, `code`, `model`, `bed` |
 | `GET /api/printers/live` | Each printer as it last reported (PARSEC-T-17.2): `connected`, `updatedAt`, `telemetry` (state, stage, job, temperatures, fans, speed, lights, door, AMS, HMS errors). `/api/printers/live/stream` is the same as server-sent events |
@@ -64,13 +65,14 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 | | |
 |---|---|
 | `GET project` | Name, `kind`, `public`, `material`, `materialName`, your `role`, printers |
-| `GET overview` | `material { id, name }`, progress, ETA, per-printer queued/printing/done (`n`, `seconds`, `grams`), grams by filament, parts too big to print |
+| `GET overview` | `material { id, name }`, progress, ETA (plates waiting for filament are counted after the rest, as if it had arrived; `needsFilament` says so), per-printer queued/printing/done (`n`, `seconds`, `grams`), grams by filament, parts too big to print |
 | `GET queues?limit=N` | `{ printers: [{ code, name, paused, unable, printing[], queued[], recent[], live }] }`; a plate has `seq`, `filament`, `filaments` (a multi-colour plate's, in slot order, with `grams`), `pieces`, `hours`, `grams`, `preset`, `step`. `unable` says why the printer is left out (its nozzle can't take the filament) |
 | `GET parts` | Every part with size, quantity, preset, filament, fit, estimate, printed |
 | `GET stock` | Per filament this project uses: `onHand` on its owner's shelf, this project's `needNext` and `needAll`, `needAllProjects`, `short` (counts every project's next plates) |
 | `GET sources` | Models imported from elsewhere: `source { url, title, designer, license }`, `parts`, `committedAt` |
 | `GET plates/:id` | One plate: its view, `layout`, `bed`, `exclude` (no-print zones, plus the prime tower's corner on a multi-colour plate), `tower` (that corner, or null), `scale`, outlines for the layout editor |
 | `GET plates/:id/preview.bin` | The plate in 3D, every piece where the layout puts it: `PRV2`, the library preview format (`src/shared/preview.ts`) with the plate's filament colours and a colour per triangle. Add any `?v=` to skip the browser's hour of cache after a layout change |
+| `GET plates/:id/picture.png` | The plate as a small see-through picture: its pieces in their filament colours; `?bed=1` puts them on the bed. Add any `?v=` to skip the browser's cache |
 | `POST plates/:id/start` · `done` · `failed` | Check a plate off (the same undo window as the app) |
 | `POST plates/:id/reprint` `{elem, count}` | Print `count` of a started plate's `elem` again (unusable pieces); they stay on the plate and the re-plan queues them with the part's current fit. `count: 0` takes it back |
 | `POST plates/:id/check-in` `{outcome, failed?}` | How a done plate went: `outcome` `good`, or `some` with `failed: [{elem, count}]`, which print again in one re-plan. Answering again replaces the last answer: a part given with `count: 0` has its reprint taken back (with `good` too), one left out keeps it, and nothing re-plans when no count changes. Plates in `GET plates/:id` and `queues` (`recent`) carry `checkIn`: `pending` (done, unanswered, and the project's `checkIn` setting is on), `good`, `some` or null |

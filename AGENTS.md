@@ -91,7 +91,7 @@ npm test -- test/planner.test.ts          # one file
 npm test -- test/planner.test.ts -t "name" # one test by name
 npm run build        # typecheck + vite build + esbuild dist/server.js and dist/cli.js
 npm run cli -- <cmd> # CLI; run with no command for usage (import, plan, owner, plate3mf, library …, history …,
-                     # backup run|loop|list|restore, 2fa reset <email>, unlock <email>, demo [file])
+                     # backup run|loop|list|restore, 2fa reset <email>, unlock <email>, demo [file] [--big])
 ```
 
 There is no formatter configured; match the surrounding style.
@@ -129,7 +129,8 @@ no entry.
 - `src/demo/` demo data (`parsec demo`, PARSEC-T-37.1): `seed.ts` fills a fresh install through the domain functions,
   then moves times into the past; `shapes.ts` makes the STLs. Use it to check screens and for browser tests. When a
   page gains a state (empty, busy, broken) or a table gains a column a page reads, add it to the demo so every page
-  keeps something to show. Keep it made up: @example.com, documentation IPs, no `printer_lan` rows.
+  keeps something to show. `--big` adds a 7,505-piece project and 45 colours: check project and filament pages
+  against it. Keep it made up: @example.com, documentation IPs, no `printer_lan` rows.
 - `src/lan/bambu.ts` talking to a printer over the LAN (MQTT, FTPS, serial from the certificate), with no database or
   config in it: the watcher and the relay both use it. `src/relay/` the relay app (PARSEC-T-23.5): its own entry
   (`main.ts`, bundled whole into `dist/relay.js` by `npm run build:relay`), image in `relay/Dockerfile`, Pi install
@@ -150,11 +151,16 @@ no entry.
     row's extra actions, `Popover` for more about one thing beside the button that opened it (never only a `title`,
     which a phone can't show), `Switch` for what takes effect at once, `Check` for a choice that waits for Save,
     `Field`. Prefer an Undo toast to a question when the action can be undone.
+  - `components/icons.tsx`: `Icon` by name (Lucide). `components/Spool.tsx`: a roll of filament, as full as it is.
+    `components/PrinterCards.tsx`: `cardOf()` says what a printer is doing in a word, for every card and list.
+  - `/gallery` (development only) draws every shared piece in every state, dark beside light. Add new ones there.
   - `components/ui.tsx`: `PageHead`, `Panel`, `DataTable` (cards on a phone; `fit` for a few narrow columns), `LinkTabs`
-    and `Tabs` to move between views, `Segmented` for a choice.
+    and `Tabs` to move between views, `Segmented` for a choice, `Chips` and `FilterSelect` to filter, `SearchField`,
+    `SettingsCard` with a `SettingRow` per setting (name and note left, control right), `Ring`, `Count`.
+  - `components/bits.tsx` `PlatePicture`: a plate drawn by the server (`GET plates/:id/picture.png`), for any list.
   - `src/shared/format.ts` (also through `web/src/lib/format.ts`): `hours()` for every duration, `plateNo()` for every
     plate number and `pieces()` for how many pieces, server text included.
-  - `web/src/index.css`: `.btn-primary/-ghost/-bad/-quiet`, `.btn-danger` (the last step of a question), `.btn-sm`,
+  - `web/src/index.css`: `.btn-primary` (one a screen at most), `.btn-white/-ghost/-good/-bad/-quiet`, `.btn-lg`, `.btn-danger` (the last step of a question), `.btn-sm`,
     `.icon-btn`, `.input`, `.label`, `.title`/`.title-tab`, `.filament-edge` on anything painted in a filament's colour.
     Numbers are `tabular`; `font-mono` is for codes, file names and things to copy. Pages are full width, or `max-w-3xl`
     for reading and forms.

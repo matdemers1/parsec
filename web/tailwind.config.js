@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import plugin from "tailwindcss/plugin";
 const dir = fileURLToPath(new URL(".", import.meta.url));
 const v = (n) => `rgb(var(--${n}) / <alpha-value>)`;
 /** @type {import('tailwindcss').Config} */
@@ -21,4 +22,6 @@ export default {
       },
     },
   },
+  // Fingers rather than a mouse: `coarse:min-h-[44px]`.
+  plugins: [plugin(({ addVariant }) => addVariant("coarse", "@media (pointer: coarse)"))],
 };

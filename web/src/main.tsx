@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, type ReactNode } from "react";
+import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout, LegacyRedirect, ProjectGate } from "./components/Layout.tsx";
 import { ProjectFrame } from "./components/ProjectFrame.tsx";
 import "./index.css";
+import { You } from "./components/Account.tsx";
 import { AskProvider } from "./components/dialog.tsx";
 import { ToastProvider } from "./lib/toast.tsx";
 import { installDiagnostics } from "./lib/diag.ts";
@@ -43,6 +44,9 @@ import { Stats } from "./pages/Stats.tsx";
 // Browser errors go to Admin → Diagnostics (PARSEC-T-21.2).
 installDiagnostics();
 
+// Only in development, so a build leaves it out (PARSEC-T-37.4).
+const Gallery = import.meta.env.DEV ? lazy(() => import("./pages/Gallery.tsx").then((m) => ({ default: m.Gallery }))) : null;
+
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } } });
 
 const gate = (page: ReactNode) => <ProjectGate>{page}</ProjectGate>;
@@ -76,6 +80,7 @@ createRoot(document.getElementById("root")!).render(
         <BrowserRouter>
           <AskProvider>
             <Routes>
+              {Gallery && <Route path="/gallery" element={<Suspense><Gallery /></Suspense>} />}
               <Route path="/signin" element={<SignIn />} />
               <Route path="/signup" element={<SignUp />} />
               <Route path="/invite/:token" element={<Invite />} />
@@ -99,6 +104,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/printers/:code" element={<PrinterPage />} />
                 <Route path="/dropoffs" element={<DropOffs />} />
                 <Route path="/account" element={<Account />} />
+                <Route path="/you" element={<You />} />
                 <Route path="/changes" element={<Changes />} />
                 <Route path="/admin" element={<Admin />} />
                 <Route path="/admin/:tab" element={<Admin />} />

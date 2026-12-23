@@ -58,8 +58,9 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
   backup restore <id> --yes   wipe the database and load a backup (stop the app first; docs/RESTORE.md)
   2fa reset <email>           take away someone's two-step sign-in, when they've lost their phone
   unlock <email>              unlock an account locked after too many wrong passwords
-  demo [file]                 fill a fresh install (no accounts yet) with made-up people, printers, projects and
-                              history; the demo password is written to [file] (mode 600) or printed`;
+  demo [file] [--big]         fill a fresh install (no accounts yet) with made-up people, printers, projects and
+                              history; the demo password is written to [file] (mode 600) or printed. --big adds a
+                              project of 7,500 pieces and 45 colours of filament`;
 
 async function project(): Promise<Project> {
   const p = await projectBySlug(sql, process.env.PARSEC_PROJECT ?? config.defaultProject);
@@ -261,8 +262,9 @@ async function main() {
       break;
     }
     case "demo": {
-      const r = await seedDemo(sql, { seedDir: SEED_DIR, secretKey: config.secretKey, pepper: config.pepper, baseUrl: config.baseUrl, log: (l) => console.log(`  ${l}`) });
-      const [file] = args;
+      const big = args.includes("--big");
+      const r = await seedDemo(sql, { big, seedDir: SEED_DIR, secretKey: config.secretKey, pepper: config.pepper, baseUrl: config.baseUrl, log: (l) => console.log(`  ${l}`) });
+      const file = args.find((a) => !a.startsWith("--"));
       if (file) writeFileSync(file, `${r.accounts[0].email}\n${r.password}\n`, { mode: 0o600 });
       console.log(`demo data in ${r.seconds.toFixed(1)} s: ${r.projects} projects, ${r.plates} plates, ${r.jobs} print jobs`);
       for (const a of r.accounts) console.log(`  ${a.name.padEnd(12)} ${a.email.padEnd(20)} ${a.role.padEnd(15)} ${a.status}`);
