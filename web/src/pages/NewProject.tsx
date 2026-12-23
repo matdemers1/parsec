@@ -85,7 +85,7 @@ export function NewProjectStart() {
       <BeingSetUp />
       <section className="space-y-3">
         <h2 className="section">Or start from</h2>
-        <ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
           {models > 0 && (
             <li>
               <Link to="/library" className={OTHER_WAY}>

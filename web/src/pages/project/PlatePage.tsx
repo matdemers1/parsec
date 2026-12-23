@@ -126,7 +126,7 @@ export default function PlatePage() {
           <CheckInCard key={`${p.id}-${p.checkIn}`} plate={p} startOpen={params.get("again") === "1"} />
         </div>
       )}
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0 space-y-5">
           {p.bed && <Picture plate={p} />}
           <section className="card p-3 sm:p-4" aria-label="On this plate">

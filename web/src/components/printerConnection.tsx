@@ -155,7 +155,7 @@ export function ConnectionSettings({ printerId, name, lanSettings }: { printerId
   const direction = want === "cloud" ? STEPS.toCloud : want === "lan" ? STEPS.toLan : null;
   return (
     <div className="w-full space-y-4">
-      <div role="radiogroup" aria-label={`How ${BRAND.name} reaches ${name}`} className="grid gap-2 sm:grid-cols-2">
+      <div role="radiogroup" aria-label={`How ${BRAND.name} reaches ${name}`} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {offered("lan") && opt("lan", "Your network", "Everything: watch, control, send, camera")}
         {offered("cloud") && opt("cloud", "Bambu's cloud", "Watch only, from anywhere")}
         {offered("relay") && opt("relay", "Relay", "Watch, controls, send; no camera yet")}

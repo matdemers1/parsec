@@ -26,7 +26,7 @@ function loadTurnstile(): Promise<TurnstileApi> {
     s.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error("Turnstile didn't load")));
     s.onerror = () => {
       loading = null;
-      reject(new Error("couldn't load the human check"));
+      reject(new Error("Couldn't load the human check"));
     };
     document.head.appendChild(s);
   });

@@ -203,7 +203,7 @@ function RoleEditor({ role, copyOf, onClose }: { role: Role | null; copyOf?: Rol
   return (
     <Dialog title={role ? `Edit ${role.name}` : copyOf ? `Copy ${copyOf.name}` : "New role"} sub="Pick what people with this role may do." width="lg" busy={busy} onClose={onClose}>
       <form className="space-y-5" onSubmit={submit}>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Name" error={tried ? wrong : null}>
             <input className="input" value={name} maxLength={40} autoFocus onChange={(e) => setName(e.target.value)} aria-invalid={tried && !!wrong} />
           </Field>
@@ -215,7 +215,7 @@ function RoleEditor({ role, copyOf, onClose }: { role: Role | null; copyOf?: Rol
           {(Object.entries(PERMISSION_GROUPS) as [string, Record<Permission, string>][]).map(([group, ps]) => (
             <fieldset key={group} className="space-y-2">
               <legend className="label mb-1">{group}</legend>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {(Object.entries(ps) as [Permission, string][]).map(([id, label]) => {
                   const off = !mine.has(id) && !picked.has(id);
                   return (

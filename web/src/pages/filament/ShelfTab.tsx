@@ -378,14 +378,14 @@ function Opened({ f, spools, empties, where, canEdit }: { f: ShelfFilament; spoo
   const loose = (where ?? []).filter((w) => ![...placed.values()].includes(w));
   return (
     <div className="px-2.5 lg:px-3.5">
-      <div className="grid gap-2.5 pt-2 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2.5 pt-2 sm:grid-cols-2 xl:grid-cols-3">
         {cards.map((s) => (
           <SpoolCard key={s.id} f={f} s={s} where={placed.get(s.id)} canEdit={canEdit} />
         ))}
         {stack.length > 0 && <Stack f={f} spools={stack} canEdit={canEdit} onEvery={() => setEvery(true)} />}
       </div>
       {gone && (
-        <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
           {empties.map((s) => (
             <SpoolCard key={s.id} f={f} s={s} canEdit={canEdit} />
           ))}

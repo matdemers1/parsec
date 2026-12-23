@@ -165,7 +165,7 @@ export function StartWindow({ printer, plate, bedClear: said, live, onClose }: {
   const others = today.data?.todo.find((x) => x.printer.id !== printer.id && x.kind === "start" && !x.taken);
   return (
     <Dialog bare width="xl" busy={busy && sendId === null} title={`Start plate ${plate.seq} on ${printer.name}`} onClose={onClose}>
-      <div className="grid sm:min-h-[500px] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+      <div className="grid grid-cols-1 sm:min-h-[500px] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
         <div className="relative grid min-h-44 place-items-center p-5 max-sm:pt-8" style={{ background: `radial-gradient(circle at 52% 50%, ${want[0].hex}38, transparent 62%)` }}>
           {loadFirst && sendId === null ? <Spool hex={wrong.hex} size={230} className="max-sm:h-36 max-sm:w-40" /> : <PlatePicture plate={plate} bed className="h-auto w-full max-w-[420px] !bg-transparent" />}
         </div>

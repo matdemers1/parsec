@@ -202,7 +202,7 @@ export function PrintDialog({ id, printers, rate, onClose }: { id: number; print
         <div>
           <p className={`font-semibold ${r.tone}`}>{r.word(j)}</p>
           {j.printError && <p className="mt-1 text-sm">{j.printError}</p>}
-          <div className="mt-3 grid gap-x-10 sm:grid-cols-2">
+          <div className="mt-3 grid grid-cols-1 gap-x-10 sm:grid-cols-2">
             {facts.map(([k, v]) => (
               <Line key={k} label={k}>
                 {v}
@@ -248,7 +248,7 @@ export function PrintDialog({ id, printers, rate, onClose }: { id: number; print
         )}
         {(settings.length > 0 || d.file) && (
           <Part title="How it was sliced">
-            <div className="grid gap-x-10 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-x-10 sm:grid-cols-2">
               {settings.map(([k, v]) => (
                 <Line key={k} label={words(k)}>
                   {String(v)}

@@ -145,7 +145,7 @@ export function Today() {
         </button>
       )}
       {started && (
-        <div className="mt-10 grid items-start gap-x-7 gap-y-10 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-y-7">
+        <div className="mt-10 grid grid-cols-1 items-start gap-x-7 gap-y-10 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-y-7">
           <div className="space-y-10">
             {d.days.map((day) => (
               <Day key={day.date} day={day} data={d} now={now} empty={!todo.length && !d.printing} />
@@ -180,7 +180,7 @@ const glow = (hex: string, a = "42") => ({ background: `radial-gradient(circle a
 
 function Hero({ card: c, n }: { card: Card; n: number }) {
   return (
-    <div className="grid overflow-hidden rounded-[28px] bg-surface-raised lg:min-h-[470px] lg:grid-cols-[minmax(0,540px)_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 overflow-hidden rounded-[28px] bg-surface-raised lg:min-h-[470px] lg:grid-cols-[minmax(0,540px)_minmax(0,1fr)]">
       <div className="flex flex-col px-5 pb-5 pt-2 lg:py-9 lg:pl-10 lg:pr-0 max-lg:order-2">
         <div className="flex items-center gap-2.5">
           <Pill tone={c.tone} dot>
@@ -247,7 +247,7 @@ function SlimBar({ card: c }: { card: Card }) {
 function Calm({ d, free, put, onShow }: { d: TodayData; free: string | null; put: number; onShow: () => void }) {
   const j = d.next?.jobs[0];
   return (
-    <div className="grid overflow-hidden rounded-[28px] bg-surface-raised lg:min-h-[360px] lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 overflow-hidden rounded-[28px] bg-surface-raised lg:min-h-[360px] lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
       <div className="flex flex-col justify-center gap-3.5 p-6 lg:p-10 max-lg:order-2">
         <div>{d.printing ? <Pill tone="good" dot>{d.printing === d.printers ? "Everything's running" : `${d.printing} printing`}</Pill> : <Pill tone="muted" dot>Nothing is printing</Pill>}</div>
         <h2 className="text-[34px] font-semibold leading-[1.05] tracking-[-0.022em] lg:text-[50px]">{free ? `You're free until ${free}` : "Nothing needs you"}</h2>
@@ -382,7 +382,7 @@ function Tiles({ visits }: { visits: PlanVisit[] }) {
   if (!visits.length) return null;
   const rounded = (iso: string) => clock(new Date(Math.round(Date.parse(iso) / (30 * 60_000)) * 30 * 60_000)).replace(":00", "");
   return (
-    <ul className="mt-3 grid gap-3 sm:grid-cols-2 lg:ml-[130px] xl:grid-cols-3">
+    <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:ml-[130px] xl:grid-cols-3">
       {visits.slice(0, 6).map((v) => (
         <li key={v.at}>
           <Link to={`/p/${v.jobs[0].plate.slug}/plates/${v.jobs[0].plate.id}`} className="flex items-center gap-3 rounded-[18px] bg-surface-raised p-3 hover:bg-surface-sunken">

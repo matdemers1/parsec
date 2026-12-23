@@ -30,7 +30,7 @@ export function AboutPage({ id, controls, onPick, range, ...seen }: Seen & { id:
 type Props = Seen & { onPick: (id: number) => void; range: number | null };
 const names = (printers: StatsPrinter[], colourOf: Map<number, string>) => printers.map((p) => ({ name: p.name, colour: colourOf.get(p.id)! }));
 const Pad = ({ children }: { children: ReactNode }) => <div className="p-5">{children}</div>;
-const Grid = ({ children }: { children: ReactNode }) => <div className="grid items-start gap-4 xl:grid-cols-2">{children}</div>;
+const Grid = ({ children }: { children: ReactNode }) => <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">{children}</div>;
 
 function Fig({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {
   return (

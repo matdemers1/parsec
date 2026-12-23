@@ -62,7 +62,7 @@ export function LanSettings({ printerId, name }: { printerId: number; name: stri
           {q.data.lan.pinned && <span className="text-fg-muted"> · certificate pinned</span>}
         </p>
       )}
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <label className="space-y-1">
           <span className="label">IP address</span>
           <input className="input input-sm" placeholder="192.168.1.40" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} autoComplete="off" />

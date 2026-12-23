@@ -142,13 +142,13 @@ function PickFilament({ value, suggested, busy, onPick }: { value: string | null
         {on.length > 0 && (
           <section>
             <h3 className="mb-1.5 text-[13px] text-fg-secondary">On the shelf</h3>
-            <div className="grid gap-1.5 sm:grid-cols-2">{on.map(row)}</div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">{on.map(row)}</div>
           </section>
         )}
         {off.length > 0 && (
           <section>
             {on.length > 0 && <h3 className="mb-1.5 text-[13px] text-fg-secondary">Not on the shelf</h3>}
-            <div className="grid gap-1.5 sm:grid-cols-2">{off.map(row)}</div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">{off.map(row)}</div>
           </section>
         )}
         {!shown.length && <p className="py-3 text-sm text-fg-muted">{list.length ? "No color of that name." : "No colors yet. Add yours below."}</p>}

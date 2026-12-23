@@ -94,7 +94,7 @@ export function Kits() {
             Screws and other parts to buy, {hardware.length} {hardware.length === 1 ? "kind" : "kinds"}
           </button>
           {buy && (
-            <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
+            <ul className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {hardware.map((h) => (
                 <li key={h.item} className="flex justify-between gap-3 rounded-xl bg-surface-sunken px-3.5 py-2 text-sm">
                   <span>{h.item}</span>

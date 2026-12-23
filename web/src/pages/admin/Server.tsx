@@ -112,7 +112,7 @@ export function ServerPage() {
               {checks.map((c) => (
                 <li key={c.id} className="flex min-h-[38px] items-center gap-3 px-3.5 py-1.5 text-[13px]">
                   <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${DOT[c.level]}`} role="img" aria-label={c.level === "ok" ? "Fine" : c.level === "warn" ? "Needs a look" : "Not working"} />
-                  <div className="grid min-w-0 flex-1 gap-x-3 sm:grid-cols-[150px_minmax(0,1fr)]">
+                  <div className="grid grid-cols-1 min-w-0 flex-1 gap-x-3 sm:grid-cols-[150px_minmax(0,1fr)]">
                     <span className="font-semibold">{c.title}</span>
                     <div className="min-w-0">
                       <span className={c.level === "ok" ? "text-fg-secondary" : c.level === "warn" ? "text-status-warn" : "text-status-bad"}>{c.summary.charAt(0).toUpperCase() + c.summary.slice(1)}</span>

@@ -51,7 +51,7 @@ export default function Progress() {
           </>
         )}
       </section>
-      <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-1">
+      <div className="grid grid-cols-1 min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-1">
         <OnPrinters printers={qs.data.printers} />
         <Card title="Filament so far" right={`${kg(o.progress.gramsDone)} of ${kg(o.progress.gramsTotal)}`}>
           <ul className="space-y-2">

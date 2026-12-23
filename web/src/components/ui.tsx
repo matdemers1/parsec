@@ -298,7 +298,7 @@ export function SettingRow({ title, note, children, id }: { title: ReactNode; no
         <div className="text-[15px] font-medium">{title}</div>
         {note && <div className="text-[13px] text-fg-secondary">{note}</div>}
       </div>
-      {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{children}</div>}
     </div>
   );
 }

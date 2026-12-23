@@ -37,7 +37,7 @@ export default function Settings() {
         <p className="text-sm text-fg-secondary">Only the project's owners change its settings.</p>
       ) : (
         <>
-          <div className="grid items-start gap-3.5 xl:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-2">
             <div className="min-w-0 space-y-3.5">
               <ProjectCard />
               <PrintersCard />
@@ -47,7 +47,7 @@ export default function Settings() {
               <Planning />
             </div>
           </div>
-          <div className="!mt-3.5 grid items-start gap-3.5 xl:grid-cols-2">
+          <div className="!mt-3.5 grid grid-cols-1 items-start gap-3.5 xl:grid-cols-2">
             <div className="min-w-0"><PeopleCard /></div>
             <div className="min-w-0"><FilesCard /></div>
           </div>

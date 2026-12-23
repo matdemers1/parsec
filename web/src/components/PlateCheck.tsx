@@ -159,7 +159,7 @@ function OnePlate({ plate: ref, then, must, onAnswer, onLater, onBack }: { plate
   const answer = (): Answer => ({ outcome: bad ? "some" : "good", failed: kinds.map((i) => ({ elem: i.elem, count: count(i.elem) })), at: [...failed].sort((a, b) => a - b), reason: bad ? reason : null });
   const send = (go: boolean) => onAnswer(ref, answer(), go);
   return (
-    <div className="grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.02fr)]">
+    <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.02fr)]">
       <div className="flex flex-col justify-center gap-3 px-4 pt-5 sm:py-8 sm:pl-8 sm:pr-3 max-sm:order-2">
         {p?.bed && (!few || spots.data || spots.isError) ? (
           <BedMap plate={p} slug={ref.slug} spots={few ? spots.data?.spots : undefined} failed={failed} onChange={setFailed} nameOf={nameOf} />

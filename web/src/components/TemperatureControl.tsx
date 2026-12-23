@@ -59,7 +59,7 @@ export function TemperatureControl({ printerId, t, chamberHeater, disabled }: { 
   };
   return (
     <section className="card p-5">
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[17px] font-semibold">Temperatures</h2>
         <div className="-mr-2 flex">
           {PRESETS.map((p) => (

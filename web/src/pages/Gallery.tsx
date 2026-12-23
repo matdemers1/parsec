@@ -11,7 +11,7 @@ import { Chips, Count, DataTable, FilterSelect, PageHead, Panel, Pill, Ring, Sea
  */
 export function Gallery() {
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
+    <div className="grid grid-cols-1 min-h-screen lg:grid-cols-2">
       {(["dark", "light"] as const).map((t) => (
         <div key={t} className={`space-y-8 bg-surface-canvas p-8 text-fg`} data-theme={t}>
           <PageHead title={t === "dark" ? "Dark" : "Light"} sub="The shared pieces, in every state." />

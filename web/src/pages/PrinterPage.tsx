@@ -135,7 +135,7 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
   const running = active(t) || card.state === "print";
   const who = mine ? (shares.data?.shares ?? []).map(personName) : [];
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_344px]">
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_344px]">
       <div className="min-w-0 space-y-4">
         <section className="overflow-hidden rounded-[28px] bg-surface-raised">
           {l?.watched && l.connected && <Watch printer={printer} live={l} who={who} />}
@@ -424,13 +424,13 @@ function Controls({ printer, live: l }: { printer: WorkspacePrinter; live: Print
         </p>
       )}
       {t && (
-        <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
           <TemperatureControl printerId={printer.id} t={t} chamberHeater={H2_MODELS.has(printer.model)} disabled={!!off} />
           <FansPanel printerId={printer.id} t={t} disabled={!!off} />
           <MotionPanel printerId={printer.id} t={t} disabled={!!off} />
         </div>
       )}
-      <div className="grid items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         {t && <DetectionPanel printerId={printer.id} t={t} disabled={!!off} />}
         <CommandLog printerId={printer.id} />
       </div>
@@ -456,7 +456,7 @@ function Slots({ printerId, t, disabled }: { printerId: number; t: Telemetry; di
           </span>
         )}
       </div>
-      <ul className="grid gap-x-8 sm:grid-cols-2 xl:grid-cols-4">
+      <ul className="grid grid-cols-1 gap-x-8 sm:grid-cols-2 xl:grid-cols-4">
         {t.ams.units.flatMap((u, i) =>
           u.trays.map((tr) => (
             <li key={`${u.id}-${tr.slot}`} className="flex min-h-[52px] items-center gap-3 border-t border-edge py-2">
@@ -548,7 +548,7 @@ function History({ printer, live: l, mine }: { printer: WorkspacePrinter; live: 
         />
         {mine && <Figure label="Connection" value={week?.uptime != null ? `${(week.uptime * 100).toFixed(week.uptime > 0.999 ? 0 : 1)}%` : "–"} note={week ? `${week.drops || "no"} ${week.drops === 1 ? "drop" : "drops"} this week` : "not watched"} />}
       </section>
-      <div className="grid items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_344px]">
+      <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_344px]">
         <section className="card min-w-0 p-5">
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="text-[17px] font-semibold">Prints</h2>
@@ -728,7 +728,7 @@ function Setup({ printer, reported, firmware }: { printer: WorkspacePrinter; rep
   const differs = reported && ((reported.diameter !== null && reported.diameter !== p.nozzle && sizes.includes(reported.diameter)) || (reported.material && reported.material !== type));
   const rename = () => (name.trim() && name.trim() !== printer.name ? save.mutate({ name: name.trim() }) : setName(printer.name));
   return (
-    <div className="grid items-start gap-3.5 xl:grid-cols-2">
+    <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-2">
       <div className="space-y-3.5">
       <SettingsCard title="This printer" note={`${MODEL_NAMES[p.model] ?? p.model.toUpperCase()}, prints up to ${p.bed.x} × ${p.bed.y} × ${p.bed.z} mm`}>
         <SettingRow title="Name">

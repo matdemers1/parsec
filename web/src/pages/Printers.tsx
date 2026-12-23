@@ -97,7 +97,7 @@ function Now({ cards, lanes }: { cards: PrinterCard[]; lanes: Lane[] | undefined
   const jobs = new Map(todo.map((t) => [t.printer.id, job(t)] as const).reverse());
   const first = todo[0]?.printer.id;
   return (
-    <ul className={`grid gap-3 sm:gap-5 ${cards.length === 1 ? "sm:max-w-[560px]" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
+    <ul className={`grid grid-cols-1 gap-3 sm:gap-5 ${cards.length === 1 ? "sm:max-w-[560px]" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
       {cards.map((c) => (
         <li key={c.id} className={`min-w-0 ${jobs.has(c.id) || needsYou(c) ? "max-sm:-order-1" : ""}`}>
           <Column card={c} job={jobs.get(c.id)} first={c.id === first} lane={lanes?.find((l) => l.id === c.id)} now={now} />

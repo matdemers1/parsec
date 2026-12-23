@@ -45,7 +45,7 @@ export default function Changes() {
       <Segmented label="Show" value={kind} onChange={setKind} options={(["All", "New", "Better", "Fixed"] as const).map((id) => ({ id, label: id }))} />
       <div className="card divide-y divide-edge">
         {shown.map((r) => (
-          <section key={r.version} aria-labelledby={`v${r.version}`} className="grid gap-x-8 gap-y-4 px-6 py-6 md:grid-cols-[9rem_minmax(0,1fr)]">
+          <section key={r.version} aria-labelledby={`v${r.version}`} className="grid grid-cols-1 gap-x-8 gap-y-4 px-6 py-6 md:grid-cols-[9rem_minmax(0,1fr)]">
             <div className="space-y-0.5">
               <h2 id={`v${r.version}`} className="text-lg font-semibold tabular">
                 {r.version}
@@ -56,7 +56,7 @@ export default function Changes() {
             <div className="max-w-3xl space-y-4">
               {r.note && kind === "All" && <p className="text-[15px] text-fg-secondary">{inline(r.note)}</p>}
               {r.sections.map((s) => (
-                <div key={s.title} className="grid gap-x-4 gap-y-1.5 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
+                <div key={s.title} className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
                   <h3 className={`text-[13px] font-semibold leading-6 ${KINDS[s.title as keyof typeof KINDS] ?? ""}`}>{s.title === "Behind the scenes" ? "Behind" : s.title}</h3>
                   <ul className="space-y-2 text-[15px] leading-6">
                     {s.items.map((item, i) => (

@@ -34,7 +34,7 @@ export function StartShelf({ shelf }: { shelf: Shelf }) {
   return (
     <div className="space-y-6">
       <PageHead title="Count your filament once" sub="After this, every finished plate takes its grams off by itself." />
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         <section className="rounded-[22px] bg-surface-raised px-6 py-4 max-sm:px-4" aria-label="What you have">
           {rows.length === 0 && <p className="py-3 text-sm text-fg-secondary">Add each color you have with how much is left, or start empty and scan boxes as you open them.</p>}
           <ul>

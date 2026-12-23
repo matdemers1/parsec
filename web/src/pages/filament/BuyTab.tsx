@@ -67,7 +67,7 @@ export function BuyTab({ shelf, span, canEdit }: { shelf: Shelf; span: Span; can
   if (!buy.length && !way.length && !enough.length)
     return <p className="rounded-[20px] bg-surface-raised px-6 py-8 text-sm text-fg-secondary">When a project has plates to print, what they need shows here with how much of it you have.</p>;
   return (
-    <div className="grid items-start gap-x-9 gap-y-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+    <div className="grid grid-cols-1 items-start gap-x-9 gap-y-6 xl:grid-cols-[minmax(0,1fr)_340px]">
       <div className="min-w-0 space-y-6 max-lg:order-last">
         {buy.length > 0 && (
           <Group title="Buy these" sub="the one that runs out first is on top">

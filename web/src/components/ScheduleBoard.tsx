@@ -44,7 +44,7 @@ export function ScheduleBoard({ sched }: { sched: ScheduleView }) {
   return (
     <div>
       <Lanes sched={sched} days={days} setDays={setDays} now={now} pick={pick} />
-      <div className="mt-10 grid items-start gap-x-11 gap-y-8 min-[1440px]:grid-cols-[minmax(0,1fr)_348px]">
+      <div className="mt-10 grid grid-cols-1 items-start gap-x-11 gap-y-8 min-[1440px]:grid-cols-[minmax(0,1fr)_348px]">
         <DayByDay sched={sched} days={days} now={now} pick={pick} filter={planned.length > 1 && <FilterSelect label="Project" value={project} onChange={setProject} options={[{ id: "", label: "Every project" }, ...planned.map((p) => ({ id: String(p.id), label: p.name }))]} />} />
         {mine.length > 0 && (
           <div className="max-xl:-order-1">

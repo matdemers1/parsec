@@ -197,7 +197,7 @@ function SignInForm({ email: initial, region: initialRegion, onToken, onCancel, 
   };
   return (
     <form className="space-y-3" onSubmit={submit}>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="block space-y-1">
           <span className="label">Bambu email</span>
           <input className="input" type="email" autoComplete="off" required value={email} onChange={(e) => setEmail(e.target.value)} />

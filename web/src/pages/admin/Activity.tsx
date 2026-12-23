@@ -235,7 +235,7 @@ export function ActivityPage() {
                         {timeOf(e.at)}
                       </time>
                       <span className="truncate font-semibold">{actorName(e)}</span>
-                      <span className={`col-start-2 truncate sm:col-start-auto ${AMBER.has(e.action) ? "text-status-warn" : "text-fg-secondary"}`} title={plain(e)}>
+                      <span className={`col-start-2 sm:col-start-auto sm:truncate ${AMBER.has(e.action) ? "text-status-warn" : "text-fg-secondary"}`} title={plain(e)}>
                         {plain(e)}
                       </span>
                       <span className="col-start-2 truncate text-fg-muted empty:hidden sm:col-start-auto">{beside(e)}</span>
