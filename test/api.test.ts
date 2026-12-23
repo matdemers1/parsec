@@ -231,12 +231,12 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     const p = await front("x1c");
     expect((await req(`/api/plates/${p.id}/start`, { method: "POST", cookie })).status).toBe(200);
     // Not done yet: nothing to say.
-    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBeNull();
+    expect((await j(req(`/api/plates/${p.id}`, { cookie }))).checkIn).toBeNull();
     expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good" } })).status).toBe(409);
     const done = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
-    const v = await j(req(`/api/plates/${p.id}`));
+    const v = await j(req(`/api/plates/${p.id}`, { cookie }));
     expect(v.checkIn).toBe("pending");
-    const x1c = (await j(req("/api/queues?limit=1"))).printers.find((x: { code: string }) => x.code === "x1c");
+    const x1c = (await j(req("/api/queues?limit=1", { cookie }))).printers.find((x: { code: string }) => x.code === "x1c");
     expect(x1c.recent.find((r: { id: number }) => r.id === p.id).checkIn).toBe("pending");
     expect((await j(req("/api/workspace", { cookie }))).attention.some((a: { id: string }) => a.id === `checkin-${p.id}`)).toBe(true);
     // The app's window lists it with every part, to go through wherever you are.
@@ -263,7 +263,7 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect(r.replan.plates).toBeGreaterThan(0);
     expect(await queued()).toBe(q0 + 1);
     expect(await printed()).toBe(p0 - 1);
-    const after = await j(req(`/api/plates/${p.id}`));
+    const after = await j(req(`/api/plates/${p.id}`, { cookie }));
     expect(after.checkIn).toBe("some");
     expect(await waiting()).toBeUndefined();
     // The same answer again changes nothing, so nothing re-plans.
@@ -285,17 +285,17 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     // Nothing queued again: "all good" re-plans nothing.
     const good = await j(req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good" } }));
     expect(good).toEqual({ outcome: "good", replan: null });
-    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBe("good");
+    expect((await j(req(`/api/plates/${p.id}`, { cookie }))).checkIn).toBe("good");
     // The check-in doesn't stand in the way of undoing the plate's "done".
     expect((await req(`/api/events/${done.eventId}/undo`, { method: "POST", cookie })).status).toBe(200);
-    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBeNull();
+    expect((await j(req(`/api/plates/${p.id}`, { cookie }))).checkIn).toBeNull();
     // Done again: a fresh question.
     const redone = await j(req(`/api/plates/${p.id}/done`, { method: "POST", cookie }));
-    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBe("pending");
+    expect((await j(req(`/api/plates/${p.id}`, { cookie }))).checkIn).toBe("pending");
     // Turned off for the project: no question, and saving it re-plans nothing.
     const off = await j(req("/api/settings", { method: "PATCH", cookie, json: { checkIn: false } }));
     expect(off).toEqual({ saved: ["checkIn"] });
-    expect((await j(req(`/api/plates/${p.id}`))).checkIn).toBeNull();
+    expect((await j(req(`/api/plates/${p.id}`, { cookie }))).checkIn).toBeNull();
     expect((await j(req("/api/workspace", { cookie }))).attention.some((a: { id: string }) => a.id === `checkin-${p.id}`)).toBe(false);
     expect(await waiting()).toBeUndefined();
     await req("/api/settings", { method: "PATCH", cookie, json: { checkIn: true } });
@@ -459,7 +459,7 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
       select id, filament_code, grams, printer_id from plates where status = 'queued' and project_id = 1 order by position limit 1`;
     await sql`update plates set status = 'queued' where printer_id = ${p.printer_id} and status = 'printing'`;
     const code = p.filament_code;
-    const row = async () => ((await j(req("/api/stock"))) as { code: string; onHand: number; short: boolean; low: boolean; tracked: boolean; needAllProjects: number }[]).find((r) => r.code === code)!;
+    const row = async () => ((await j(req("/api/stock", { cookie }))) as { code: string; onHand: number; short: boolean; low: boolean; tracked: boolean; needAllProjects: number }[]).find((r) => r.code === code)!;
     const shelf = async () => j(req("/api/shelf", { cookie }));
 
     // The old per-project stock is offered as the starting count; nothing is charged until the shelf is set up.

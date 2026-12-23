@@ -243,7 +243,7 @@ function Printing({ plate: p, live }: { plate: Plate; live: PlateLive | null }) 
                 ? "The printer says it stopped"
                 : on
                   ? [on.remainingMin != null && `${hours(on.remainingMin / 60)} left`, on.layer != null && on.layers && `layer ${on.layer} of ${on.layers}`].filter(Boolean).join(", ")
-                  : `${p.printerName} isn't reporting. Say how it went when it's done.`}
+                  : canEdit ? `${p.printerName} isn't reporting. Say how it went when it's done.` : `on ${p.printerName}`}
           </span>
         </div>
         <Bar value={on?.percent ?? 0} of={100} />

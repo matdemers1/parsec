@@ -111,6 +111,8 @@ export interface ProjectInfo {
   archivedAt: string | null;
   /** Still in the guided New project flow (PARSEC-T-6.7). */
   setup: boolean;
+  /** Who's making it, when they chose to show it on the public page. */
+  by: string | null;
 }
 
 export interface ProjectListItem {
@@ -281,6 +283,8 @@ export interface Settings {
   spoolGrams: number;
   /** Ask how each plate went when it comes off the bed (print check-in). */
   checkIn: boolean;
+  /** Your first name at the top of the public page. */
+  showName: boolean;
 }
 
 export interface Overview {

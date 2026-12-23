@@ -245,7 +245,8 @@ hand); pushes only check that it builds.
 - **Build log** (`/log`): progress, ETA, weight, and owner photo posts (re-encoded, no EXIF/GPS).
 - **Assembly** (`/build`): 1,379 booklet steps, dry-fit then glued, "buildable to" from printed pieces; booklet pages
   owner-only.
-- **Public side**: STL renders made here (logo lettering stripped), never booklet images; booklet, STLs and the
+- **Public side**: a project's page shows progress, pieces and plates, never the shelf, prices or people (the owner's
+  first name only if they turn it on). STL renders made here (logo lettering stripped), never booklet images; booklet, STLs and the
   booklet-derived thumbnails are owner-only.
 
 ## Develop

@@ -30,6 +30,7 @@ import {
   type PlateRow,
 } from "../domain/service.ts";
 import { DEFAULT_SETTINGS, projectPrinters, saveSettings, towerSpot, UNPLANNED_SETTINGS, type Rect } from "../domain/settings.ts";
+import { shownName, visitorPlate, visitorPrinter, visitorStock } from "../domain/publicPage.ts";
 import { projectActivity } from "../domain/activity.ts";
 import { ACTIVITY_KINDS } from "../shared/activity.ts";
 import { buildableTo, pagePath } from "../domain/booklet.ts";
@@ -229,6 +230,7 @@ const settingsPatch = z.object({
   likeParts: z.boolean().optional(),
   soloMin: z.number().int().min(0).max(100_000).optional(),
   checkIn: z.boolean().optional(),
+  showName: z.boolean().optional(),
 });
 
 /** A project's material: 'pla-basic', 'petg-hf', or any filament line in the catalogue by key or name (GET /api/materials). */
@@ -257,11 +259,12 @@ function projectRoutes() {
       materialName: materialName(p.material),
       role: c.get("role"),
       isDefault: def?.id === p.id,
-      printers: await projectPrinters(sql, p.id),
+      printers: c.get("role") ? await projectPrinters(sql, p.id) : (await projectPrinters(sql, p.id)).map(visitorPrinter),
       libraries,
       dueDate: p.dueDate,
       archivedAt: p.archivedAt,
       setup: p.setup,
+      by: await shownName(sql, p.id),
     });
   });
 
@@ -269,7 +272,10 @@ function projectRoutes() {
 
   r.get("/overview", pub, async (c) => c.json(await overviewWithFinish(sql, pid(c))));
 
-  r.get("/road", pub, async (c) => c.json(await projectRoad(sql, pid(c))));
+  r.get("/road", pub, async (c) => {
+    const road = await projectRoad(sql, pid(c));
+    return c.json(c.get("role") ? road : { ...road, runsOut: [] });
+  });
 
   r.get("/parts", pub, async (c) => {
     const { s, printers, parts } = await projectModel(sql, pid(c));
@@ -337,6 +343,7 @@ function projectRoutes() {
     const [filaments, names, steps] = [await filamentMap(sql), await printerNames(), await stepNames(pid(c))];
     // What each printer has loaded, for the "fits what's loaded" filter: only for someone signed in who can see the printer.
     const loaded = c.get("userId") ? await loadedSpools(sql, c.get("userId")!) : new Map();
+    const member = !!c.get("role"), show = <T extends object>(p: T) => (member ? p : visitorPlate(p));
     const out = [];
     for (const pr of await projectPrinters(sql, pid(c))) {
       const printing = await sql<PlateRow[]>`select * from plates where project_id = ${pid(c)} and printer_id = ${pr.id} and status = 'printing'`;
@@ -375,13 +382,13 @@ function projectRoutes() {
                 at: st.updated_at,
                 // The plate the printer's current job is, so a printing plate can show its own progress.
                 plateId: st.plate_id,
-                ask: st.prompt && st.seq !== null ? { kind: st.prompt, plateId: st.prompt_plate_id, seq: st.seq } : null,
+                ask: member && st.prompt && st.seq !== null ? { kind: st.prompt, plateId: st.prompt_plate_id, seq: st.seq } : null,
               }
             : null,
         loaded: loaded.get(pr.id) ?? null,
-        printing: printing.map((p) => plateView(p, filaments, names, steps)),
-        queued: queued.map((p) => plateView(p, filaments, names, steps)),
-        recent: recent.map((p) => plateView(p, filaments, names, steps, c.get("project").settings.checkIn)),
+        printing: printing.map((p) => show(plateView(p, filaments, names, steps))),
+        queued: queued.map((p) => show(plateView(p, filaments, names, steps))),
+        recent: recent.map((p) => show(plateView(p, filaments, names, steps, c.get("project").settings.checkIn))),
       });
     }
     return c.json({ printers: out });
@@ -404,7 +411,7 @@ function projectRoutes() {
             select connected, state, percent, remaining_min, layer, layers, updated_at from printer_status where printer_id = ${p.printer_id} and plate_id = ${p.id}`
         : [];
     return c.json({
-      ...view,
+      ...(c.get("role") ? view : visitorPlate(view)),
       live: st ? { connected: st.connected, state: st.state, percent: st.percent, remainingMin: st.remaining_min, layer: st.layer, layers: st.layers, at: st.updated_at } : null,
       // Pieces being printed again (reprint): still on this plate, queued again elsewhere.
       items: view.items.map((i) => ({ ...i, name: parts.get(i.elem)?.name || i.elem, reprint: scrapped.get(i.elem) ?? 0, supports: parts.get(i.elem)?.supports ?? false })),
@@ -420,7 +427,11 @@ function projectRoutes() {
     });
   });
 
-  r.get("/colours", pub, async (c) => c.json(await colourReport(sql, pid(c))));
+  r.get("/colours", pub, async (c) => {
+    const report = await colourReport(sql, pid(c));
+    // Every filament there is, the owner's own colors among them: only for people who can pick one.
+    return c.json(c.get("role") ? report : { ...report, filaments: report.filaments.filter((f) => report.used.some((u) => u.code === f.code)) });
+  });
 
   r.get("/progress/pages", pub, async (c) => {
     const { parts } = await projectModel(sql, pid(c));
@@ -473,7 +484,10 @@ function projectRoutes() {
   });
 
   /** This project's need against its owner's filament shelf (PARSEC-T-14.1). */
-  r.get("/stock", pub, async (c) => c.json(await projectStock(sql, pid(c))));
+  r.get("/stock", pub, async (c) => {
+    const rows = await projectStock(sql, pid(c));
+    return c.json(c.get("role") ? rows : rows.filter((s) => s.needAll > 0).map(visitorStock));
+  });
 
   r.get("/posts", pub, async (c) => c.json(await sql`select id, at, title, body, photos from posts where project_id = ${pid(c)} order by at desc limit 100`));
 

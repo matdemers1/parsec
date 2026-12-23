@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { signUp, upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
+import { publicHead } from "../src/domain/publicPage.ts";
 import { defaultFilament } from "../src/domain/materials.ts";
 import { trayFilament } from "../src/domain/runout.ts";
 import { setEdition } from "../src/edition.ts";
@@ -102,6 +103,63 @@ describe("other projects on a shared printer", () => {
     expect(anon.printers[0].busyElsewhere).toEqual({ project: "another project", seq: null });
     const own = await j(req(`/api/p/${open.slug}/queues`, { cookie: host.cookie }));
     expect(own.printers[0].busyElsewhere).toEqual({ project: "Secret gift", seq: 7 });
+  });
+});
+
+describe("what a visitor to a public project gets", () => {
+  let slug = "";
+  let plate = 0;
+  beforeAll(async () => {
+    const p = await project(host, "Bird feeder", { printerIds: [printer], public: true });
+    slug = p.slug;
+    await sql`insert into parts (project_id, elem, n, colour, name, qty, page, stl, filament_code) values (${p.id}, 'p1', 1, 'Host Teal', 'Roof', 4, 1, 'roof.stl', ${teal})`;
+    [{ id: plate }] = await sql<{ id: number }[]>`insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, status, done_at, fail_reason, downloaded_at, pinned)
+      values (${p.id}, ${printer}, '10300', ${[]}, 'standard', 1, 1, 1, 50, 3600, 1, 1, ${sql.json([])}, 'done', now(), 'supports', now(), true) returning id`;
+    await sql`insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, status, hold_until)
+      values (${p.id}, ${printer}, ${teal}, ${[]}, 'standard', 2, 2, 1, 50, 3600, 1, 1, ${sql.json([])}, 'queued', now() + interval '2 days')`;
+    await sql`insert into spools (owner_id, code, grams, status) values (${host.id}, ${teal}, 777, 'open')`;
+  });
+
+  it("no shelf, no notes on plates, no planner choices of the owner's", async () => {
+    const [stock, queues, one, road, info] = await Promise.all([`/stock`, `/queues?done=5`, `/plates/${plate}`, `/road`, `/project`].map((x) => j(req(`/api/p/${slug}${x}`))));
+    expect(stock.length).toBeGreaterThan(0);
+    for (const s of stock) expect(s).toMatchObject({ onHand: 0, tracked: false, short: false, low: false, needAllProjects: s.needAll });
+    const seen = [one, ...queues.printers.flatMap((q: { recent: object[]; queued: object[]; printing: object[] }) => [...q.recent, ...q.queued, ...q.printing])];
+    expect(seen.length).toBeGreaterThan(2);
+    for (const p of seen) expect(p).toMatchObject({ failReason: null, failedAt: null, downloadedAt: null, holdUntil: null, checkIn: null, pinned: false });
+    expect(road.runsOut).toEqual([]);
+    expect(info.printers[0]).toMatchObject({ focus: null, nozzleType: null });
+    // The owner sees what's hidden.
+    expect(await j(req(`/api/p/${slug}/plates/${plate}`, { cookie: host.cookie }))).toMatchObject({ failReason: "supports", pinned: true });
+    const own = await j(req(`/api/p/${slug}/stock`, { cookie: host.cookie }));
+    expect(own.find((x: { code: string }) => x.code === teal)).toMatchObject({ onHand: 1777, tracked: true });
+  });
+
+  it("nowhere says who the owner is, until they turn their name on", async () => {
+    await sql`update users set display_name = 'Casey Example' where id = ${host.id}`;
+    const all = async () => (await Promise.all(["/project", "/overview", "/queues", "/road", "/parts", "/stock", "/activity", "/posts", "/timeline", "/steps", "/settings", "/sources", "/colours"].map(async (x) => (await req(`/api/p/${slug}${x}`)).text()))).join("\n");
+    const before = await all();
+    expect(before).not.toContain("Casey");
+    expect(before).not.toContain(host.email);
+    for (const x of ["/members", "/events", "/source-files", "/share-links", "/imports"]) expect((await req(`/api/p/${slug}${x}`)).status, x).toBe(401);
+    expect((await req(`/api/p/${slug}/settings`, { method: "PATCH", cookie: host.cookie, json: { showName: true } })).status).toBe(200);
+    expect((await j(req(`/api/p/${slug}/project`))).by).toBe("Casey");
+    expect(await all()).not.toContain("Example");
+    // Never an email address, for someone who hasn't said what they're called.
+    await sql`update users set display_name = ${host.email} where id = ${host.id}`;
+    expect((await j(req(`/api/p/${slug}/project`))).by).toBeNull();
+  });
+
+  it("its link says how it's going in a chat's preview; a private project's says nothing", async () => {
+    const html = '<html><head><title>Parsec</title><meta name="description" content="x" /></head><body></body></html>';
+    await sql`update projects set name = 'Bird <feeder> $& "2"' where slug = ${slug}`;
+    const out = await publicHead(sql, html, slug, "https://parsec.test/");
+    expect(out).toContain("<title>Bird &lt;feeder&gt; $&amp; &quot;2&quot;</title>");
+    expect(out).toContain(`<meta property="og:url" content="https://parsec.test/p/${slug}" />`);
+    expect(out).toContain(`content="https://parsec.test/api/p/${slug}/plates/${plate}/picture.png?bed=1"`);
+    await sql`update projects set public = false where slug = ${slug}`;
+    expect(await publicHead(sql, html, slug, "https://parsec.test")).toBe(html);
+    expect(await publicHead(sql, html, "no-such-thing", "https://parsec.test")).toBe(html);
   });
 });
 

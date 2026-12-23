@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Empty, Loading, PartThumb, PlatePicture, Swatch } from "../../components/bits.tsx";
 import { ChangeColour, useColours } from "../../components/ChangeColour.tsx";
 import { Icon } from "../../components/icons.tsx";
 import { PanelLabel, SidePanel } from "../../components/SidePanel.tsx";
 import { Spool } from "../../components/Spool.tsx";
-import { api, type Plate, type StockRow } from "../../lib/api.ts";
+import { api, type Plate, type StagedOverview, type StockRow } from "../../lib/api.ts";
 import { int, kg, pieces } from "../../lib/format.ts";
 import { useParts, usePlates, usePlateWords } from "../../lib/plates.ts";
 import { useProject } from "../../lib/project.tsx";
@@ -35,6 +35,46 @@ const rollFull = (r: StockRow) => Math.max(0.12, Math.min(1, r.tracked ? r.onHan
 const have = (r: StockRow) => Math.max(0, r.onHand);
 
 export default function Filament() {
+  const { info } = useProject();
+  return info && !info.role ? <Used /> : <Needs />;
+}
+
+/** For a visitor: how much of each color has gone into it and is still to come. The shelf is nobody else's business. */
+function Used() {
+  const { base, to, info, falcon } = useProject();
+  const q = useQuery({ queryKey: [base, "overview"], queryFn: () => api<StagedOverview>(`${base}/overview`) });
+  if (!q.data) return <Loading q={q} what="the filament" />;
+  const rows = q.data.byColour.filter((c) => c.grams > 0);
+  if (!rows.length) return <Empty title="Nothing to print yet">Once there are pieces, their colors show here.</Empty>;
+  return (
+    <div className="space-y-3">
+      <ul className="card rounded-3xl p-2">
+        {rows.map((c) => (
+          <li key={c.colour}>
+            <Link to={to(`/parts?show=all&colour=${encodeURIComponent(c.colour)}`)} className="flex items-center gap-4 rounded-2xl px-3 py-2.5 hover:bg-surface-control sm:px-4">
+              <Spool hex={c.hex} size={44} />
+              <span className="min-w-0 flex-1 sm:max-w-[14rem]">
+                <span className="block truncate text-[15px] font-semibold">{c.colour}</span>
+                <span className="block truncate text-[13px] text-fg-secondary">
+                  {c.done >= c.pieces ? `${pieces(c.pieces)}, all printed` : `${int(c.done)} of ${pieces(c.pieces)}`}
+                </span>
+              </span>
+              <span className="hidden h-[7px] min-w-0 flex-1 overflow-hidden rounded-full bg-surface-control sm:block">
+                <span className="filament-edge block h-full rounded-full" style={{ width: `${(100 * c.gramsDone) / c.grams}%`, background: c.hex }} />
+              </span>
+              <span className="shrink-0 text-right text-sm tabular sm:w-36">
+                <b className="font-semibold">{kg(c.gramsDone)}</b> <span className="text-fg-secondary">of {kg(c.grams)}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {info && <p className="px-3 text-[13px] text-fg-secondary sm:px-4">{falcon ? "By LEGO color, printed in" : "Everything here prints in"} {info.materialName}.</p>}
+    </div>
+  );
+}
+
+function Needs() {
   const { isOwner, canEdit, falcon, info } = useProject();
   const q = useStock();
   const road = useRoad().data;

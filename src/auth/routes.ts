@@ -26,7 +26,7 @@ const PIECE = "a piece of an upload; starting and finishing it are what count";
 
 export const ROUTES: Record<string, RouteRule> = {
   // ---------- pages, health ----------
-  ...reads("anyone", "/", "/*", "/index.html", "/manifest.webmanifest", "/healthz", "/brand/logo", "/mcp", "/auth/oidc/start", "/auth/oidc/callback"),
+  ...reads("anyone", "/", "/*", "/p/:slug", "/index.html", "/manifest.webmanifest", "/healthz", "/brand/logo", "/mcp", "/auth/oidc/start", "/auth/oidc/callback"),
   "POST /mcp": quiet("anyone", "each tool it runs calls the API, which logs it"),
   "DELETE /mcp": quiet("anyone", "does nothing"),
 

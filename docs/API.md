@@ -78,7 +78,7 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 
 | | |
 |---|---|
-| `GET project` | Name, `kind`, `public`, `material`, `materialName`, your `role`, printers |
+| `GET project` | Name, `kind`, `public`, `material`, `materialName`, your `role`, printers, and `by`: the owner's first name when they show it on the public page (`showName` in `settings`). Signed out, or on a public project you aren't on, project reads leave out the shelf (`stock` has only what the project needs), notes on plates, holds and the owner's color list |
 | `GET overview` | `material { id, name }`, progress, ETA (plates waiting for filament are counted after the rest, as if it had arrived; `needsFilament` says so), per-printer queued/printing/done (`n`, `seconds`, `grams`), grams by filament, parts too big to print |
 | `GET road` | The plan as a line from now to the finish: `now`, `finish`, `needsFilament`, `pieces` of `of`, `done` (finished plates), `plates [{ id, seq, printerId, status, start, end, waits, pieces, filaments, parts }]` and `runsOut [{ code, at }]` |
 | `GET queues?limit=N&done=N` | `{ printers: [{ code, name, paused, unable, printing[], queued[], recent[], live }] }`; a plate has `seq`, `filament`, `filaments` (a multi-color plate's, in slot order, with `grams`), `pieces`, `hours`, `grams`, `preset`, `step`. `unable` says why the printer is left out (its nozzle can't take the filament) |

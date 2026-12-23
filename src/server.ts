@@ -10,6 +10,7 @@ import { apiRoutes, fileRoutes } from "./routes/api.ts";
 import { attachAuth, authRoutes, oidcRoutes, sameOrigin, tokenGuard, type Env } from "./routes/auth.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { guard } from "./auth/guard.ts";
+import { publicHead } from "./domain/publicPage.ts";
 import { startAdminAlerts } from "./domain/adminAlerts.ts";
 import { config } from "./config.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
@@ -82,6 +83,11 @@ export function createApp(oidc: () => OidcClient | null) {
     if (rawManifest) app.get("/manifest.webmanifest", (c) => c.body(brandManifest(rawManifest), 200, { "Content-Type": "application/manifest+json", "Cache-Control": "no-cache" }));
     app.use("/assets/*", serveStatic({ root: webDir, onFound: (_p, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }));
     app.use("*", serveStatic({ root: webDir }));
+    // A public project's link says how it's going in the preview a chat shows (PARSEC-T-45.2).
+    app.get("/p/:slug", async (c) => {
+      const html = brandIndex(raw);
+      return c.html(await publicHead(sql, html, c.req.param("slug"), config.baseUrl).catch(() => html));
+    });
     app.get("*", (c) => (c.req.path.startsWith("/api/") || c.req.path.startsWith("/files/") ? c.json({ error: "not found" }, 404) : page(c)));
   }
   return app;

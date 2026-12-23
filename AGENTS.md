@@ -220,6 +220,9 @@ no entry.
 - Migrations are forward-only: never edit or renumber one that is already on `canary` (it may be live). Add the next free number; if a
   parallel branch took it, renumber yours before merging (see commit 92ff3bb).
 - Never point `TEST_DATABASE_URL` at a database you care about: tests run `drop schema if exists public cascade`.
+- Anyone can read a public project, signed out. A project route with `pub` serves visitors too: when `c.get("role")` is
+  null, pass anything beyond progress (shelf, notes, people, printer setup) through `src/domain/publicPage.ts`, and add
+  it to "what a visitor to a public project gets" in `test/tenants.test.ts`.
 - This repository is public (AGPL-3.0). Never commit `.env`, secrets, printer serials or access codes, tokens, the
   owner password file, email addresses, LAN addresses or other details of the owner's home network; use made-up values
   in tests and docs.

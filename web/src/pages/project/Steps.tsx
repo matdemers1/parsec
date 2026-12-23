@@ -56,7 +56,7 @@ export default function Steps() {
   const toast = useToast();
   const wide = useWide();
   const at = useRoadPlates();
-  const plates = usePlates(canEdit).data;
+  const plates = usePlates().data;
   const q = useQuery({ queryKey: [base, "board"], queryFn: () => api<Board>(`${base}/board`) });
   const [params, setParams] = useSearchParams();
   const [layout, setLayout] = useState<Arrangement | null>(null);

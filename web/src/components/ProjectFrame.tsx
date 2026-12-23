@@ -1,12 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { int, pct } from "../lib/format.ts";
 import { useProject } from "../lib/project.tsx";
-import { finishLine, LitContext, inShort, useRoad, type Lit } from "../lib/road.ts";
+import type { Road as Plan } from "../../../src/shared/road.ts";
+import { daysUntil, finishLine, LitContext, inShort, useRoad, type Lit } from "../lib/road.ts";
 import { useSession } from "../lib/session.tsx";
+import { useToast } from "../lib/toast.tsx";
 import { useWorkspace } from "../lib/workspace.ts";
+import { Bar } from "./bits.tsx";
 import { Dialog, DialogActions, Menu, MenuItem, Switch } from "./dialog.tsx";
 import { Icon } from "./icons.tsx";
 
@@ -46,7 +49,7 @@ export function ProjectFrame() {
   const nf = r ? new Set(r.plates.flatMap((p) => p.filaments)).size : 0;
   const n = (word: string, x: number | undefined) => (x ? `${word} ${int(x)}` : word);
   const tabs = [
-    ...(member ? [{ to: to("/"), label: n("Plates", r?.plates.length), end: true }] : [{ to: to("/"), label: "Progress", end: true }, { to: to("/queues"), label: n("Plates", r?.plates.length) }]),
+    { to: to("/"), label: n("Plates", r?.plates.length), end: true },
     { to: to("/parts"), label: n("Pieces", r?.of) },
     { to: to("/stock"), label: n("Filament", nf) },
     { to: to(falcon ? "/build" : "/steps"), label: "Build steps" },
@@ -56,6 +59,14 @@ export function ProjectFrame() {
   const archived = !!info?.archivedAt;
   const first = r?.plates.filter((p) => p.end && p.status === "queued").sort((a, b) => a.start!.localeCompare(b.start!))[0];
   const out = r?.runsOut[0];
+  if (info && !member)
+    return (
+      <div>
+        <VisitorHead road={r} />
+        <Outlet />
+        {falcon && <p className="pt-8 text-xs text-fg-secondary">A personal build log. Part renders are made from the STL files; no logos or booklet pages are shown publicly. Not affiliated with any toy company or film studio.</p>}
+      </div>
+    );
   // A missing or private project: no header, and the page's own ProjectGate says so. The wrapper and <Outlet> stay in
   // the same place either way; remounting them restarts the project query's watchers, which refetch, which loops.
   return (
@@ -158,11 +169,81 @@ export function ProjectFrame() {
   );
 }
 
+/** "Done Tuesday, 10:30 PM", or further off, "Done around February 21". */
+function doneOn(at: string) {
+  const d = new Date(at), n = daysUntil(at), time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return n < 1 ? `Done today, ${time}` : n === 1 ? `Done tomorrow, ${time}` : n < 7 ? `Done ${d.toLocaleDateString("en-US", { weekday: "long" })}, ${time}` : `Done around ${d.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
+}
+
+/**
+ * The top of a public project for a visitor (PARSEC-T-45.2): its name, when it's done and how far it has come. No
+ * spools running out or plates to start; those are for whoever prints it.
+ */
+function VisitorHead({ road: r }: { road: Plan | undefined }) {
+  const { info, to, falcon } = useProject();
+  const { signedIn } = useSession();
+  const done = !!r && r.of > 0 && r.pieces >= r.of;
+  const slack = r?.finish && info?.dueDate ? daysUntil(info.dueDate) - daysUntil(r.finish) : null;
+  const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+  const tabs = [
+    { to: to("/"), label: "Progress", end: true },
+    { to: to("/queues"), label: "Plates" },
+    { to: to("/parts"), label: "Pieces" },
+    { to: to("/stock"), label: "Filament" },
+    { to: to(falcon ? "/build" : "/steps"), label: "Steps" },
+    { to: to("/log"), label: "Activity" },
+  ];
+  return (
+    <div className="mb-5">
+      {signedIn && (
+        <Link to="/projects" className="-ml-1 mb-3 inline-flex items-center gap-1 text-sm text-fg-secondary hover:text-fg">
+          <Icon name="left" className="h-4 w-4" />
+          Projects
+        </Link>
+      )}
+      <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+        <div className="min-w-0">
+          {info!.by && <p className="text-base text-fg-secondary">{info!.by} is {done ? "done with" : "building"}</p>}
+          <h1 className="break-words text-[40px] font-semibold leading-[1.1] tracking-tight sm:text-[56px]">{info!.name}</h1>
+        </div>
+        {r && (
+          <div className="sm:pb-1.5 sm:text-right">
+            <p className="text-lg font-semibold">{done ? "Every piece is printed" : !r.of ? "Waiting for its first files" : r.finish ? doneOn(r.finish) : "Not planned yet"}</p>
+            {!done && slack !== null && <p className="text-sm text-fg-secondary">{slack === 0 ? "On the day it's due" : slack > 0 ? `${days(slack)} before it's due` : `${days(-slack)} after it's due`}</p>}
+          </div>
+        )}
+      </div>
+      {!!r?.of && (
+        <div className="mt-5 flex items-center gap-4">
+          <span className="text-xl font-semibold tabular">{pct((100 * r.pieces) / r.of, 0)}</span>
+          <Bar className="h-2.5 flex-1" value={r.pieces} of={r.of} colour="rgb(var(--status-good))" />
+          <span className="text-sm tabular text-fg-secondary">
+            {int(r.pieces)} of {int(r.of)}
+            <span className="max-sm:hidden"> pieces</span>
+          </span>
+        </div>
+      )}
+      <div className="mt-6">
+        <LinkTabs tabs={tabs} label="Project" />
+      </div>
+    </div>
+  );
+}
+
 /** The progress page anyone can open, and who can work on the project. */
 function ShareProgress({ onClose }: { onClose: () => void }) {
-  const { info, isOwner, to } = useProject();
+  const { info, base, isOwner, to } = useProject();
   const patch = usePatchProject();
   const [copied, setCopied] = useState(false);
+  const { session } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const name = useMutation({
+    mutationFn: (showName: boolean) => api(`${base}/settings`, { method: "PATCH", json: { showName } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: [base, "project"] }),
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+  });
+  const first = session?.user?.displayName?.trim().split(/\s+/)[0];
   const url = `${location.origin}/p/${info!.slug}`;
   return (
     <Dialog title={`Share ${info!.name}`} width="md" onClose={onClose}>
@@ -178,6 +259,11 @@ function ShareProgress({ onClose }: { onClose: () => void }) {
               {copied ? "Copied" : "Copy link"}
             </button>
           </div>
+        )}
+        {isOwner && info!.public && first && !first.includes("@") && (
+          <SettingRow title="Your name on it" note={`“${first} is building” over the project's name.`}>
+            <Switch on={name.isPending ? name.variables : !!info!.by} disabled={name.isPending} label="Your name on it" onChange={(on) => name.mutate(on)} />
+          </SettingRow>
         )}
         {isOwner && (
           <SettingRow title="People" note="Someone who should print, or change plates, needs to be on the project.">

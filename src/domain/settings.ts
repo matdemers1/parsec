@@ -34,10 +34,12 @@ export interface Settings {
   soloMin: number;
   /** After a plate comes off the bed, ask how it went and offer to print failed pieces again (PARSEC: print check-in). */
   checkIn: boolean;
+  /** The owner's first name at the top of the public page. */
+  showName: boolean;
 }
 
 /** Settings that change nothing the planner reads: saving only these doesn't re-plan. */
-export const UNPLANNED_SETTINGS: (keyof Settings)[] = ["checkIn"];
+export const UNPLANNED_SETTINGS: (keyof Settings)[] = ["checkIn", "showName"];
 
 export type Preset = "strength" | "standard";
 
@@ -117,6 +119,7 @@ export const DEFAULT_SETTINGS: Settings = {
   likeParts: false,
   soloMin: 0,
   checkIn: true,
+  showName: false,
 };
 
 export function withDefaults(saved: Record<string, unknown>): Settings {
