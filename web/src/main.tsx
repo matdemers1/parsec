@@ -126,6 +126,7 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/changes" element={<Changes />} />
                 <Route path="/admin" element={<Admin />} />
                 <Route path="/admin/:tab" element={<Admin />} />
+                <Route path="/admin/:tab/:sub" element={<Admin />} />
                 <Route path="/filament" element={<FilamentPage />} />
                 <Route path="/filament/:tab" element={<FilamentPage />} />
                 <Route path="/common" element={<Moved to="/library" />} />

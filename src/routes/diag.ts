@@ -85,7 +85,7 @@ export function diagRoutes() {
       client: { requests: d.requests, errors: d.errors, screen: d.screen, theme: d.theme },
     });
     const [u] = await sql<{ email: string; display_name: string | null }[]>`select email, display_name from users where id = ${userId}`;
-    void notifyAdmins(sql, config.secretKey, config.baseUrl, { title: `Problem reported in ${BRAND.name}`, body: `${u?.display_name || u?.email}: ${d.note.slice(0, 140)}`, key: `problem:${id}` }, `/admin/diagnostics?report=${id}`);
+    void notifyAdmins(sql, config.secretKey, config.baseUrl, { title: `Problem reported in ${BRAND.name}`, body: `${u?.display_name || u?.email}: ${d.note.slice(0, 140)}`, key: `problem:${id}` }, `/admin/reports?report=${id}`);
     return c.json({ id, requestId: c.get("requestId") });
   });
 

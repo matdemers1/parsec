@@ -138,7 +138,7 @@ One codebase, two editions, picked per install by `PARSEC_EDITION`:
   connect through a Parsec relay on the customer's own network.
 
 Hosted accounts have a plan (P-23, T-23.2): **Basic** plans, slices and tracks; **Farm** adds live printers, up to an
-allowance (10 unless set). A printer goes by its owner's plan. An admin sets plans in Admin → People until billing
+allowance (10 unless set). A printer goes by its owner's plan. An admin sets plans in Admin › People until billing
 exists; Settings → Sign-in shows yours. Self-hosted Parsec has no plans.
 
 Many customers share one hosted server (T-23.3): project addresses get a short random ending, nobody sees a list of

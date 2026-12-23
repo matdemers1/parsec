@@ -2140,7 +2140,7 @@ function accountRoutes() {
     if (!b.success) return bad(c, b.error);
     try {
       const t = await createToken(sql, c.get("userId")!, b.data);
-      await audit(sql, { actorId: c.get("userId"), action: "token.created", detail: { name: t.name, scope: t.scope, token: t.id, expiresAt: t.expiresAt } });
+      await audit(sql, { actorId: c.get("userId"), action: "token.created", detail: { name: t.name, scope: t.scope, tokenId: t.id, expiresAt: t.expiresAt } });
       return c.json(t);
     } catch (e) {
       if (e instanceof TokenError) return c.json({ error: e.message }, 400);
@@ -2151,7 +2151,7 @@ function accountRoutes() {
   r.delete("/me/tokens/:id", requireUser, async (c) => {
     const done = await revokeToken(sql, c.get("userId")!, Number(param(c, "id")));
     if (!done) return c.json({ error: "no such token" }, 404);
-    await audit(sql, { actorId: c.get("userId"), action: "token.revoked", targetUserId: done.userId, detail: { name: done.name, token: Number(param(c, "id")) } });
+    await audit(sql, { actorId: c.get("userId"), action: "token.revoked", targetUserId: done.userId, detail: { name: done.name, tokenId: Number(param(c, "id")) } });
     return c.json({ ok: true });
   });
 

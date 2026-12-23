@@ -1,146 +1,170 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Empty, Loading } from "../../components/bits.tsx";
 import { Check, Dialog, DialogActions, Field, Menu, MenuItem, useAsk } from "../../components/dialog.tsx";
 import { Icon } from "../../components/Layout.tsx";
-import { Panel, Pill, Segmented } from "../../components/ui.tsx";
+import { LinkTabs, Pill, Segmented } from "../../components/ui.tsx";
 import { api, type AdminUser } from "../../lib/api.ts";
 import { useSession } from "../../lib/session.tsx";
+import { useToast } from "../../lib/toast.tsx";
 import { isAdminPermission, PERMISSION_GROUPS, type Permission } from "../../../../src/shared/access.ts";
-import { Initials, nameOf, Note, useAdminAction, useRoles, type Role } from "./shared.tsx";
+import { LEVELS, whyList, why, type PersonAccess, type Source } from "./reach.ts";
+import { Block, holdsAdmin, nameOf, plural, Rows, useAdminAction, useDo, useRoles, type Role } from "./shared.tsx";
 
 /**
- * Admin › Access (PARSEC-T-35.2…T-35.4): the roles and what each may do, groups of people, and who can do what and why.
- * The server checks every call; this only hides what the person signed in couldn't do anyway.
+ * Admin › Access (PARSEC-T-35.2…T-35.4, T-46.3): the roles and what each may do, groups of people, and who can reach
+ * what and why. The server checks every call; this only hides what the person signed in couldn't do anyway.
  */
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export function AccessPage() {
+  const { sub } = useParams();
+  const tabs = [
+    { to: "/admin/access", label: "Roles", end: true },
+    { to: "/admin/access/groups", label: "Groups" },
+    { to: "/admin/access/who", label: "Who can" },
+  ];
+  const strip = <LinkTabs label="Access" tabs={tabs} />;
+  return sub === "groups" ? <Groups strip={strip} /> : sub === "who" ? <div className="space-y-3">{strip}<WhoCan /></div> : <Roles strip={strip} />;
+}
 
 // ---------- roles ----------
 
-export function RolesTab() {
+/** Every role beside every permission. A role made here changes with a press; the built-in ones are copied. */
+function Roles({ strip }: { strip: React.ReactNode }) {
   const q = useRoles();
-  const { can } = useSession();
+  const { session } = useSession();
+  const mine = new Set(session?.permissions ?? []);
   const { confirm } = useAsk();
   const act = useAdminAction();
+  const toast = useToast();
   const [editing, setEditing] = useState<{ role: Role | null; copyOf?: Role } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useDo(!!q.data, (d) => d.do === "new" && setEditing({ role: null }));
   if (!q.data) return <Loading q={q} what="the roles" />;
   const { roles, permissions } = q.data;
-  const edit = can("admin.roles");
+
+  const save = async (r: Role, next: Permission[]) => {
+    setBusy(r.id);
+    const ok = await api(`/api/admin/roles/${r.id}`, { method: "PUT", json: { permissions: next } }).then(
+      () => true,
+      (e: Error) => (toast({ text: e.message, tone: "bad" }), false),
+    );
+    await q.refetch();
+    setBusy(null);
+    return ok;
+  };
+  const toggle = async (r: Role, p: { id: Permission; label: string }) => {
+    const on = !r.permissions.includes(p.id);
+    if (on && isAdminPermission(p.id) && !(await confirm({ title: `Let ${r.name} into Admin?`, body: `${p.label}. ${plural(r.people, "person has", "people have")} this role${r.groups ? `, and ${plural(r.groups, "group gives", "groups give")} it` : ""}.`, action: "Give the permission" }))) return;
+    const before = r.permissions;
+    if (await save(r, on ? [...before, p.id] : before.filter((x) => x !== p.id))) toast({ text: `${r.name} ${on ? "can now" : "can't now"}: ${p.label.charAt(0).toLowerCase()}${p.label.slice(1)}`, tone: "good", action: { label: "Undo", run: async () => void (await save(r, before)) } });
+  };
   const remove = async (r: Role) => {
     if (r.people || r.groups) {
-      await confirm({
-        title: `${r.name} is in use`,
-        body: `${plural(r.people, "person has", "people have")} this role and ${plural(r.groups, "group gives", "groups give")} it. Move them to another role first, then it can be deleted.`,
-        action: "OK",
-        cancel: "Close",
-      });
+      await confirm({ title: `${r.name} is in use`, body: `${plural(r.people, "person has", "people have")} this role and ${plural(r.groups, "group gives", "groups give")} it. Move them to another role first, then it can be deleted.`, action: "OK", cancel: "Close" });
       return;
     }
     if (!(await confirm({ title: `Delete the ${r.name} role?`, body: "Nobody has it, so nothing changes for anyone. This can't be undone.", action: "Delete role", bad: true }))) return;
     await act(() => api(`/api/admin/roles/${r.id}`, { method: "DELETE" }), `${r.name} deleted`);
   };
+  const col = "w-[104px] min-w-[84px] px-1 text-center";
   return (
-    <div className="space-y-4">
-      <Panel
-        title="Roles"
-        right={
-          edit && (
-            <button className="btn-primary btn-sm" onClick={() => setEditing({ role: null })}>
-              New role
-            </button>
-          )
-        }
-      >
-        <ul className="divide-y divide-edge">
-          {roles.map((r) => (
-            <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
-              <div className="min-w-0 flex-1 basis-full sm:basis-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{r.name}</span>
-                  {r.builtin && <Pill>Built in</Pill>}
-                  {r.permissions.some(isAdminPermission) && <Pill tone="ginger">Admin</Pill>}
-                </div>
-                {r.blurb && <p className="text-sm text-fg-muted">{r.blurb}</p>}
-              </div>
-              <span className="text-sm text-fg-muted tabular">
-                {plural(r.people, "person", "people")}
-                {r.groups ? ` · ${plural(r.groups, "group")}` : ""} · {plural(r.permissions.length, "permission")}
-              </span>
-              {edit && (
-                <Menu label={`More for ${r.name}`}>
-                  {!r.builtin && <MenuItem onClick={() => setEditing({ role: r })}>Edit</MenuItem>}
-                  <MenuItem hint="A new role that starts with the same permissions" onClick={() => setEditing({ role: null, copyOf: r })}>
-                    Copy
-                  </MenuItem>
-                  {!r.builtin && (
-                    <MenuItem bad onClick={() => void remove(r)}>
-                      Delete
-                    </MenuItem>
-                  )}
-                </Menu>
-              )}
-            </li>
-          ))}
-        </ul>
-      </Panel>
-
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {strip}
+        <span className="min-w-0 flex-1 basis-60 text-xs text-fg-muted lg:text-right">A role is the most someone can do. Sharing decides which projects and printers.</span>
+        <button className="btn-primary btn-sm" onClick={() => setEditing({ role: null })}>
+          <Icon name="plus" className="h-3.5 w-3.5" /> New role
+        </button>
+      </div>
       <section className="card overflow-x-auto">
-        <table className="w-full text-xs sm:text-sm" aria-label="What each role can do">
+        <table className="w-full text-[13px]" aria-label="What each role can do">
           <thead>
-            <tr className="border-b border-edge text-left">
-              <th scope="col" className="label px-4 py-3 font-medium">
-                What they can do
+            <tr className="border-b border-edge align-middle">
+              <th scope="col" className="sticky left-0 min-w-[190px] bg-surface-raised px-3.5 py-2.5 text-left text-xs font-normal text-fg-muted">
+                Press a tick to change it. Built-in roles can only be copied.
               </th>
               {roles.map((r) => (
-                <th key={r.id} scope="col" className="px-1.5 py-3 text-center font-semibold sm:px-3">
-                  {r.name}
+                <th key={r.id} scope="col" className={`${col} py-2 font-normal`} title={r.blurb}>
+                  <Menu
+                    label={`${r.name}: more`}
+                    className="btn-quiet btn-sm mx-auto max-w-full !px-1.5"
+                    trigger={
+                      <span className="flex min-w-0 items-center gap-1 text-[13px] font-semibold text-fg">
+                        <span className="truncate">{r.name}</span>
+                        <Icon name="down" className="h-3 w-3 shrink-0 text-fg-muted" />
+                      </span>
+                    }
+                  >
+                    {r.blurb && <p className="px-2.5 pb-1.5 pt-1 text-left text-xs text-fg-muted">{r.blurb}</p>}
+                    {!r.builtin && (
+                      <MenuItem hint="Its name, what it's for and what it can do" onClick={() => setEditing({ role: r })}>
+                        Edit
+                      </MenuItem>
+                    )}
+                    <MenuItem hint="A new role that starts with the same permissions" onClick={() => setEditing({ role: null, copyOf: r })}>
+                      Copy
+                    </MenuItem>
+                    {!r.builtin && (
+                      <MenuItem bad onClick={() => void remove(r)}>
+                        Delete
+                      </MenuItem>
+                    )}
+                  </Menu>
+                  <div className="text-[11px] text-fg-muted">
+                    {r.people ? plural(r.people, "person", "people") : r.groups ? "" : "Nobody"}
+                    {r.groups > 0 && `${r.people ? ", " : ""}${plural(r.groups, "group")}`}
+                  </div>
                 </th>
               ))}
             </tr>
           </thead>
           {permissions.map((g) => (
-            <tbody key={g.group} className="divide-y divide-edge border-b border-edge last:border-b-0">
-              <tr>
-                <th scope="rowgroup" colSpan={roles.length + 1} className="bg-surface-sunken px-4 py-2 text-left text-xs font-semibold text-fg-secondary">
+            <tbody key={g.group}>
+              <tr className="bg-surface-sunken">
+                <th scope="rowgroup" className="sticky left-0 bg-surface-sunken px-3.5 py-1 text-left text-xs font-semibold text-fg-muted">
                   {g.group}
                 </th>
+                <td colSpan={roles.length} />
               </tr>
               {g.permissions.map((p) => (
-                <tr key={p.id}>
-                  <th scope="row" className="px-4 py-2.5 text-left font-normal text-fg-secondary">
+                <tr key={p.id} className="h-[29px] border-b border-edge last:border-b-0">
+                  <th scope="row" className="sticky left-0 bg-surface-raised px-3.5 py-0.5 text-left font-normal">
                     {p.label}
                   </th>
-                  {roles.map((r) => (
-                    <td key={r.id} className="px-1.5 py-2.5 text-center sm:px-3">
-                      {r.permissions.includes(p.id) ? (
-                        <span role="img" aria-label="yes">
-                          <Icon name="check" className="mx-auto h-4 w-4 text-accent-teal" />
-                        </span>
-                      ) : (
-                        <span className="text-fg-muted" aria-label="no">
-                          –
-                        </span>
-                      )}
-                    </td>
-                  ))}
+                  {roles.map((r) => {
+                    const on = r.permissions.includes(p.id);
+                    const mark = on ? <Icon name="check" className="h-[15px] w-[15px] text-status-good" /> : <span className="h-[2px] w-2 rounded bg-edge-strong" />;
+                    return (
+                      <td key={r.id} className={`${col} py-0`}>
+                        {r.builtin ? (
+                          <span className="grid h-[28px] place-items-center" role="img" aria-label={on ? "Yes" : "No"}>
+                            {mark}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={on}
+                            aria-label={`${r.name}: ${p.label}`}
+                            disabled={busy === r.id || !mine.has(p.id)}
+                            title={mine.has(p.id) ? undefined : "Your own role doesn't have this, so you can't give it or take it away"}
+                            className="mx-auto grid h-[26px] w-12 place-items-center rounded-md hover:bg-surface-control disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => void toggle(r, p)}
+                          >
+                            {mark}
+                          </button>
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
           ))}
         </table>
       </section>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Note title="Roles sit on top of projects and printers">
-          Inside a project its owner still decides who can view or edit, and a printer's sharing still decides who can watch, use or control it. A role is the most they can ever get: someone without "Change projects" stays view only, whatever a project gives them.
-        </Note>
-        <Note title="Groups add to a role">
-          Someone in a group that gives a role can do everything their own role allows, plus everything the group's role allows. Nobody can hand out a permission they don't have themselves.
-        </Note>
-      </div>
-
+      <p className="px-1 text-xs text-fg-muted">Someone in a group that gives a role can do everything their own role allows, plus everything the group's role allows. Nobody can hand out a permission they don't have themselves.</p>
       {editing && <RoleEditor role={editing.role} copyOf={editing.copyOf} onClose={() => setEditing(null)} />}
     </div>
   );
@@ -244,8 +268,6 @@ interface Group {
   printers: { id: number; name: string; access: "watch" | "use" | "control" }[];
 }
 
-const LEVEL: Record<string, string> = { owner: "Owner", edit: "Can edit", view: "Can view", watch: "Watch", use: "Use", control: "Control" };
-
 /** Everyone, every project and every printer, by name: what these pages pick from. */
 interface DirUser {
   id: string;
@@ -258,23 +280,26 @@ interface DirUser {
 function useDirectory() {
   return useQuery({ queryKey: ["admin", "directory"], queryFn: () => api<{ users: DirUser[]; projects: { id: number; slug: string; name: string; owner: string | null }[] }>("/api/admin/directory"), staleTime: 30_000 });
 }
-const usePeople = (_enabled?: boolean) => useDirectory();
 
-export function GroupsTab() {
-  const { can } = useSession();
+const line = "flex min-h-[38px] flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-1.5 text-[13px]";
+const of = "w-[88px] shrink-0 text-fg-muted";
+
+function Groups({ strip }: { strip: React.ReactNode }) {
   const q = useQuery({ queryKey: ["admin", "groups"], queryFn: () => api<{ groups: Group[] }>("/api/admin/groups") });
+  const roles = useRoles();
   const act = useAdminAction();
   const { confirm } = useAsk();
   const [editing, setEditing] = useState<Group | "new" | null>(null);
   const [adding, setAdding] = useState<Group | null>(null);
+  useDo(!!q.data, (d) => d.do === "new" && setEditing("new"));
   if (!q.data) return <Loading q={q} what="the groups" />;
   const groups = q.data.groups;
-  const edit = can("admin.roles");
   const remove = async (g: Group) => {
+    const shared = [g.projects.length && plural(g.projects.length, "project"), g.printers.length && plural(g.printers.length, "printer")].filter(Boolean).join(" and ");
     if (
       !(await confirm({
         title: `Delete ${g.name}?`,
-        body: `Its ${plural(g.members.length, "member")} keep their accounts, but lose what the group gave them${g.projects.length || g.printers.length ? `: ${[g.projects.length && plural(g.projects.length, "project"), g.printers.length && plural(g.printers.length, "printer")].filter(Boolean).join(" and ")} shared with it` : ""}${g.roleName ? ` and the ${g.roleName} role` : ""}.`,
+        body: `Its ${plural(g.members.length, "member")} keep their accounts, but lose what the group gave them${shared ? `: ${shared} shared with it` : ""}${g.roleName ? ` and the ${g.roleName} role` : ""}.`,
         action: "Delete group",
         bad: true,
       }))
@@ -283,102 +308,109 @@ export function GroupsTab() {
     await act(() => api(`/api/admin/groups/${g.id}`, { method: "DELETE" }), `${g.name} deleted`);
   };
   const drop = async (g: Group, m: Group["members"][number]) => {
-    if (!(await confirm({ title: `Take ${m.name} out of ${g.name}?`, body: "They lose what the group gave them straight away.", action: "Take out", bad: true }))) return;
-    await act(() => api(`/api/admin/groups/${g.id}/members/${m.id}`, { method: "DELETE" }), `${m.name} taken out of ${g.name}`);
+    if (await confirm({ title: `Take ${m.name} out of ${g.name}?`, body: "They lose what the group gave them straight away.", action: "Take out", bad: true })) await act(() => api(`/api/admin/groups/${g.id}/members/${m.id}`, { method: "DELETE" }), `${m.name} taken out of ${g.name}`);
+  };
+  const setRole = async (g: Group, to: string) => {
+    const r = roles.data?.roles.find((x) => x.id === to);
+    if (holdsAdmin(r) && !(await confirm({ title: `Let ${g.name} into Admin?`, body: `${r!.name} carries admin permissions, and ${plural(g.members.length, "person gets", "people get")} them at once.`, action: "Give the role" }))) return;
+    await act(() => api(`/api/admin/groups/${g.id}`, { method: "PATCH", json: { roleId: to || null } }), r ? `${g.name} now gives ${r.name}` : `${g.name} gives no role now`);
   };
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <p className="min-w-0 flex-1 text-sm text-fg-muted">A group is a few people at once: share a project or printer with it from that project's or printer's page, or have it give its members a role.</p>
-        {edit && (
-          <button className="btn-primary btn-sm" onClick={() => setEditing("new")}>
-            New group
-          </button>
-        )}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {strip}
+        <button className="btn-primary btn-sm ml-auto" onClick={() => setEditing("new")}>
+          <Icon name="plus" className="h-3.5 w-3.5" /> New group
+        </button>
       </div>
-      {!groups.length && <Empty title="No groups yet">Make one for a team, a class or a shift, then share projects and printers with all of them at once.</Empty>}
-      {groups.map((g) => (
-        <Panel
-          key={g.id}
-          title={g.name}
-          right={
-            <div className="flex items-center gap-2">
-              {g.roleName ? <Pill tone="teal">Gives {g.roleName}</Pill> : <Pill>No role</Pill>}
-              {edit && (
-                <Menu label={`More for ${g.name}`}>
-                  <MenuItem onClick={() => setEditing(g)}>Edit</MenuItem>
-                  <MenuItem onClick={() => setAdding(g)}>Add people</MenuItem>
-                  <MenuItem bad onClick={() => void remove(g)}>
-                    Delete
-                  </MenuItem>
-                </Menu>
-              )}
-            </div>
-          }
-        >
-          {g.note && <p className="border-b border-edge px-5 py-3 text-sm text-fg-secondary">{g.note}</p>}
-          <div className="grid gap-0 divide-y divide-edge md:grid-cols-3 md:divide-x md:divide-y-0">
-            <div className="space-y-2 px-5 py-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="label">{plural(g.members.length, "member")}</h3>
-                {edit && (
+      <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_480px]">
+        <div className="min-w-0 space-y-3">
+          {!groups.length && <Empty title="No groups yet">Make one for a team, a class or a shift, then share projects and printers with all of them at once, or have it give its people a role.</Empty>}
+          {groups.map((g) => (
+            <Block
+              key={g.id}
+              title={g.name}
+              n={g.members.length ? plural(g.members.length, "person", "people") : "Nobody yet"}
+              right={
+                <>
                   <button className="btn-ghost btn-sm" onClick={() => setAdding(g)}>
-                    Add
+                    <Icon name="plus" className="h-3.5 w-3.5" /> Add people
                   </button>
+                  <button className="btn-ghost btn-sm" onClick={() => setEditing(g)}>
+                    Edit
+                  </button>
+                  <button className="btn-bad btn-sm" onClick={() => void remove(g)}>
+                    Delete
+                  </button>
+                </>
+              }
+            >
+              <div className="divide-y divide-edge">
+                {g.note && <p className={`${line} text-fg-secondary`}>{g.note}</p>}
+                <div className={line}>
+                  <span className={of}>Role it adds</span>
+                  <select className="input input-sm w-auto" aria-label={`Role ${g.name} adds`} value={g.roleId ?? ""} onChange={(e) => void setRole(g, e.target.value)}>
+                    <option value="">None</option>
+                    {(roles.data?.roles ?? (g.roleId ? [{ id: g.roleId, name: g.roleName }] : [])).map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {g.members.length > 0 && (
+                  <div className={line}>
+                    <span className={of}>People</span>
+                    <span className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                      {g.members.map((m) => (
+                        <span key={m.id} className="inline-flex h-[27px] items-center gap-1 rounded-lg bg-surface-sunken pl-2.5 pr-1" title={m.email}>
+                          {m.name}
+                          <button className="grid h-5 w-5 place-items-center rounded text-fg-muted hover:bg-surface-control hover:text-fg" aria-label={`Take ${m.name} out of ${g.name}`} onClick={() => void drop(g, m)}>
+                            <Icon name="close" className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </span>
+                  </div>
                 )}
+                {g.projects.length > 0 && (
+                  <div className={line}>
+                    <span className={of}>Projects</span>
+                    <span className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1">
+                      {g.projects.map((p) => (
+                        <span key={p.id}>
+                          <Link className="font-medium hover:underline" to={`/p/${p.slug}/settings`}>
+                            {p.name}
+                          </Link>{" "}
+                          <span className="text-fg-muted">{(LEVELS[p.role] ?? p.role).toLowerCase()}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                )}
+                {g.printers.length > 0 && (
+                  <div className={line}>
+                    <span className={of}>Printers</span>
+                    <span className="flex min-w-0 flex-1 flex-wrap gap-x-4 gap-y-1">
+                      {g.printers.map((p) => (
+                        <span key={p.id}>
+                          <span className="font-medium">{p.name}</span> <span className="text-fg-muted">{(LEVELS[p.access] ?? p.access).toLowerCase()}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                )}
+                {!g.projects.length && !g.printers.length && <p className={`${line} text-fg-muted`}>Nothing shared with it. Share from the project's or the printer's own page.</p>}
               </div>
-              {g.members.length ? (
-                <ul className="space-y-1.5">
-                  {g.members.map((m) => (
-                    <li key={m.id} className="flex items-center gap-2 text-sm">
-                      <Initials u={{ displayName: m.name, email: m.email }} size="h-7 w-7" />
-                      <span className="min-w-0 flex-1 truncate" title={m.email}>
-                        {m.name}
-                      </span>
-                      {edit && (
-                        <button className="btn-ghost btn-sm" aria-label={`Take ${m.name} out of ${g.name}`} onClick={() => void drop(g, m)}>
-                          <Icon name="close" className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-fg-muted">Nobody yet.</p>
-              )}
-            </div>
-            <Shared title="Projects" empty="No projects shared with it.">
-              {g.projects.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-2 text-sm">
-                  <Link className="text-accent-teal hover:underline min-w-0 truncate" to={`/p/${p.slug}`}>
-                    {p.name}
-                  </Link>
-                  <span className="text-fg-muted">{LEVEL[p.role]}</span>
-                </li>
-              ))}
-            </Shared>
-            <Shared title="Printers" empty="No printers shared with it.">
-              {g.printers.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-2 text-sm">
-                  <span className="min-w-0 truncate">{p.name}</span>
-                  <span className="text-fg-muted">{LEVEL[p.access]}</span>
-                </li>
-              ))}
-            </Shared>
-          </div>
-        </Panel>
-      ))}
+            </Block>
+          ))}
+        </div>
+        <div className="hidden xl:block">
+          <WhoCan />
+        </div>
+      </div>
       {editing && <GroupEditor group={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
       {adding && <AddMembers group={adding} onClose={() => setAdding(null)} />}
-    </div>
-  );
-}
-
-function Shared({ title, empty, children }: { title: string; empty: string; children: ReactNode[] }) {
-  return (
-    <div className="space-y-2 px-5 py-4">
-      <h3 className="label">{title}</h3>
-      {children.length ? <ul className="space-y-1.5">{children}</ul> : <p className="text-sm text-fg-muted">{empty}</p>}
     </div>
   );
 }
@@ -436,7 +468,7 @@ function GroupEditor({ group, onClose }: { group: Group | null; onClose: () => v
 }
 
 function AddMembers({ group, onClose }: { group: Group; onClose: () => void }) {
-  const people = usePeople();
+  const people = useDirectory();
   const act = useAdminAction();
   const [q, setQ] = useState("");
   const inIt = new Set(group.members.map((m) => m.id));
@@ -459,7 +491,6 @@ function AddMembers({ group, onClose }: { group: Group; onClose: () => void }) {
           <ul className="max-h-80 divide-y divide-edge overflow-y-auto rounded-lg border border-edge">
             {list.map((u) => (
               <li key={u.id} className="flex items-center gap-3 px-3 py-2">
-                <Initials u={u} size="h-7 w-7" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{nameOf(u)}</div>
                   <div className="truncate text-xs text-fg-muted">
@@ -490,185 +521,186 @@ function AddMembers({ group, onClose }: { group: Group; onClose: () => void }) {
 
 // ---------- who can ----------
 
-type Source = { kind: "role" | "group" | "owner" | "member" | "share"; name: string; level?: string };
-interface PersonAccess {
-  person: { id: string; email: string; name: string; status: string; role: string; roleName: string };
-  groups: { id: number; name: string; roleName: string | null }[];
-  permissions: { id: Permission; label: string; held: boolean; from: Source[] }[];
-  projects: { id: number; slug: string; name: string; level: string; why: Source[]; capped: boolean }[];
-  printers: { id: number; name: string; level: string; why: Source[] }[];
-}
 interface PeopleAccess {
   people: { id: string; name: string; level: string; why: Source[] }[];
 }
-interface PrinterAccess extends PeopleAccess {
-  printer: { id: number; name: string; ownerId: string; owner: string };
-}
-interface ProjectAccess extends PeopleAccess {
-  project: { id: number; slug: string; name: string; public: boolean };
-}
-
+type PrinterAccess = PeopleAccess & { printer: { id: number; name: string; ownerId: string; owner: string } };
+type ProjectAccess = PeopleAccess & { project: { id: number; slug: string; name: string; public: boolean } };
 type Kind = "user" | "printer" | "project";
 
-/** Where something comes from, in words. */
-function why(s: Source): string {
-  const lvl = s.level ? LEVEL[s.level] ?? s.level : null;
-  switch (s.kind) {
-    case "role":
-      return `their role, ${s.name}`;
-    case "group":
-      return lvl ? `the group ${s.name} (${lvl.toLowerCase()})` : `the group ${s.name}`;
-    case "owner":
-      return "they own it";
-    case "member":
-      return lvl ? `added to the project (${lvl.toLowerCase()})` : "added to the project";
-    case "share":
-      return lvl ? `shared with them (${lvl.toLowerCase()})` : "shared with them";
-  }
-}
-const whyList = (ss: Source[]) => (ss.length ? ss.map(why).join("; ") : "nothing gives it");
-
-export function WhoCanTab() {
-  const people = useDirectory();
-  const projects = { ...people, data: people.data?.projects };
-  const [kind, setKind] = useState<Kind>("user");
+/** Pick a person, a printer or a project: who reaches what with it, how far, and why. */
+function WhoCan() {
+  const dir = useDirectory();
+  const [params] = useSearchParams();
+  const asked = params.get("user");
+  const [kind, setKind] = useState<Kind>(asked ? "user" : "printer");
+  const [picked, setPicked] = useState<string | null>(asked);
   const [q, setQ] = useState("");
-  const [picked, setPicked] = useState<{ kind: Kind; id: string } | null>(null);
-
+  const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState(0);
+  const field = useRef<HTMLInputElement>(null);
   const options = useMemo(() => {
-    const users = people.data?.users.filter((u) => u.status !== "pending") ?? [];
-    if (kind === "user") return users.map((u) => ({ id: u.id, label: nameOf(u), sub: `${u.email} · ${u.roleName}` }));
-    if (kind === "printer")
-      return users.flatMap((u) => u.printerList.map((p) => ({ id: String(p.id), label: p.name, sub: `${nameOf(u)}'s ${p.model.toUpperCase()}` }))).sort((a, b) => a.label.localeCompare(b.label));
-    return (projects.data ?? []).map((p) => ({ id: String(p.id), label: p.name, sub: p.owner ? `${p.owner}'s` : p.slug }));
-  }, [kind, people.data, projects.data]);
-  const shown = options.filter((o) => !q.trim() || `${o.label} ${o.sub}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 50);
-
-  const kinds: { id: Kind; label: string }[] = [
-    { id: "user", label: "A person" },
-    { id: "printer", label: "A printer" },
-    { id: "project", label: "A project" },
-  ];
+    const users = dir.data?.users.filter((u) => u.status !== "pending") ?? [];
+    if (kind === "user") return users.map((u) => ({ id: u.id, label: nameOf(u), sub: `${u.email}, ${u.roleName}` }));
+    if (kind === "printer") return users.flatMap((u) => u.printerList.map((p) => ({ id: String(p.id), label: p.name, sub: `${nameOf(u)}'s ${p.model.toUpperCase()}` }))).sort((a, b) => a.label.localeCompare(b.label));
+    return (dir.data?.projects ?? []).map((p) => ({ id: String(p.id), label: p.name, sub: p.owner ? `${p.owner}'s` : p.slug }));
+  }, [kind, dir.data]);
+  const it = options.find((o) => o.id === picked) ?? (kind === "user" && !asked ? undefined : options[0]);
+  const shown = options.filter((o) => `${o.label} ${o.sub}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 50);
+  useEffect(() => setSel(0), [q, kind]);
+  const pick = (id: string) => {
+    setPicked(id);
+    setOpen(false);
+    setQ("");
+    field.current?.blur();
+  };
   return (
-    <div className="max-w-3xl space-y-4">
-      <p className="text-sm text-fg-muted">Pick someone or something to see who can do what with it, and why: their role, a group, owning it, or being added or shared with.</p>
-      <div className="card space-y-3 p-4">
-        <div className="max-w-sm">
-          <Segmented
-            label="What to look at"
-            options={kinds}
-            value={kind}
-            onChange={(k) => {
-              setKind(k);
-              setQ("");
-            }}
-          />
-        </div>
-        <input className="input" placeholder={kind === "user" ? "Find a person" : kind === "printer" ? "Find a printer" : "Find a project"} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find" />
-        {(kind === "project" ? !projects.data : !people.data) ? (
-          <Loading q={kind === "project" ? projects : people} what="the list" inline />
-        ) : (
-          <ul className="max-h-64 divide-y divide-edge overflow-y-auto rounded-lg border border-edge" aria-label="Pick one">
-            {shown.map((o) => {
-              const on = picked?.kind === kind && picked.id === o.id;
-              return (
-                <li key={o.id}>
-                  <button type="button" aria-pressed={on} onClick={() => setPicked({ kind, id: o.id })} className={`block w-full px-3 py-2 text-left hover:bg-surface-sunken ${on ? "bg-surface-selected" : ""}`}>
-                    <span className="block truncate text-sm font-medium">{o.label}</span>
-                    <span className="block truncate text-xs text-fg-muted">{o.sub}</span>
-                  </button>
-                </li>
-              );
-            })}
-            {!shown.length && <li className="px-3 py-4 text-sm text-fg-muted">Nothing matches.</li>}
+    <section className="card" aria-label="Who can use…">
+      <div className="flex min-h-[40px] flex-wrap items-center gap-2 rounded-t-[14px] bg-surface-sunken px-3.5 py-1">
+        <h2 className="mr-auto text-[13px] font-semibold">Who can use…</h2>
+        <Segmented
+          label="What to look at"
+          options={[
+            { id: "user", label: "Person" },
+            { id: "printer", label: "Printer" },
+            { id: "project", label: "Project" },
+          ]}
+          value={kind}
+          onChange={(k: Kind) => {
+            setKind(k);
+            setPicked(null);
+            setQ("");
+          }}
+        />
+      </div>
+      <div className="relative border-b border-edge px-3.5 py-2" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOpen(false)}>
+        <Icon name="search" className="pointer-events-none absolute left-6 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-muted" />
+        <input
+          ref={field}
+          role="combobox"
+          aria-expanded={open}
+          aria-controls="who-can-list"
+          aria-label={kind === "user" ? "Find a person" : `Find a ${kind}`}
+          className="input input-sm pl-8"
+          placeholder={kind === "user" ? "Find a person" : `Find a ${kind}`}
+          value={open ? q : (it?.label ?? "")}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => (setOpen(true), setQ(e.target.value))}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setSel((i) => Math.max(0, Math.min(shown.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
+            } else if (e.key === "Enter" && shown[sel]) pick(shown[sel].id);
+            else if (e.key === "Escape") field.current?.blur();
+          }}
+        />
+        {open && (
+          <ul id="who-can-list" role="listbox" className="absolute inset-x-3.5 top-full z-20 -mt-1 max-h-72 overflow-y-auto rounded-xl border border-edge-strong bg-surface-sunken p-1 shadow-2xl">
+            {shown.map((o, i) => (
+              <li key={o.id} role="option" aria-selected={i === sel}>
+                <button type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(o.id)} onMouseMove={() => setSel(i)} className={`flex min-h-[32px] w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] ${i === sel ? "bg-surface-control" : ""}`}>
+                  <span className="shrink-0 font-medium">{o.label}</span>
+                  <span className="truncate text-fg-muted">{o.sub}</span>
+                </button>
+              </li>
+            ))}
+            {!shown.length && <li className="px-2.5 py-2 text-[13px] text-fg-muted">Nothing matches.</li>}
           </ul>
         )}
       </div>
-      {picked && <Explain key={`${picked.kind}:${picked.id}`} kind={picked.kind} id={picked.id} />}
-    </div>
+      {!dir.data ? (
+        <div className="p-3.5">
+          <Loading q={dir} what="the list" inline />
+        </div>
+      ) : it ? (
+        <Explain key={`${kind}:${it.id}`} kind={kind} id={it.id} />
+      ) : (
+        <p className="px-3.5 py-5 text-[13px] text-fg-muted">{options.length ? "Pick someone to see everything they can reach, and why." : kind === "printer" ? "No printers yet." : "No projects yet."}</p>
+      )}
+    </section>
   );
 }
 
+const Level = ({ l }: { l: string }) => <span className="whitespace-nowrap text-fg">{LEVELS[l] ?? l}</span>;
+
 function Explain({ kind, id }: { kind: Kind; id: string }) {
   const q = useQuery({ queryKey: ["admin", "access", kind, id], queryFn: () => api<PersonAccess | PrinterAccess | ProjectAccess>(`/api/admin/access?${kind}=${encodeURIComponent(id)}`) });
-  if (!q.data) return <Loading q={q} what="who can do what" />;
+  if (!q.data)
+    return (
+      <div className="p-3.5">
+        <Loading q={q} what="who can do what" inline />
+      </div>
+    );
   if (kind === "user") return <ExplainPerson a={q.data as PersonAccess} />;
   const d = q.data as PrinterAccess | ProjectAccess;
-  const title = "printer" in d ? d.printer.name : d.project.name;
   return (
-    <Panel title={`Who reaches ${title}`} right={"project" in d && d.project.public ? <Pill tone="teal">Public: anyone can look</Pill> : undefined}>
-      <ul className="divide-y divide-edge">
-        {d.people.map((p) => (
-          <li key={p.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-5 py-3 text-sm">
-            <span className="min-w-0 flex-1 font-medium">{p.name}</span>
-            <Pill tone={p.level === "owner" ? "teal" : "muted"}>{LEVEL[p.level] ?? p.level}</Pill>
-            <span className="basis-full text-fg-muted">Because {whyList(p.why)}.</span>
-          </li>
-        ))}
-        {!d.people.length && <li className="px-5 py-4 text-sm text-fg-muted">Nobody.</li>}
-      </ul>
-    </Panel>
+    <>
+      {"project" in d && d.project.public && (
+        <p className="flex items-center gap-2 border-b border-edge px-3.5 py-2 text-[13px]">
+          <Pill tone="teal">Public</Pill> Anyone with the address can look at its progress.
+        </p>
+      )}
+      <Rows
+        label="Who can"
+        head={false}
+        rows={d.people}
+        rowKey={(p) => p.id}
+        empty="Nobody."
+        cols={[
+          { head: "Who", phone: "title", cell: (p) => <span className="font-semibold text-fg">{p.name}</span> },
+          { head: "How far", cell: (p) => <Level l={p.level} /> },
+          { head: "Why", phone: "note", cell: (p) => whyList(p.why) },
+        ]}
+      />
+    </>
   );
 }
 
 function ExplainPerson({ a }: { a: PersonAccess }) {
-  const groups = Object.keys(PERMISSION_GROUPS);
-  const byGroup = (g: string) => a.permissions.filter((p) => p.id in PERMISSION_GROUPS[g as keyof typeof PERMISSION_GROUPS]);
+  const things = [...a.printers.map((p) => ({ ...p, key: `p${p.id}`, what: "Printer", to: null, capped: false })), ...a.projects.map((p) => ({ ...p, key: `j${p.id}`, what: "Project", to: `/p/${p.slug}` }))];
+  const held = a.permissions.filter((p) => p.held);
+  const not = a.permissions.filter((p) => !p.held);
   return (
-    <div className="space-y-4">
-      <Panel title={a.person.name} right={<Pill>{a.person.roleName}</Pill>}>
-        <p className="px-5 py-3 text-sm text-fg-secondary">
-          {a.person.email}
-          {a.person.status !== "active" && " · account is off"}
-          {a.groups.length ? ` · in ${a.groups.map((g) => (g.roleName ? `${g.name} (gives ${g.roleName})` : g.name)).join(", ")}` : " · in no groups"}
-        </p>
-      </Panel>
-      <Panel title="What they can do">
-        {groups.map((g) => (
-          <div key={g} className="border-b border-edge last:border-b-0">
-            <h3 className="label bg-surface-sunken px-5 py-2">{g}</h3>
-            <ul className="divide-y divide-edge">
-              {byGroup(g).map((p) => (
-                <li key={p.id} className="flex items-start gap-3 px-5 py-2.5 text-sm">
-                  {p.held ? <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-accent-teal" /> : <span className="w-4 shrink-0 text-center text-fg-muted">–</span>}
-                  <div className="min-w-0">
-                    <div className={p.held ? "" : "text-fg-muted"}>{p.label}</div>
-                    {p.held && <div className="text-xs text-fg-muted">From {p.from.map(why).join(" and ")}</div>}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
+    <div className="overflow-hidden rounded-b-[14px]">
+      <p className="border-b border-edge px-3.5 py-2 text-[13px] text-fg-secondary">
+        <span className="font-semibold text-fg">{a.person.roleName}</span>
+        {a.person.status !== "active" && ", account is off"}
+        {a.groups.length ? `, in ${a.groups.map((g) => (g.roleName ? `${g.name} (gives ${g.roleName})` : g.name)).join(", ")}` : ", in no groups"}
+      </p>
+      <Rows
+        label="What they can reach"
+        head={false}
+        rows={things}
+        rowKey={(t) => t.key}
+        empty="No projects or printers."
+        cols={[
+          {
+            head: "What",
+            phone: "title",
+            cell: (t) =>
+              t.to ? (
+                <Link className="font-semibold text-fg hover:underline" to={t.to}>
+                  {t.name}
+                </Link>
+              ) : (
+                <span className="font-semibold text-fg">{t.name}</span>
+              ),
+          },
+          { head: "How far", cell: (t) => <Level l={t.level} /> },
+          { head: "Why", phone: "note", cell: (t) => `${whyList(t.why)}${t.capped ? ". Their role keeps them to viewing" : ""}` },
+        ]}
+      />
+      <h3 className="bg-surface-sunken px-3.5 py-1.5 text-xs font-semibold text-fg-muted">What they may do anywhere</h3>
+      <ul className="divide-y divide-edge">
+        {held.map((p) => (
+          <li key={p.id} className="flex min-h-[29px] items-center gap-2.5 px-3.5 py-1 text-[13px]">
+            <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-status-good" />
+            <span className="min-w-0 flex-1">{p.label}</span>
+            <span className="text-right text-xs text-fg-muted">{p.from.map(why).join(" and ")}</span>
+          </li>
         ))}
-      </Panel>
-      <Panel title={`Projects (${a.projects.length})`}>
-        <ul className="divide-y divide-edge">
-          {a.projects.map((p) => (
-            <li key={p.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-5 py-3 text-sm">
-              <Link className="text-accent-teal hover:underline min-w-0 flex-1 font-medium" to={`/p/${p.slug}`}>
-                {p.name}
-              </Link>
-              <Pill tone={p.level === "owner" ? "teal" : "muted"}>{LEVEL[p.level] ?? p.level}</Pill>
-              <span className="basis-full text-fg-muted">
-                Because {whyList(p.why)}.{p.capped && " Their role keeps them to viewing, though the project gives more."}
-              </span>
-            </li>
-          ))}
-          {!a.projects.length && <li className="px-5 py-4 text-sm text-fg-muted">None.</li>}
-        </ul>
-      </Panel>
-      <Panel title={`Printers (${a.printers.length})`}>
-        <ul className="divide-y divide-edge">
-          {a.printers.map((p) => (
-            <li key={p.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-5 py-3 text-sm">
-              <span className="min-w-0 flex-1 font-medium">{p.name}</span>
-              <Pill tone={p.level === "owner" ? "teal" : "muted"}>{LEVEL[p.level] ?? p.level}</Pill>
-              <span className="basis-full text-fg-muted">Because {whyList(p.why)}.</span>
-            </li>
-          ))}
-          {!a.printers.length && <li className="px-5 py-4 text-sm text-fg-muted">None.</li>}
-        </ul>
-      </Panel>
+      </ul>
+      {not.length > 0 && <p className="border-t border-edge px-3.5 py-2 text-xs leading-relaxed text-fg-muted">Not: {not.map((p) => p.label.charAt(0).toLowerCase() + p.label.slice(1)).join("; ")}.</p>}
     </div>
   );
 }

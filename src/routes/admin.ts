@@ -22,6 +22,7 @@ import {
   listUsers,
   openInvites,
   pendingCount,
+  peopleCsv,
   revokeAnyInvite,
   saveSiteSettings,
   setDisabled,
@@ -49,7 +50,7 @@ import { saveSecuritySettings, securitySettings } from "../domain/security.ts";
 import { listSessions, revoke as revokeSession, revokeAllBut } from "../auth/sessions.ts";
 import { allTokens, revokeAllTokens, revokeToken } from "../auth/tokens.ts";
 import { resetTotp } from "../auth/login.ts";
-import { settleHelp } from "../domain/signinHelp.ts";
+import { dismissHelp, openHelp, settleHelp } from "../domain/signinHelp.ts";
 import { isAlertKind, listAlerts, markAlertsSeen, setAlertMutes } from "../domain/adminAlerts.ts";
 import { maintenanceState, setMaintenance } from "../domain/maintenance.ts";
 import { backupStatus, requestBackup, saveBackupSettings } from "../ops/backups.ts";
@@ -146,6 +147,22 @@ export function adminRoutes() {
     const status = z.enum(["pending", "active", "disabled"]).optional().safeParse(c.req.query("status") || undefined);
     if (!status.success) return bad(c, status.error);
     return c.json({ users: await listUsers(sql, { status: status.data }), pending: await pendingCount(sql) });
+  });
+
+  /** The people table as CSV. Names and emails leave with it, so taking it is logged. */
+  r.get("/users/export", async (c) => {
+    const users = await listUsers(sql);
+    await audit(sql, { ...who(c), action: "people.exported", detail: { people: users.filter((u) => u.status !== "pending").length } });
+    c.header("Content-Type", "text/csv; charset=utf-8");
+    c.header("Content-Disposition", `attachment; filename="people-${new Date().toISOString().slice(0, 10)}.csv"`);
+    return c.body(peopleCsv(users));
+  });
+
+  // ---------- can't sign in (PARSEC-T-46.2) ----------
+  r.get("/signin-help", async (c) => c.json({ requests: await openHelp(sql) }));
+  r.delete("/signin-help/:id", async (c) => {
+    await dismissHelp(sql, who(c), Number(param(c, "id")));
+    return c.body(null, 204);
   });
 
   /** Unlink someone's Bambu account (PARSEC-T-21.3): their tokens are deleted; admins never see them. */
@@ -329,7 +346,7 @@ export function adminRoutes() {
     await assertOver(sql, me(c), t.user_id);
     const done = await revokeToken(sql, null, Number(param(c, "id")));
     if (!done) return c.json({ error: "that token is already revoked" }, 404);
-    await audit(sql, { ...who(c), action: "token.revoked", targetUserId: done.userId, detail: { name: done.name, token: Number(param(c, "id")) } });
+    await audit(sql, { ...who(c), action: "token.revoked", targetUserId: done.userId, detail: { name: done.name, tokenId: Number(param(c, "id")) } });
     return c.body(null, 204);
   });
 

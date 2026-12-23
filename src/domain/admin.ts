@@ -340,6 +340,15 @@ export async function unlockAccount(sql: Sql, who: Who, userId: string) {
   await audit(sql, { ...who, action: "auth.unlocked", targetUserId: userId, detail: { email: u.email } });
 }
 
+/** The people table as a file: who has an account, what they may do and when they were last here. Never requests. */
+export function peopleCsv(users: AdminUser[]): string {
+  const head = ["name", "email", "status", "role", "groups", "two_step", "d3_auth", "projects", "printers", "signed_in", "tokens", "joined", "last_seen"];
+  const rows = users
+    .filter((u) => u.status !== "pending")
+    .map((u) => [u.displayName, u.email, u.status === "disabled" ? "off" : "on", u.roleName, u.groups.map((g) => g.name).join("; "), u.totp ? "on" : "off", u.d3Auth ? "yes" : "no", u.projects, u.printers, u.sessions, u.tokens, u.createdAt, u.lastSeenAt]);
+  return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
+}
+
 /** Every open invite link, for any project or to the site (PARSEC-T-34.6). */
 export async function openInvites(sql: Sql) {
   return sql<{ id: string; projectId: number | null; project: string | null; projectRole: string | null; siteRole: string | null; siteRoleName: string | null; note: string; by: string; createdAt: Date; expiresAt: Date }[]>`

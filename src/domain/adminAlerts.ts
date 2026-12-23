@@ -5,7 +5,7 @@ import { notifyUser } from "./alerts.ts";
 import { BRAND } from "../brand.ts";
 
 /**
- * Alerts for admins (PARSEC-T-34.5), raised from audit entries: shown on their Home and under Admin → Alerts, and
+ * Alerts for admins (PARSEC-T-34.5), raised from audit entries: shown in their To do (Admin), and
  * pushed to the phones and browsers they set up for printer alerts. Who gets them: everyone who can read the audit
  * log, since each alert opens its entry. Each kind can be turned off per admin.
  */
@@ -85,15 +85,37 @@ export function startAdminAlerts(deps: Deps) {
       const admins = await deps.sql<{ id: string }[]>`
         select u.id from users u where u.status = 'active' and user_can(u.id, 'admin.audit')
           and not exists (select 1 from admin_alert_mutes m where m.user_id = u.id and m.kind = ${a.kind})`;
-      for (const { id } of admins) await notifyUser(deps.sql, deps, id, { title: a.title, body: a.body, key: a.key }, `/admin/audit?entry=${e.id}`);
+      for (const { id } of admins) await notifyUser(deps.sql, deps, id, { title: a.title, body: a.body, key: a.key }, ANSWERED.includes(a.kind) ? "/admin" : `/admin/activity?entry=${e.id}`);
     })().catch((err) => console.error("[admin alerts]", err));
   });
 }
 
+/** Waiting in To do as themselves for whoever may answer them, so they aren't counted or shown there twice. */
+const ANSWERED: AdminAlertKind[] = ["signup", "signin_help"];
+const answered = (sql: Sql, userId: string) => sql`(a.kind = any(${ANSWERED}::text[]) and user_can(${userId}, 'admin.users'))`;
+
+export interface AdminAlert {
+  id: number;
+  at: Date;
+  kind: AdminAlertKind;
+  title: string;
+  body: string;
+  auditId: number | null;
+  seen: boolean;
+  /** Who it's about, while they have an account. */
+  person: { id: string; name: string; locked: boolean } | null;
+  /** The token it's about, while it still works. */
+  token: { id: number; name: string } | null;
+}
+
 export async function listAlerts(sql: Sql, userId: string, limit = 50) {
-  const alerts = await sql<{ id: number; at: Date; kind: AdminAlertKind; title: string; body: string; auditId: number | null; seen: boolean }[]>`
-    select a.id, a.at, a.kind, a.title, a.body, a.audit_id as "auditId", exists (select 1 from admin_alert_seen s where s.alert_id = a.id and s.user_id = ${userId}) as seen
-    from admin_alerts a where not exists (select 1 from admin_alert_mutes m where m.user_id = ${userId} and m.kind = a.kind)
+  const alerts = await sql<AdminAlert[]>`
+    select a.id, a.at, a.kind, a.title, a.body, a.audit_id as "auditId", exists (select 1 from admin_alert_seen s where s.alert_id = a.id and s.user_id = ${userId}) as seen,
+      (select json_build_object('id', u.id, 'name', coalesce(nullif(u.display_name, ''), u.email), 'locked', coalesce(u.locked_until > now(), false))
+        from users u where u.id = coalesce(l.target_user_id, l.actor_id) or (l.target_user_id is null and l.actor_id is null and u.email = l.detail ->> 'email') limit 1) as person,
+      (select json_build_object('id', t.id, 'name', t.name) from api_tokens t where l.action = 'token.created' and t.id::text = l.detail ->> 'tokenId' and t.revoked_at is null) as token
+    from admin_alerts a left join audit_log l on l.id = a.audit_id
+    where not exists (select 1 from admin_alert_mutes m where m.user_id = ${userId} and m.kind = a.kind) and not ${answered(sql, userId)}
     order by a.id desc limit ${Math.min(Math.max(limit, 1), 200)}`;
   const muted = (await sql<{ kind: AdminAlertKind }[]>`select kind from admin_alert_mutes where user_id = ${userId}`).map((m) => m.kind);
   return { alerts, muted, unseen: alerts.filter((a) => !a.seen).length };
@@ -103,7 +125,7 @@ export async function unseenAlertCount(sql: Sql, userId: string): Promise<number
   const [r] = await sql<{ n: number }[]>`
     select count(*)::int as n from admin_alerts a where a.at > now() - interval '30 days'
       and not exists (select 1 from admin_alert_seen s where s.alert_id = a.id and s.user_id = ${userId})
-      and not exists (select 1 from admin_alert_mutes m where m.user_id = ${userId} and m.kind = a.kind)`;
+      and not exists (select 1 from admin_alert_mutes m where m.user_id = ${userId} and m.kind = a.kind) and not ${answered(sql, userId)}`;
   return r.n;
 }
 

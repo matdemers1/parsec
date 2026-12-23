@@ -278,14 +278,58 @@ describe("maintenance mode (PARSEC-T-36.4)", () => {
 });
 
 describe("admin alerts (PARSEC-T-34.5)", () => {
-  it("a sign-up request alerts the admins, who can see and clear it", async () => {
+  const settle = () => new Promise((r) => setTimeout(r, 200));
+  const session = async () => (await j(req("/api/auth/session", { cookie: admin }))) as { adminAlerts: number; pendingRequests: number };
+
+  it("a sign-up request reaches the admins, and counts once in their to-do", async () => {
+    const before = await session();
     await req("/api/auth/signup", { method: "POST", json: { email: "newcomer@parsec.test", password: PASSWORD, human: "t" } });
-    await new Promise((r) => setTimeout(r, 200));
-    const a = await j(req("/api/admin/alerts", { cookie: admin }));
-    expect(a.alerts.some((x: { kind: string }) => x.kind === "signup")).toBe(true);
-    expect((await j(req("/api/auth/session", { cookie: admin }))).adminAlerts).toBeGreaterThan(0);
+    await settle();
+    expect((await sql`select 1 from admin_alerts where kind = 'signup' and body like '%newcomer%'`).length).toBe(1);
+    const after = await session();
+    expect(after.pendingRequests).toBe(before.pendingRequests + 1);
+    expect(after.adminAlerts).toBe(before.adminAlerts);
+  });
+
+  it("an alert says who it's about and what can still be done, and can be cleared", async () => {
+    const p = await person("alerted@parsec.test", "maker");
+    await req(`/api/admin/users/${p.id}`, { method: "PATCH", cookie: admin, json: { role: "admin" } });
+    await req("/api/me/tokens", { method: "POST", cookie: p.cookie, json: { name: "robot", scope: "write" } });
+    await settle();
+    const list = async () => (await j(req("/api/admin/alerts", { cookie: admin }))).alerts as { kind: string; seen: boolean; person: { id: string } | null; token: { id: number; name: string } | null }[];
+    const [token, role] = await list();
+    expect(role).toMatchObject({ kind: "new_admin", seen: false, person: { id: p.id, locked: false }, token: null });
+    expect(token).toMatchObject({ kind: "printer_token", person: { id: p.id }, token: { name: "robot" } });
+    expect((await req(`/api/admin/tokens/${token.token!.id}`, { method: "DELETE", cookie: admin })).status).toBe(204);
+    expect((await list())[0].token).toBeNull();
+    expect((await session()).adminAlerts).toBeGreaterThan(0);
     await req("/api/admin/alerts/seen", { method: "POST", cookie: admin, json: { ids: "all" } });
-    expect((await j(req("/api/auth/session", { cookie: admin }))).adminAlerts).toBe(0);
+    expect((await session()).adminAlerts).toBe(0);
+    await req(`/api/admin/users/${p.id}`, { method: "PATCH", cookie: admin, json: { role: "maker" } });
+  });
+});
+
+describe("the people table (PARSEC-T-46.3)", () => {
+  it("one person at a time: what can't be done says why, and the rest is done and logged", async () => {
+    const [a, b] = [await person("batch-a@parsec.test", "member"), await person("batch-b@parsec.test", "member")];
+    const off = (id: string) => req(`/api/admin/users/${id}`, { method: "PATCH", cookie: admin, json: { disabled: true } });
+    const said = await Promise.all([a.id, adminId, b.id].map(async (id) => [(await off(id)).status, id] as const));
+    expect(said.map(([s]) => s)).toEqual([204, 403, 204]);
+    expect((await j(off(adminId))).error).toMatch(/your own account/);
+    const log = await sql`select target_user_id as id from audit_log where action = 'user.disabled' and target_user_id = any(${[a.id, b.id]}::uuid[])`;
+    expect(new Set(log.map((l) => l.id))).toEqual(new Set([a.id, b.id]));
+  });
+
+  it("the list downloads as CSV, without requests, and the download is logged", async () => {
+    const r = await req("/api/admin/users/export", { cookie: admin });
+    expect(r.headers.get("content-disposition")).toMatch(/people-.*\.csv/);
+    const csv = await r.text();
+    expect(csv.split("\n")[0]).toMatch(/^name,email,status,role/);
+    expect(csv).toContain("batch-a@parsec.test,off,Member");
+    expect(csv).not.toContain("newcomer@parsec.test");
+    expect((await sql`select 1 from audit_log where action = 'people.exported'`).length).toBe(1);
+    const p = await person("noexport@parsec.test", "maker");
+    expect((await req("/api/admin/users/export", { cookie: p.cookie })).status).toBe(403);
   });
 });
 

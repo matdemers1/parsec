@@ -40,6 +40,7 @@ export const AUDIT_ACTIONS: Record<string, { group: AuditGroup; text: string }> 
   "signup.invited": a("people", "signed up from an invite link"),
   "signup.approved": a("people", "let {target} in as {role}"),
   "signup.declined": a("people", "declined {email}'s request"),
+  "people.exported": a("people", "downloaded the list of {people} people"),
   "signin.help_asked": a("people", "someone asked for help signing in as {target}"),
   "signin.help_closed": a("people", "closed {target}'s request for help signing in"),
   "invite.created": a("people", "made an invite link"),

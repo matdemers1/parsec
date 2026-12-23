@@ -9,7 +9,8 @@ import { ago, date } from "../../lib/format.ts";
 import { useSession } from "../../lib/session.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { isAdminPermission } from "../../../../src/shared/access.ts";
-import { Note, useAdminAction, useRoles } from "./shared.tsx";
+import { useAdminAction, useRoles } from "./shared.tsx";
+const Note = ({ title, children }: { title: string; children: ReactNode }) => (<div className="card p-4"><h3>{title}</h3>{children}</div>);
 
 /**
  * Admin › Instance (PARSEC-P-34, P-36): sign-up and security rules, the health page, backups and maintenance mode.

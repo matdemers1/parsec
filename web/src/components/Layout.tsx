@@ -5,6 +5,9 @@ import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from "react
 import { api, type ProjectInfo, type ProjectListItem } from "../lib/api.ts";
 import { useProject } from "../lib/project.tsx";
 import { projectColour } from "../lib/projectColour.ts";
+import { adminCommands, adminPages } from "../lib/adminCommands.ts";
+import { onFind } from "../lib/find.ts";
+import { useUsers } from "../lib/adminUsers.ts";
 import { seesAdmin, useSession } from "../lib/session.tsx";
 import { useToday } from "../lib/today.ts";
 import { AccountButton, Avatar, useWho } from "./Account.tsx";
@@ -134,19 +137,19 @@ function Sidebar({ rail, onRail, onFind }: { rail: boolean; onRail: () => void; 
   );
 }
 
-type Jump = { label: string; hint: string; to: string; colour?: string };
+type Jump = { label: string; hint: string; to: string; colour?: string; state?: unknown };
 
-/** Any page or project from the keyboard: ⌘K, or the search button. */
+/** Any page, project or printer from the keyboard, and what an admin can do: ⌘K, or the search button. */
 function JumpTo({ onClose }: { onClose: () => void }) {
   const nav = useNavigate();
   const projects = (useProjects().data ?? []).filter((p) => p.role && !p.archivedAt);
-  const { can } = useSession();
+  const { can, session } = useSession();
+  const people = useUsers(can("admin.users"));
   const { nav: pages_, printers } = useNav();
   const cards = usePrinterCards(printers);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const items = useMemo(() => {
-    const admin = seesAdmin(can);
     const pages: Jump[] = [
       ...pages_.map((n) => ({ to: n.to, label: n.label })),
       ...(printers ? [{ to: "/printers", label: "Printers" }, { to: "/printers?view=schedule", label: "Printer schedule" }] : []),
@@ -155,7 +158,7 @@ function JumpTo({ onClose }: { onClose: () => void }) {
       { to: "/dropoffs", label: "Drop-offs" },
       { to: "/account", label: "Settings" },
       { to: "/changes", label: "What's new" },
-      ...(admin ? [{ to: "/admin", label: "Admin" }, { to: "/admin/people", label: "Admin: people" }, { to: "/admin/activity", label: "Admin: activity" }] : []),
+      ...adminPages(can),
     ].map((n) => ({ ...n, hint: "Page" }));
     const prs: Jump[] = (cards ?? []).map((c) => ({ label: c.name, hint: c.text, to: `/printers/${c.ref}` }));
     const tabs: [string, string][] = [
@@ -170,13 +173,14 @@ function JumpTo({ onClose }: { onClose: () => void }) {
       ...tabs.map(([l, t]) => ({ label: `${p.name}: ${l.toLowerCase()}`, hint: "", to: `/p/${p.slug}${t}`, colour: projectColour(p.id) })),
     ]);
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const all = [...proj, ...prs, ...pages];
+    const acts: Jump[] = seesAdmin(can) ? adminCommands(can, people.data?.users ?? [], session?.user?.id ?? "").map((c) => ({ ...c, hint: words.length ? "Admin" : "" })) : [];
+    const all = [...proj, ...prs, ...pages, ...acts];
     return (words.length ? all.filter((x) => words.every((w) => x.label.toLowerCase().includes(w))) : all.filter((x) => x.hint)).slice(0, 10);
-  }, [q, projects, can, pages_, printers, cards]);
+  }, [q, projects, can, pages_, printers, cards, people.data]);
   useEffect(() => setSel(0), [q]);
-  const go = (to: string) => {
+  const go = (it: Jump) => {
     onClose();
-    nav(to);
+    nav(it.to, { state: it.state ?? null });
   };
   return (
     <Dialog title="Go to" label="Go to a page or project" onClose={onClose}>
@@ -184,20 +188,20 @@ function JumpTo({ onClose }: { onClose: () => void }) {
         autoFocus
         className="input"
         value={q}
-        placeholder="A project, printer or page"
-        aria-label="A project, printer or page"
+        placeholder={seesAdmin(can) ? "A project, printer or page, or something to do" : "A project, printer or page"}
+        aria-label="What to find"
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             setSel((i) => Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
-          } else if (e.key === "Enter" && items[sel]) go(items[sel].to);
+          } else if (e.key === "Enter" && items[sel]) go(items[sel]);
         }}
       />
       <ul role="listbox" aria-label="Results" className="-mx-2 !mt-2">
         {items.map((it, i) => (
-          <li key={it.to} role="option" aria-selected={i === sel}>
-            <button type="button" tabIndex={-1} onClick={() => go(it.to)} onMouseMove={() => setSel(i)} className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] ${i === sel ? "bg-surface-control" : ""}`}>
+          <li key={it.to + it.label} role="option" aria-selected={i === sel}>
+            <button type="button" tabIndex={-1} onClick={() => go(it)} onMouseMove={() => setSel(i)} className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] ${i === sel ? "bg-surface-control" : ""}`}>
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: it.colour ?? "rgb(var(--border-strong))" }} />
               <span className="min-w-0 flex-1 truncate">{it.label}</span>
               {it.hint && <span className="text-[13px] text-fg-muted">{it.hint}</span>}
@@ -236,7 +240,11 @@ function AppShell() {
       if (!dialogOpen()) setFinding(true);
     };
     document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
+    const stop = onFind(() => setFinding(true));
+    return () => {
+      stop();
+      document.removeEventListener("keydown", key);
+    };
   }, []);
   // Links to a section (/dropoffs#trench-run, /account/connections#bambu): scroll to it once the page has drawn it.
   useEffect(() => {
@@ -278,7 +286,7 @@ function AppShell() {
               {can("admin.system") && (
                 <>
                   {" "}
-                  <Link className="font-semibold underline" to="/admin/maintenance">
+                  <Link className="font-semibold underline" to="/admin/server#maintenance">
                     Maintenance
                   </Link>
                 </>

@@ -164,6 +164,17 @@ describe("asking for help signing in", () => {
     expect(await open()).toEqual([]);
   });
 
+  it("shows in the admins' to-do, where it can be closed with nothing done", async () => {
+    await ask({ email: MUM.email, human: "t" });
+    expect(await open()).toHaveLength(1);
+    const { requests } = await j(req("/api/admin/signin-help", { cookie: admin }));
+    expect(requests).toMatchObject([{ email: MUM.email, name: "Mum", kind: "password" }]);
+    expect((await req(`/api/admin/signin-help/${requests[0].id}`, { method: "DELETE", cookie: admin })).status).toBe(204);
+    expect((await req(`/api/admin/signin-help/${requests[0].id}`, { method: "DELETE", cookie: admin })).status).toBe(404);
+    expect(await open()).toEqual([]);
+    expect((await sql`select 1 from audit_log where action = 'signin.help_closed'`).length).toBe(1);
+  });
+
   it("is settled when they get in by themselves", async () => {
     await ask({ email: ADMIN.email, human: "t" });
     expect(await open()).toHaveLength(1);

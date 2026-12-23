@@ -239,7 +239,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/share/:token/sends": on("anyone", "dropoff.received"),
 
   // ---------- admin ----------
-  ...reads("admin.users", "/api/admin/users", "/api/admin/invites", "/api/admin/users/:id/holdings"),
+  ...reads("admin.users", "/api/admin/users", "/api/admin/invites", "/api/admin/signin-help", "/api/admin/users/:id/holdings"),
   ...reads("signed-in", "/api/admin/roles"),
   ...reads("admin.roles", "/api/admin/groups", "/api/admin/access", "/api/admin/directory"),
   ...reads("admin.security", "/api/admin/security", "/api/admin/sessions", "/api/admin/tokens"),
@@ -259,6 +259,8 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/admin/users/:id/hand-over": on("admin.users", "user.handed_over"),
   "DELETE /api/admin/users/:id": on("admin.users", "user.deleted"),
   "GET /api/admin/users/:id/export": on("admin.users", "user.exported"),
+  "GET /api/admin/users/export": on("admin.users", "people.exported"),
+  "DELETE /api/admin/signin-help/:id": on("admin.users", "signin.help_closed"),
   "POST /api/invites": on("admin.users", "invite.created"),
   "DELETE /api/admin/invites/:id": on("admin.users", "invite.revoked"),
   "POST /api/admin/roles": on("admin.roles", "role.created"),

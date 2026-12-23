@@ -233,6 +233,14 @@ body { font-family: "IBM Plex Sans", system-ui, sans-serif; -webkit-tap-highligh
   .label { @apply text-[13px] font-medium text-fg-muted; }
   label > .label { @apply block; }
 
+  /* Admin: more on a screen, everything a click away. Smaller buttons and fields, flatter cards. */
+  .dense .card { @apply rounded-[14px]; }
+  .dense .btn-sm { @apply gap-1.5 rounded-lg px-2.5 text-xs; min-height: 27px; }
+  .dense .btn-quiet.btn-sm { @apply px-1.5; }
+  .dense .input-sm { @apply rounded-lg px-2.5 sm:text-[13px]; min-height: 30px; }
+  .dense .input-sm.pl-8 { padding-left: 2rem; }
+  .dense select.input-sm { @apply bg-surface-sunken font-medium; padding-right: 1.6rem; background-position: right 0.5rem center; background-size: 12px; }
+
   /* Headings: a page's name, a section of it, and the name of a tab inside a project. */
   .title { @apply text-[26px] font-semibold leading-tight sm:text-[30px]; letter-spacing: -0.022em; }
   .title-tab { @apply text-xl font-semibold leading-tight; letter-spacing: -0.01em; }
@@ -244,7 +252,7 @@ body { font-family: "IBM Plex Sans", system-ui, sans-serif; -webkit-tap-highligh
   .wait { animation: appear 0.2s 0.2s backwards, wait 1.6s ease-in-out 0.4s infinite; }
 
   @media (pointer: coarse) {
-    .btn-sm, .input-sm { min-height: 40px; }
+    .btn-sm, .input-sm, .dense .btn-sm, .dense .input-sm { min-height: 40px; }
     .icon-btn { @apply h-10 w-10; }
     button.chip { min-height: 36px; }
   }

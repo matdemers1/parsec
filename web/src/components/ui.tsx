@@ -111,7 +111,7 @@ export function Segmented<T extends string>({ options, value, onChange, label }:
  * The strip both kinds of tabs share. Where they don't all fit it scrolls sideways: the one you're on is brought into
  * view, and an edge with more tabs past it fades.
  */
-function TabStrip({ label, at, role, children }: { label: string; at: string; role?: "tablist"; children: ReactNode }) {
+export function TabStrip({ label, at, role, bare, children }: { label: string; at: string; role?: "tablist"; /** No track behind them. */ bare?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState({ left: false, right: false });
   const measure = () => {
@@ -133,7 +133,7 @@ function TabStrip({ label, at, role, children }: { label: string; at: string; ro
   const mask = more.left || more.right ? `linear-gradient(to right, ${more.left ? "transparent, black 2.5rem" : "black"}, ${more.right ? "black calc(100% - 2.5rem), transparent" : "black"})` : undefined;
   const Strip = role ? "div" : "nav";
   return (
-    <Strip ref={ref as never} role={role} onScroll={measure} className="relative flex w-fit max-w-full overflow-x-auto rounded-[11px] bg-surface-sunken p-[3px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ maskImage: mask, WebkitMaskImage: mask }} aria-label={label}>
+    <Strip ref={ref as never} role={role} onScroll={measure} className={`relative flex w-fit max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${bare ? "gap-0.5" : "rounded-[11px] bg-surface-sunken p-[3px]"}`} style={{ maskImage: mask, WebkitMaskImage: mask }} aria-label={label}>
       {children}
     </Strip>
   );
