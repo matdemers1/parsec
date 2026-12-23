@@ -485,9 +485,10 @@ function Ready({ buy, now }: { buy: TodayData["buy"]; now: Date }) {
   const toast = useToast();
   const [all, setAll] = useState(false);
   const soon = (by: string | null) => !!by && Date.parse(by) - now.getTime() < 36 * HOUR;
+  const need = buy.filter((b) => !b.coming);
   const list = all ? buy : buy.slice(0, 5);
   const copy = async () => {
-    const text = buy.map((b) => `${b.name}: ${kg(b.grams)}${b.by ? ` (${byWhen(b.by, now).toLowerCase()})` : ""}`).join("\n");
+    const text = need.map((b) => `${b.name}: ${kg(b.grams)}${b.by ? ` (${byWhen(b.by, now).toLowerCase()})` : ""}`).join("\n");
     try {
       await navigator.clipboard.writeText(text);
       toast({ text: "Copied the list.", tone: "good" });
@@ -509,7 +510,7 @@ function Ready({ buy, now }: { buy: TodayData["buy"]; now: Date }) {
               <div className="truncate text-sm font-semibold" title={b.projects.join(", ")}>
                 {b.name}, {kg(b.grams)}
               </div>
-              <div className={`text-[13px] ${soon(b.by) ? "text-status-warn" : "text-fg-secondary"}`}>{b.by ? byWhen(b.by, now) : `For ${b.projects[0]}`}</div>
+              <div className={`text-[13px] ${soon(b.by) && !b.coming ? "text-status-warn" : "text-fg-secondary"}`}>{b.coming ? "On the way" : b.by ? byWhen(b.by, now) : `For ${b.projects[0]}`}</div>
             </div>
           </li>
         ))}
@@ -520,10 +521,12 @@ function Ready({ buy, now }: { buy: TodayData["buy"]; now: Date }) {
         </button>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" className="btn-ghost" onClick={() => void copy()}>
-          <Icon name="copy" className="h-4 w-4" />
-          Copy the list
-        </button>
+        {need.length > 0 && (
+          <button type="button" className="btn-ghost" onClick={() => void copy()}>
+            <Icon name="copy" className="h-4 w-4" />
+            Copy the list
+          </button>
+        )}
         <Link to="/filament/buy" className="btn-quiet">
           To buy
         </Link>

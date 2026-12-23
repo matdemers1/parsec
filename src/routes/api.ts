@@ -78,7 +78,7 @@ import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
 import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, loadedSpools, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
-import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, projectStock, removeSpool, scanBarcode, shelfReport, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
+import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, listOrders, filamentShelf, ordersArrived, orderSpools, projectStock, removeSpool, scanBarcode, setOrdered, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
 import { DOWNS, type Down } from "../domain/stl.ts";
 import { orientationFor } from "../domain/fit.ts";
 import { bad, body, edit, editOrHost, owner, param, pid, pub, uid } from "./access.ts";
@@ -1456,8 +1456,9 @@ function accountRoutes() {
     const started = await shelfStarted(sql, me);
     return c.json({
       started,
-      filaments: await shelfReport(sql, me),
+      filaments: await filamentShelf(sql, me),
       spools: await listSpools(sql, me),
+      orders: await listOrders(sql, me),
       barcodes: await listBarcodes(sql, me),
       starting: started ? [] : await startingCounts(sql, me),
     });
@@ -1493,6 +1494,30 @@ function accountRoutes() {
   r.delete("/shelf/spools/:id", runPrinters, async (c) => {
     await removeSpool(sql, c.get("userId")!, Number(param(c, "id")));
     return c.json({ ok: true });
+  });
+
+  /** Spools you've ordered (PARSEC-T-43.2): on the way, not on the shelf. Adding or scanning one ticks it off. */
+  const count = z.number().int().min(0).max(200);
+  r.post("/shelf/orders", runPrinters, async (c) => {
+    const b = z.object({ items: z.array(z.object({ code: filamentCode, count: count.min(1), grams: z.number().positive().max(10_000).optional() })).min(1).max(200) }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    for (const x of b.data.items) if (!(await knownFilament(x.code, c.get("userId")!))) return c.json({ error: `unknown filament ${x.code}` }, 400);
+    await orderSpools(sql, c.get("userId")!, b.data.items);
+    return c.json({ orders: await listOrders(sql, c.get("userId")!) });
+  });
+  r.put("/shelf/orders/:code", runPrinters, async (c) => {
+    const b = z.object({ count }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    const code = param(c, "code");
+    if (!(await knownFilament(code, c.get("userId")!))) return c.json({ error: `unknown filament ${code}` }, 400);
+    await setOrdered(sql, c.get("userId")!, code, b.data.count);
+    return c.json({ orders: await listOrders(sql, c.get("userId")!) });
+  });
+  /** They're here: each becomes a sealed spool. `codes` for some of them. */
+  r.post("/shelf/orders/arrived", runPrinters, async (c) => {
+    const b = z.object({ codes: z.array(filamentCode).max(200).optional() }).safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json({ added: await ordersArrived(sql, c.get("userId")!, b.data.codes) });
   });
 
   /** A scanned box (PARSEC-T-14.2): a barcode Parsec knows adds its spool; an unknown one comes back to be named. */
@@ -1540,6 +1565,7 @@ function accountRoutes() {
     name: z.string().trim().min(1).max(60),
     hex: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
     costPerKg: z.number().min(0).max(10_000).nullable().optional(),
+    maker: z.string().trim().max(40).nullable().optional(),
   });
   r.post("/filament-colours", runPrinters, async (c) => {
     const b = ColourInput.extend({ material: materialField }).safeParse(await body(c));

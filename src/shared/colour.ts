@@ -41,3 +41,59 @@ export function colourDistance(x: string, y: string): number {
 
 /** Over this ΔE the import says which filament stood in for a colour. */
 export const COLOUR_WARN = 10;
+
+/** The colours people sort a shelf by, in the order it shows them. */
+export const FAMILIES = ["White", "Gray", "Black", "Brown", "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink"] as const;
+export type Family = (typeof FAMILIES)[number];
+
+const lch = (hex: string) => {
+  const [L, a, b] = lab(hex);
+  return { L, C: Math.hypot(a, b), H: ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360 };
+};
+/** Where each hue starts, in L*C*h degrees: the sRGB primaries sit at 40 (red), 103 (yellow), 136 (green), 306 (blue). */
+const HUES: [Family, number, number][] = [
+  ["Red", 12, 47],
+  ["Orange", 47, 74],
+  ["Yellow", 74, 106],
+  ["Green", 106, 185],
+  ["Blue", 185, 305],
+  ["Purple", 305, 335],
+  ["Pink", 335, 372],
+];
+
+/** Which colour a filament is, in one word: navy and cyan are both Blue, beige and bronze are Brown. */
+export function familyOf(hex: string): Family {
+  const { L, C, H } = lch(hex);
+  if (L > 88 && C < 14) return "White";
+  if (C < 10 || (L < 20 && C < 14)) return L < 32 ? "Black" : L > 90 ? "White" : "Gray";
+  const h = H < 12 ? H + 360 : H;
+  // Muted yellows and oranges are browns: beige, tan, wood, bronze.
+  if (h >= 47 && h < 109 && (C < 38 || (L < 52 && C < 62))) return "Brown";
+  if (h >= 12 && h < 47 && L < 45 && C < (h >= 38 ? 52 : 34)) return "Brown";
+  if (h >= 12 && h < 47 && ((L > 60 && C < 42) || (L > 58 && h < 30))) return "Pink";
+  // Lavender has a blue's hue without a blue's strength.
+  if (h >= 288 && h < 305 && C < 56) return "Purple";
+  return HUES.find(([, from, to]) => h >= from && h < to)![0];
+}
+
+/** Whether a colour is that one or near enough to be looked for under it: "blue" finds teal and blue-gray too. */
+export function closeTo(hex: string, f: Family): boolean {
+  if (familyOf(hex) === f) return true;
+  const { L, C, H } = lch(hex);
+  if (f === "White") return L > 82 && C < 22;
+  if (f === "Gray") return C < 16 && L > 25 && L < 90;
+  if (f === "Black") return L < 32 && C < 9;
+  if (f === "Brown") return H >= 40 && H < 100 && C >= 10 && C < 48;
+  const [, from, to] = HUES.find(([n]) => n === f)!;
+  const wide = f === "Red" ? 10 : 18;
+  const h = H < from - wide ? H + 360 : H;
+  // Warm neighbours are browns when they're dull; dull blues and greens are still blue and green.
+  const dull = ["Red", "Orange", "Yellow"].includes(f) ? 36 : 8;
+  return C >= dull && h >= from - wide && h < to + wide && (f !== "Yellow" || L > 60);
+}
+
+/** The colour a search word names ("blues", "grey"), if it names one. */
+export function familyWord(word: string): Family | null {
+  const w = word.trim().toLowerCase().replace(/^grey/, "gray").replace(/s$/, "");
+  return FAMILIES.find((f) => f.toLowerCase() === w) ?? null;
+}

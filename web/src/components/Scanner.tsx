@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "./icons.tsx";
 
 /**
  * Barcode scanning (PARSEC-T-14.2): the phone's camera, a photo, or a USB/Bluetooth scanner typing into the field.
@@ -88,9 +89,9 @@ const CAMERA_ERRORS: Record<string, string> = {
  * Reads one barcode, then waits: `onRead` gets it and the parent shows what it was. Remount (change `key`) to scan the
  * next one.
  */
-export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
+export function Scanner({ onRead, start = false }: { onRead: (r: Read) => void; /** Turn the camera on straight away. */ start?: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
-  const [on, setOn] = useState(false);
+  const [on, setOn] = useState(start);
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -173,52 +174,49 @@ export function Scanner({ onRead }: { onRead: (r: Read) => void }) {
 
   return (
     <div className="space-y-3">
-      {on ? (
-        <div className="relative overflow-hidden rounded-xl bg-black">
+      {on && (
+        <div className="relative overflow-hidden rounded-2xl bg-black">
           <video ref={video} className="aspect-[4/3] w-full object-cover" playsInline muted aria-label="Camera" />
-          <div className="pointer-events-none absolute inset-x-[12%] top-1/2 h-[30%] -translate-y-1/2 rounded-lg border-2 border-accent-teal/80" />
-          <button className="btn-ghost absolute bottom-2 right-2 bg-surface-canvas/80" onClick={() => setOn(false)}>
-            Stop camera
+          <div className="pointer-events-none absolute inset-x-[10%] top-1/2 h-[38%] -translate-y-1/2 rounded-2xl border-[3px] border-white/80" />
+          <button type="button" className="btn-ghost btn-sm absolute bottom-3 right-3" onClick={() => setOn(false)}>
+            Stop the camera
           </button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <button
-            className="btn-primary flex-1"
-            onClick={() => {
-              setError(null);
-              setOn(true);
-            }}
-          >
-            Scan with the camera
-          </button>
-          <label className={`btn-ghost flex-1 cursor-pointer ${busy ? "opacity-50" : ""}`}>
-            {busy ? "Reading…" : "Take a photo"}
-            <input className="sr-only" type="file" accept="image/*" capture="environment" disabled={busy} onChange={(e) => void fromPhoto(e.target.files?.[0])} />
-          </label>
         </div>
       )}
-      {error && <p className="text-sm text-status-bad">{error}</p>}
       <form
-        className="flex gap-2"
+        className="relative"
         onSubmit={(e) => {
           e.preventDefault();
           if (typed.trim()) read({ text: typed, format: "typed" });
         }}
       >
-        <input
-          className="input min-w-0 flex-1"
-          placeholder="Or type the number, or scan with a USB scanner"
-          aria-label="Barcode"
-          inputMode="text"
-          autoComplete="off"
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-        />
-        <button className="btn-ghost" disabled={!typed.trim()}>
-          Look up
-        </button>
+        <Icon name="scan" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-fg-muted" />
+        <input className="input !h-12 !pl-12 !pr-24 text-[15px]" placeholder="Scan or type a barcode" aria-label="Barcode" autoComplete="off" autoFocus={!matchMedia("(pointer: coarse)").matches} value={typed} onChange={(e) => setTyped(e.target.value)} />
+        {typed.trim() && (
+          <button className="btn-ghost btn-sm absolute right-2 top-1/2 -translate-y-1/2">Look it up</button>
+        )}
       </form>
+      <div className="flex flex-wrap gap-2">
+        {!on && (
+          <button
+            type="button"
+            className="btn-ghost hidden coarse:inline-flex"
+            onClick={() => {
+              setError(null);
+              setOn(true);
+            }}
+          >
+            <Icon name="scan" className="h-4 w-4" />
+            Use the camera
+          </button>
+        )}
+        <label className={`btn-ghost cursor-pointer ${busy ? "opacity-50" : ""}`}>
+          <Icon name="camera" className="h-4 w-4" />
+          {busy ? "Reading it" : "Use a photo"}
+          <input className="sr-only" type="file" accept="image/*" disabled={busy} onChange={(e) => void fromPhoto(e.target.files?.[0])} />
+        </label>
+      </div>
+      {error && <p className="text-sm text-status-bad">{error}</p>}
     </div>
   );
 }

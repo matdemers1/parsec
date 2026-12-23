@@ -557,7 +557,8 @@ export interface StockRow {
   low: boolean;
 }
 
-export type SpoolStatus = "sealed" | "open" | "empty";
+import type { ShelfFilament, SpoolOrder, SpoolStatus } from "../../../src/shared/shelf.ts";
+export type { ShelfFilament, SpoolOrder, SpoolStatus };
 
 export interface Spool {
   id: number;
@@ -590,20 +591,10 @@ export interface KnownBarcode {
 /** Your filament shelf (PARSEC-P-14): spools shared by every project you own. */
 export interface Shelf {
   started: boolean;
-  filaments: {
-    code: string;
-    name: string;
-    hex: string;
-    material: string;
-    onHand: number;
-    spools: number;
-    needNext: number;
-    needAll: number;
-    short: boolean;
-    unassigned: number;
-    projects: { slug: string; name: string; needAll: number }[];
-  }[];
+  filaments: ShelfFilament[];
   spools: Spool[];
+  /** Ordered, not here yet. */
+  orders: SpoolOrder[];
   barcodes: KnownBarcode[];
   /** Before it's set up: each filament's count from the old per-project stock, the largest where projects differ. */
   starting: { code: string; name: string; hex: string; grams: number; from: string[] }[];

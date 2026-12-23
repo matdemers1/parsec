@@ -27,7 +27,7 @@ import ProjectSetup, { NewProjectStart } from "./pages/NewProject.tsx";
 import Projects from "./pages/Projects.tsx";
 import Settings from "./pages/project/Settings.tsx";
 import Share from "./pages/Share.tsx";
-import Shelf from "./pages/Shelf.tsx";
+import { FilamentPage } from "./pages/filament/Filament.tsx";
 import Common from "./pages/Common.tsx";
 import SignIn from "./pages/SignIn.tsx";
 import SignUp from "./pages/SignUp.tsx";
@@ -112,7 +112,8 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="/changes" element={<Changes />} />
                 <Route path="/admin" element={<Admin />} />
                 <Route path="/admin/:tab" element={<Admin />} />
-                <Route path="/filament" element={<Shelf />} />
+                <Route path="/filament" element={<FilamentPage />} />
+                <Route path="/filament/:tab" element={<FilamentPage />} />
                 <Route path="/common" element={<Common />} />
                 <Route path="/library" element={<LibraryIndex />} />
                 <Route path="/library/:slug" element={<Library />} />

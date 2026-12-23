@@ -533,6 +533,40 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
     expect((await req("/api/shelf/barcodes", { method: "DELETE", cookie, json: { text: "012345678905" } })).status).toBe(200);
     expect((await j(req("/api/shelf/scan", { method: "POST", cookie, json: { text: "012345678905" } }))).known).toBeNull();
   });
+
+  it("spools on the way: ordered, changed, ticked off by a scan or by hand, and back when a scan is undone (PARSEC-T-43.2)", async () => {
+    const orders = async () => ((await j(req("/api/shelf", { cookie }))).orders as { code: string }[]).map((o) => o.code).sort();
+    expect((await req("/api/shelf/orders", { method: "POST", cookie, json: { items: [{ code: "99999", count: 1 }] } })).status).toBe(400);
+    await req("/api/shelf/orders", { method: "POST", cookie, json: { items: [{ code: "33102", count: 3 }, { code: "10100", count: 1 }] } });
+    expect(await orders()).toEqual(["10100", "33102", "33102", "33102"]);
+    expect((await req("/api/shelf/orders/33102", { method: "PUT", cookie, json: { count: 2 } })).status).toBe(200);
+    expect(await orders()).toEqual(["10100", "33102", "33102"]);
+
+    const { ids } = await j(req("/api/shelf/spools", { method: "POST", cookie, json: { code: "33102" } }));
+    expect(await orders()).toEqual(["10100", "33102"]);
+    expect((await req(`/api/shelf/spools/${ids[0]}`, { method: "DELETE", cookie })).status).toBe(200);
+    expect(await orders()).toEqual(["10100", "33102", "33102"]);
+
+    expect(await j(req("/api/shelf/orders/arrived", { method: "POST", cookie, json: { codes: ["33102"] } }))).toMatchObject({ added: 2 });
+    expect(await orders()).toEqual(["10100"]);
+    expect((await req("/api/shelf/orders/10100", { method: "PUT", cookie, json: { count: 0 } })).status).toBe(200);
+    expect(await orders()).toEqual([]);
+  });
+
+  it("two makers can each have a White, and one can't have two (PARSEC-T-43.4)", async () => {
+    const add = (maker: string | null, name = "Workshop White") => req("/api/filament-colours", { method: "POST", cookie, json: { material: "pla-basic", name, hex: "#FAFAFA", maker } });
+    const a = await j(add("eSUN"));
+    expect(a).toMatchObject({ maker: "eSUN", line: "PLA Basic", kind: "PLA", mine: true });
+    expect((await add("Polymaker")).status).toBe(200);
+    expect((await add("esun")).status).toBe(400);
+    expect((await req(`/api/filament-colours/${a.code}`, { method: "PATCH", cookie, json: { name: "Shop White", maker: "SUNLU" } })).status).toBe(200);
+    expect(((await j(req("/api/filament-colours?material=pla-basic", { cookie }))) as { code: string }[]).find((c) => c.code === a.code)).toMatchObject({ name: "Shop White", maker: "SUNLU" });
+    // One that's on the way is in use.
+    await req("/api/shelf/orders", { method: "POST", cookie, json: { items: [{ code: a.code, count: 1 }] } });
+    expect((await req(`/api/filament-colours/${a.code}`, { method: "DELETE", cookie })).status).toBe(400);
+    await req(`/api/shelf/orders/${a.code}`, { method: "PUT", cookie, json: { count: 0 } });
+    expect((await req(`/api/filament-colours/${a.code}`, { method: "DELETE", cookie })).status).toBe(200);
+  });
 });
 
 describe("assembly (PARSEC-REQ-007)", () => {

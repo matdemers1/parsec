@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import type { ProjectStatus, WorkspaceProject } from "../lib/api.ts";
 import { projectColour, projectTint } from "../lib/projectColour.ts";
 import { Icon } from "./icons.tsx";
@@ -10,11 +10,17 @@ import { Icon } from "./icons.tsx";
  */
 
 /** A page's name, one line about it, and its actions. `tab`: a page inside a project, whose own name is the bigger one. */
-export function PageHead({ title, sub, tab, children }: { title: ReactNode; sub?: ReactNode; tab?: boolean; children?: ReactNode }) {
+export function PageHead({ title, sub, tab, back, children }: { title: ReactNode; sub?: ReactNode; tab?: boolean; /** The page it belongs under. */ back?: { to: string; label: string }; children?: ReactNode }) {
   const Title = tab ? "h2" : "h1";
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
       <div className="min-w-[min(100%,20rem)] flex-1 space-y-1">
+        {back && (
+          <Link to={back.to} className="mb-1 inline-flex items-center gap-1.5 text-sm font-medium text-fg-secondary hover:text-fg">
+            <Icon name="left" className="h-4 w-4" />
+            {back.label}
+          </Link>
+        )}
         <Title className={tab ? "title-tab" : "title"}>{title}</Title>
         {sub && <p className="max-w-3xl text-[15px] text-fg-secondary">{sub}</p>}
       </div>
@@ -136,7 +142,7 @@ function TabStrip({ label, at, role, children }: { label: string; at: string; ro
 const TAB = (on: boolean) => `${SEG} shrink-0 ${on ? SEG_ON : SEG_OFF}`;
 
 /** Tabs between pages. Nothing when there's only one to show. */
-export function LinkTabs({ tabs, label }: { tabs: { to: string; label: string; end?: boolean }[]; label: string }) {
+export function LinkTabs({ tabs, label }: { tabs: { to: string; label: string; /** How many are in it. */ n?: number; end?: boolean }[]; label: string }) {
   const { pathname } = useLocation();
   if (tabs.length < 2) return null;
   return (
@@ -144,6 +150,7 @@ export function LinkTabs({ tabs, label }: { tabs: { to: string; label: string; e
       {tabs.map((t) => (
         <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => TAB(isActive)}>
           {t.label}
+          {!!t.n && <span className="ml-1.5 tabular opacity-70">{t.n}</span>}
         </NavLink>
       ))}
     </TabStrip>

@@ -4,6 +4,7 @@ import type { Sql } from "../db/index.ts";
 import { catalogue, LEGACY_LINES, materialKey, materialLine, slug } from "./bambuProfiles.ts";
 import { deltaE00, hexToLab, type Filament } from "./colours.ts";
 import { BRAND } from "../brand.ts";
+import { kindOf, lineOf } from "../shared/shelf.ts";
 
 /**
  * What a project prints in (PARSEC-T-13.1). Every material is one Bambu filament line: its colours (seed/<seed>), and per
@@ -53,6 +54,18 @@ export const knownMaterial = (m: string) => isLegacy(m) || materialLine(m) !== n
 export function materialName(m: Material): string {
   if (isLegacy(m)) return MATERIALS[m].name;
   return materialLine(m) ?? m;
+}
+
+/** Who makes it, as its profile says: "Bambu Lab", "Polymaker", or "Generic". */
+export function materialMaker(m: Material): string {
+  const line = isLegacy(m) ? LEGACY_LINES[m] : materialLine(m);
+  return (line && catalogue().lines[line]?.vendor) || (isLegacy(m) || m.startsWith("bambu-") ? "Bambu Lab" : "Generic");
+}
+
+/** Its maker, line and kind, as the Filament page names them. */
+export function described(m: Material, own: string | null): { maker: string; line: string; kind: string } {
+  const full = materialName(m);
+  return { maker: own ?? materialMaker(m), line: lineOf(full, materialMaker(m)), kind: kindOf(full) };
 }
 
 /** g/cm³, from the line's profile (what the slicer weighs grams with); PLA's 1.24 if unknown. */
@@ -133,38 +146,49 @@ export interface Colour extends Filament {
   custom: boolean;
   mine: boolean;
   costPerKg: number | null;
+  /** Who makes it: what the person who added it said, or whose line it is. */
+  maker: string;
+  /** The line without its maker: "PLA Matte". */
+  line: string;
+  /** What it is, whoever makes it: "PETG". */
+  kind: string;
 }
 
 /** Every colour a person can use: Bambu's and their own, optionally of one material. */
 export async function userColours(sql: Sql, userId: string | null, material?: Material): Promise<Colour[]> {
-  const rows = await sql<{ code: string; name: string; hex: string; material: string; owner_id: string | null; cost_per_kg: number | null }[]>`
-    select code, name, hex, material, owner_id, cost_per_kg from filaments
+  const rows = await sql<{ code: string; name: string; hex: string; material: string; owner_id: string | null; cost_per_kg: number | null; maker: string | null }[]>`
+    select code, name, hex, material, owner_id, cost_per_kg, maker from filaments
     where (owner_id is null or owner_id = ${userId}) and ${material ? sql`material = ${material}` : sql`true`} order by material, name`;
-  return rows.map((r) => ({ code: r.code, name: r.name, hex: r.hex, material: r.material, custom: r.owner_id !== null, mine: r.owner_id !== null && r.owner_id === userId, costPerKg: r.cost_per_kg }));
+  return rows.map((r) => ({ code: r.code, name: r.name, hex: r.hex, material: r.material, custom: r.owner_id !== null, mine: r.owner_id !== null && r.owner_id === userId, costPerKg: r.cost_per_kg, ...described(r.material, r.maker) }));
 }
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 const newCode = () => `c${Math.random().toString(36).slice(2, 9)}`;
 
 /** Add a colour of a material (PARSEC-T-22.2). Its code is made up ('c…'); Bambu's are its product codes. */
-export async function addColour(sql: Sql, userId: string, input: { material: Material; name: string; hex: string; costPerKg?: number | null }): Promise<Colour> {
+export async function addColour(sql: Sql, userId: string, input: { material: Material; name: string; hex: string; costPerKg?: number | null; maker?: string | null }): Promise<Colour> {
   if (!knownMaterial(input.material)) throw new Error(`${BRAND.name} doesn't know the filament ${input.material}`);
   if (!HEX.test(input.hex)) throw new Error("a colour is #RRGGBB");
   const name = input.name.trim().slice(0, 60);
   if (!name) throw new Error("give the colour a name");
-  const [dupe] = await sql`select 1 from filaments where material = ${input.material} and lower(name) = lower(${name}) and (owner_id is null or owner_id = ${userId})`;
+  const maker = input.maker?.trim().slice(0, 40) || null;
+  // Two makers can both call one White; one maker can't, and Bambu's list is Bambu Lab's.
+  const [dupe] = await sql`
+    select 1 from filaments where material = ${input.material} and lower(name) = lower(${name}) and (owner_id is null or owner_id = ${userId})
+      and coalesce(lower(maker), ${materialMaker(input.material).toLowerCase()}) = ${(maker ?? materialMaker(input.material)).toLowerCase()}`;
   if (dupe) throw new Error(`${materialName(input.material)} already has a colour called ${name}`);
   const code = newCode();
-  await sql`insert into filaments (code, name, hex, material, owner_id, cost_per_kg) values (${code}, ${name}, ${input.hex.toUpperCase()}, ${input.material}, ${userId}, ${input.costPerKg ?? null})`;
-  return { code, name, hex: input.hex.toUpperCase(), material: input.material, custom: true, mine: true, costPerKg: input.costPerKg ?? null };
+  await sql`insert into filaments (code, name, hex, material, owner_id, cost_per_kg, maker) values (${code}, ${name}, ${input.hex.toUpperCase()}, ${input.material}, ${userId}, ${input.costPerKg ?? null}, ${maker})`;
+  return { code, name, hex: input.hex.toUpperCase(), material: input.material, custom: true, mine: true, costPerKg: input.costPerKg ?? null, ...described(input.material, maker) };
 }
 
 /** Change a colour you added. Bambu's own can't be changed. */
-export async function updateColour(sql: Sql, userId: string, code: string, patch: { name?: string; hex?: string; costPerKg?: number | null }) {
+export async function updateColour(sql: Sql, userId: string, code: string, patch: { name?: string; hex?: string; costPerKg?: number | null; maker?: string | null }) {
   if (patch.hex !== undefined && !HEX.test(patch.hex)) throw new Error("a colour is #RRGGBB");
   const r = await sql`
     update filaments set name = coalesce(${patch.name?.trim().slice(0, 60) || null}, name), hex = coalesce(${patch.hex?.toUpperCase() ?? null}, hex),
-      cost_per_kg = ${patch.costPerKg === undefined ? sql`cost_per_kg` : patch.costPerKg}
+      cost_per_kg = ${patch.costPerKg === undefined ? sql`cost_per_kg` : patch.costPerKg},
+      maker = ${patch.maker === undefined ? sql`maker` : patch.maker?.trim().slice(0, 40) || null}
     where code = ${code} and owner_id = ${userId}`;
   if (r.count === 0) throw new Error("that isn't a colour you added");
   // Parts are named by their filament's colour.
@@ -178,8 +202,9 @@ export async function deleteColour(sql: Sql, userId: string, code: string) {
   const [used] = await sql`
     select 1 where exists (select 1 from parts where filament_code = ${code} or ${code} = any(palette))
       or exists (select 1 from plates where filament_code = ${code} or ${code} = any(filaments))
-      or exists (select 1 from spools where code = ${code})`;
-  if (used) throw new Error("parts, plates or spools use that colour; change them first");
+      or exists (select 1 from spools where code = ${code}) or exists (select 1 from spool_orders where code = ${code})
+      or exists (select 1 from barcodes where code = ${code})`;
+  if (used) throw new Error("parts, plates, spools or barcodes use that colour; change them first");
   await sql`delete from filaments where code = ${code} and owner_id = ${userId}`;
 }
 

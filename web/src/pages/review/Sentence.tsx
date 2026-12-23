@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, Dialog, DialogActions, Field, Menu, MenuItem, useAsk } from "../../components/dialog.tsx";
+import { Line, WORD } from "../../components/sentence.tsx";
 import { MaterialPicker } from "../../components/MaterialPicker.tsx";
 import { api, type MyPrinter } from "../../lib/api.ts";
 import { useDraftActs, type Draft, type ModelSource } from "../../lib/draft.ts";
@@ -12,9 +13,6 @@ import { useToast } from "../../lib/toast.tsx";
  * What the project is, as a few lines of plain words with the ones you can change marked (PARSEC-T-42.2). Only here:
  * settings elsewhere are rows.
  */
-
-const WORD = "inline-block max-w-full truncate rounded-xl bg-surface-control px-3 py-1 align-middle font-semibold leading-snug text-fg hover:bg-surface-selected disabled:opacity-60";
-const Line = ({ children }: { children: ReactNode }) => <div className="text-[17px] leading-[42px] text-fg-secondary sm:text-[22px] sm:leading-[46px]">{children}</div>;
 
 function useSave() {
   const { base } = useProject();

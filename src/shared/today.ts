@@ -108,7 +108,7 @@ export interface Today {
   next: { at: string; jobs: PlanJob[] } | null;
   days: PlanDay[];
   /** Short on the shelf, soonest needed first. */
-  buy: { code: string; name: string; hex: string; grams: number; by: string | null; projects: string[] }[];
+  buy: { code: string; name: string; hex: string; grams: number; by: string | null; projects: string[]; /** Enough of it is ordered. */ coming: boolean }[];
   trip: Trip | null;
   /** Plates put off to save a trip, to take back. */
   held: { id: number; seq: number; slug: string; project: string; printer: string; until: string }[];

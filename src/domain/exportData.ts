@@ -171,6 +171,7 @@ export async function exportAccount(c: Context, sql: Sql, userId: string) {
       groups: await sql`select g.name from group_members m join groups g on g.id = m.group_id where m.user_id = ${userId}`,
       printers: await sql`select id, code, name, model, nozzle, connection, created_at from printers where owner_id = ${userId}`,
       spools: await sql`select * from spools where owner_id = ${userId}`,
+      spoolOrders: await sql`select * from spool_orders where owner_id = ${userId}`,
       filaments: await sql`select * from filaments where owner_id = ${userId}`,
       barcodes: await sql`select * from barcodes where owner_id = ${userId}`,
       libraries: await sql`select id, slug, name, profile, source, created_at from libraries where owner_id = ${userId}`,

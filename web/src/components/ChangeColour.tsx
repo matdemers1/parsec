@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ColourReport, type Filament, type Part, type Shelf } from "../lib/api.ts";
 import { int, kg } from "../lib/format.ts";
@@ -7,8 +7,9 @@ import { useProject } from "../lib/project.tsx";
 import { useToast } from "../lib/toast.tsx";
 import { useStock } from "../pages/project/stock.ts";
 import { Swatch } from "./bits.tsx";
-import { Dialog, Field } from "./dialog.tsx";
+import { Dialog } from "./dialog.tsx";
 import { Icon } from "./icons.tsx";
+import { OwnColour } from "./OwnColour.tsx";
 import { SearchField } from "./ui.tsx";
 
 /**
@@ -41,6 +42,7 @@ export function ChangeColour({ part, code, onClose }: { /** The piece it's about
           ]
       : [{ id: "colour", label: "Every piece in it", n: total(inColour) }];
   const [picked, setPicked] = useState<string | null>(null);
+  const [own, setOwn] = useState(false);
   const scope = scopes.find((s) => s.id === picked) ?? scopes[0];
   const now = falcon ? mapping.find((m) => m.lego === scope?.id)?.code : scope?.id.startsWith("slot:") ? part!.palette![Number(scope.id.slice(5)) - 1].code : colour;
   const suggested = falcon ? mapping.find((m) => m.lego === scope?.id)?.autoCode : undefined;
@@ -92,7 +94,13 @@ export function ChangeColour({ part, code, onClose }: { /** The piece it's about
         )}
         {falcon && scopes.length === 1 && <p className="text-sm text-fg-secondary">This changes all {int(scope.n)} pieces the booklet calls {scope.id}.</p>}
         <PickFilament value={now ?? null} suggested={suggested} busy={put.isPending} onPick={(f) => put.mutate(f)} />
-        {!falcon && info && <OwnColours material={info.material} name={info.materialName} />}
+        {!falcon && info && (
+          <button type="button" className="flex items-center gap-2 text-sm text-fg-secondary hover:text-fg" onClick={() => setOwn(true)}>
+            <Icon name="plus" className="h-4 w-4" />
+            Add a color of {info.materialName} that isn't here
+          </button>
+        )}
+        {own && info && <OwnColour material={info.material} onClose={() => setOwn(false)} />}
       </div>
     </Dialog>
   );
@@ -146,75 +154,5 @@ function PickFilament({ value, suggested, busy, onPick }: { value: string | null
         {!shown.length && <p className="py-3 text-sm text-fg-muted">{list.length ? "No colour of that name." : "No colours yet. Add yours below."}</p>}
       </div>
     </div>
-  );
-}
-
-interface MyColour extends Filament {
-  material: string;
-  custom: boolean;
-  mine: boolean;
-  costPerKg: number | null;
-}
-
-/** Colours you add for a filament nobody lists, with what a kilogram costs you (PARSEC-T-22.2). */
-export function OwnColours({ material, name: kind }: { material: string; name: string }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const list = useQuery({ queryKey: ["filament-colours", material], queryFn: () => api<MyColour[]>(`/api/filament-colours?material=${encodeURIComponent(material)}`), enabled: open });
-  const [name, setName] = useState("");
-  const [hex, setHex] = useState("#808080");
-  const [cost, setCost] = useState("");
-  const done = (text: string) => {
-    toast({ text, tone: "good" });
-    void qc.invalidateQueries();
-  };
-  const onError = (e: unknown) => toast({ text: (e as Error).message, tone: "bad" });
-  const add = useMutation({
-    mutationFn: () => api<MyColour>("/api/filament-colours", { method: "POST", json: { material, name: name.trim(), hex, costPerKg: cost ? Number(cost) : null } }),
-    onSuccess: (c) => (setName(""), setCost(""), done(`${c.name} added.`)),
-    onError,
-  });
-  const remove = useMutation({ mutationFn: (code: string) => api(`/api/filament-colours/${encodeURIComponent(code)}`, { method: "DELETE" }), onSuccess: () => done("Colour removed."), onError });
-  const mine = (list.data ?? []).filter((c) => c.mine);
-  return (
-    <section>
-      <button type="button" className="flex items-center gap-2 text-sm text-fg-secondary hover:text-fg" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <Icon name="chevron" className={`h-4 w-4 transition-transform ${open ? "rotate-90" : ""}`} />
-        Add a colour of {kind} that isn't here
-      </button>
-      {open && (
-        <div className="mt-3 space-y-3">
-          {mine.length > 0 && (
-            <ul className="flex flex-wrap gap-2">
-              {mine.map((c) => (
-                <li key={c.code} className="flex items-center gap-2 rounded-xl bg-surface-sunken py-1 pl-3 pr-1 text-sm">
-                  <Swatch hex={c.hex} size="h-3 w-3" />
-                  {c.name}
-                  {c.costPerKg !== null && <span className="text-xs text-fg-muted">${c.costPerKg}/kg</span>}
-                  <button type="button" className="icon-btn !h-7 !w-7" aria-label={`Remove ${c.name}`} disabled={remove.isPending} onClick={() => remove.mutate(c.code)}>
-                    <Icon name="close" className="h-3.5 w-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <form className="flex flex-wrap items-end gap-3" onSubmit={(e: FormEvent) => (e.preventDefault(), name.trim() && add.mutate())}>
-            <Field label="Colour">
-              <input type="color" className="block h-10 w-14 cursor-pointer rounded-xl bg-surface-sunken p-1" value={hex} onChange={(e) => setHex(e.target.value.toUpperCase())} />
-            </Field>
-            <Field label="Name" className="min-w-40 flex-1">
-              <input className="input" value={name} maxLength={60} placeholder="Charcoal" onChange={(e) => setName(e.target.value)} />
-            </Field>
-            <Field label="$ a kilo" className="w-28">
-              <input className="input" inputMode="decimal" value={cost} placeholder="Optional" onChange={(e) => setCost(e.target.value.replace(/[^\d.]/g, ""))} />
-            </Field>
-            <button className="btn-ghost" disabled={!name.trim() || add.isPending}>
-              Add it
-            </button>
-          </form>
-        </div>
-      )}
-    </section>
   );
 }

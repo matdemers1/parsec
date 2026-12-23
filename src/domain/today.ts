@@ -3,6 +3,7 @@ import { dispatch, type DispatchInput, type Slot } from "./dispatch.ts";
 import { DEFAULT_HANDS_ON, handsOn, type HandsOn } from "./handsOn.ts";
 import { listProjects } from "./projects.ts";
 import { pendingCheckIns } from "./service.ts";
+import { listOrders } from "./shelf.ts";
 import type { PlanDay, PlanEvent, PlanJob, PlanPlate, PlanVisit, Today, TodayTask, Trip } from "../shared/today.ts";
 import { health, printerRef, settleFinish, timelines, type Health, type Timeline } from "./workspace.ts";
 
@@ -278,11 +279,14 @@ export async function today(sql: Sql, userId: string): Promise<Today> {
 
   // ---------- have these ready ----------
   const by = neededBy(mine.map((t) => t.input));
-  const buy = new Map<string, { code: string; name: string; hex: string; grams: number; by: string | null; projects: string[] }>();
+  const coming = new Map<string, number>();
+  for (const o of await listOrders(sql, userId)) coming.set(o.code, (coming.get(o.code) ?? 0) + o.grams);
+  const buy = new Map<string, Today["buy"][number]>();
   for (const { p, short } of h.values())
     for (const s of short) {
-      const e = buy.get(s.code) ?? { code: s.code, name: s.name, hex: s.hex, grams: 0, by: by.has(s.code) ? iso(by.get(s.code)!) : null, projects: [] };
+      const e = buy.get(s.code) ?? { code: s.code, name: s.name, hex: s.hex, grams: 0, by: by.has(s.code) ? iso(by.get(s.code)!) : null, projects: [], coming: false };
       e.grams = Math.max(e.grams, s.needAhead + s.needNext - s.onHand);
+      e.coming = (coming.get(s.code) ?? 0) >= e.grams;
       e.projects.push(p.name);
       buy.set(s.code, e);
     }
@@ -303,7 +307,7 @@ export async function today(sql: Sql, userId: string): Promise<Today> {
     todo,
     next: soonest ? { at: soonest, jobs: all[0].jobs } : null,
     days,
-    buy: [...buy.values()].sort((a, b) => (a.by ?? "9").localeCompare(b.by ?? "9") || b.grams - a.grams),
+    buy: [...buy.values()].sort((a, b) => Number(a.coming) - Number(b.coming) || (a.by ?? "9").localeCompare(b.by ?? "9") || b.grams - a.grams),
     trip,
     held: mine.flatMap((t) => t.input.lanes.flatMap((l) => l.plates.filter((p) => (p.notBefore ?? 0) > now).map((p) => ({ id: p.id, seq: p.seq, slug: l.slug, project: l.project, printer: t.printer.name, until: iso(p.notBefore!) })))),
   };

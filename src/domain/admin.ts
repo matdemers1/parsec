@@ -403,7 +403,7 @@ export async function handOver(sql: Sql, who: Who, fromId: string, toId: string)
     }
     await tx`delete from barcodes b where b.owner_id = ${fromId} and exists (select 1 from barcodes o where o.owner_id = ${toId} and o.text = b.text)`;
     const counts: Record<string, number> = { projects: projects.length, printers: printers.length };
-    for (const t of ["libraries", "kits", "spools", "spool_charges", "barcodes", "filaments", "relays"] as const) counts[t] = (await tx.unsafe(`update ${t} set owner_id = $1 where owner_id = $2`, [toId, fromId])).count;
+    for (const t of ["libraries", "kits", "spools", "spool_orders", "spool_charges", "barcodes", "filaments", "relays"] as const) counts[t] = (await tx.unsafe(`update ${t} set owner_id = $1 where owner_id = $2`, [toId, fromId])).count;
     counts.dropOffLinks = (await tx`update share_links set created_by = ${toId} where created_by = ${fromId}`).count;
     return counts;
   });

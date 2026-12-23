@@ -1,16 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Empty, Loading, Swatch } from "../components/bits.tsx";
 import { PlateSendPanel } from "../components/printerJobs.tsx";
-import { PageHead, Tabs } from "../components/ui.tsx";
+import { PageHead } from "../components/ui.tsx";
 import { api, type AmsSpool, type CommonItem, type CommonPlate, type CommonView, type Material } from "../lib/api.ts";
 import { usePrintersLive } from "../lib/printers.ts";
+import { useCommon, useCommonActions } from "../lib/common.ts";
 import { useSession } from "../lib/session.tsx";
-import { useToast } from "../lib/toast.tsx";
 import { LibraryTabs } from "../components/Layout.tsx";
 import { materialLabel } from "../lib/materials.ts";
-import { BRAND } from "../lib/brand.ts";
 import { hours, plateNo } from "../lib/format.ts";
 import { Menu, MenuItem, useAsk } from "../components/dialog.tsx";
 
@@ -21,83 +20,26 @@ import { Menu, MenuItem, useAsk } from "../components/dialog.tsx";
  */
 
 type FilamentOption = { code: string; name: string; hex: string; material: Material; materialName: string };
-type Tab = "prints" | "runout";
 
-const AWAY_KEY = "parsec.runout.away";
-const spoolKey = (s: AmsSpool) => `${s.printerId}:${s.unit ?? "x"}:${s.slot ?? "x"}:${s.filamentCode}:${s.percent}`;
-const readAway = (): string[] => {
-  try {
-    return JSON.parse(localStorage.getItem(AWAY_KEY) ?? "[]");
-  } catch {
-    return [];
-  }
-};
 const grams = (g: number) => `~${Math.round(g)} g`;
 const SHORT: Record<string, string> = { "pla-basic": "PLA", "petg-hf": "PETG HF" };
 const materialShort = (m: Material) => SHORT[m] ?? materialLabel(m);
 
-function useCommonActions() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const opts = <T,>(fn: (v: T) => Promise<unknown>, done?: (r: never) => string) => ({
-    mutationFn: fn,
-    onSuccess: (r: unknown) => {
-      void qc.invalidateQueries();
-      if (done) toast({ text: done(r as never), tone: "good" }, 4000);
-    },
-    onError: (e: unknown) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  return {
-    add: useMutation(opts((f: File) => api<CommonItem>(`/api/common/items?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f }), (i: CommonItem) => `${i.title} added; slicing it for its estimate`)),
-    addFile: useMutation(opts((v: { id: number; f: File }) => api<CommonItem>(`/api/common/items/${v.id}/files?name=${encodeURIComponent(v.f.name)}`, { method: "POST", body: v.f }), (i: CommonItem) => `Added to ${i.title}`)),
-    rename: useMutation(opts((v: { id: number; title: string }) => api(`/api/common/items/${v.id}`, { method: "PATCH", json: { title: v.title } }))),
-    remove: useMutation(opts((id: number) => api(`/api/common/items/${id}`, { method: "DELETE" }), () => "Taken off the list")),
-    print: useMutation(
-      opts(
-        (v: { itemId: number; printerId: number; filamentCode: string; count: number }) =>
-          api<{ printer: string; filament: string; title: string }>("/api/common/print", { method: "POST", json: v }),
-        (r: { printer: string; filament: string; title: string }) => `${r.title} in ${r.filament} is next on ${r.printer}`,
-      ),
-    ),
-    cancel: useMutation(opts((id: number) => api(`/api/common/plates/${id}`, { method: "DELETE" }), () => "Taken off the queue")),
-  };
-}
-
 export default function Common() {
   const { signedIn } = useSession();
-  const q = useQuery({
-    queryKey: ["common"],
-    queryFn: () => api<CommonView>("/api/common"),
-    enabled: signedIn,
-    refetchInterval: (r) => (r.state.data?.items.some((i) => Object.values(i.est).some((e) => !e?.sliced)) ? 10_000 : 60_000),
-  });
-  const [params, setParams] = useSearchParams();
-  const [away, setAway] = useState<string[]>(readAway);
+  const q = useCommon(signedIn);
+  const [params] = useSearchParams();
+  // Using up a nearly empty spool is on the Filament page, beside what's loaded (PARSEC-T-43.3).
+  if (params.get("tab") === "runout") return <Navigate to="/filament/printers" replace />;
   if (!signedIn) return <Empty>Sign in to see your common prints.</Empty>;
   if (!q.data) return <Loading q={q} what="your common prints" />;
   const d = q.data;
-  const low = d.spools.filter((s) => s.low && !away.includes(spoolKey(s)));
-  const tab: Tab = params.get("tab") === "runout" || params.get("tab") === "prints" ? (params.get("tab") as Tab) : low.length ? "runout" : "prints";
-  const putAway = (s: AmsSpool) => {
-    const next = [...away.filter((k) => !k.startsWith(`${s.printerId}:${s.unit ?? "x"}:${s.slot ?? "x"}:`)), spoolKey(s)];
-    setAway(next);
-    localStorage.setItem(AWAY_KEY, JSON.stringify(next.slice(-50)));
-  };
   return (
     <div className="space-y-5">
       <LibraryTabs />
       <PageHead title="Common prints" sub="The simple prints you make over and over. Upload them once; print one next on any printer, in any filament, and send it from here." />
       {d.plates.length > 0 && <OnPrinters plates={d.plates} />}
-      <Tabs
-        label="Common prints sections"
-        value={tab}
-        onChange={(t) => setParams({ tab: t })}
-        tabs={[
-          { id: "prints", label: `Prints (${d.items.length})` },
-          { id: "runout", label: low.length ? `Run-out (${low.length} low)` : "Run-out" },
-        ]}
-      />
-      {tab === "prints" ? <Prints d={d} /> : <Runout d={d} away={away} onAway={putAway} />}
+      <Prints d={d} />
     </div>
   );
 }
@@ -301,129 +243,3 @@ function PrintForm({ item, spools, onDone }: { item: CommonItem; spools: AmsSpoo
   );
 }
 
-/** Models that fit this printer and the spool's grams, biggest first. */
-function fitting(items: CommonItem[], s: AmsSpool) {
-  return items
-    .map((i) => ({ i, e: i.est[s.material] }))
-    .filter((x): x is { i: CommonItem; e: NonNullable<typeof x.e> } => !!x.e && x.e.grams > 0 && x.e.printers.includes(s.printerId) && x.e.grams <= (s.grams ?? 0))
-    .sort((a, b) => b.e.grams - a.e.grams);
-}
-
-function Runout({ d, away, onAway }: { d: CommonView; away: string[]; onAway: (s: AmsSpool) => void }) {
-  const a = useCommonActions();
-  const queuedFor = new Set(d.plates.map((p) => `${p.printerId}:${p.filamentCode}`));
-  const printers = [...new Map(d.spools.map((s) => [s.printerId, s.printer])).entries()];
-  if (!printers.length)
-    return <Empty title="No AMS spools to read" action={<Link className="btn-primary" to="/printers#manage">Set up live status</Link>}>{BRAND.name} sees the spools in printers whose live status is on.</Empty>;
-  return (
-    <div className="space-y-4">
-      <p className="text-sm text-fg-muted">
-        Every spool in your AMS units. One at {d.threshold} % or less gets the biggest common print it can still finish, so it's used up before it comes out for a material change or a colour swap.
-      </p>
-      {printers.map(([id, name]) => (
-        <section key={id} className="card overflow-hidden">
-          <h2 className="border-b border-edge px-5 py-3 font-semibold">{name}</h2>
-          <ul className="divide-y divide-edge">
-            {d.spools
-              .filter((s) => s.printerId === id)
-              .map((s) =>
-                s.low && !away.includes(spoolKey(s)) ? (
-                  <LowRow
-                    key={spoolKey(s)}
-                    s={s}
-                    items={d.items}
-                    queued={queuedFor.has(`${s.printerId}:${s.filamentCode}`)}
-                    busy={a.print.isPending}
-                    onPrint={(itemId, count) => a.print.mutate({ itemId, printerId: s.printerId, filamentCode: s.filamentCode, count })}
-                    onAway={() => onAway(s)}
-                  />
-                ) : (
-                  <li key={spoolKey(s)} className="flex items-center gap-3 px-5 py-2.5">
-                    <Swatch hex={s.hex} size="h-5 w-5" />
-                    <span className="min-w-0 flex-1 text-sm">
-                      {s.filament} <span className="text-fg-muted">· {s.where}</span>
-                    </span>
-                    <span className="tabular text-xs text-fg-secondary">
-                      {s.percent === null ? "no tag" : `${grams(s.grams!)} (${s.percent} %)`}
-                      {s.low && " · put away"}
-                    </span>
-                  </li>
-                ),
-              )}
-          </ul>
-        </section>
-      ))}
-    </div>
-  );
-}
-
-function LowRow({ s, items, queued, busy, onPrint, onAway }: { s: AmsSpool; items: CommonItem[]; queued: boolean; busy: boolean; onPrint: (itemId: number, count: number) => void; onAway: () => void }) {
-  const fits = fitting(items, s);
-  const [pick, setPick] = useState<number | null>(null);
-  const chosen = fits.find((f) => f.i.id === pick) ?? fits[0];
-  const most = chosen ? Math.max(1, Math.min(4, Math.floor((s.grams ?? 0) / chosen.e.grams))) : 1;
-  const [count, setCount] = useState<number | null>(null);
-  const n = Math.min(count ?? most, most);
-  return (
-    <li className="space-y-2 bg-status-warn/5 px-5 py-4">
-      <div className="flex items-start gap-3">
-        <Swatch hex={s.hex} size="h-7 w-7" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-            <span className="text-sm font-semibold">
-              {s.filament} <span className="font-normal text-fg-muted">· {s.where}</span>
-            </span>
-            <span className="tabular text-xs text-status-warn">
-              {grams(s.grams ?? 0)} left ({s.percent} %)
-            </span>
-          </div>
-          {s.comingOut ? <p className="text-xs text-status-warn">Comes out next: {s.comingOut}.</p> : <p className="text-xs text-fg-muted">Not coming out yet: the next plates still use it, or nothing else is queued.</p>}
-        </div>
-      </div>
-      {queued ? (
-        <p className="pl-10 text-sm text-fg-muted">A common print in {s.filament} is already next on {s.printer}; send it from Up next above.</p>
-      ) : chosen ? (
-        <div className="flex flex-wrap items-center gap-2 pl-10">
-          <span className="text-sm">Finish it on</span>
-          {fits.length > 1 ? (
-            <select className="input input-sm min-w-0" value={chosen.i.id} onChange={(e) => setPick(Number(e.target.value))} aria-label="Print to finish it on">
-              {fits.map((f) => (
-                <option key={f.i.id} value={f.i.id}>
-                  {f.i.title} ({grams(f.e.grams)})
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="text-sm font-medium">{chosen.i.title}</span>
-          )}
-          {most > 1 && (
-            <select className="input input-sm" value={n} onChange={(e) => setCount(Number(e.target.value))} aria-label="How many">
-              {Array.from({ length: most }, (_, k) => k + 1).map((k) => (
-                <option key={k} value={k}>
-                  × {k}
-                </option>
-              ))}
-            </select>
-          )}
-          <span className="text-xs text-fg-muted">
-            {grams(chosen.e.grams * n)}, {hours(chosen.e.hours * n)}
-          </span>
-          <span className="flex-1" />
-          <button className="btn-primary btn-sm" disabled={busy} onClick={() => onPrint(chosen.i.id, n)}>
-            Print it first
-          </button>
-          <button className="btn-ghost btn-sm" onClick={onAway}>
-            Put it away
-          </button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2 pl-10">
-          <span className="min-w-0 flex-1 text-sm text-fg-muted">{items.length ? `None of your common prints is small enough for ${grams(s.grams ?? 0)}.` : "Add common prints to finish spools like this one."}</span>
-          <button className="btn-ghost btn-sm" onClick={onAway}>
-            Put it away
-          </button>
-        </div>
-      )}
-    </li>
-  );
-}

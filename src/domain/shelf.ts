@@ -1,6 +1,10 @@
 import type { Sql } from "../db/index.ts";
+import { materialMaker, materialName } from "./materials.ts";
 import { stockReport, WARN_PLATES } from "./stock.ts";
+import { listProjects } from "./projects.ts";
+import { health, settleFinish, timelines } from "./workspace.ts";
 import { BRAND } from "../brand.ts";
+import { buyPlan, kindOf, lineOf, type ShelfFilament, type SpoolOrder, type SpoolStatus } from "../shared/shelf.ts";
 
 /**
  * The filament shelf (PARSEC-P-14, PARSEC-T-14.1): one set of spools per user, shared by every project they own.
@@ -8,7 +12,7 @@ import { BRAND } from "../brand.ts";
  * charges, so nothing is ever decremented in place.
  */
 
-export type SpoolStatus = "sealed" | "open" | "empty";
+export type { SpoolStatus };
 
 export interface Spool {
   id: number;
@@ -128,6 +132,88 @@ export async function shelfReport(sql: Sql, ownerId: string): Promise<ShelfRow[]
     .sort((a, b) => a.material.localeCompare(b.material) || a.name.localeCompare(b.name));
 }
 
+/**
+ * The Filament page (PARSEC-P-43): the shelf with who makes each colour and what kind it is, and when its plates need
+ * it. Dates are the ones the printers are planned to, with every spool at hand; a plate no printer has a time for
+ * (its project paused there, say) counts but has no date.
+ */
+export async function filamentShelf(sql: Sql, ownerId: string): Promise<ShelfFilament[]> {
+  const rows = await shelfReport(sql, ownerId);
+  if (!rows.length) return [];
+  const facts = new Map(
+    (await sql<{ code: string; maker: string | null; custom: boolean }[]>`select code, maker, owner_id is not null as custom from filaments where code in ${sql(rows.map((r) => r.code))}`).map((f) => [f.code, f]),
+  );
+  const uses = await sql<{ id: number; code: string; grams: number; status: string; project_id: number }[]>`
+    select p.id, u.code, u.grams, p.status, p.project_id from plates p join projects pr on pr.id = p.project_id cross join lateral ${PLATE_USE(sql)}
+    where p.status in ('printing', 'queued') and pr.archived_at is null
+      and p.project_id in (select project_id from project_members where user_id = ${ownerId} and role = 'owner')`;
+  const now = Date.now();
+  const at = uses.length ? await plateTimes(sql, ownerId) : new Map<number, number>();
+  return rows.map((r) => {
+    const f = facts.get(r.code)!;
+    const full = materialName(r.material);
+    const maker = f.maker ?? materialMaker(r.material);
+    const mine = uses.filter((u) => u.code === r.code);
+    return {
+      ...r,
+      kind: kindOf(full),
+      line: lineOf(full, materialMaker(r.material)),
+      maker,
+      custom: f.custom,
+      plates: new Set(mine.map((u) => u.id)).size,
+      projects: r.projects.map(({ id, slug, name, needAll }) => ({ id, slug, name, needAll, plates: new Set(mine.filter((u) => u.project_id === id).map((u) => u.id)).size })),
+      ...buyPlan(
+        mine.map((u) => ({ at: u.status === "printing" ? now : (at.get(u.id) ?? null), grams: u.grams })),
+        r.onHand,
+        now,
+      ),
+    };
+  });
+}
+
+/** When each queued plate starts on this person's printers if no spool is ever missing. */
+async function plateTimes(sql: Sql, ownerId: string): Promise<Map<number, number>> {
+  const active = (await listProjects(sql, ownerId, { runout: true })).filter((p) => p.role && !p.archivedAt);
+  const h = await health(sql, active);
+  await settleFinish(sql, ownerId, h);
+  const tl = await timelines(sql, ownerId, h, { horizonHours: 24 * 730, maxPlates: 5000, ignoreShort: true });
+  return new Map(tl.flatMap((t) => t.slots.map((s) => [s.id, Date.parse(s.start)] as const)));
+}
+
+// ---------- spools on the way (PARSEC-T-43.2) ----------
+
+export async function listOrders(sql: Sql, ownerId: string): Promise<SpoolOrder[]> {
+  return sql<SpoolOrder[]>`
+    select id, code, grams, to_char(ordered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "orderedAt" from spool_orders where owner_id = ${ownerId} order by ordered_at, id`;
+}
+
+export async function orderSpools(sql: Sql, ownerId: string, items: { code: string; count: number; grams?: number }[]) {
+  await sql.begin(async (tx) => {
+    for (const i of items) for (let n = 0; n < i.count; n++) await tx`insert into spool_orders (owner_id, code, grams) values (${ownerId}, ${i.code}, ${i.grams ?? 1000})`;
+  });
+}
+
+/** Change how many of a filament are on the way; 0 calls the order off. */
+export async function setOrdered(sql: Sql, ownerId: string, code: string, count: number) {
+  await sql.begin(async (tx) => {
+    await tx`select 1 from users where id = ${ownerId} for update`;
+    const have = await tx<{ id: number }[]>`select id from spool_orders where owner_id = ${ownerId} and code = ${code} order by ordered_at desc, id desc`;
+    for (const o of have.slice(0, Math.max(0, have.length - count))) await tx`delete from spool_orders where id = ${o.id}`;
+    for (let n = have.length; n < count; n++) await tx`insert into spool_orders (owner_id, code) values (${ownerId}, ${code})`;
+  });
+}
+
+/** What's on the way is here: a sealed spool for each, of one filament or of all of them. */
+export async function ordersArrived(sql: Sql, ownerId: string, codes?: string[]): Promise<number> {
+  return sql.begin(async (tx) => {
+    const got = await tx<{ code: string; grams: number; ordered_at: Date }[]>`
+      delete from spool_orders where owner_id = ${ownerId} and ${codes ? tx`code = any(${codes})` : tx`true`} returning code, grams, ordered_at`;
+    for (const o of got) await tx`insert into spools (owner_id, code, grams, ordered_at) values (${ownerId}, ${o.code}, ${o.grams}, ${o.ordered_at})`;
+    if (got.length) await tx`update users set shelf_started_at = coalesce(shelf_started_at, now()) where id = ${ownerId}`;
+    return got.length;
+  });
+}
+
 /** A project's Filament page: its own need, against its owner's shelf, which every project of theirs draws on. */
 export interface StockRow {
   code: string;
@@ -243,8 +329,12 @@ export async function addSpools(sql: Sql, ownerId: string, input: { code: string
   return sql.begin(async (tx) => {
     const ids: number[] = [];
     for (let i = 0; i < input.count; i++) {
+      // One that was on the way is ticked off, the oldest order first.
+      const [order] = await tx<{ ordered_at: Date }[]>`
+        delete from spool_orders where id = (select id from spool_orders where owner_id = ${ownerId} and code = ${input.code} order by ordered_at, id limit 1 for update) returning ordered_at`;
       const [r] = await tx<{ id: number }[]>`
-        insert into spools (owner_id, code, grams, note, barcode) values (${ownerId}, ${input.code}, ${input.grams}, ${input.note ?? ""}, ${input.barcode ?? null}) returning id`;
+        insert into spools (owner_id, code, grams, note, barcode, ordered_at)
+        values (${ownerId}, ${input.code}, ${input.grams}, ${input.note ?? ""}, ${input.barcode ?? null}, ${order?.ordered_at ?? null}) returning id`;
       ids.push(r.id);
     }
     // Adding a spool sets the shelf up too: from now on finished plates are charged to it.
@@ -263,12 +353,15 @@ export async function updateSpool(sql: Sql, ownerId: string, id: number, patch: 
   if (patch.note !== undefined) await sql`update spools set note = ${patch.note} where id = ${id}`;
 }
 
-/** Remove a spool added by mistake. One that plates were charged to is marked empty instead. */
+/** Remove a spool added by mistake: one that was on the way is on the way again. One that plates were charged to is marked empty instead. */
 export async function removeSpool(sql: Sql, ownerId: string, id: number) {
   const [used] = await sql`select 1 from spool_charges where spool_id = ${id}`;
   if (used) throw new ShelfError("plates have printed from this spool; mark it empty instead");
-  const r = await sql`delete from spools where id = ${id} and owner_id = ${ownerId}`;
-  if (r.count === 0) throw new ShelfError("no such spool");
+  await sql.begin(async (tx) => {
+    const [gone] = await tx<{ code: string; grams: number; ordered_at: Date | null }[]>`delete from spools where id = ${id} and owner_id = ${ownerId} returning code, grams, ordered_at`;
+    if (!gone) throw new ShelfError("no such spool");
+    if (gone.ordered_at) await tx`insert into spool_orders (owner_id, code, grams, ordered_at) values (${ownerId}, ${gone.code}, ${gone.grams}, ${gone.ordered_at})`;
+  });
 }
 
 /**

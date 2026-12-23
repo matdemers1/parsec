@@ -24,7 +24,6 @@ const NOT_FROM_A_PAGE: Record<string, string> = {
   "POST /api/stock": "gone, answers 410",
   "POST /api/kits/:id/start": "pages send start and pause as one action",
   "POST /api/kits/:id/pause": "pages send start and pause as one action",
-  "PATCH /api/filament-colours/:code": API,
   "DELETE /api/printers/:id/relay": "pages change the connection instead",
   "PATCH /api/relays/:id": API,
   "GET /api/relay/files/:key": "relays only",
