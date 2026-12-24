@@ -1,4 +1,5 @@
 import type { Sql } from "../db/index.ts";
+import { builtInBox } from "./barcodes.ts";
 import { materialMaker, materialName } from "./materials.ts";
 import { stockReport, WARN_PLATES } from "./stock.ts";
 import { listProjects } from "./projects.ts";
@@ -423,6 +424,8 @@ export interface KnownBarcode {
   grams: number;
   /** Spools added by scanning it. */
   spools: number;
+  /** From the list Parsec comes with, not named by you. */
+  builtIn?: true;
 }
 
 export async function listBarcodes(sql: Sql, ownerId: string): Promise<KnownBarcode[]> {
@@ -433,14 +436,20 @@ export async function listBarcodes(sql: Sql, ownerId: string): Promise<KnownBarc
 }
 
 /**
- * A scanned barcode. One Parsec knows adds a spool of what it stands for at once; an unknown one comes back as is, for
- * the owner to say what it is (learnBarcode).
+ * A scanned barcode. One the owner has named, or else one on the built-in list of Bambu's boxes, adds a spool of what it
+ * stands for at once; an unknown one comes back as is, for the owner to say what it is (learnBarcode), which from then
+ * on goes before the list. A gradient or multi-color filament on the list is asked about too, with its name (`blend`).
  */
 export async function scanBarcode(sql: Sql, ownerId: string, raw: string) {
   const text = normalizeBarcode(raw);
   if (!text) throw new ShelfError("that scan was empty");
-  const [known] = (await listBarcodes(sql, ownerId)).filter((b) => b.text === text);
-  if (!known) return { text, known: null, spoolId: null };
+  let [known] = (await listBarcodes(sql, ownerId)).filter((b) => b.text === text);
+  if (!known) {
+    const box = await builtInBox(sql, text);
+    if (!box?.colour) return { text, known: null, spoolId: null, ...(box?.blend && { blend: box.blend, grams: box.grams }) };
+    const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from spools where owner_id = ${ownerId} and barcode = ${text}`;
+    known = { text, format: "", code: box.code, ...box.colour, grams: box.grams, spools: n, builtIn: true };
+  }
   const [spoolId] = await addSpools(sql, ownerId, { code: known.code, grams: known.grams, count: 1, barcode: text });
   return { text, known, spoolId };
 }

@@ -23,6 +23,11 @@ interface Scan {
   format: string;
   known: KnownBarcode | null;
   spoolId: number | null;
+  /** A gradient or multi-color filament on the built-in list, by name: the shelf has no color for it. */
+  blend?: string;
+  grams?: number;
+  /** What the built-in list said, when that was wrong. */
+  wrong?: KnownBarcode;
 }
 
 /** Add spools (PARSEC-T-43.4): scan the box, or say what it is. A new barcode asks once what's in the box. */
@@ -45,7 +50,7 @@ export function AddSpools({ shelf }: { shelf: Shelf }) {
           </h2>
           <p className="mb-5 mt-1 text-sm text-fg-secondary coarse:hidden">Use a scanner plugged into this computer, type the number, or pick a photo.</p>
           <p className="mb-5 mt-1 hidden text-sm text-fg-secondary coarse:block">Point the camera at the one on the box.</p>
-          {scan?.known && scan.spoolId !== null && <Added scan={scan} onUndo={again} />}
+          {scan?.known && scan.spoolId !== null && <Added scan={scan} list={list ?? []} onUndo={again} onWrong={() => setScan({ ...scan, known: null, spoolId: null, wrong: scan.known! })} />}
           <ScanField key={round} start={params.has("scan") && !scan && matchMedia("(pointer: coarse)").matches} onScan={(s) => (setScan(s), s.known && setRound(round + 1))} />
           <p className="mt-6 text-sm text-fg-muted coarse:hidden">Easier on your phone: open Filament there and point the camera at the box.</p>
         </section>
@@ -73,23 +78,31 @@ function ScanField({ onScan, start }: { onScan: (s: Scan) => void; start: boolea
   return <Scanner key={n} start={start} onRead={(r) => look.mutate(r)} />;
 }
 
+/** "Bambu ABS Blue, 1.0 kg": the line as well as the color, or a wrong one on the list is easy to miss. */
+const boxOf = (k: KnownBarcode, list: FilamentColour[]) => [list.find((c) => c.code === k.code)?.line, `${k.name}, ${kg(k.grams)}`].filter(Boolean).join(" ");
+
 /** The spool a known barcode just added. */
-function Added({ scan, onUndo }: { scan: Scan; onUndo: () => void }) {
+function Added({ scan, list, onUndo, onWrong }: { scan: Scan; list: FilamentColour[]; onUndo: () => void; onWrong: () => void }) {
   const a = useShelfActs();
   const k = scan.known!;
   return (
-    <div className="mb-4 flex items-center gap-3.5 rounded-2xl bg-surface-sunken p-3.5" role="status">
+    <div className="mb-4 flex items-center gap-3.5 rounded-2xl bg-surface-sunken p-3.5 max-sm:flex-wrap" role="status">
       <Spool hex={k.hex} size={56} left={1} />
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium text-status-good">Added to your shelf</div>
-        <div className="truncate text-[15px] font-semibold">
-          {k.name}, {kg(k.grams)}
-        </div>
-        <div className="truncate text-[13px] text-fg-secondary">Spool {scan.spoolId}. Scan the next one when you're ready.</div>
+        <div className="text-[15px] font-semibold">{boxOf(k, list)}</div>
+        <div className="text-[13px] text-fg-secondary">Spool {scan.spoolId}. Scan the next one when you're ready.</div>
       </div>
-      <button type="button" className="btn-ghost btn-sm" disabled={a.remove.isPending} onClick={() => a.remove.mutate(scan.spoolId!, { onSuccess: onUndo })}>
-        Undo
-      </button>
+      <div className="flex shrink-0 gap-2 max-sm:w-full sm:flex-col">
+        <button type="button" className="btn-ghost btn-sm" disabled={a.remove.isPending} onClick={() => a.remove.mutate(scan.spoolId!, { onSuccess: onUndo })}>
+          Undo
+        </button>
+        {k.builtIn && (
+          <button type="button" className="btn-ghost btn-sm" disabled={a.remove.isPending} onClick={() => a.remove.mutate(scan.spoolId!, { onSuccess: onWrong })}>
+            Wrong filament
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -145,12 +158,19 @@ function ByHand({ list, have, first }: { list: FilamentColour[]; have: Set<strin
   );
 }
 
-/** A barcode nobody has said anything about yet. */
+const asks = (s: Scan, list: FilamentColour[]) =>
+  s.wrong
+    ? `${BRAND.name}'s list says ${boxOf(s.wrong, list)}. Say what it really is and it goes by you from now on.`
+    : s.blend
+      ? `It's ${s.blend}. The shelf has no color for blends, so say which one to count it as, or add your own.`
+      : `${BRAND.name} hasn't seen this barcode before. Tell it once and it remembers.`;
+
+/** A barcode nobody has said anything about yet, or one the built-in list got wrong. */
 function UnknownBox({ scan, list, have, onDone }: { scan: Scan; list: FilamentColour[]; have: Set<string>; onDone: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [code, setCode] = useState(() => usual(list, have).code);
-  const [grams, setGrams] = useState(1000);
+  const [code, setCode] = useState(() => (list.find((c) => c.code === scan.wrong?.code) ?? usual(list, have)).code);
+  const [grams, setGrams] = useState(scan.wrong?.grams ?? scan.grams ?? 1000);
   const [own, setOwn] = useState(false);
   const learn = useMutation({
     mutationFn: () => api("/api/shelf/barcodes", { method: "POST", json: { text: scan.text, format: scan.format === "typed" ? "" : scan.format, code, grams } }),
@@ -163,7 +183,7 @@ function UnknownBox({ scan, list, have, onDone }: { scan: Scan; list: FilamentCo
   });
   return (
     <div className="max-w-2xl space-y-6">
-      <PageHead title="What's in this box?" sub={`${BRAND.name} hasn't seen this barcode before. Tell it once and it remembers.`} back={{ to: "/filament", label: "Filament" }} />
+      <PageHead title="What's in this box?" sub={asks(scan, list)} back={{ to: "/filament", label: "Filament" }} />
       <section className={CARD}>
         <Line>
           It's <FilamentWords list={list} value={code} have={have} onChange={setCode} onOwn={() => setOwn(true)} />{" "}
@@ -207,7 +227,7 @@ function Barcodes({ barcodes }: { barcodes: KnownBarcode[] }) {
   const a = useShelfActs();
   const { confirm } = useAsk();
   return (
-    <List title={`Barcodes ${BRAND.name} knows`} n={barcodes.length} empty="The first time you scan a box you say what it is. After that, one scan adds the spool.">
+    <List title="Barcodes you've named" n={barcodes.length} empty={`${BRAND.name} already knows most Bambu boxes. When it doesn't know one, you say what it is once, and after that one scan adds the spool.`}>
       <ul>
         {barcodes.map((b) => (
           <li key={b.text} className="flex items-center gap-3.5 py-2.5">
@@ -220,7 +240,7 @@ function Barcodes({ barcodes }: { barcodes: KnownBarcode[] }) {
                 {b.text}, {b.spools ? `${spoolsOf(b.spools)} added with it` : "none added yet"}
               </div>
             </div>
-            <button type="button" className={SMALL} disabled={a.forget.isPending} onClick={async () => (await confirm({ title: "Forget this barcode?", body: `The next scan of ${b.text} asks what it is again. The spools it added stay.`, action: "Forget it", bad: true })) && a.forget.mutate(b.text)}>
+            <button type="button" className={SMALL} disabled={a.forget.isPending} onClick={async () => (await confirm({ title: "Forget this barcode?", body: `${BRAND.name} goes back to its own list for ${b.text}, and asks if it isn't there. The spools it added stay.`, action: "Forget it", bad: true })) && a.forget.mutate(b.text)}>
               Forget
             </button>
           </li>

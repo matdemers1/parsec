@@ -199,7 +199,8 @@ no entry.
   `seed/printer-library.json` and `seed/profiles/` come from `tools/profiles/flatten.py` and
   `tools/profiles/make-templates.sh` (need Bambu Studio on a Mac); `seed/bambu-colours.json` from
   `tools/profiles/colours.py` (Bambu Studio's colour list, same Mac); `seed/oriented_250.json` from
-  `tools/profiles/reslice.ts`; `src/domain/hms-text.json` from `node scripts/hms-text.mjs`. Regenerate, don't hand-edit.
+  `tools/profiles/reslice.ts`; `src/domain/hms-text.json` from `node scripts/hms-text.mjs`; `seed/bambu-barcodes.json` from
+  `node scripts/bambu-barcodes.mjs` (Open Filament Database, needs `gh`; a barcode someone named goes before it). Regenerate, don't hand-edit.
 - `slicer/`, `scad/` service images; `deploy/` server env template, D3 Auth client, go2rtc config; `deploy/hosted/` the
   hosted box (compose, bootstrap, Postgres with pgBackRest/restic, fence check); `scripts/` deploy, and
   `release-hosted.sh` (hosted images from a `deployed/*` tag 48 hours old, `.github/workflows/hosted-images.yml`).

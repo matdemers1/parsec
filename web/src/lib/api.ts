@@ -607,6 +607,8 @@ export interface KnownBarcode {
   material: string;
   grams: number;
   spools: number;
+  /** From the list of Bambu's boxes the app comes with, not named by you. */
+  builtIn?: true;
 }
 
 /** Your filament shelf (PARSEC-P-14): spools shared by every project you own. */

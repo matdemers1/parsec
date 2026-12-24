@@ -363,8 +363,12 @@ version. If you run a modified Parsec as a service for other people, the AGPL as
 
 Third-party material in this repository:
 
-- `seed/profiles/`, `seed/printer-library.json`, `seed/bambu-*.json` are flattened from the printer, process and
+- `seed/profiles/`, `seed/printer-library.json`, `seed/bambu-colours.json`,
+  `seed/bambu-pla-basic.json`, `seed/bambu-petg-hf.json` are flattened from the printer, process and
   filament profiles that ship with [Bambu Studio](https://github.com/bambulab/BambuStudio) (AGPL-3.0).
+- `seed/bambu-barcodes.json` comes from the [Open Filament Database](https://github.com/SimplyPrint/open-filament-database)
+  (MIT, © SimplyPrint ApS and the Open Filament Database contributors; the license is in the file), fetched by
+  `scripts/bambu-barcodes.mjs`.
 - `src/domain/hms-text.json` holds Bambu Lab's published printer error texts, fetched by `scripts/hms-text.mjs`.
 - Bambu Lab, Bambu Studio and Bambu Handy are trademarks of Bambu Lab. LEGO is a trademark of the LEGO Group, and
   Star Wars and Millennium Falcon are trademarks of Lucasfilm. Parsec is a fan-made tool, not affiliated with or

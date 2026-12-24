@@ -1,5 +1,5 @@
 import { expect, test, type Browser } from "@playwright/test";
-import { owner, problems, stl } from "./helpers.ts";
+import { newPage, opensAs, owner, problems, stl } from "./helpers.ts";
 
 /** The main ways through the app besides the daily loop (today.spec.ts) and getting in (signin.spec.ts). */
 const open = async (browser: Browser, baseURL: string) => {
@@ -74,4 +74,35 @@ test("admin: someone who asked is let in, their role changes, and the log says w
   await expect(page.getByRole("button", { name: /Alex Morgan Let Chris Lowe in as member/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Alex Morgan Made Chris Lowe maker/ })).toBeVisible();
   expect(wrong).toEqual([]);
+});
+
+/** A Bambu box the built-in list knows, one it has wrong, and a gradient the shelf has no color for. In this file
+ *  because the test before counts spools, and a file's tests take turns. */
+test("scanning a Bambu box adds its spool, and what you say goes before the list", async ({ browser, baseURL }) => {
+  const context = await owner(browser, baseURL!);
+  await context.addInitScript(opensAs("dark"));
+  const page = await newPage(context);
+  const wrong = problems(page);
+  const scan = async (text: string) => {
+    await page.getByLabel("Barcode", { exact: true }).fill(text);
+    await page.keyboard.press("Enter");
+  };
+  await page.goto("/filament/add");
+  await scan("6975337030379");
+  const added = page.getByRole("status").filter({ hasText: "Added to your shelf" });
+  await expect(added).toContainText("ABS Blue, 1.0 kg");
+
+  await added.getByRole("button", { name: "Wrong filament" }).click();
+  await expect(page.getByText(/list says .*ABS Blue, 1\.0 kg/)).toBeVisible();
+  await page.getByRole("button", { name: "Remember it and add the spool" }).click();
+  await expect(page.getByRole("region", { name: "Barcodes you've named" })).toContainText("6975337030379, 1 spool added with it");
+  // Yours now: no list to correct.
+  await scan("6975337030379");
+  await expect(added).toBeVisible();
+  await expect(added.getByRole("button", { name: "Wrong filament" })).toHaveCount(0);
+
+  await scan("6977252429696");
+  await expect(page.getByText("It's Bambu PLA Silk Aurora Purple.")).toBeVisible();
+  expect(wrong).toEqual([]);
+  await context.close();
 });

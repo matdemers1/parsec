@@ -7,6 +7,15 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.23.0 — 2026-12-23
+
+### New
+
+- **Most Bambu boxes scan without asking.** 345 barcodes, for 244 of Bambu's colors, are built in: scan the box and the
+  right spool, in the right size, is on your shelf. Barcodes you've named yourself always go first. If the list has one
+  wrong, press Wrong filament, say what it is, and it goes by you from then on. Gradient and two-color spools are
+  recognized by name, and you say which color to count them as. The list comes from the Open Filament Database.
+
 ## 1.22.1 — 2026-12-23
 
 ### Fixed

@@ -535,6 +535,35 @@ describe("filament shelf (PARSEC-REQ-006, PARSEC-T-14.1)", () => {
     expect((await j(req("/api/shelf/scan", { method: "POST", cookie, json: { text: "012345678905" } }))).known).toBeNull();
   });
 
+  it("scanning a Bambu box: the built-in list knows it, and what you say goes before the list", async () => {
+    const scan = (text: string) => j(req("/api/shelf/scan", { method: "POST", cookie, json: { text } }));
+    const shelf = async () => j(req("/api/shelf", { cookie }));
+    const before = (await shelf()).spools.length;
+    const box = await scan("6975337030379");
+    expect(box.known).toMatchObject({ code: "40600", name: "Blue", material: "bambu-abs", grams: 1000, spools: 0, builtIn: true });
+    // The 12-digit number on the spool's own label is the same filament.
+    const label = await scan("921087642059");
+    expect(label.known).toMatchObject({ code: "40600", builtIn: true });
+    // It isn't one you named.
+    expect((await shelf()).barcodes.map((b: { text: string }) => b.text)).not.toContain("6975337030379");
+
+    const mine = await j(req("/api/shelf/barcodes", { method: "POST", cookie, json: { text: "6975337030379", code: "33102", grams: 500 } }));
+    const now = await scan("6975337030379");
+    expect(now.known).toMatchObject({ code: "33102", grams: 500 });
+    expect(now.known.builtIn).toBeUndefined();
+    expect((await req("/api/shelf/barcodes", { method: "DELETE", cookie, json: { text: "6975337030379" } })).status).toBe(200);
+    const back = await scan("6975337030379");
+    expect(back.known).toMatchObject({ code: "40600", builtIn: true });
+
+    // A gradient has no color on the shelf: named, asked about, nothing added.
+    const count = (await shelf()).spools.length;
+    expect(await scan("6977252429696")).toEqual({ text: "6977252429696", known: null, spoolId: null, blend: "Bambu PLA Silk Aurora Purple", grams: 1000 });
+    expect((await shelf()).spools.length).toBe(count);
+
+    for (const id of [box.spoolId, label.spoolId, mine.spoolId, now.spoolId, back.spoolId]) expect((await req(`/api/shelf/spools/${id}`, { method: "DELETE", cookie })).status).toBe(200);
+    expect((await shelf()).spools.length).toBe(before);
+  });
+
   it("spools on the way: ordered, changed, ticked off by a scan or by hand, and back when a scan is undone (PARSEC-T-43.2)", async () => {
     const orders = async () => ((await j(req("/api/shelf", { cookie }))).orders as { code: string }[]).map((o) => o.code).sort();
     expect((await req("/api/shelf/orders", { method: "POST", cookie, json: { items: [{ code: "99999", count: 1 }] } })).status).toBe(400);

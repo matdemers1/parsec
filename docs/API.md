@@ -55,9 +55,9 @@ Errors are `{ "error": "what went wrong" }` with a 4xx status. A private project
 | `POST /api/shelf/orders` | `{ items: [{ code, count, grams? }] }`: spools you've ordered. Adding or scanning one of that color ticks it off |
 | `PUT /api/shelf/orders/:code` | `{ count }`: how many of a color are on the way; `0` cancels it |
 | `POST /api/shelf/orders/arrived` | `{ codes? }`: they're here, so each becomes a sealed spool; answers `added` |
-| `POST /api/shelf/scan` | `{ text }`: a scanned barcode. One you've named adds its spool (`known`, `spoolId`); an unknown one comes back with `known: null` |
-| `POST /api/shelf/barcodes` | `{ text, format?, code, grams }`: name a barcode and add the spool it was scanned for. A 12-digit UPC-A is kept as its 13-digit EAN |
-| `DELETE /api/shelf/barcodes` | `{ text }`: forget one, so the next scan asks again |
+| `POST /api/shelf/scan` | `{ text }`: a scanned barcode. One you've named, or else one on the built-in list of Bambu's boxes (`known.builtIn`), adds its spool (`known`, `spoolId`); an unknown one comes back with `known: null`, plus `blend` (its name) and `grams` when it's a gradient or multi-color filament the shelf has no color for |
+| `POST /api/shelf/barcodes` | `{ text, format?, code, grams }`: name a barcode and add the spool it was scanned for. Yours goes before the built-in list. A 12-digit UPC-A is kept as its 13-digit EAN |
+| `DELETE /api/shelf/barcodes` | `{ text }`: forget one you named, so the next scan goes by the built-in list, or asks |
 | `DELETE /api/shelf/spools/:id` | A spool added by mistake; one plates printed from is marked empty instead |
 | `GET /api/common` | Common prints (PARSEC-T-14.3): `threshold` (15 %), your `items` (title, `files`, `pieces`, per-material estimates: `grams`, `hours`, `sliced`, `printers` it fits), every `spools` entry in your AMS units (printer, slot, `percent`, `grams`, filament, `low`, and `comingOut` when the next plate changes material or needs another filament loaded), and common-print `plates` queued or printing |
 | `POST /api/common/items?name=bin.3mf[&title=]` | The model file as the body (.3mf, .stl, .zip): a new common print, sliced for each material, nothing queued. The same file twice is refused |
