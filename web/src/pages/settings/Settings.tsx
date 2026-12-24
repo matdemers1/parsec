@@ -1,5 +1,6 @@
 import { Navigate, useLocation, useParams } from "react-router-dom";
 import { Spinner } from "../../components/bits.tsx";
+import { Hold } from "../../components/Hold.tsx";
 import { LinkTabs, PageHead } from "../../components/ui.tsx";
 import { useSession } from "../../lib/session.tsx";
 import { Connections } from "./Connections.tsx";
@@ -39,7 +40,7 @@ export default function Settings() {
           { to: "/account/connections", label: "Connections" },
         ]}
       />
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">{tab === "security" ? <SignInSettings /> : tab === "connections" ? <Connections /> : <YouSettings />}</div>
+      <Hold name={`tab ${pathname}`}><div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">{tab === "security" ? <SignInSettings /> : tab === "connections" ? <Connections /> : <YouSettings />}</div></Hold>
     </div>
   );
 }

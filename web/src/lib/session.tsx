@@ -1,3 +1,4 @@
+import { forgetShapes } from "./shape.ts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Capabilities, type Permission, type Session } from "./api.ts";
 import { ALL_PERMISSIONS, isAdminPermission } from "../../../src/shared/access.ts";
@@ -19,6 +20,7 @@ export function useSignOut() {
   const qc = useQueryClient();
   return async () => {
     await api("/api/auth/logout", { method: "POST" });
+    forgetShapes();
     await qc.invalidateQueries();
   };
 }

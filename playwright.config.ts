@@ -5,6 +5,7 @@ import { defineConfig, devices } from "@playwright/test";
  * `npm run test:browser` builds the pages first. On a Mac it uses the Chrome that's installed; in CI, Playwright's.
  */
 const PORT = Number(process.env.BROWSER_PORT ?? 8899);
+const EVERY = ["every-page.spec.ts", "refresh.spec.ts"];
 export default defineConfig({
   testDir: "test/browser",
   testMatch: "*.spec.ts",
@@ -17,8 +18,8 @@ export default defineConfig({
   // things, each file in a project of its own. One file by itself: npx playwright test signin --no-deps
   workers: 3,
   projects: [
-    { name: "every page", testMatch: "every-page.spec.ts" },
-    { name: "doing things", testIgnore: "every-page.spec.ts", dependencies: ["every page"] },
+    { name: "every page", testMatch: EVERY },
+    { name: "doing things", testIgnore: EVERY, dependencies: ["every page"] },
   ],
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
   use: { ...devices["Desktop Chrome"], channel: process.env.CI ? undefined : "chrome", baseURL: `http://localhost:${PORT}`, colorScheme: "dark", trace: "retain-on-failure", actionTimeout: 10_000 },

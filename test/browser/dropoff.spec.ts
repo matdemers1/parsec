@@ -1,8 +1,9 @@
 import { devices, expect, test } from "@playwright/test";
-import { owner, problems, solveHumanCheck, stl } from "./helpers.ts";
+import { opensAs, owner, problems, solveHumanCheck, stl } from "./helpers.ts";
 
 test("a friend sends files through a drop-off link, on a phone too, and comes back to see how they're doing", async ({ browser, baseURL }) => {
   const mine = await owner(browser, baseURL!);
+  await mine.addInitScript(opensAs("dark")); // a finished plate's check would open over it
   const p = await mine.newPage();
   await p.goto("/dropoffs");
   await p.getByRole("button", { name: "New link" }).click();

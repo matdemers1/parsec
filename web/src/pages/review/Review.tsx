@@ -128,7 +128,7 @@ function Facts({ draft, plan: p, adding }: { draft: Draft; plan?: DraftPlan; add
   if (!draft.parts.length) return null;
   if (!p)
     return (
-      <p className="wait mt-4 border-t border-edge pt-4 text-sm text-fg-secondary" role="status">
+      <p data-panel="" className="wait mt-4 border-t border-edge pt-4 text-sm text-fg-secondary" role="status">
         Working out its plates and when it would be done
       </p>
     );

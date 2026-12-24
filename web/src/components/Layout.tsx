@@ -12,6 +12,8 @@ import { seesAdmin, useSession } from "../lib/session.tsx";
 import { useToday } from "../lib/today.ts";
 import { AccountButton, Avatar, useWho } from "./Account.tsx";
 import { Empty, Spinner } from "./bits.tsx";
+import { Hold, ShapeOf } from "./Hold.tsx";
+import { shapeOf } from "../lib/shape.ts";
 import { Dialog, dialogOpen } from "./dialog.tsx";
 import { needsYou, PrintersPanel, RailCards, usePrinterCards } from "./PrinterCards.tsx";
 import { Icon, type IconName } from "./icons.tsx";
@@ -263,7 +265,9 @@ function AppShell() {
   return (
     <div className="min-h-screen lg:flex">
       <aside aria-label="Menu" className={`sticky top-0 z-30 hidden h-screen shrink-0 lg:block ${rail ? "w-[76px]" : "w-[248px]"}`}>
-        <Sidebar rail={rail} onRail={toggleRail} onFind={() => setFinding(true)} />
+        <Hold name={sideName(rail)} until="side" quiet className="h-full">
+          <Sidebar rail={rail} onRail={toggleRail} onFind={() => setFinding(true)} />
+        </Hold>
       </aside>
       <div className="min-w-0 flex-1 pb-24 lg:pb-10">
         <header className="flex items-center gap-1 px-4 pb-1 pt-[max(0.75rem,env(safe-area-inset-top))] lg:hidden">
@@ -279,32 +283,40 @@ function AppShell() {
             {waiting > 0 && <span className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-accent-ginger ring-2 ring-surface-canvas" />}
           </Link>
         </header>
-        <div className="space-y-2 px-4 pt-2 empty:hidden lg:pl-5 lg:pr-9 lg:pt-4">
-          {session?.maintenance && (
-            <Notice>
-              <b className="font-semibold">{BRAND.name} is in maintenance.</b> {session.maintenance.message || "You can look around; changes wait until it's back."}
-              {can("admin.system") && (
-                <>
-                  {" "}
-                  <Link className="font-semibold underline" to="/admin/server#maintenance">
-                    Maintenance
-                  </Link>
-                </>
-              )}
-            </Notice>
-          )}
-          {session && session.hasPassword && !session.totpEnrolled && (
-            <Notice>
-              {session.twoFactorDue ? `Two-step sign-in is required from ${new Date(session.twoFactorDue).toLocaleDateString()}.` : "Two-step sign-in isn't on yet."}{" "}
-              <Link className="font-semibold underline" to="/account/security">
-                Set up an authenticator
-              </Link>
-            </Notice>
-          )}
-          <CheckInBanner />
-        </div>
-        <main className="mx-auto max-w-[1240px] px-4 py-5 lg:pb-10 lg:pl-5 lg:pr-9 lg:pt-8">
-          <ErrorBoundary resetKey={loc.pathname}><Suspense fallback={<Spinner />}><Outlet /></Suspense></ErrorBoundary>
+        <Hold name="notices" quiet>
+          <div className={NOTICES}>
+            {session?.maintenance && (
+              <Notice>
+                <b className="font-semibold">{BRAND.name} is in maintenance.</b> {session.maintenance.message || "You can look around; changes wait until it's back."}
+                {can("admin.system") && (
+                  <>
+                    {" "}
+                    <Link className="font-semibold underline" to="/admin/server#maintenance">
+                      Maintenance
+                    </Link>
+                  </>
+                )}
+              </Notice>
+            )}
+            {session && session.hasPassword && !session.totpEnrolled && (
+              <Notice>
+                {session.twoFactorDue ? `Two-step sign-in is required from ${new Date(session.twoFactorDue).toLocaleDateString()}.` : "Two-step sign-in isn't on yet."}{" "}
+                <Link className="font-semibold underline" to="/account/security">
+                  Set up an authenticator
+                </Link>
+              </Notice>
+            )}
+            <CheckInBanner />
+          </div>
+        </Hold>
+        <main className={MAIN}>
+          <Hold name={pageName(loc)} until={frameOf(loc.pathname)}>
+            <ErrorBoundary resetKey={loc.pathname}>
+              <Suspense fallback={<Spinner />}>
+                <Outlet />
+              </Suspense>
+            </ErrorBoundary>
+          </Hold>
         </main>
       </div>
       <TabBar />
@@ -330,25 +342,41 @@ function TabBar() {
   const tabs: NavItem[] = [nav[0], ...(printers ? ([{ to: "/printers", label: "Printers", icon: "printer", also: ["/schedule"] }] as NavItem[]) : []), ...nav.slice(1, 3)];
   const on = (t: NavItem) => (t.end ? pathname === t.to : pathname.startsWith(t.to) || !!t.also?.some((a) => pathname.startsWith(a)));
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 flex bg-surface-canvas/95 pb-[max(0.35rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden" aria-label="Main">
-      {tabs.map((t) => {
-        const dot = t.to === "/printers" ? cards?.some(needsYou) : t.to === "/" ? now > 0 : false;
-        return (
-          <Link key={t.to} to={t.to} className={`flex flex-1 flex-col items-center gap-1 pb-1.5 pt-2.5 text-[11px] font-medium ${on(t) ? "font-semibold text-fg" : "text-fg-muted"}`} aria-current={on(t) ? "page" : undefined}>
-            <span className="relative">
-              <Icon name={t.icon} className="h-[22px] w-[22px]" />
-              {dot && <span className="absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full bg-status-warn ring-2 ring-surface-canvas" aria-label="needs you" />}
-            </span>
-            {t.label}
-          </Link>
-        );
-      })}
+    <nav className={TABS} aria-label="Main">
+      <Hold name="tabs" until="tabs" quiet>
+        <div className="flex">
+          {tabs.map((t) => {
+            const dot = t.to === "/printers" ? cards?.some(needsYou) : t.to === "/" ? now > 0 : false;
+            return (
+              <Link key={t.to} to={t.to} className={`flex flex-1 flex-col items-center gap-1 pb-1.5 pt-2.5 text-[11px] font-medium ${on(t) ? "font-semibold text-fg" : "text-fg-muted"}`} aria-current={on(t) ? "page" : undefined}>
+                <span className="relative">
+                  <Icon name={t.icon} className="h-[22px] w-[22px]" />
+                  {dot && <span className="absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full bg-status-warn ring-2 ring-surface-canvas" aria-label="needs you" />}
+                </span>
+                {t.label}
+              </Link>
+            );
+          })}
+        </div>
+      </Hold>
     </nav>
   );
 }
 
+const NOTICES = "space-y-2 px-4 pt-2 empty:hidden lg:pl-5 lg:pr-9 lg:pt-4";
+const MAIN = "mx-auto max-w-[1240px] px-4 py-5 lg:pb-10 lg:pl-5 lg:pr-9 lg:pt-8";
+const TABS = "fixed inset-x-0 bottom-0 z-40 bg-surface-canvas/95 pb-[max(0.35rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden";
+const sideName = (rail: boolean) => (rail ? "side narrow" : "side");
+/** What a page's shape is kept under: its address, with the tab or view it's on. */
+const pageName = ({ pathname, search }: { pathname: string; search: string }) => {
+  const q = new URLSearchParams(search);
+  return pathname + ["tab", "view"].map((k) => (q.get(k) ? `?${k}=${q.get(k)}` : "")).join("");
+};
+/** Pages that share a heading and tabs, which stay put as you go from one to the next: those hold only what's under them. */
+const frameOf = (path: string) => /^\/p\/[^/]+(?=(\/(queues|parts|stock|log|build|steps))?\/?$)/.exec(path)?.[0] ?? /^\/admin(?=\/|$)/.exec(path)?.[0] ?? /^\/account(?=(\/(security|connections))?$)/.exec(path)?.[0] ?? path;
+
 /** Signed out, on a public project's pages: no workshop, just the project and a way to sign in. */
-function PublicShell() {
+function PublicShell({ waiting }: { waiting?: boolean }) {
   const loc = useLocation();
   return (
     <div className="min-h-screen">
@@ -364,12 +392,49 @@ function PublicShell() {
         </Link>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
-        <ErrorBoundary resetKey={loc.pathname}>
-          <Suspense fallback={<Spinner />}>
-            <Outlet />
-          </Suspense>
-        </ErrorBoundary>
+        {waiting ? (
+          <ShapeOf name={`public ${pageName(loc)}`} />
+        ) : (
+          <Hold name={`public ${pageName(loc)}`} until={frameOf(loc.pathname)}>
+            <ErrorBoundary resetKey={loc.pathname}>
+              <Suspense fallback={<Spinner />}>
+                <Outlet />
+              </Suspense>
+            </ErrorBoundary>
+          </Hold>
+        )}
       </main>
+    </div>
+  );
+}
+
+/**
+ * Until we know who you are: the frame you had last time, in the same places. Someone who wasn't signed in here gets an
+ * empty page for that moment, or a public project's frame.
+ */
+function Opening() {
+  const loc = useLocation();
+  const rail = readRail();
+  if (!shapeOf(sideName(rail)) && !shapeOf("notices")) return loc.pathname.startsWith("/p/") ? <PublicShell waiting /> : null;
+  return (
+    <div className="min-h-screen lg:flex">
+      <aside className={`sticky top-0 hidden h-screen shrink-0 lg:block ${rail ? "w-[76px]" : "w-[248px]"}`}>
+        <ShapeOf name={sideName(rail)} quiet />
+      </aside>
+      <div className="min-w-0 flex-1 pb-24 lg:pb-10">
+        <header className="flex items-center gap-2.5 px-4 pb-1 pt-[max(0.75rem,env(safe-area-inset-top))] lg:hidden">
+          <Logo className="h-7 w-7" />
+          <span className="mr-auto font-bold">{BRAND.name}</span>
+          <span className="m-1 h-8 w-8 rounded-full bg-surface-raised" />
+        </header>
+        <ShapeOf name="notices" quiet />
+        <main className={MAIN}>
+          <ShapeOf name={pageName(loc)} />
+        </main>
+      </div>
+      <div className={TABS}>
+        <ShapeOf name="tabs" quiet />
+      </div>
     </div>
   );
 }
@@ -383,7 +448,7 @@ export function Layout() {
   const { session, signedIn, loading } = useSession();
   const loc = useLocation();
   useMaterials(); // fills the material names materialLabel reads anywhere (PARSEC-T-22.2)
-  if (loading) return null;
+  if (loading) return <Opening />;
   // Nothing else works until it's set up, so nothing else is shown.
   if (twoStepOverdue(session)) return <Navigate replace to="/two-step" />;
   if (signedIn)

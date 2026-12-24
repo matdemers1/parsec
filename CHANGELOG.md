@@ -7,6 +7,15 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.22.1 — 2026-12-23
+
+### Fixed
+
+- **Pages hold still when you refresh.** Cards no longer jump around while a page loads: gray shapes stand where
+  everything was the last time you had that page open, and the finished page takes their place in one go. That goes for
+  the sidebar's printers and the notices at the top too, on a computer and on a phone. The first time you open a page in
+  a browser it still shows a plain placeholder.
+
 ## 1.22.0 — 2026-12-23
 
 The whole app, redrawn. Everything you could do before is still here, and old links and bookmarks lead to where

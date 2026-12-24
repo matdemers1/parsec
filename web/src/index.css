@@ -249,6 +249,9 @@ body { font-family: "IBM Plex Sans", system-ui, sans-serif; -webkit-tap-highligh
   /* A filament's colour keeps its edge on any surface: black on dark, white on light. */
   .filament-edge { box-shadow: inset 0 0 0 1px rgb(var(--filament-line)); }
 
+  /* A page's own shape while it loads (components/Hold.tsx); after the first page, only if it takes a moment. */
+  .shape-in { animation: wait 1.6s ease-in-out infinite; }
+  .shape-late { animation: appear 0.15s 0.15s backwards; }
   .wait { animation: appear 0.2s 0.2s backwards, wait 1.6s ease-in-out 0.4s infinite; }
 
   @media (pointer: coarse) {

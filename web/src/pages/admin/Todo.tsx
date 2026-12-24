@@ -139,7 +139,7 @@ export function Todo() {
     );
 
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       <div className={`min-h-[27px] flex-wrap items-center gap-2 ${chosen.length ? "flex" : nothing ? "hidden" : "hidden lg:flex"}`}>
         {chosen.length > 0 && (
           <>

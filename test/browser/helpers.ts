@@ -81,7 +81,7 @@ export async function settled(page: Page): Promise<boolean> {
         // Else Chrome paints the page first and a loaded picture a moment later.
         if (m.decoding !== "sync") m.decoding = "sync";
       }
-      const busy = !document.getElementById("root")?.childElementCount || document.fonts.status !== "loaded" || document.querySelector(".wait, .animate-pulse, .animate-spin") || [...document.images].some((m) => !m.complete);
+      const busy = !document.getElementById("root")?.childElementCount || document.fonts.status !== "loaded" || document.querySelector(".wait, .shape, .animate-pulse, .animate-spin") || [...document.images].some((m) => !m.complete);
       return busy ? "" : document.body.innerHTML.length + " " + document.documentElement.scrollHeight + " " + document.images.length;
     })()`);
     same = is && is === was && now.size === 0 ? same + 1 : 0;

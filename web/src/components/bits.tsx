@@ -103,7 +103,7 @@ export function LoadError({ what, error, retry, inline }: { what: string; error:
 export function Spinner({ inline }: { inline?: boolean }) {
   const bar = (w: string, h = "h-4") => <div className={`${h} ${w} rounded-md bg-surface-control`} />;
   return (
-    <div role="status" className={`wait space-y-3 ${inline ? "p-5" : "py-2"}`}>
+    <div role="status" data-panel={inline ? "" : undefined} className={`wait space-y-3 ${inline ? "p-5" : "py-2"}`}>
       <span className="sr-only">Loading…</span>
       {!inline && bar("w-48", "h-7")}
       {bar(inline ? "w-2/3" : "w-full", inline ? "h-4" : "h-28")}

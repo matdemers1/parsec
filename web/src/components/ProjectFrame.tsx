@@ -11,8 +11,8 @@ import { useToast } from "../lib/toast.tsx";
 import { useWorkspace } from "../lib/workspace.ts";
 import { Bar, Spinner } from "./bits.tsx";
 import { Dialog, DialogActions, Menu, MenuItem, Switch } from "./dialog.tsx";
+import { Hold } from "./Hold.tsx";
 import { Icon } from "./icons.tsx";
-
 import { Road } from "./Road.tsx";
 import { ReplanDialog, useNextPlate } from "./plates.tsx";
 import { usePatchProject } from "./projectFields.tsx";
@@ -63,9 +63,11 @@ export function ProjectFrame() {
     return (
       <div>
         <VisitorHead road={r} />
-        <Suspense fallback={<Spinner />}>
-          <Outlet />
-        </Suspense>
+        <Hold name={`tab ${pathname}`}>
+          <Suspense fallback={<Spinner />}>
+            <Outlet />
+          </Suspense>
+        </Hold>
         {falcon && <p className="pt-8 text-xs text-fg-secondary">A personal build log. Part renders are made from the STL files; no logos or booklet pages are shown publicly. Not affiliated with any toy company or film studio.</p>}
       </div>
     );
@@ -162,9 +164,11 @@ export function ProjectFrame() {
         </div>
       )}
       <LitContext.Provider value={setLit}>
-        <Suspense fallback={<Spinner />}>
-          <Outlet />
-        </Suspense>
+        <Hold name={`tab ${pathname}`}>
+          <Suspense fallback={<Spinner />}>
+            <Outlet />
+          </Suspense>
+        </Hold>
       </LitContext.Provider>
       {falcon && <p className="pt-8 text-xs text-fg-muted">A personal build log. Part renders are made from the STL files; no logos or booklet pages are shown publicly. Not affiliated with any toy company or film studio.</p>}
       {sharing && <ShareProgress onClose={() => setSharing(false)} />}

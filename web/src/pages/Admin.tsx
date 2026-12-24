@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Navigate, NavLink, useLocation, useParams } from "react-router-dom";
 import { Empty, Spinner } from "../components/bits.tsx";
+import { Hold } from "../components/Hold.tsx";
 import { Icon } from "../components/Layout.tsx";
 import { TabStrip } from "../components/ui.tsx";
 import { useUsers } from "../lib/adminUsers.ts";
@@ -127,7 +128,7 @@ export default function Admin() {
           </button>
         </div>
       </header>
-      {here.page()}
+      <Hold name={`tab ${loc.pathname}`}>{here.page()}</Hold>
     </div>
   );
 }
