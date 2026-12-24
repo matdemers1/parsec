@@ -147,7 +147,7 @@ export function ProjectFrame() {
                 )}
               </>
             ) : (
-              <div className="flex min-h-[64px] flex-wrap items-center gap-3">
+              <div className={`flex min-h-[64px] flex-wrap items-center gap-3 ${r || road.isError ? "" : "wait"}`}>
                 <p className="min-w-0 flex-1 text-[15px] text-fg-secondary">{r ? "Nothing to print yet." : road.isError ? "Couldn't load the progress." : " "}</p>
                 {r && canEdit && !falcon && (
                   <Link className="btn-primary" to={to("/import")}>

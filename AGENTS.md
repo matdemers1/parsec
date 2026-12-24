@@ -161,8 +161,8 @@ no entry.
   Use the shared pieces rather than drawing your own:
   - `components/bits.tsx`: `if (!q.data) return <Loading q={q} what="the plates" />` covers loading and failure (add
     `inline` in a panel; `q` can be a list); `Empty` (title, one sentence, one action) when there's nothing yet.
-  - `components/Hold.tsx`: every page in the app's frame is inside a `Hold`. Until its first answers are in (at most
-    1.2 s for the slow ones) it shows the page's shape from last time, which `lib/shape.ts` measures from the finished
+  - `components/Hold.tsx`: every page in the app's frame is inside a `Hold`. Until its first answers are in (it stops
+    waiting 1.2 s after the last one came) it shows the page's shape from last time, which `lib/shape.ts` measures from the finished
     page and keeps in the browser, so there are no skeletons to draw or keep up to date. A frame that stays while what's
     under it changes (a project's tabs, Admin, Settings) has a second `Hold` inside, and its paths go in `frameOf`
     (`Layout.tsx`). `test/browser/refresh.spec.ts` fails when anything jumps on a refresh. A `.wait` that can last (work

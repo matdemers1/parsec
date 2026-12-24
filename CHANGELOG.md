@@ -7,6 +7,13 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.23.1 — 2026-12-23
+
+### Fixed
+
+- **Pages hold still on a slow connection too.** A page now waits as long as its answers keep coming in, where it used
+  to show after about a second whatever was still missing, and a project's progress bar could then push the rest down.
+
 ## 1.23.0 — 2026-12-23
 
 ### New

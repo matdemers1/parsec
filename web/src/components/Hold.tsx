@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { keepShape, shapeOf, type Shape } from "../lib/shape.ts";
 import { Spinner } from "./bits.tsx";
 
-/** Past this, what's there is shown and the slow part keeps its own placeholder. */
+/** No answer came for this long: what's there is shown, and the slow part keeps its own placeholder. */
 const LONG_ENOUGH = 1200;
 /** Nothing has been shown yet: placeholders come at once. Later a quick page shouldn't flash them. */
 let opening = true;
@@ -33,11 +33,15 @@ export function ShapeOf({ name, quiet }: { name: string; quiet?: boolean }) {
   );
 }
 
-/** Still waiting for its first answers: any query nobody has an answer to, or a placeholder of the page's own. */
-function busy(qc: QueryClient, el: HTMLElement, long: boolean) {
+/**
+ * What it's still waiting for. `page`: a placeholder of the page's own, so there's nothing to show yet. `part`: any
+ * question nobody has an answer to, or a panel's placeholder. `now` changes whenever an answer comes or a question goes.
+ */
+function waiting(qc: QueryClient, el: HTMLElement) {
   const own = [...el.querySelectorAll<HTMLElement>(".wait")].filter((w) => !w.closest(".shape"));
-  if (own.some((w) => !long || w.dataset.panel === undefined)) return true;
-  return !long && qc.getQueryCache().getAll().some((q) => q.state.status === "pending" && q.state.fetchStatus !== "paused" && (q.state.fetchStatus === "fetching" || (q.options as { enabled?: unknown }).enabled !== false) && (q.getObserversCount() > 0 || q.state.fetchStatus === "fetching"));
+  const all = qc.getQueryCache().getAll();
+  const asked = all.filter((q) => q.state.status === "pending" && q.state.fetchStatus !== "paused" && (q.state.fetchStatus === "fetching" || ((q.options as { enabled?: unknown }).enabled !== false && q.getObserversCount() > 0))).length;
+  return { page: own.some((w) => w.dataset.panel === undefined), part: asked > 0 || own.length > 0, now: `${all.length} ${asked} ${own.length}` };
 }
 
 /**
@@ -52,14 +56,17 @@ export function Hold({ name, until = name, quiet, className = "", children }: { 
   const ready = shown === until;
 
   useLayoutEffect(() => {
-    const start = performance.now();
     // Everything was here already: no placeholder for even a frame.
-    if (!opening && !busy(qc, ref.current!, false)) return setShown(until);
-    let calm = 0;
+    if (!opening && !waiting(qc, ref.current!).part) return setShown(until);
+    let calm = 0, was = "", since = performance.now();
     const t = setInterval(() => {
       if (!ref.current) return;
+      const is = waiting(qc, ref.current);
+      // On a slow line answers trickle in: as long as they do, it waits.
+      if (is.page || is.now !== was) since = performance.now();
+      was = is.now;
       // Twice in a row: one answer often asks the next question.
-      calm = busy(qc, ref.current, performance.now() - start > LONG_ENOUGH) ? 0 : calm + 1;
+      calm = is.page || (is.part && performance.now() - since < LONG_ENOUGH) ? 0 : calm + 1;
       if (calm < 2) return;
       clearInterval(t);
       opening = false;
@@ -73,8 +80,9 @@ export function Hold({ name, until = name, quiet, className = "", children }: { 
     let tries = 0;
     const t = setInterval(() => {
       const el = ref.current;
-      if (!el || ++tries > 20) return clearInterval(t);
-      if (document.hidden || el.querySelector(".wait, .shape")) return;
+      if (!el || ++tries > 50) return clearInterval(t);
+      // Only ever a finished page: half of one would be the next refresh's jump.
+      if (document.hidden || el.querySelector(".wait, .shape") || waiting(qc, el).part) return;
       clearInterval(t);
       keepShape(name, el);
     }, 600);
@@ -82,7 +90,7 @@ export function Hold({ name, until = name, quiet, className = "", children }: { 
     let later: ReturnType<typeof setTimeout>;
     const resized = () => {
       clearTimeout(later);
-      later = setTimeout(() => ref.current && keepShape(name, ref.current), 500);
+      later = setTimeout(() => ref.current && !waiting(qc, ref.current).part && keepShape(name, ref.current), 500);
     };
     addEventListener("resize", resized);
     return () => {
@@ -90,7 +98,7 @@ export function Hold({ name, until = name, quiet, className = "", children }: { 
       clearTimeout(later);
       removeEventListener("resize", resized);
     };
-  }, [name, ready]);
+  }, [qc, name, ready]);
 
   return (
     <div className={`${className} ${ready ? "" : "relative overflow-clip"}`}>
