@@ -43,7 +43,8 @@ for (const [look, viewport] of Object.entries(LOOKS))
         if (kb > BUDGET_KB) wrong.push(`${n}: ${Math.round(kb)} KB of scripts and styles, the budget is ${BUDGET_KB}`);
         const over = await page.evaluate<number>(`document.documentElement.scrollWidth - innerWidth`);
         if (over > 1) wrong.push(`${n}: ${over}px wider than the screen`);
-        const text = await page.locator("body").innerText();
+        // The start of an API token is random, and now and then reads like one of these.
+        const text = (await page.locator("body").innerText()).replace(/pst_[\w-]+/g, "");
         const line = text.split("\n").find((l) => INTERNAL.test(l));
         if (line) wrong.push(`${n}: internal wording: ${line.slice(0, 120)}`);
         await page.addScriptTag({ path: AXE });
