@@ -10,6 +10,9 @@ services:
       POSTGRES_DB: parsec
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
     command: ["postgres", "-c", "shared_buffers=128MB", "-c", "work_mem=16MB"]
+    # When the server is busy with other containers, pages come first: 4 times the usual share of the processor (1024) for
+    # what a page waits on. It takes nothing while there's processor to spare.
+    cpu_shares: 4096
     volumes:
       - ${PGDATA_DIR:-/DATA/AppData/parsec/pgdata}:/var/lib/postgresql/data
     healthcheck:
@@ -77,7 +80,9 @@ services:
     extra_hosts:
       - "bark.lab.d3cloud.io:172.16.41.1"
     # 1 GB since PARSEC-T-6.4: importing a Bambu project thins a 3-million-triangle sculpt in memory (~550 MB at peak).
-    mem_limit: 1g
+    # 1.5 GB since 1.24: a plate's 3MF can now be made at the same moment, on a thread of its own (src/work/offThread.ts).
+    mem_limit: 1536m
+    cpu_shares: 4096
 
   # One-off heavy jobs with more room than the app: indexing a model library holds whole 300 MB meshes in memory.
   #   docker compose --profile tools run --rm tools node dist/cli.js library index <slug>
@@ -86,6 +91,7 @@ services:
     profiles: [tools]
     restart: "no"
     mem_limit: 3g
+    cpu_shares: 1024
     # For restores (docs/RESTORE.md): the backups, and their password.
     environment:
       BACKUP_DIR: /backups
@@ -172,6 +178,7 @@ services:
     depends_on: [app]
     profiles: [tunnel]
     mem_limit: 128m
+    cpu_shares: 4096
 
 networks:
   slicing:

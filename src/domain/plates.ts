@@ -1,13 +1,13 @@
 import type { Sql } from "../db/index.ts";
 import { bbox, place, problems, rectPoly, type Poly, type Problem } from "../shared/geom.ts";
 import { stlPath } from "./assets.ts";
-import { footprintCached } from "./footprint.ts";
+import { footprintCached } from "./footprintCache.ts";
 import { RasterNest } from "./nest.ts";
 import { centreNested, NEST_RES, type LayoutItem } from "./planner.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { ConflictError, projectModel, type PlateRow } from "./service.ts";
 import { outside, reachOf, towerSpot, type Span } from "./settings.ts";
-import { fitKey, fitMesh, readStl, type Down, type FitScale, type FitZones } from "./stl.ts";
+import { type Down, type FitScale, type FitZones } from "./stl.ts";
 
 /**
  * Editing plates by hand (PARSEC-T-8.2, PARSEC-T-8.3): rearrange a plate's pieces, move some to another plate or a
@@ -44,7 +44,7 @@ export async function footprints(sql: Sql, project: Project, pairs: { elem: stri
     }
     const src = r && stlPath(dirs.files, r.stl);
     if (!r || !src) throw new NotFound(`no STL for ${elem}`);
-    out.set(k, footprintCached(dirs.data, elem, down, fitKey(r.fit_scale, r.fit_zones), () => fitMesh(readStl(src), r.fit_scale, r.fit_zones)));
+    out.set(k, await footprintCached(dirs.data, elem, down, src, r.fit_scale, r.fit_zones));
   }
   return out;
 }

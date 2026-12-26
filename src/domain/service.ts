@@ -3,20 +3,20 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
 import { proposeMapping, spoolsFor, type Filament } from "./colours.ts";
-import { loadParts, totals, type PartView } from "./model.ts";
-import { filamentSwaps, plan, type LayoutItem } from "./planner.ts";
+import { buildParts, loadParts, partRows, totals, type PartView } from "./model.ts";
+import { filamentSwaps, type LayoutItem } from "./planner.ts";
 import { chargePlate, unchargePlate } from "./shelf.ts";
-import { getSettings, projectPrinters, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
+import { getSettings, printersOf, projectPrinters, withDefaults, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { ensureSlices, sliceSeedDir } from "./slicing.ts";
 import { cannotPrint } from "./bambuProfiles.ts";
 import { colourDistance } from "../shared/colour.ts";
 import type { Poly } from "../shared/geom.ts";
 import { attachNeeds, stageReport } from "./steps.ts";
 import { stlPath } from "./assets.ts";
-import { footprintCached } from "./footprint.ts";
+import { offThread } from "../work/offThread.ts";
+import { footprintCached } from "./footprintCache.ts";
 import { DEFAULT_MATERIAL, MATERIALS, bambuColourLists, ensureColour, hasBambuColours, isLegacy, knownMaterial, materialFilaments, materialName, sameColour, type Material } from "./materials.ts";
 import { Forbidden, NotFound, projectById, projectDirs } from "./projects.ts";
-import { fitKey, fitMesh, readStl } from "./stl.ts";
 import { BRAND } from "../brand.ts";
 import { registerWork, registerWorkError, runWork } from "../work/jobs.ts";
 
@@ -127,14 +127,19 @@ export async function colourMap(sql: Sql, projectId: number): Promise<Map<string
  * Settings, printers and parts of a project, everything derived from the current settings. Generic projects build in
  * step order (PARSEC-T-7.3); `stepAt` maps a planner rank back to its step.
  */
-export async function projectModel(sql: Sql, projectId: number, trying?: Partial<Settings>): Promise<{ s: Settings; printers: PrinterProfile[]; parts: PartView[]; stepAt: (number | null)[] }> {
+export async function projectModel(
+  sql: Sql,
+  projectId: number,
   // `trying`: settings somebody is looking at before saving them.
-  const s = { ...(await getSettings(sql, projectId)), ...trying };
-  const printers = await projectPrinters(sql, projectId);
+  trying?: Partial<Settings>,
+  // `outlines: false` for a page that only lists the parts: reading every outline from disk is slow on a big project.
+  opts: { outlines?: boolean } = {},
+): Promise<{ s: Settings; printers: PrinterProfile[]; parts: PartView[]; stepAt: (number | null)[] }> {
+  const [saved, printers, [{ kind }]] = await Promise.all([getSettings(sql, projectId), projectPrinters(sql, projectId), sql<{ kind: string }[]>`select kind from projects where id = ${projectId}`]);
+  const s = { ...saved, ...trying };
   const parts = await loadParts(sql, projectId, s, printers);
-  const [{ kind }] = await sql<{ kind: string }[]>`select kind from projects where id = ${projectId}`;
   const stepAt = kind === "falcon" ? [] : await attachNeeds(sql, projectId, parts);
-  if (s.nesting === "outline") await attachOutlines(sql, projectId, parts);
+  if (s.nesting === "outline" && opts.outlines !== false) await attachOutlines(sql, projectId, parts);
   return { s, printers, parts, stepAt };
 }
 
@@ -156,7 +161,7 @@ export async function attachOutlines(sql: Sql, projectId: number, parts: PartVie
     }
     const src = stlPath(dirs.files, p.stl);
     if (!src) continue;
-    p.outline = footprintCached(dirs.data, p.elem, p.down, fitKey(p.fitScale, p.fitZones), () => fitMesh(readStl(src), p.fitScale, p.fitZones));
+    p.outline = await footprintCached(dirs.data, p.elem, p.down, src, p.fitScale, p.fitZones);
   }
 }
 
@@ -286,7 +291,7 @@ async function planKept(t: Sql, projectId: number, s: Settings, printers: Printe
   for (const [id, hours] of await focusHours(t, projectId, active)) startHours.set(id, (startHours.get(id) ?? 0) + hours);
   const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
   const result = active.length
-    ? plan({ parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
+    ? await offThread("plan", null, { parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
     : { plates: [], needsSplit: printers.length ? [] : parts, waiting: printers.length ? parts : [], hours: new Map<number, number>() };
   return { result, ahead };
 }
@@ -487,21 +492,24 @@ export async function pendingCheckIns(sql: Sql, userId: string) {
 
 /** Done counts per element, less the pieces being reprinted. */
 export async function printedByElem(sql: Sql, projectId: number): Promise<Map<string, number>> {
-  const rows = await sql<{ elem: string; n: number }[]>`
-    select i.elem, sum(i.count - i.scrapped)::int as n from plate_items i join plates p on p.id = i.plate_id
-    where p.project_id = ${projectId} and p.status = 'done' group by i.elem`;
-  return new Map(rows.map((r) => [r.elem, r.n]));
+  return (await printedIn(sql, [projectId])).get(projectId) ?? new Map();
 }
+
+async function printedIn(sql: Sql, projectIds: number[]): Promise<Map<number, Map<string, number>>> {
+  const rows = await sql<{ project_id: number; elem: string; n: number }[]>`
+    select p.project_id, i.elem, sum(i.count - i.scrapped)::int as n from plate_items i join plates p on p.id = i.plate_id
+    where p.project_id = any(${projectIds}::int[]) and p.status = 'done' group by p.project_id, i.elem`;
+  return new Map([...Map.groupBy(rows, (r) => r.project_id)].map(([id, l]) => [id, new Map(l.map((r) => [r.elem, r.n]))]));
+}
+
+/** A printer's finished plates of one project: how many, their estimated seconds, and the seconds they were spread over. */
+type DoneSpan = { n: number; est: number; span: number };
 
 /**
  * Share of wall-clock time printers actually print, learned from done plates once there are a few (PARSEC-T-1.6).
  * Per printer: estimated hours of done plates over the hours between its first start and last finish.
  */
-export async function learnedUtilisation(sql: Sql, projectId: number, fallback: number): Promise<{ value: number; learned: boolean }> {
-  const rows = await sql<{ n: number; est: number; span: number }[]>`
-    select count(*)::int as n, sum(seconds)::float as est,
-      extract(epoch from (max(done_at) - min(started_at)))::float as span
-    from plates where project_id = ${projectId} and status = 'done' and started_at is not null group by printer_id`;
+function utilisationFrom(rows: DoneSpan[], fallback: number): { value: number; learned: boolean } {
   let est = 0, span = 0, n = 0;
   for (const r of rows) {
     if (r.span > 0) {
@@ -516,24 +524,112 @@ export async function learnedUtilisation(sql: Sql, projectId: number, fallback: 
 
 type Agg = { n: number; seconds: number; grams: number };
 
-export async function overview(sql: Sql, projectId: number) {
-  const { s, printers: profiles, parts } = await projectModel(sql, projectId);
-  const t = totals(parts);
-  const printed = await printedByElem(sql, projectId);
-  const map = await colourMap(sql, projectId);
-  const filaments = new Map((await sql<Filament[]>`select code, name, hex from filaments`).map((f) => [f.code, f]));
-  const material = (await projectById(sql, projectId))?.material ?? DEFAULT_MATERIAL;
-  const legoHex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${projectId}`).map((r) => [r.lego, r.lego_hex]));
+/**
+ * What an overview is worked out from, for several projects in the same few queries. The pages that plan the whole
+ * workshop need every project's, and asking project by project took hundreds of round trips to the database.
+ */
+async function overviewBasis(sql: Sql, projectIds: number[]) {
+  const [projects, printers, { rows, slices }, printed, plates, spans] = await Promise.all([
+    sql<{ id: number; settings: Record<string, unknown>; material: Material }[]>`select id, settings, material from projects where id = any(${projectIds}::int[])`,
+    printersOf(sql, projectIds),
+    partRows(sql, projectIds),
+    printedIn(sql, projectIds),
+    sql<{ project_id: number; printer_id: number; status: string; n: number; seconds: number; grams: number }[]>`
+      select project_id, printer_id, status, count(*)::int as n, coalesce(sum(seconds), 0)::float as seconds, coalesce(sum(grams), 0)::float as grams
+      from plates where project_id = any(${projectIds}::int[]) group by project_id, printer_id, status`,
+    sql<(DoneSpan & { project_id: number })[]>`
+      select project_id, count(*)::int as n, sum(seconds)::float as est, extract(epoch from (max(done_at) - min(started_at)))::float as span
+      from plates where project_id = any(${projectIds}::int[]) and status = 'done' and started_at is not null group by project_id, printer_id`,
+  ]);
+  const zero: Agg = { n: 0, seconds: 0, grams: 0 };
+  return new Map(
+    projects.map((project) => {
+      const id = project.id, material = project.material ?? DEFAULT_MATERIAL;
+      const s = withDefaults(project.settings ?? {});
+      const profiles = printers.get(id) ?? [];
+      const parts = buildParts(rows.get(id) ?? [], slices.get(id) ?? [], s, profiles, project.material);
+      const done = printed.get(id) ?? new Map<string, number>();
+      const t = totals(parts);
+      let pieces = 0, gramsDone = 0;
+      for (const p of parts) {
+        const d = Math.min(done.get(p.elem) ?? 0, p.qty);
+        pieces += d;
+        gramsDone += d * p.est.grams;
+      }
+      const at = plates.filter((r) => r.project_id === id);
+      const pr = profiles.map((pr) => {
+        const get = (st: string): Agg => {
+          const r = at.find((r) => r.printer_id === pr.id && r.status === st);
+          if (!r) return zero;
+          const { project_id: _, ...agg } = r;
+          return agg;
+        };
+        return {
+          id: pr.id,
+          code: pr.code,
+          name: pr.name,
+          model: pr.model,
+          bed: pr.bed,
+          exclude: pr.exclude,
+          nozzle: pr.nozzle,
+          nozzleType: pr.nozzleType ?? null,
+          paused: pr.paused ?? false,
+          // Why it can't print this project's filament (PARSEC-T-22.3); null when it can.
+          unable: cannotPrint(sliceSeedDir(), pr, material),
+          queued: get("queued"),
+          printing: get("printing"),
+          done: get("done"),
+        };
+      });
+      const util = utilisationFrom(spans.filter((r) => r.project_id === id), s.utilisation);
+      const remHours = Math.max(0, ...pr.map((x) => (x.queued.seconds + x.printing.seconds) / 3600));
+      const etaDays = remHours / 24 / util.value;
+      const glance = {
+        settings: s,
+        material: { id: material, name: materialName(material) },
+        totals: t,
+        progress: {
+          pieces,
+          of: t.pieces,
+          printable: t.printablePieces,
+          percent: t.pieces ? (100 * pieces) / t.pieces : 0,
+          gramsDone,
+          gramsTotal: t.grams.mix,
+        },
+        eta: { days: etaDays, date: new Date(Date.now() + etaDays * 86400_000).toISOString(), utilisation: util.value, learned: util.learned, remainingPrinterHours: remHours, handsOn: false as boolean, /** The date counts plates whose filament isn't here yet. */ needsFilament: false as boolean },
+        printers: pr,
+        needsSplit: parts.filter((p) => p.fit.needsSplit).map((p) => ({ elem: p.elem, colour: p.colour, qty: p.qty, size: p.size.map((v) => v * s.scale) })),
+      };
+      return [id, { glance, parts, printed: done }] as const;
+    }),
+  );
+}
 
-  let piecesDone = 0, gramsDone = 0;
+/** The part of an overview that planning every project's queue needs: no colours, swaps, stages or steps. */
+export async function glances(sql: Sql, projectIds: number[]) {
+  return new Map([...(await overviewBasis(sql, projectIds))].map(([id, b]) => [id, b.glance]));
+}
+
+export async function overview(sql: Sql, projectId: number) {
+  const [basis, colours, filamentRows, report, allPlates] = await Promise.all([
+    overviewBasis(sql, [projectId]),
+    sql<{ lego: string; lego_hex: string; code: string }[]>`select lego, lego_hex, code from colour_map where project_id = ${projectId}`,
+    sql<Filament[]>`select code, name, hex from filaments`,
+    stageReport(sql, projectId),
+    // Print order per printer: done by finish time, then printing, then the queue.
+    sql<{ printerId: number; filamentCode: string }[]>`
+      select printer_id as "printerId", filament_code as "filamentCode" from plates where project_id = ${projectId}
+      order by printer_id, case status when 'done' then 0 when 'printing' then 1 else 2 end, done_at nulls last, position`,
+  ]);
+  const { glance, parts, printed } = basis.get(projectId)!;
+  const filaments = new Map(filamentRows.map((f) => [f.code, f]));
+  const mapped = new Map(colours.map((r) => [r.lego, r]));
   const byColour = new Map<string, { colour: string; hex: string; code: string | null; pieces: number; done: number; grams: number; gramsDone: number }>();
   for (const p of parts) {
     const d = Math.min(printed.get(p.elem) ?? 0, p.qty);
-    piecesDone += d;
-    gramsDone += d * p.est.grams;
     // Generic parts are grouped by their filament; v1 parts by LEGO colour.
-    const code = p.filament ?? map.get(p.colour) ?? null;
-    const hex = legoHex.get(p.colour) ?? (p.filament ? filaments.get(p.filament)?.hex : undefined) ?? "#888888";
+    const code = p.filament ?? mapped.get(p.colour)?.code ?? null;
+    const hex = mapped.get(p.colour)?.lego_hex ?? (p.filament ? filaments.get(p.filament)?.hex : undefined) ?? "#888888";
     const c = byColour.get(p.colour) ?? { colour: p.colour, hex, code, pieces: 0, done: 0, grams: 0, gramsDone: 0 };
     c.pieces += p.qty;
     c.done += d;
@@ -541,64 +637,20 @@ export async function overview(sql: Sql, projectId: number) {
     c.gramsDone += d * p.est.grams;
     byColour.set(p.colour, c);
   }
-
-  const remaining = await sql<{ printer_id: number; status: string; n: number; seconds: number; grams: number }[]>`
-    select printer_id, status, count(*)::int as n, coalesce(sum(seconds), 0)::float as seconds, coalesce(sum(grams), 0)::float as grams
-    from plates where project_id = ${projectId} group by printer_id, status`;
-  const zero: Agg = { n: 0, seconds: 0, grams: 0 };
-  const printers = profiles.map((pr) => {
-    const get = (st: string): Agg => remaining.find((r) => r.printer_id === pr.id && r.status === st) ?? zero;
-    return {
-      id: pr.id,
-      code: pr.code,
-      name: pr.name,
-      model: pr.model,
-      bed: pr.bed,
-      exclude: pr.exclude,
-      nozzle: pr.nozzle,
-      nozzleType: pr.nozzleType ?? null,
-      paused: pr.paused ?? false,
-      // Why it can't print this project's filament (PARSEC-T-22.3); null when it can.
-      unable: cannotPrint(sliceSeedDir(), pr, material),
-      queued: get("queued"),
-      printing: get("printing"),
-      done: get("done"),
-    };
-  });
-  const util = await learnedUtilisation(sql, projectId, s.utilisation);
-  const report = await stageReport(sql, projectId);
-  const remHours = Math.max(0, ...printers.map((pr) => (pr.queued.seconds + pr.printing.seconds) / 3600));
-  const etaDays = remHours / 24 / util.value;
-  // Print order per printer: done by finish time, then printing, then the queue.
-  const allPlates = await sql<{ printerId: number; filamentCode: string }[]>`
-    select printer_id as "printerId", filament_code as "filamentCode" from plates where project_id = ${projectId}
-    order by printer_id, case status when 'done' then 0 when 'printing' then 1 else 2 end, done_at nulls last, position`;
-
+  const { needsSplit, ...head } = glance;
   return {
-    settings: s,
-    material: { id: material, name: materialName(material) },
-    totals: t,
-    progress: {
-      pieces: piecesDone,
-      of: t.pieces,
-      printable: t.printablePieces,
-      percent: t.pieces ? (100 * piecesDone) / t.pieces : 0,
-      gramsDone,
-      gramsTotal: t.grams.mix,
-    },
-    eta: { days: etaDays, date: new Date(Date.now() + etaDays * 86400_000).toISOString(), utilisation: util.value, learned: util.learned, remainingPrinterHours: remHours, handsOn: false as boolean, /** The date counts plates whose filament isn't here yet. */ needsFilament: false as boolean },
-    printers,
+    ...head,
     swaps: filamentSwaps(allPlates),
     // Progress by stage (PARSEC-T-7.4): pieces and whole steps.
     stages: report.stages,
     steps: report.steps,
     byColour: [...byColour.values()].sort((a, b) => b.grams - a.grams).map(({ code, ...c }) => ({ ...c, filament: filaments.get(code ?? "") ?? null })),
-    needsSplit: parts.filter((p) => p.fit.needsSplit).map((p) => ({ elem: p.elem, colour: p.colour, qty: p.qty, size: p.size.map((v) => v * s.scale) })),
+    needsSplit,
   };
 }
 
 export async function colourReport(sql: Sql, projectId: number) {
-  const { parts } = await projectModel(sql, projectId);
+  const { parts } = await projectModel(sql, projectId, undefined, { outlines: false });
   const kg = kgByColour(parts);
   const rows = await sql<{ lego: string; lego_hex: string; auto_code: string; code: string; confirmed: boolean }[]>`select * from colour_map where project_id = ${projectId}`;
   const project = await projectById(sql, projectId);

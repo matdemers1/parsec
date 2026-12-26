@@ -1,6 +1,3 @@
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { area, simplify, type Poly, type Pt } from "../shared/geom.ts";
 import { bounds, downRotation, type Down, type Triangles } from "./stl.ts";
 
@@ -139,16 +136,4 @@ function dropCollinear(p: Poly): Poly {
     const a = p[(i + p.length - 1) % p.length], b = p[(i + 1) % p.length];
     return (q[0] - a[0]) * (b[1] - a[1]) - (q[1] - a[1]) * (b[0] - a[0]) !== 0;
   });
-}
-
-/** Cached per element, resting side and clearance fit, under the project's data folder. */
-export function footprintCached(dataDir: string, elem: string, down: Down, fitKey: string, load: () => Triangles): Poly[] {
-  const tag = createHash("sha256").update(`${elem}|${down}|${fitKey}|2`).digest("hex").slice(0, 16);
-  const dir = join(dataDir, "footprints");
-  const path = join(dir, `${elem.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 60)}-${tag}.json`);
-  if (existsSync(path)) return JSON.parse(readFileSync(path, "utf8")) as Poly[];
-  const fp = footprintOf(load(), down);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(path, JSON.stringify(fp));
-  return fp;
 }

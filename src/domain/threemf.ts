@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { strToU8, Zip, ZipDeflate, zipSync } from "fflate";
+import { strToU8 } from "fflate";
 import { bounds, indexMesh, downRotation, orientedSize, type Down, type IndexedMesh, type Triangles } from "./stl.ts";
 import { readyTemplate, seedCovers, type TemplateSpec } from "./bambuProfiles.ts";
 import { DEFAULT_MATERIAL, MATERIALS, type Material } from "./materials.ts";
 import type { Preset } from "./settings.ts";
+import { zipBytes, zipFile, type ZipWriter } from "./zipwrite.ts";
 
 /**
  * A Bambu Studio project 3MF for one plate (PARSEC-REQ-003): meshes in 3D/Objects, one build item per piece
@@ -267,57 +268,42 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
   return files;
 }
 
-/** A plate 3MF in memory, for meshes given as triangle soups (the v1 build's parts: small). */
-export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
-  const files: Record<string, Uint8Array> = {};
+type Meshes = Map<string, IndexedMesh & { size: [number, number, number] }>;
+
+function fill(zip: ZipWriter, input: Omit<ThreeMfInput, "meshes">, meshFor: (elem: string) => IndexedMesh & { size: [number, number, number] }, seedDir: string) {
   const meshIds = new Map<string, MeshInfo>();
   // Mesh objects get ids 1..M inside their own files; build objects M+1.. in the main model.
   [...new Set(input.pieces.map((p) => p.elem))].forEach((e, i) => {
-    const tris = input.meshes.get(e);
-    if (!tris) throw new Error(`no mesh for ${e}`);
+    const mesh = meshFor(e);
     const path = `3D/Objects/${e}.model`;
-    const mesh = indexMesh(tris);
-    files[path] = strToU8([...meshXml(i + 1, mesh, input.paint?.get(e))].join(""));
-    meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: bounds(tris).size });
+    zip.add(path, meshXml(i + 1, mesh, input.paint?.get(e)));
+    meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: mesh.size });
   });
   const cutters = cutterFiles(input, meshIds);
-  return zipSync({ ...files, ...cutters, ...packageFiles(input, meshIds, seedDir) }, { level: 6 });
+  for (const [path, bytes] of Object.entries({ ...cutters, ...packageFiles(input, meshIds, seedDir) })) zip.add(path, bytes);
+}
+
+/** A plate 3MF in memory, for meshes given as triangle soups (the v1 build's parts: small). */
+export function write3mf(input: ThreeMfInput, seedDir: string): Uint8Array {
+  const meshFor = (e: string) => {
+    const tris = input.meshes.get(e);
+    if (!tris) throw new Error(`no mesh for ${e}`);
+    return { ...indexMesh(tris), size: bounds(tris).size };
+  };
+  return zipBytes((zip) => fill(zip, input, meshFor, seedDir));
 }
 
 /**
  * The same 3MF streamed to a file, for meshes already indexed (readStlIndexed): the XML is generated and deflated a
  * batch at a time, so a plate with a 4-million-triangle part never holds more than the indexed mesh in memory.
  */
-export function write3mfFile(input: Omit<ThreeMfInput, "meshes"> & { meshes: Map<string, IndexedMesh & { size: [number, number, number] }> }, seedDir: string, outPath: string) {
+export function write3mfFile(input: Omit<ThreeMfInput, "meshes"> & { meshes: Meshes }, seedDir: string, outPath: string) {
   const tmp = `${outPath}.part`;
-  const fd = openSync(tmp, "w");
-  try {
-    let failed: Error | null = null;
-    const zip = new Zip((err, chunk) => {
-      if (err) failed = err;
-      else writeSync(fd, chunk);
-    });
-    const meshIds = new Map<string, MeshInfo>();
-    [...new Set(input.pieces.map((p) => p.elem))].forEach((e, i) => {
-      const mesh = input.meshes.get(e);
-      if (!mesh) throw new Error(`no mesh for ${e}`);
-      const path = `3D/Objects/${e}.model`;
-      const entry = new ZipDeflate(path, { level: 6 });
-      zip.add(entry);
-      for (const piece of meshXml(i + 1, mesh, input.paint?.get(e))) entry.push(strToU8(piece));
-      entry.push(new Uint8Array(0), true);
-      meshIds.set(e, { id: i + 1, path, faces: mesh.triangles.length / 3, size: mesh.size });
-    });
-    const cutters = cutterFiles(input, meshIds);
-    for (const [path, bytes] of Object.entries({ ...cutters, ...packageFiles(input, meshIds, seedDir) })) {
-      const entry = new ZipDeflate(path, { level: 6 });
-      zip.add(entry);
-      entry.push(bytes, true);
-    }
-    zip.end();
-    if (failed) throw failed;
-  } finally {
-    closeSync(fd);
-  }
+  const meshFor = (e: string) => {
+    const mesh = input.meshes.get(e);
+    if (!mesh) throw new Error(`no mesh for ${e}`);
+    return mesh;
+  };
+  zipFile(tmp, (zip) => fill(zip, input, meshFor, seedDir));
   renameSync(tmp, outPath);
 }

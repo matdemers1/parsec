@@ -228,8 +228,13 @@ export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
 
 /** The printers a project prints on, in queue order, paused ones included (`paused` says which). */
 export async function projectPrinters(sql: Sql, projectId: number): Promise<PrinterProfile[]> {
-  const rows = await sql<PrinterRow[]>`
-    select p.*, pp.paused from printers p join project_printers pp on pp.printer_id = p.id
-    where pp.project_id = ${projectId} order by pp.position, p.id`;
-  return rows.map(printerFromRow);
+  return (await printersOf(sql, [projectId])).get(projectId) ?? [];
+}
+
+/** The same for several projects at once. */
+export async function printersOf(sql: Sql, projectIds: number[]): Promise<Map<number, PrinterProfile[]>> {
+  const rows = await sql<(PrinterRow & { for_project: number })[]>`
+    select p.*, pp.paused, pp.project_id as for_project from printers p join project_printers pp on pp.printer_id = p.id
+    where pp.project_id = any(${projectIds}::int[]) order by pp.position, p.id`;
+  return new Map([...Map.groupBy(rows, (r) => r.for_project)].map(([id, l]) => [id, l.map(printerFromRow)]));
 }

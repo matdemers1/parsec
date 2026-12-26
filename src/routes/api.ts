@@ -10,6 +10,7 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
+import { hasThreads } from "../work/offThread.ts";
 import { platePicture, platePreview, plateSpots } from "../domain/platePreview.ts";
 import {
   colourReport,
@@ -271,7 +272,7 @@ function projectRoutes() {
   });
 
   r.get("/parts", pub, async (c) => {
-    const { s, printers, parts } = await projectModel(sql, pid(c));
+    const { s, printers, parts } = await projectModel(sql, pid(c), undefined, { outlines: false });
     const printed = await printedByElem(sql, pid(c));
     const planned = new Map((await sql<{ elem: string; n: number }[]>`select elem, sum(count - scrapped)::int as n from plate_items where project_id = ${pid(c)} group by elem`).map((x) => [x.elem, x.n]));
     const hex = new Map((await sql<{ lego: string; lego_hex: string }[]>`select lego, lego_hex from colour_map where project_id = ${pid(c)}`).map((x) => [x.lego, x.lego_hex]));
@@ -396,6 +397,11 @@ function projectRoutes() {
     const fps = await footprints(sql, c.get("project"), p.layout).catch(() => new Map<string, unknown>());
     const view = plateView(p, await filamentMap(sql), await printerNames(), await stepNames(pid(c)), s.checkIn);
     const scrapped = new Map((await sql<{ elem: string; scrapped: number }[]>`select elem, scrapped from plate_items where plate_id = ${p.id}`).map((r) => [r.elem, r.scrapped]));
+    // Someone who can print it is looking at it: make its 3MF now, so Download has it ready.
+    if (hasThreads() && p.status !== "done" && atLeast(c.get("role"), "edit")) {
+      const dirs = projectDirs(c.get("project"));
+      void plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE }).catch(() => {});
+    }
     const parts = new Map((await sql<{ elem: string; name: string; supports: boolean }[]>`select elem, name, supports from parts where project_id = ${pid(c)} and elem in ${sql([...new Set(p.layout.map((l) => l.elem)), ""])}`).map((r) => [r.elem, r]));
     // While it prints on a watched printer: how far along it is, from the printer's last report.
     const [st] =
@@ -429,7 +435,7 @@ function projectRoutes() {
   });
 
   r.get("/progress/pages", pub, async (c) => {
-    const { parts } = await projectModel(sql, pid(c));
+    const { parts } = await projectModel(sql, pid(c), undefined, { outlines: false });
     const printed = await printedByElem(sql, pid(c));
     // Pieces needed by each booklet page, and how many of them are printed.
     const pages = new Map<number, { page: number; pieces: number; done: number }>();
@@ -472,7 +478,7 @@ function projectRoutes() {
     // ?down= shows it on another side, to pick which way up it prints (PARSEC-T-41.3).
     const asked = c.req.query("down");
     const down = DOWNS.find((d) => d === asked);
-    const path = ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", generic || down ? { down: down ?? p.down } : undefined);
+    const path = await ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", generic || down ? { down: down ?? p.down } : undefined);
     if (!path) return c.json({ error: "no STL" }, 404);
     // Generic renders change with orientation and filament, so they're cached briefly.
     return sendFile(c, path, "image/png", undefined, `${c.get("project").public ? "public" : "private"}, max-age=${generic ? 60 : 86400}`);

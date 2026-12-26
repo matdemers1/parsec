@@ -111,7 +111,7 @@ async function main() {
       const rows = await sql<{ elem: string; stl: string; hex: string | null }[]>`
         select p.elem, p.stl, m.lego_hex as hex from parts p left join colour_map m on m.project_id = p.project_id and m.lego = p.colour where p.project_id = ${pj.id}`;
       let n = 0;
-      for (const r of rows) if (ensureRender(dirs.files, dirs.data, r.elem, r.stl, r.hex ?? "#888888")) n++;
+      for (const r of rows) if (await ensureRender(dirs.files, dirs.data, r.elem, r.stl, r.hex ?? "#888888")) n++;
       console.log(`${n} renders in ${dirs.data}/renders`);
       break;
     }

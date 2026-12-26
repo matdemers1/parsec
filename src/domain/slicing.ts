@@ -1,21 +1,21 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { Sql } from "../db/index.ts";
-import { partCutters, stlPath } from "./assets.ts";
+import { stlPath, type Plate3mfJob } from "./meshwork.ts";
+import { offThread } from "../work/offThread.ts";
 import { orientationFor } from "./fit.ts";
 import { DEFAULT_MATERIAL, type Material, materialName } from "./materials.ts";
-import { cannotPrint, ensureTemplate, type ProfileSource, type TemplateRequest } from "./bambuProfiles.ts";
+import { cannotPrint, ensureTemplate, readyTemplate, type ProfileSource, type TemplateRequest } from "./bambuProfiles.ts";
 import { printerLibrary } from "./printers.ts";
 import { projectById, projectDirs } from "./projects.ts";
 import { centreX, fitBed, getSettings, parseSliceKey, projectPrinters, reachOf, sliceKey, towerSpot, type Preset } from "./settings.ts";
 import { libraryFilePath } from "./library.ts";
-import { fitMesh, fitSize, readStl, readStlIndexed, type Down, type FitScale, type FitZones } from "./stl.ts";
-import { write3mf, write3mfFile } from "./threemf.ts";
-import type { PartPaint } from "./paint.ts";
+import { fitSize, type Down, type FitScale, type FitZones } from "./stl.ts";
 
 /**
  * Slicing on the server (PARSEC-REQ-023, PARSEC-T-6.1). Every part of a generic project gets sliced for each printer
@@ -303,9 +303,8 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   if (!part) throw new SliceError("part is gone");
   // A multi-colour part slices in all its filaments, so its grams come per filament (PARSEC-T-22.5).
   const paintFile = part.paint && part.palette && part.palette.length > 1 ? stlPath(projectDirs(project).files, part.paint) : null;
-  const paint = paintFile ? (JSON.parse(readFileSync(paintFile, "utf8")) as PartPaint) : null;
-  const slots = paint ? part.palette!.length : 1;
-  const fils = paint
+  const slots = paintFile ? part.palette!.length : 1;
+  const fils = paintFile
     ? await (async () => {
         const known = new Map((await sql<{ code: string; name: string; hex: string }[]>`select code, name, hex from filaments where code = any(${part.palette!}::text[])`).map((f) => [f.code, f]));
         return part.palette!.map((c) => known.get(c) ?? { name: c, hex: "#808080" });
@@ -315,8 +314,9 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   const { model, nozzle } = parseSliceKey(job.model);
   const lib = printerLibrary(seedDir).find((p) => p.key === model);
   if (!lib) throw new SliceError(`no printer model ${model}`);
+  const spec = { model, nozzle, preset: job.preset, material, slots };
   try {
-    await ensureTemplate(seedDir, { model, nozzle, preset: job.preset, material, slots });
+    await ensureTemplate(seedDir, spec);
   } catch (e) {
     throw new SliceError((e as Error).message);
   }
@@ -330,39 +330,9 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   const reach = reachOf(here, slots);
   let at = { x: centreX(reach, lib.bed, w), y: lib.bed.y / 2 };
   const rot = turned ? 90 : 0;
-  if (part.library_file_id) {
-    // A library part (PARSEC-T-10.3): read straight from the library, indexed as it streams in, and the 3MF streamed to disk.
-    const src = await libraryFilePath(sql, part.library_file_id);
-    if (!src) throw new SliceError(`library file for ${job.elem} is missing`);
-    const dir = mkdtempSync(join(tmpdir(), "parsec-job-"));
-    try {
-      const out = join(dir, "job.3mf");
-      write3mfFile(
-        {
-          model,
-          nozzle,
-          preset: job.preset,
-          scale: Number(job.scale),
-          filament: { name: materialName(material), hex: "#808080" },
-          material,
-          bedType: "Textured PEI Plate",
-          pieces: [{ elem: job.elem, x: at.x, y: at.y, rot, down: o.down }],
-          meshes: new Map([[job.elem, readStlIndexed(src)]]),
-          noBrim: part.no_brim ? new Set([job.elem]) : undefined,
-          supports: part.supports ? new Set([job.elem]) : undefined,
-          title: job.elem,
-        },
-        seedDir,
-        out,
-      );
-      return readFileSync(out);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
   // A multi-colour piece shares the bed with the prime tower (PARSEC-T-22.6): the tower in its corner, the piece in the
   // middle of the rest when it's big enough to reach the corner.
-  const tower = paint ? towerSpot(here) : undefined;
+  const tower = paintFile ? towerSpot(here) : undefined;
   if (tower) {
     const edge = reach[0][1];
     const clear = (x: number, y: number) => x - w / 2 >= tower.x + tower.w || y + d / 2 <= tower.y;
@@ -372,31 +342,41 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       at = clear(right.x, right.y) ? right : clear(front.x, front.y) ? front : at;
     }
   }
-  const path = stlPath(projectDirs(project).files, part.stl);
-  if (!path) throw new SliceError(`STL ${part.stl} is missing`);
-  const mesh = fitMesh(readStl(path), part.fit_scale, part.fit_zones);
-  const cutters = partCutters(projectDirs(project).files, part, mesh, Number(job.scale));
-  return write3mf(
-    {
-      model,
-      nozzle,
-      preset: job.preset,
-      scale: Number(job.scale),
-      filament: { name: materialName(material), hex: "#808080" },
-      material,
-      bedType: "Textured PEI Plate",
-      pieces: [{ elem: job.elem, x: at.x, y: at.y, rot, down: o.down }],
-      meshes: new Map([[job.elem, mesh]]),
-      ...(paint ? { filaments: fils, paint: new Map([[job.elem, new Map(paint.tris)]]), tower } : {}),
-      noBrim: part.no_brim ? new Set([job.elem]) : undefined,
-      // Supports and negative parts weigh in the slice as they will on the plate.
-      supports: part.supports ? new Set([job.elem]) : undefined,
-      holes: part.hole_mm ? new Map([[job.elem, part.hole_mm]]) : undefined,
-      cutters: cutters ? new Map([[job.elem, cutters]]) : undefined,
-      title: job.elem,
-    },
-    seedDir,
-  );
+  const filesDir = projectDirs(project).files;
+  const src = part.library_file_id ? await libraryFilePath(sql, part.library_file_id) : stlPath(filesDir, part.stl);
+  if (!src) throw new SliceError(part.library_file_id ? `library file for ${job.elem} is missing` : `STL ${part.stl} is missing`);
+  const base: Plate3mfJob["base"] = {
+    model,
+    nozzle,
+    preset: job.preset,
+    scale: Number(job.scale),
+    filament: { name: materialName(material), hex: "#808080" },
+    material,
+    bedType: "Textured PEI Plate",
+    pieces: [{ elem: job.elem, x: at.x, y: at.y, rot, down: o.down }],
+    ...(paintFile ? { filaments: fils, tower } : {}),
+    noBrim: part.no_brim ? new Set([job.elem]) : undefined,
+    // Supports and negative parts weigh in the slice as they will on the plate.
+    supports: part.supports ? new Set([job.elem]) : undefined,
+    holes: part.hole_mm && !part.library_file_id ? new Map([[job.elem, part.hole_mm]]) : undefined,
+    title: job.elem,
+  };
+  const dir = mkdtempSync(join(tmpdir(), "parsec-job-"));
+  try {
+    const out = join(dir, "job.3mf");
+    await offThread("plateFile", out, {
+      base,
+      parts: [{ elem: job.elem, src, library: part.library_file_id !== null, fit_scale: part.fit_scale, fit_zones: part.fit_zones, hole_mm: part.hole_mm, cutter_stl: part.cutter_stl }],
+      paint: paintFile ? [{ elem: job.elem, file: paintFile, slots: part.palette!.map((_, i) => i + 1) }] : [],
+      filesDir,
+      seedDir,
+      template: { spec, settings: readyTemplate(spec) },
+      out,
+    });
+    return await readFile(out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export const MAX_ATTEMPTS = 3;

@@ -1,56 +1,19 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
-import { mul, renderPng, rotX, THUMB_VIEW, type Mat3 } from "./render.ts";
 import type { PlateRow } from "./service.ts";
 import { DEFAULT_MATERIAL, type Material } from "./materials.ts";
 import { libraryFilePath } from "./library.ts";
-import { axleHoleCutters } from "./axlehole.ts";
-import { bounds, downRotation, fitMesh, indexMesh, meshCentre, readStl, readStlIndexed, type Down, type FitScale, type FitZones, type IndexedMesh, type Triangles } from "./stl.ts";
-import { write3mf, write3mfFile } from "./threemf.ts";
-import { ensureTemplate } from "./bambuProfiles.ts";
-import { remapPaint, type PartPaint } from "./paint.ts";
+import type { Down, FitScale, FitZones } from "./stl.ts";
+import { ensureTemplate, readyTemplate } from "./bambuProfiles.ts";
 import { towerSpot } from "./settings.ts";
+import { stlPath, type Plate3mfJob } from "./meshwork.ts";
+import { offThread } from "../work/offThread.ts";
+
+export { partCutters, stlPath } from "./meshwork.ts";
 
 /** Renders and plate 3MFs, cached on disk (tank/parsec on the server). */
-
-const listings = new Map<string, string[]>();
-/** A file in a project's source folder, case-insensitively (the v1 folder has both .stl and .STL). */
-export function stlPath(filesDir: string, stl: string): string | null {
-  // Uploaded projects keep their folders; the v1 folder is flat.
-  if (stl.includes("/")) return existsSync(join(filesDir, stl)) && !stl.split("/").includes("..") ? join(filesDir, stl) : null;
-  let listing = listings.get(filesDir);
-  if (!listing || !listing.some((f) => f.toLowerCase() === stl.toLowerCase())) {
-    if (!existsSync(filesDir)) return null;
-    listing = readdirSync(filesDir);
-    listings.set(filesDir, listing);
-  }
-  const hit = listing.find((f) => f.toLowerCase() === stl.toLowerCase());
-  return hit ? join(filesDir, hit) : null;
-}
-
-/**
- * Drop the raised lettering on stud tops: near-vertical faces under 0.3 mm tall (+Y up). At thumbnail size
- * that removes the logo and nothing else visible. The public side shows no LEGO logos (PARSEC-REQ-005).
- */
-export function withoutLettering(t: Triangles): Triangles {
-  const keep: number[] = [];
-  for (let i = 0; i < t.length; i += 9) {
-    const ys = [t[i + 1], t[i + 4], t[i + 7]];
-    const ext = Math.max(...ys) - Math.min(...ys);
-    const ax = t[i + 3] - t[i], ay = t[i + 4] - t[i + 1], az = t[i + 5] - t[i + 2];
-    const bx = t[i + 6] - t[i], by = t[i + 7] - t[i + 1], bz = t[i + 8] - t[i + 2];
-    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-    const len = Math.hypot(nx, ny, nz) || 1;
-    if (ext < 0.3 && Math.abs(ny / len) < 0.5) continue;
-    for (let k = 0; k < 9; k++) keep.push(t[i + k]);
-  }
-  return Float32Array.from(keep);
-}
-
-/** Studs up, three-quarter view. */
-export const PART_VIEW = mul(THUMB_VIEW, rotX(Math.PI / 2));
 
 /** v1 parts render studs up from one file per part; other parts render resting on their chosen side, in its colour. */
 export function renderPath(dataDir: string, elem: string, look?: { down: Down; hex: string }) {
@@ -58,17 +21,12 @@ export function renderPath(dataDir: string, elem: string, look?: { down: Down; h
   return join(dataDir, "renders", `${elem.replace(/[^A-Za-z0-9_.-]/g, "_")}${tag}.png`);
 }
 
-export function ensureRender(filesDir: string, dataDir: string, elem: string, stl: string, hex: string, generic?: { down: Down }): string | null {
+export async function ensureRender(filesDir: string, dataDir: string, elem: string, stl: string, hex: string, generic?: { down: Down }): Promise<string | null> {
   const out = renderPath(dataDir, elem, generic && { down: generic.down, hex });
   if (existsSync(out)) return out;
   const src = stlPath(filesDir, stl);
   if (!src) return null;
-  mkdirSync(join(dataDir, "renders"), { recursive: true });
-  const tris = readStl(src);
-  const png = generic
-    ? renderPng(tris, { size: 256, colour: hex, view: mul(THUMB_VIEW, downRotation(generic.down) as Mat3) })
-    : renderPng(withoutLettering(tris), { size: 256, colour: hex, view: PART_VIEW });
-  writeFileSync(out, png);
+  await offThread("render", out, { src, hex, down: generic?.down ?? null, out });
   return out;
 }
 
@@ -98,18 +56,12 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   // Each part's slots put in the plate's order: its unpainted triangles' slot, and its paint renumbered (PARSEC-T-22.4).
   const slotOf = (code: string | null | undefined) => Math.max(1, codes.indexOf(code ?? "") + 1);
   const extruders = new Map(rows.map((r) => [r.elem, slotOf(r.palette?.[0] ?? r.filament_code)]));
-  const paint = new Map<string, Map<number, string>>();
+  const paint: Plate3mfJob["paint"] = [];
   for (const r of rows) {
     if (!r.paint || !r.palette?.length) continue;
     const file = stlPath(opts.filesDir, r.paint);
-    if (!file) continue;
-    const pp = JSON.parse(readFileSync(file, "utf8")) as PartPaint;
-    const map = (s: number) => (s === 0 ? 0 : slotOf(r.palette![s - 1]));
-    paint.set(r.elem, new Map(pp.tris.map(([i, hex]) => [i, remapPaint(hex, map)])));
+    if (file) paint.push({ elem: r.elem, file, slots: r.palette.map(slotOf) });
   }
-  const stls = new Map(rows.map((r) => [r.elem, r.stl]));
-  const fits = new Map(rows.map((r) => [r.elem, r.fit_scale as FitScale]));
-  const zones = new Map(rows.map((r) => [r.elem, r.fit_zones]));
   // 3: Bambu Studio 2.09 templates and per-model printers (P-5). 4: clearance fit. 5: no brim. 6: supports, library parts.
   // A hole allowance joins a part's entry only when it has one, so every other plate keeps its cached file; "cut" marks
   // the allowance cut as a negative part (migration 024) rather than written as xy_hole_compensation.
@@ -118,7 +70,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   // PLA Basic projects keep the keys (and cached files) they had before materials (PARSEC-T-13.1).
   const generic = [...(project?.kind === "falcon" ? [] : [project?.slug]), ...(material === DEFAULT_MATERIAL ? [] : [material])];
   // A one-colour plate on a 0.4 nozzle keeps the key it always had; nozzle, slots and paint join it only when they're there.
-  const more = [...(printer.nozzle !== 0.4 ? [["nozzle", printer.nozzle]] : []), ...(fils.length > 1 || fils.some((f) => f.cost_per_kg !== null) ? [["filaments", fils]] : []), ...(paint.size ? [["paint", rows.map((r) => [r.elem, r.paint, r.palette])]] : []), ...(opts.nozzleMap?.length ? [["nozzles", opts.nozzleMap]] : []), ...(fils.length > 1 ? [["tower", 1]] : [])];
+  const more = [...(printer.nozzle !== 0.4 ? [["nozzle", printer.nozzle]] : []), ...(fils.length > 1 || fils.some((f) => f.cost_per_kg !== null) ? [["filaments", fils]] : []), ...(paint.length ? [["paint", rows.map((r) => [r.elem, r.paint, r.palette])]] : []), ...(opts.nozzleMap?.length ? [["nozzles", opts.nozzleMap]] : []), ...(fils.length > 1 ? [["tower", 1]] : [])];
   const key = createHash("sha256")
     .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : []), ...(r.cutter_stl ? [r.cutter_stl] : []), ...(r.fit_zones?.length ? [["zones", r.fit_zones]] : [])]), 6, ...generic, ...more]))
     .digest("hex")
@@ -127,8 +79,8 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   const dir = join(opts.dataDir, "plates");
   const path = join(dir, `${plate.id}-${key}.3mf`);
   if (!existsSync(path)) {
-    mkdirSync(dir, { recursive: true });
-    await ensureTemplate(opts.seedDir, { model: printer.model, nozzle: printer.nozzle, preset: plate.preset, material, slots: fils.length });
+    const spec = { model: printer.model, nozzle: printer.nozzle, preset: plate.preset, material, slots: fils.length };
+    await ensureTemplate(opts.seedDir, spec);
     const base = {
       model: printer.model,
       nozzle: printer.nozzle,
@@ -137,7 +89,6 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
       filament,
       filaments: fils.map((f) => ({ name: f.name, hex: f.hex, costPerKg: f.cost_per_kg === null ? null : Number(f.cost_per_kg) })),
       extruders,
-      paint,
       nozzleMap: opts.nozzleMap,
       tower: fils.length > 1 ? towerSpot({ model: printer.model, bed: { x: printer.bed_x, y: printer.bed_y } }) : undefined,
       material,
@@ -146,69 +97,16 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
       noBrim: new Set(rows.filter((r) => r.no_brim).map((r) => r.elem)),
       supports: new Set(rows.filter((r) => r.supports).map((r) => r.elem)),
       holes: new Map(rows.filter((r) => r.hole_mm).map((r) => [r.elem, r.hole_mm])),
-      cutters: new Map<string, Triangles>(),
       title: name.replace(/\.3mf$/, ""),
     };
-    // A part with a hole allowance and a Technic axle hole gets the hole cut wider as a negative part, centred as its
-    // mesh is written; without one (or for a library part) Bambu's hole compensation does what it can.
-    const cut = (r: (typeof rows)[number], t: Triangles) => {
-      const c = partCutters(opts.filesDir, r, t, base.scale);
-      if (c) base.cutters.set(r.elem, c);
-    };
-    const meshFor = async (r: (typeof rows)[number]) => {
-      if (r.library_file_id) {
-        const src = await libraryFilePath(sql, r.library_file_id);
-        if (!src) throw new Error(`library file missing for ${r.elem}`);
-        return src;
-      }
-      const src = stlPath(opts.filesDir, stls.get(r.elem)!);
-      if (!src) throw new Error(`STL missing for ${r.elem}`);
-      return src;
-    };
-    if (rows.some((r) => r.library_file_id)) {
-      // Library parts can be millions of triangles: index each as it's read and stream the 3MF to disk (PARSEC-T-10.3).
-      const meshes = new Map<string, IndexedMesh & { size: [number, number, number] }>();
-      for (const r of rows) {
-        const src = await meshFor(r);
-        if (r.library_file_id) meshes.set(r.elem, readStlIndexed(src));
-        else {
-          const t = fitMesh(readStl(src), fits.get(r.elem) ?? null, zones.get(r.elem));
-          meshes.set(r.elem, { ...indexMesh(t), size: bounds(t).size });
-          cut(r, t);
-        }
-      }
-      write3mfFile({ ...base, meshes }, opts.seedDir, path);
-    } else {
-      const meshes = new Map<string, Triangles>();
-      for (const r of rows) {
-        const t = fitMesh(readStl(await meshFor(r)), fits.get(r.elem) ?? null, zones.get(r.elem));
-        meshes.set(r.elem, t);
-        cut(r, t);
-      }
-      writeFileSync(path, write3mf({ ...base, meshes }, opts.seedDir));
+    const parts: Plate3mfJob["parts"] = [];
+    for (const r of rows) {
+      const src = r.library_file_id ? await libraryFilePath(sql, r.library_file_id) : stlPath(opts.filesDir, r.stl);
+      if (!src) throw new Error(r.library_file_id ? `library file missing for ${r.elem}` : `STL missing for ${r.elem}`);
+      parts.push({ elem: r.elem, src, library: r.library_file_id !== null, fit_scale: r.fit_scale as FitScale, fit_zones: r.fit_zones, hole_mm: r.hole_mm, cutter_stl: r.cutter_stl });
     }
+    await offThread("plateFile", path, { base, parts, paint, filesDir: opts.filesDir, seedDir: opts.seedDir, template: { spec, settings: readyTemplate(spec) }, out: path });
   }
   return { path, name, bytes: () => readFileSync(path) };
 }
 
-/**
- * A part's negative parts, centred as its mesh is written: a Technic axle hole grown by its allowance, and a negative
- * part its 3MF import kept (a cut connector's hole, PARSEC-T-6.4). Null when it has neither.
- */
-export function partCutters(filesDir: string, r: { hole_mm: number; cutter_stl: string | null; fit_scale: number[] | null }, t: Triangles, scale: number): Triangles | null {
-  const parts: Triangles[] = [];
-  if (r.hole_mm) {
-    const c = axleHoleCutters(t, r.hole_mm / scale);
-    if (c) parts.push(c);
-  }
-  if (r.cutter_stl) {
-    const src = stlPath(filesDir, r.cutter_stl);
-    if (src) parts.push(fitMesh(readStl(src), (r.fit_scale as FitScale) ?? null));
-  }
-  if (!parts.length) return null;
-  const m = meshCentre(t);
-  const out = new Float32Array(parts.reduce((a, p) => a + p.length, 0));
-  let o = 0;
-  for (const p of parts) for (let i = 0; i < p.length; i++) out[o++] = p[i] - m[i % 3];
-  return out;
-}

@@ -12,7 +12,8 @@ import { migrate, sql } from "../src/db/index.ts";
 import { upsertOwner } from "../src/auth/login.ts";
 import { config } from "../src/config.ts";
 import { deliver, releaseHeld } from "../src/domain/alerts.ts";
-import { replan, seedFilaments } from "../src/domain/service.ts";
+import { replan, seedFilaments, type PlateRow } from "../src/domain/service.ts";
+import { platePreview } from "../src/domain/platePreview.ts";
 import { loadSteps } from "../src/domain/booklet.ts";
 import { createApp } from "../src/server.ts";
 import { runJob, SliceError, type SliceBackend } from "../src/domain/slicing.ts";
@@ -25,7 +26,7 @@ import { writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
 import { decodePreview } from "../src/shared/preview.ts";
 import { bambuProject, paintedProject, box } from "./helpers.ts";
-import { projectDirs } from "../src/domain/projects.ts";
+import { projectDirs, type Project } from "../src/domain/projects.ts";
 import { place, problems } from "../src/shared/geom.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
 
@@ -1308,8 +1309,13 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     // In its filament (PARSEC-T-22.7): one colour, every triangle in it.
     expect(m.palette).toHaveLength(1);
     expect(new Set(m.colours)).toEqual(new Set([0]));
-    // Made once per layout.
-    expect((await req(`${P}/plates/${a}/preview.bin`, { cookie: owner })).status).toBe(200);
+    // Made once per layout: a re-plan's new plate with the same pieces in the same places shows the same file.
+    const [row] = await sql<PlateRow[]>`select * from plates where id = ${a}`;
+    const [pj] = await sql<Project[]>`select * from projects where id = ${row.project_id}`;
+    const dirs = { filesDir: projectDirs(pj).files, dataDir: projectDirs(pj).data };
+    const made = await platePreview(sql, row, dirs);
+    expect(await platePreview(sql, { ...row, id: row.id + 100_000 }, dirs)).toBe(made);
+    expect(await platePreview(sql, { ...row, layout: row.layout.map((l) => ({ ...l, x: l.x + 1 })) }, dirs)).not.toBe(made);
   });
 
   it("moving a piece to another plate, and one to a new plate, pins both ends", async () => {

@@ -6,8 +6,8 @@ import { paces } from "./pace.ts";
 import { blocksFor, cleanedFor } from "./upkeep.ts";
 import { listProjects, projectFaces } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
-import { overview, pendingCheckIns } from "./service.ts";
-import { projectStock } from "./shelf.ts";
+import { glances, overview, pendingCheckIns } from "./service.ts";
+import { projectStocks, type StockRow } from "./shelf.ts";
 import { hours, plateNo } from "../shared/format.ts";
 
 /**
@@ -36,6 +36,7 @@ export interface Attention {
 interface PlateRow {
   id: number;
   seq: number;
+  status: string;
   printerId: number;
   projectId: number;
   slug: string;
@@ -55,7 +56,7 @@ interface PlateRow {
 
 async function plates(sql: Sql, where: ReturnType<Sql>, order: ReturnType<Sql>, limit?: number): Promise<PlateRow[]> {
   const rows = await sql<PlateRow[]>`
-    select p.id, p.seq, p.printer_id as "printerId", pj.id as "projectId", pj.slug, pj.name as project, p.filament_code as "filamentCode",
+    select p.id, p.seq, p.status, p.printer_id as "printerId", pj.id as "projectId", pj.slug, pj.name as project, p.filament_code as "filamentCode",
       coalesce(f.name, p.filament_code) as filament, coalesce(f.hex, '#888888') as hex, p.pieces, p.grams, p.seconds, p.started_at as "startedAt", p.hold_until as "holdUntil", p.downloaded_at as "downloadedAt",
       (select json_agg(json_build_object('code', u.c, 'name', coalesce(ff.name, u.c), 'hex', coalesce(ff.hex, '#888888')) order by u.o)
         from unnest(p.filaments) with ordinality as u(c, o) left join filaments ff on ff.code = u.c) as slots
@@ -73,16 +74,21 @@ type Listed = Awaited<ReturnType<typeof listProjects>>[number];
 
 /** Each active project with its overview, stock and whether it will miss its due date. */
 export async function health(sql: Sql, projects: Listed[]) {
-  const out = new Map<number, { p: Listed; o: Awaited<ReturnType<typeof overview>>; short: Awaited<ReturnType<typeof projectStock>>; late: boolean; done: boolean }>();
+  const ids = projects.map((p) => p.id);
+  const [seen, stocks] = ids.length ? await Promise.all([glances(sql, ids), projectStocks(sql, ids)]) : [new Map() as Awaited<ReturnType<typeof glances>>, new Map() as Awaited<ReturnType<typeof projectStocks>>];
+  const out = new Map<number, { p: Listed; o: Glance; short: StockRow[]; late: boolean; done: boolean }>();
   for (const p of projects) {
-    const o = await overview(sql, p.id);
-    const short = (await projectStock(sql, p.id)).filter((s) => s.short);
+    const o = seen.get(p.id);
+    // Deleted since the list was read.
+    if (!o) continue;
+    const short = stocks.get(p.id)!.filter((s) => s.short);
     const done = o.progress.of > 0 && o.progress.pieces >= o.progress.of;
     out.set(p.id, { p, o, short, late: !done && lateFor(p.dueDate, o.eta.date), done });
   }
   return out;
 }
 
+type Glance = Awaited<ReturnType<typeof glances>> extends Map<number, infer G> ? G : never;
 export type Health = Awaited<ReturnType<typeof health>>;
 
 const brief = (p: PlateRow) => ({ id: p.id, seq: p.seq, projectId: p.projectId, slug: p.slug, project: p.project, filamentCode: p.filamentCode, filament: p.filament, hex: p.hex, slots: p.slots, pieces: p.pieces, grams: p.grams, hours: p.seconds / 3600 });
@@ -109,41 +115,81 @@ const slotView = (s: Slot) => ({
   ...(s.waits ? { waits: true } : {}),
 });
 
-/**
- * Each of the user's printers: what's on it, when it's free, and what it prints after that across projects, by the
- * agreed rules (dispatch.ts), out to `horizonHours`.
- */
-export async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number; countWaiting?: boolean; ignoreShort?: boolean }) {
+/** What planning a user's printers reads from the database. */
+async function readQueues(sql: Sql, userId: string, h: Health) {
   const printers = await userPrinters(sql, userId);
   const ids = printers.map((p) => p.id);
-  const now = Date.now();
-  const blocks = await blocksFor(sql, ids);
-  // Plates start in the hands-on hours of whoever owns the printer (PARSEC-T-16.8, P-19).
-  const startableBy = new Map<string, (t: number) => number>();
-  for (const owner of new Set(printers.map((p) => p.ownerId))) startableBy.set(owner, nextStart(await handsOn(sql, owner)));
-  // Every printer's queue is the same for everyone who sees it (PARSEC-P-19): add the other active projects on these
-  // printers, ones this user isn't in (theirs on a shared printer, or a guest's on one of theirs).
-  const otherIds = ids.length
-    ? (
-        await sql<{ id: number }[]>`
-          select distinct pj.id from project_printers pp join projects pj on pj.id = pp.project_id
-          where pp.printer_id = any(${ids}::int[]) and pj.archived_at is null and not pj.setup and not (pj.id = any(${[...h.keys()]}::int[]))`
-      ).map((r) => r.id)
-    : [];
-  const all: Health = otherIds.length ? new Map([...h, ...(await health(sql, await listProjects(sql, userId, { runout: true, ids: otherIds })))]) : h;
-  const owners = new Set(
-    (await sql<{ project_id: number; user_id: string }[]>`select project_id, user_id from project_members where role = 'owner' and project_id = any(${[...all.keys()]}::int[])`).map(
-      (r) => `${r.project_id}:${r.user_id}`,
+  const owned = [...new Set(printers.map((p) => p.ownerId))];
+  const [blocks, hands, others] = await Promise.all([
+    blocksFor(sql, ids),
+    // Plates start in the hands-on hours of whoever owns the printer (PARSEC-T-16.8, P-19).
+    Promise.all(owned.map(async (o) => [o, nextStart(await handsOn(sql, o))] as const)),
+    // Every printer's queue is the same for everyone who sees it (PARSEC-P-19): add the other active projects on these
+    // printers, ones this user isn't in (theirs on a shared printer, or a guest's on one of theirs).
+    sql<{ id: number }[]>`
+      select distinct pj.id from project_printers pp join projects pj on pj.id = pp.project_id
+      where pp.printer_id = any(${ids}::int[]) and pj.archived_at is null and not pj.setup and not (pj.id = any(${[...h.keys()]}::int[]))`,
+  ]);
+  const guests: Health = others.length ? await health(sql, await listProjects(sql, userId, { runout: true, ids: others.map((r) => r.id) })) : new Map();
+  const projectIds = [...h.keys(), ...guests.keys()];
+  const [owners, rows, live, lasts] = await Promise.all([
+    sql<{ project_id: number; user_id: string }[]>`select project_id, user_id from project_members where role = 'owner' and project_id = any(${projectIds}::int[])`,
+    // What's on each bed, and every active project's queue on each printer, unless it's paused there.
+    plates(
+      sql,
+      sql`p.printer_id = any(${ids}::int[]) and (p.status = 'printing' or (p.status = 'queued' and pj.id = any(${projectIds}::int[])
+        and not exists (select 1 from project_printers pp where pp.project_id = p.project_id and pp.printer_id = p.printer_id and pp.paused)))`,
+      sql`p.printer_id, p.project_id, p.position`,
     ),
-  );
+    sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; state: string | null; updated_at: Date }[]>`
+      select s.printer_id, s.connected, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.state, s.updated_at from printer_status s
+      where s.printer_id = any(${ids}::int[]) and exists (select 1 from printers w where w.id = s.printer_id and w.connection <> 'none')`,
+    // What's loaded: the plate on the bed, else the last one printed here, from any project.
+    sql<{ printer_id: number; filament_code: string; project_id: number; material: string; name: string; hex: string }[]>`
+      select distinct on (p.printer_id) p.printer_id, p.filament_code, p.project_id, pj.material, coalesce(f.name, p.filament_code) as name, coalesce(f.hex, '#888888') as hex
+      from plates p join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code
+      where p.printer_id = any(${ids}::int[]) and p.status in ('printing', 'done')
+      order by p.printer_id, (p.status = 'printing') desc, coalesce(p.done_at, p.started_at) desc nulls last`,
+  ]);
+  const covered = new Map<string, Promise<Set<number>>>();
+  return {
+    printers,
+    blocks,
+    startableBy: new Map<string, (t: number) => number>(hands),
+    guests,
+    owners: new Set(owners.map((r) => `${r.project_id}:${r.user_id}`)),
+    printing: rows.filter((r) => r.status === "printing"),
+    queued: Map.groupBy(rows.filter((r) => r.status === "queued"), (r) => r.printerId),
+    liveBy: new Map(live.map((l) => [l.printer_id, l])),
+    lastBy: new Map(lasts.map((l) => [l.printer_id, l])),
+    /** focus.ts's plates the shelf covers: read once for each colour. */
+    covered(owner: string, code: string, onHand: number) {
+      const key = `${owner}|${code}|${onHand}`;
+      return covered.get(key) ?? covered.set(key, focusCovered(sql, owner, code, onHand)).get(key)!;
+    },
+  };
+}
+
+/**
+ * One request plans the same queues several times over: settling who's late takes up to two passes, and the page's own
+ * plan is another. They share what they read, kept with the Health they're for, so it goes when the request does.
+ */
+const queuesRead = new WeakMap<Health, Map<string, ReturnType<typeof readQueues>>>();
+function queuesFor(sql: Sql, userId: string, h: Health) {
+  const mine = queuesRead.get(h) ?? queuesRead.set(h, new Map()).get(h)!;
+  return mine.get(userId) ?? mine.set(userId, readQueues(sql, userId, h)).get(userId)!;
+}
+
+/**
+ * Each of the user's printers: what's on it, when it's free, and what it prints after that across projects, by the
+ * agreed rules (dispatch.ts), out to `horizonHours`. `h` is from this request's own `health()`: the queues are read
+ * once for each, so don't change plates between two calls with the same one.
+ */
+export async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number; countWaiting?: boolean; ignoreShort?: boolean }) {
+  const { printers, blocks, startableBy, guests, owners, printing, queued: queues, liveBy, lastBy, covered: coveredBy } = await queuesFor(sql, userId, h);
+  const now = Date.now();
+  const all: Health = guests.size ? new Map([...h, ...guests]) : h;
   const ownedBy = (projectId: number, userId: string) => owners.has(`${projectId}:${userId}`);
-  const printing = ids.length ? await plates(sql, sql`p.printer_id = any(${ids}::int[]) and p.status = 'printing'`, sql`p.printer_id`) : [];
-  const live = ids.length
-    ? await sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; state: string | null; updated_at: Date }[]>`
-        select s.printer_id, s.connected, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.state, s.updated_at from printer_status s
-        where s.printer_id = any(${ids}::int[]) and exists (select 1 from printers w where w.id = s.printer_id and w.connection <> 'none')`
-    : [];
-  const liveBy = new Map(live.map((l) => [l.printer_id, l]));
   const material = new Map([...all.values()].map((x) => [x.p.id, x.p.material as string]));
   const shortCodes = new Map([...all.values()].map((x) => [x.p.id, new Set(x.short.map((s) => s.code))]));
   const out = [];
@@ -154,19 +200,8 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
     if (now_) finishAt = l?.connected && l.remaining_min !== null ? l.updated_at.getTime() + l.remaining_min * 60_000 : now_.startedAt ? now_.startedAt.getTime() + now_.seconds * 1000 : null;
     const overdue = !!now_ && finishAt !== null && finishAt < now - 10 * 60_000 && !l?.connected;
     const startAt = Math.max(now, finishAt ?? now);
-    // What's loaded: the plate on the bed, else the last one printed here, from any project.
-    const [last] = await sql<{ filament_code: string; project_id: number; material: string; name: string; hex: string }[]>`
-      select p.filament_code, p.project_id, pj.material, coalesce(f.name, p.filament_code) as name, coalesce(f.hex, '#888888') as hex
-      from plates p join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code
-      where p.printer_id = ${pr.id} and p.status in ('printing', 'done')
-      order by (p.status = 'printing') desc, coalesce(p.done_at, p.started_at) desc nulls last limit 1`;
-    // Every active project's queue on this printer, unless it's paused here.
-    const queued = await plates(
-      sql,
-      sql`p.printer_id = ${pr.id} and p.status = 'queued' and pj.id = any(${[...all.keys()]}::int[])
-        and not exists (select 1 from project_printers pp where pp.project_id = p.project_id and pp.printer_id = ${pr.id} and pp.paused)`,
-      sql`p.project_id, p.position`,
-    );
+    const last = lastBy.get(pr.id);
+    const queued = queues.get(pr.id) ?? [];
     const lanes: Lane[] = [];
     for (const x of all.values()) {
       const mine = queued.filter((q) => q.projectId === x.p.id);
@@ -193,7 +228,7 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
       const mine = lanes.filter((l) => !l.guest && !l.first);
       const stock = mine.map((l) => all.get(l.projectId)!.short.find((s) => s.code === focus)).find((s) => s);
       if (stock) {
-        const covered = await focusCovered(sql, pr.ownerId, focus, stock.onHand);
+        const covered = await coveredBy(pr.ownerId, focus, stock.onHand);
         for (const l of mine) for (const p of l.plates) if (covered.has(p.id)) p.short = false;
       }
     }
@@ -279,7 +314,8 @@ export async function overviewWithFinish(sql: Sql, projectId: number) {
     if (active.some((p) => p.id === projectId)) {
       const h = await health(sql, active);
       await settleFinish(sql, owner.user_id, h);
-      return h.get(projectId)!.o;
+      const mine = h.get(projectId);
+      if (mine) return { ...(await overview(sql, projectId)), eta: mine.o.eta };
     }
   }
   return overview(sql, projectId);

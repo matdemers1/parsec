@@ -93,10 +93,17 @@ interface PartRow {
 }
 
 export async function loadParts(sql: Sql, projectId: number, s: Settings, printers: PrinterProfile[]): Promise<PartView[]> {
-  const rows = await sql<PartRow[]>`select * from parts where project_id = ${projectId} and import_id is null order by n`;
-  const slices = await sql<(Slice & { elem: string })[]>`select elem, scale, preset, grams, seconds, model, grams_each from part_slices where project_id = ${projectId}`;
-  const [p] = await sql<{ material: Material }[]>`select material from projects where id = ${projectId}`;
-  return buildParts(rows, slices, s, printers, p?.material);
+  const [{ rows, slices }, [p]] = await Promise.all([partRows(sql, [projectId]), sql<{ material: Material }[]>`select material from projects where id = ${projectId}`]);
+  return buildParts(rows.get(projectId) ?? [], slices.get(projectId) ?? [], s, printers, p?.material);
+}
+
+/** Several projects' parts and slices as stored, by project, for `buildParts`. */
+export async function partRows(sql: Sql, projectIds: number[]) {
+  const [rows, slices] = await Promise.all([
+    sql<(PartRow & { project_id: number })[]>`select * from parts where project_id = any(${projectIds}::int[]) and import_id is null order by project_id, n`,
+    sql<(Slice & { elem: string; project_id: number })[]>`select project_id, elem, scale, preset, grams, seconds, model, grams_each from part_slices where project_id = any(${projectIds}::int[])`,
+  ]);
+  return { rows: Map.groupBy(rows, (r) => r.project_id), slices: Map.groupBy(slices, (r) => r.project_id) };
 }
 
 export function buildParts(rows: PartRow[], slices: (Slice & { elem: string; grams_each?: number[] | null })[], s: Settings, printers: PrinterProfile[], material?: Material): PartView[] {

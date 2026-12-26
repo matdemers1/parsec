@@ -344,6 +344,14 @@ no entry.
   the STL's own axes that shrink across, e.g. only a connector's male pins) first, then the whole-part scale. Every
   place that reads a part's mesh for printing or a footprint must pass both, and cache keys use `fitKey` so parts
   without zones keep their old keys (and their cached 3MFs).
+- **Heavy work stays off the web thread.** Mesh work, 3MFs, pictures and the planner's `plan()` go through `offThread()`
+  (`src/work/offThread.ts`), which runs the plain functions in `src/domain/meshwork.ts` on worker threads. A job is
+  structured-cloned: files, numbers, Maps and Sets, no database and no functions. The threads need the built
+  `dist/meshWorker.js`; under `tsx` (dev, the browser tests) and in tests the same functions run inline, so only
+  `test/offThread.test.ts` covers the threads.
+- **Pages about several projects read them together** (`glances`, `partRows`, `printersOf`, `projectStocks`: one query
+  with `project_id = any(ids)`), never a loop over `overview()` or `projectModel()`. `test/demo.test.ts` counts the
+  queries. `projectModel` reads every part's outline file unless given `{ outlines: false }`.
 - The four dual-nozzle printers (H2C, H2D, H2D Pro, X2D) slice headless with Bambu Studio 02.09 since T-22.6, given
   `extruder_nozzle_count`/`extruder_nozzle_stats` (`fitSlots`). Their filament → nozzle map is plate metadata
   (`filament_maps`, 1 = left), and the prime tower must sit where both nozzles reach (`towerSpot` in `settings.ts`;

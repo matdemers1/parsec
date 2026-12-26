@@ -1,8 +1,11 @@
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config } from "../src/config.ts";
 import { migrate, sql } from "../src/db/index.ts";
 import { DemoRefused, seedDemo } from "../src/demo/seed.ts";
 import { SEED_DIR } from "../src/routes/api.ts";
+import { overview } from "../src/domain/service.ts";
+import { workspace } from "../src/domain/workspace.ts";
 import { createApp } from "../src/server.ts";
 import { triangles } from "../src/demo/shapes.ts";
 
@@ -90,6 +93,29 @@ describe("demo data", () => {
     expect((Array.isArray(people) ? people : people.users).length).toBeGreaterThanOrEqual(8);
     // No default project at the root paths: the session says so, so pages don't ask for one.
     expect((await get("/api/auth/session")).defaultProject).toBe(false);
+  });
+
+  it("reads every project together, and says what each project's own page says", async () => {
+    const [u] = await sql<{ id: string }[]>`select id from users where email = 'alex@example.com'`;
+    let asked = 0;
+    const counting = postgres(config.databaseUrl, { ...sql.options, max: 10, debug: () => void asked++ } as never) as unknown as typeof sql;
+    try {
+      const w = await workspace(counting, u.id);
+      asked = 0;
+      await workspace(counting, u.id);
+      // It took about 300 when each project was read by itself.
+      expect(asked).toBeLessThan(60);
+      const rows = await sql<{ id: number; slug: string }[]>`select id, slug from projects`;
+      const ids = new Map(rows.map((r) => [r.slug, r.id]));
+      expect(w.projects.length).toBeGreaterThan(4);
+      for (const p of w.projects) {
+        const own = await overview(sql, ids.get(p.slug)!);
+        expect({ slug: p.slug, ...p.progress }).toEqual({ slug: p.slug, pieces: own.progress.pieces, of: own.progress.of, percent: own.progress.percent });
+        expect(p.tooBig).toBe(own.needsSplit.length);
+      }
+    } finally {
+      await counting.end();
+    }
   });
 
   it("refuses an install that already has accounts", async () => {

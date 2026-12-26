@@ -394,23 +394,22 @@ export interface StageReport {
 
 /** Pieces and steps at every stage, derived from finished plates, counts and marks (PARSEC-T-7.4). */
 export async function stageReport(sql: Sql, projectId: number, order?: StepRow[]): Promise<StageReport> {
-  const st = await stages(sql, projectId);
-  const steps = order ?? (await stepOrder(sql, projectId)).steps;
-  const alloc = await allocations(sql, projectId);
-  const [{ total }] = await sql<{ total: number }[]>`select coalesce(sum(qty), 0)::int as total from parts where project_id = ${projectId} and import_id is null`;
-  const printedRows = await sql<{ elem: string; n: number; qty: number }[]>`
-    select i.elem, sum(i.count - i.scrapped)::int as n, max(p.qty)::int as qty from plate_items i join plates pl on pl.id = i.plate_id
-    join parts p on p.project_id = pl.project_id and p.elem = i.elem
-    where pl.project_id = ${projectId} and pl.status = 'done' group by i.elem`;
+  const [st, steps, alloc, [{ total }], printedRows, countRows, markRows] = await Promise.all([
+    stages(sql, projectId),
+    order ?? stepOrder(sql, projectId).then((o) => o.steps),
+    allocations(sql, projectId),
+    sql<{ total: number }[]>`select coalesce(sum(qty), 0)::int as total from parts where project_id = ${projectId} and import_id is null`,
+    sql<{ elem: string; n: number; qty: number }[]>`
+      select i.elem, sum(i.count - i.scrapped)::int as n, max(p.qty)::int as qty from plate_items i join plates pl on pl.id = i.plate_id
+      join parts p on p.project_id = pl.project_id and p.elem = i.elem
+      where pl.project_id = ${projectId} and pl.status = 'done' group by i.elem`,
+    sql<{ step_id: number; elem: string; stage_id: number; n: number }[]>`select step_id, elem, stage_id, n from stage_progress where project_id = ${projectId}`,
+    sql<{ step_id: number; stage_id: number; at: Date }[]>`select step_id, stage_id, at from step_marks where project_id = ${projectId}`,
+  ]);
   const printed = new Map(printedRows.map((r) => [r.elem, Math.min(r.n, r.qty)]));
-  const counts = new Map(
-    (await sql<{ step_id: number; elem: string; stage_id: number; n: number }[]>`select step_id, elem, stage_id, n from stage_progress where project_id = ${projectId}`).map((r) => [
-      `${r.step_id}|${r.elem}|${r.stage_id}`,
-      r.n,
-    ]),
-  );
+  const counts = new Map(countRows.map((r) => [`${r.step_id}|${r.elem}|${r.stage_id}`, r.n]));
   const marks = new Map<number, Record<number, string>>();
-  for (const m of await sql<{ step_id: number; stage_id: number; at: Date }[]>`select step_id, stage_id, at from step_marks where project_id = ${projectId}`) {
+  for (const m of markRows) {
     const r = marks.get(m.step_id) ?? {};
     r[m.stage_id] = new Date(m.at).toISOString();
     marks.set(m.step_id, r);

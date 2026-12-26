@@ -10,7 +10,7 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "types": ["node"],
-    "lib": ["ES2023"]
+    "lib": ["ES2024"]
   },
   "include": ["src", "test", "playwright.config.ts"]
 }

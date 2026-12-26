@@ -93,12 +93,13 @@ async function upcoming(sql: Sql, ownerId: string) {
 }
 
 export async function shelfReport(sql: Sql, ownerId: string): Promise<ShelfRow[]> {
-  const spools = await listSpools(sql, ownerId);
-  const up = await upcoming(sql, ownerId);
-  const unassigned = new Map(
-    (await sql<{ code: string; grams: number }[]>`
-      select code, sum(grams)::float as grams from spool_charges where owner_id = ${ownerId} and spool_id is null group by code`).map((r) => [r.code, r.grams]),
-  );
+  const [spools, up, lost] = await Promise.all([
+    listSpools(sql, ownerId),
+    upcoming(sql, ownerId),
+    sql<{ code: string; grams: number }[]>`
+      select code, sum(grams)::float as grams from spool_charges where owner_id = ${ownerId} and spool_id is null group by code`,
+  ]);
+  const unassigned = new Map(lost.map((r) => [r.code, r.grams]));
   const codes = [...new Set([...spools.map((s) => s.code), ...up.map((u) => u.code), ...unassigned.keys()])];
   const fil = new Map(
     (await sql<{ code: string; name: string; hex: string; material: string }[]>`select code, name, hex, material from filaments where code in ${sql(codes.length ? codes : [""])}`).map((f) => [f.code, f]),
@@ -242,45 +243,70 @@ export interface StockRow {
 }
 
 export async function projectStock(sql: Sql, projectId: number): Promise<StockRow[]> {
-  const owner = await shelfOwner(sql, projectId);
-  const shelf = new Map(owner ? (await shelfReport(sql, owner)).map((r) => [r.code, r]) : []);
-  const tracked = new Set(owner ? (await sql<{ code: string }[]>`select distinct code from spools where owner_id = ${owner}`).map((r) => r.code) : []);
-  const fil = await sql<{ code: string; name: string; hex: string }[]>`
-    select distinct f.code, f.name, f.hex from filaments f
-    where f.code in (select code from colour_map where project_id = ${projectId})
-      or f.code in (select filament_code from plates where project_id = ${projectId})
-      or f.code in (select unnest(filaments) from plates where project_id = ${projectId})
-    order by f.name`;
-  const up = await sql<{ code: string; grams: number }[]>`
-    select u.code, u.grams from plates p cross join lateral ${PLATE_USE(sql)} where p.project_id = ${projectId} and p.status in ('printing', 'queued')
-    order by case p.status when 'printing' then 0 else 1 end, p.position`;
-  // The owner's list order decides who gets the shelf first (ties: the older project).
-  const rank = new Map((await sql<{ id: number; rank: number }[]>`select id, rank from projects`).map((r) => [r.id, r.rank]));
-  const above = (id: number) => (rank.get(id) ?? 0) < (rank.get(projectId) ?? 0) || ((rank.get(id) ?? 0) === (rank.get(projectId) ?? 0) && id < projectId);
-  return fil.map((f) => {
-    const mine = up.filter((u) => u.code === f.code);
-    const next = mine.slice(0, WARN_PLATES);
-    const s = shelf.get(f.code);
-    const onHand = s?.onHand ?? 0;
-    const needNext = next.reduce((a, u) => a + u.grams, 0);
-    const needAhead = (s?.projects ?? []).filter((p) => p.id !== projectId && above(p.id)).reduce((a, p) => a + p.next, 0);
-    const low = needNext > 0 && needAhead + needNext > onHand;
-    const needAll = mine.reduce((a, u) => a + u.grams, 0);
-    // An archived project isn't in the shelf's totals; its own page still counts it.
-    const counted = (s?.projects ?? []).some((p) => p.id === projectId);
-    return {
-      ...f,
-      tracked: tracked.has(f.code),
-      onHand,
-      needNext,
-      nextPlates: next.length,
-      needAll,
-      needAllProjects: (s?.needAll ?? 0) + (counted ? 0 : needAll),
-      needAhead,
-      short: tracked.has(f.code) && low,
-      low,
-    };
-  });
+  return (await projectStocks(sql, [projectId])).get(projectId)!;
+}
+
+/** Several projects' filament at once: a shelf they share is counted once, not once for each of them. */
+export async function projectStocks(sql: Sql, projectIds: number[]): Promise<Map<number, StockRow[]>> {
+  const ownerOf = new Map(
+    (await sql<{ project_id: number; user_id: string }[]>`
+      select distinct on (project_id) project_id, user_id from project_members where project_id = any(${projectIds}::int[]) and role = 'owner'
+      order by project_id, created_at, user_id`).map((r) => [r.project_id, r.user_id]),
+  );
+  const owners = [...new Set(ownerOf.values())];
+  const [shelves, spools, fils, ups, ranks] = await Promise.all([
+    Promise.all(owners.map(async (o) => [o, new Map((await shelfReport(sql, o)).map((r) => [r.code, r]))] as const)).then((l) => new Map(l)),
+    sql<{ owner_id: string; code: string }[]>`select distinct owner_id, code from spools where owner_id = any(${owners}::uuid[])`,
+    sql<{ project_id: number; code: string; name: string; hex: string }[]>`
+      select distinct u.project_id, f.code, f.name, f.hex from filaments f join (
+        select project_id, code from colour_map where project_id = any(${projectIds}::int[])
+        union select project_id, filament_code from plates where project_id = any(${projectIds}::int[])
+        union select project_id, unnest(filaments) from plates where project_id = any(${projectIds}::int[])) u on u.code = f.code
+      order by f.name, f.code`,
+    sql<{ project_id: number; code: string; grams: number }[]>`
+      select p.project_id, u.code, u.grams from plates p cross join lateral ${PLATE_USE(sql)} where p.project_id = any(${projectIds}::int[]) and p.status in ('printing', 'queued')
+      order by case p.status when 'printing' then 0 else 1 end, p.position`,
+    sql<{ id: number; rank: number }[]>`select id, rank from projects`,
+  ]);
+  const rank = new Map(ranks.map((r) => [r.id, r.rank]));
+  const filsOf = Map.groupBy(fils, (f) => f.project_id), upOf = Map.groupBy(ups, (u) => u.project_id);
+  return new Map(
+    projectIds.map((projectId) => {
+      const owner = ownerOf.get(projectId);
+      const shelf = (owner && shelves.get(owner)) || new Map<string, ShelfRow>();
+      const tracked = new Set(spools.filter((s) => s.owner_id === owner).map((s) => s.code));
+      // The owner's list order decides who gets the shelf first (ties: the older project).
+      const above = (id: number) => (rank.get(id) ?? 0) < (rank.get(projectId) ?? 0) || ((rank.get(id) ?? 0) === (rank.get(projectId) ?? 0) && id < projectId);
+      const up = upOf.get(projectId) ?? [];
+      const rows = (filsOf.get(projectId) ?? []).map((f): StockRow => {
+        const mine = up.filter((u) => u.code === f.code);
+        const next = mine.slice(0, WARN_PLATES);
+        const s = shelf.get(f.code);
+        const onHand = s?.onHand ?? 0;
+        const needNext = next.reduce((a, u) => a + u.grams, 0);
+        const needAhead = (s?.projects ?? []).filter((p) => p.id !== projectId && above(p.id)).reduce((a, p) => a + p.next, 0);
+        const low = needNext > 0 && needAhead + needNext > onHand;
+        const needAll = mine.reduce((a, u) => a + u.grams, 0);
+        // An archived project isn't in the shelf's totals; its own page still counts it.
+        const counted = (s?.projects ?? []).some((p) => p.id === projectId);
+        return {
+          code: f.code,
+          name: f.name,
+          hex: f.hex,
+          tracked: tracked.has(f.code),
+          onHand,
+          needNext,
+          nextPlates: next.length,
+          needAll,
+          needAllProjects: (s?.needAll ?? 0) + (counted ? 0 : needAll),
+          needAhead,
+          short: tracked.has(f.code) && low,
+          low,
+        };
+      });
+      return [projectId, rows] as const;
+    }),
+  );
 }
 
 /**

@@ -54,7 +54,7 @@ export function shareRoutes() {
     const elem = param(c, "file").replace(/\.png$/, "");
     const p = await sentPiece(sql, c.get("link"), elem);
     const dirs = projectDirs(c.get("shareProject"));
-    const path = p && ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", { down: p.down });
+    const path = p && (await ensureRender(dirs.files, dirs.data, elem, p.stl, p.hex ?? "#888888", { down: p.down }));
     return path ? sendFile(c, path, "image/png", undefined, "private, max-age=60") : c.json({ error: "no such piece" }, 404);
   });
 

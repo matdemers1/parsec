@@ -7,6 +7,24 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.24.0 — 2026-12-26
+
+### Better
+
+- **Pages open faster.** Today, Projects, Printers, Schedule, Filament and a project's own pages ask the database about
+  a tenth as many questions as before, most of all when you have several projects.
+- **A plate's 3MF downloads sooner.** It's made while you look at the plate, in about half the time, so Download usually
+  has it ready.
+- **One slow job doesn't hold up everything else.** Planning, drawing plates and making 3MFs used to stop every page for
+  everyone until they were done. They now run beside the pages.
+- **Plate pictures survive a new plan.** A plate that comes out the same keeps its picture and 3D view, where each new
+  plan used to draw them all again.
+
+### Behind the scenes
+
+- On a busy server, Parsec's app, database and tunnel get the processor ahead of other containers, and
+  the app may use up to 1.5 GB of memory, since more now happens at once.
+
 ## 1.23.2 — 2026-12-25
 
 ### Fixed
