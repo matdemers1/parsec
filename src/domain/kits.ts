@@ -4,6 +4,7 @@ import type { Library } from "./library.ts";
 import { Forbidden, NotFound } from "./projects.ts";
 import { fileEstimates } from "./reprint.ts";
 import { resolveVault, VAULT_COLOURS, type RecipeOptions, type Role, type VaultFile } from "./vault.ts";
+import { fitBed } from "./settings.ts";
 
 /**
  * Kits (PARSEC-REQ-031, PARSEC-T-10.5): one container's worth of library files. Recipes build them for any size from
@@ -26,15 +27,16 @@ async function stlFiles(sql: Sql, lib: Library): Promise<VaultFile[]> {
 }
 
 /** Whether one of these printers takes a file as modelled (it may turn on the bed, not tip over). */
-export function fitsAny(printers: { bed_x: number; bed_y: number; bed_z: number }[]) {
+export function fitsAny(printers: { model: string; bed_x: number; bed_y: number; bed_z: number }[]) {
+  const beds = printers.map((p) => fitBed({ model: p.model, bed: { x: p.bed_x, y: p.bed_y, z: p.bed_z } }));
   return (f: VaultFile) =>
-    !!f.size && printers.some((p) => f.size![2] <= p.bed_z + 0.01 && ((f.size![0] <= p.bed_x + 0.01 && f.size![1] <= p.bed_y + 0.01) || (f.size![0] <= p.bed_y + 0.01 && f.size![1] <= p.bed_x + 0.01)));
+    !!f.size && beds.some((b) => f.size![2] <= b.z + 0.01 && ((f.size![0] <= b.x + 0.01 && f.size![1] <= b.y + 0.01) || (f.size![0] <= b.y + 0.01 && f.size![1] <= b.x + 0.01)));
 }
 
 /** Printers to judge whole-or-parts by: the user's own, else the library owner's. */
 async function printersFor(sql: Sql, lib: Library, userId: string) {
-  const mine = await sql<{ bed_x: number; bed_y: number; bed_z: number }[]>`select bed_x, bed_y, bed_z from printers where owner_id = ${userId}`;
-  return mine.length ? mine : sql<{ bed_x: number; bed_y: number; bed_z: number }[]>`select bed_x, bed_y, bed_z from printers where owner_id = ${lib.owner_id}`;
+  const mine = await sql<{ model: string; bed_x: number; bed_y: number; bed_z: number }[]>`select model, bed_x, bed_y, bed_z from printers where owner_id = ${userId}`;
+  return mine.length ? mine : sql<{ model: string; bed_x: number; bed_y: number; bed_z: number }[]>`select model, bed_x, bed_y, bed_z from printers where owner_id = ${lib.owner_id}`;
 }
 
 export async function resolveRecipe(sql: Sql, lib: Library, userId: string, options: RecipeOptions) {

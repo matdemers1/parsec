@@ -89,13 +89,15 @@ export interface Placement {
   outline: Poly[];
 }
 
-export type Problem = { i: number; kind: "edge" } | { i: number; kind: "exclude" } | { i: number; kind: "overlap"; j: number };
+export type Problem = { i: number; kind: "edge" } | { i: number; kind: "reach" } | { i: number; kind: "exclude" } | { i: number; kind: "overlap"; j: number };
 
 /**
  * What's wrong with a layout: pieces off the bed, in an excluded zone (the X1C's purge corner), or closer than
- * `spacing` to another piece. Edges and excluded zones allow the piece right up to them.
+ * `spacing` to another piece. Edges and excluded zones allow the piece right up to them. `reach`: on a two-nozzle
+ * printer, the stretches of the bed (x from-to) one of which must hold every piece; the pieces outside the one that
+ * holds the most are the ones to move.
  */
-export function problems(pieces: Placement[], bed: { x: number; y: number }, exclude: { x: number; y: number; w: number; h: number }[], spacing: number): Problem[] {
+export function problems(pieces: Placement[], bed: { x: number; y: number }, exclude: { x: number; y: number; w: number; h: number }[], spacing: number, reach?: [number, number][] | null): Problem[] {
   const out: Problem[] = [];
   const boxes = pieces.map((p) => bbox(p.outline));
   for (const [i, b] of boxes.entries()) {
@@ -107,6 +109,10 @@ export function problems(pieces: Placement[], bed: { x: number; y: number }, exc
         break;
       }
     }
+  }
+  if (reach?.length) {
+    const beyond = reach.map(([from, to]) => boxes.flatMap((b, i) => (b.x0 < from - 1e-6 || b.x1 > to + 1e-6 ? [i] : [])));
+    for (const i of beyond.reduce((a, b) => (b.length < a.length ? b : a))) if (!out.some((p) => p.i === i && p.kind === "edge")) out.push({ i, kind: "reach" });
   }
   for (let i = 0; i < pieces.length; i++)
     for (let j = i + 1; j < pieces.length; j++) {

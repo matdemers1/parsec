@@ -7,6 +7,18 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.23.2 — 2026-12-25
+
+### Fixed
+
+- **Plates for the H2D, H2D Pro, H2C and X2D open in Bambu Studio without a range error.** Each nozzle on these printers
+  misses a strip at one side of the bed: on an H2D, one reaches 325 of its 350 mm. Plates are now planned inside what one
+  nozzle reaches, and multi-color plates inside what both reach. A piece too wide for that shows as too big, and
+  baseplates are cut to fit. Plates already in a queue stay as they are until you plan again; pinned ones stay as you
+  made them.
+- **Rearranging a plate says when its pieces are spread too wide for one nozzle,** and which to move, before you save.
+  Sending a plate says when the tray you picked feeds the nozzle that can't reach all of it.
+
 ## 1.23.1 — 2026-12-23
 
 ### Fixed

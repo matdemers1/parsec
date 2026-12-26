@@ -12,6 +12,7 @@ import type { Material } from "./materials.ts";
 import { createProject, Forbidden, listProjects, NotFound, projectById, projectDirs, type Project } from "./projects.ts";
 import { addItem, itemFiles } from "./runout.ts";
 import { projectModel } from "./service.ts";
+import { fitBed } from "./settings.ts";
 import { fitMesh, readStl, writeStl, type FitScale, type FitZones } from "./stl.ts";
 import { addGeneratedFile } from "./uploads.ts";
 import { health, settleFinish, timelines } from "./workspace.ts";
@@ -78,11 +79,11 @@ export async function whenNext(sql: Sql, userId: string, itemId: number, count: 
   return tl
     .filter((x) => x.printer.access === "owner")
     .flatMap((x) => {
-      const bed = x.printer.bed;
+      const bed = fitBed(x.printer);
       // About how many plates it takes: by the room the pieces need, with the gap round each.
       let room = 0;
       for (const { p, qty } of parts) {
-        const o = orientationFor(p.size, p.down, 1, bed, p.fixedDown);
+        const o = orientationFor(p.size, p.down, 1, fitBed(x.printer, p.palette?.length), p.fixedDown);
         if (!o) return [];
         room += (o.w + 6) * (o.d + 6) * qty;
       }

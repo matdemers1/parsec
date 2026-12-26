@@ -3,7 +3,7 @@ import { RasterNest } from "./nest.ts";
 import { centredBlock, MaxRects } from "./pack.ts";
 import { orientationFor } from "./fit.ts";
 import type { PartView } from "./model.ts";
-import { towerSpot, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
+import { centres, centreX, fitBed, outside, reachOf, towerSpot, type Preset, type PrinterProfile, type Settings, type Span } from "./settings.ts";
 import type { Down } from "./stl.ts";
 
 /**
@@ -224,11 +224,16 @@ export function plan(input: PlanInput): Plan {
     const bed = printer.bed;
     const [code, preset] = seed.group.split("|") as [string, Preset];
     // A multi-colour plate keeps the prime tower's corner free (PARSEC-T-22.6).
-    const exclude = code.includes("+") ? [...printer.exclude, towerSpot(printer)] : printer.exclude;
+    const slots = code.split("+").length;
+    // Two nozzles: one filament packs into what one nozzle reaches, several into what both do.
+    const reach = reachOf(printer, slots);
+    const room = fitBed(printer, slots);
+    const width = slots > 1 ? bed.x : reach[0][1];
+    const exclude = slots > 1 ? [...printer.exclude, ...outside(reach[0], bed), towerSpot(printer)] : printer.exclude;
     const obstacles = exclude.map((r) => ({ x: r.x - half, y: r.y - half, w: r.w + s.spacingMm, h: r.h + s.spacingMm }));
-    const packer = new MaxRects(bed.x - s.spacingMm, bed.y - s.spacingMm, obstacles);
+    const packer = new MaxRects(width - s.spacingMm, bed.y - s.spacingMm, obstacles);
     // Outline nesting (PARSEC-T-8.4): the whole bed, pieces kept half the spacing from its edges by their own margin.
-    const nest = s.nesting === "outline" ? new RasterNest(bed.x, bed.y, exclude, { spacing: s.spacingMm, res: NEST_RES }) : null;
+    const nest = s.nesting === "outline" ? new RasterNest(width, bed.y, exclude, { spacing: s.spacingMm, res: NEST_RES }) : null;
     const plate: PlannedPlate = { printerId: printer.id, filamentCode: code, legoColours: [], preset, grams: 0, seconds: 0, minPage: seed.at, layout: [], items: new Map() };
     // In colour runs, and with like parts together, a plate fills with its filament from anywhere in the build (within its kit group).
     const maxPage = s.colourRuns || s.likeParts || code === printer.focus ? Infinity : seed.at + s.lookaheadPages;
@@ -236,7 +241,7 @@ export function plan(input: PlanInput): Plan {
     /** Put piece i on the plate; false when it doesn't fit there. */
     const place = (i: number): boolean => {
       const pc = pieces[i];
-      const o = orientationFor(pc.part.size, pc.part.down, s.scale, bed, pc.part.fixedDown);
+      const o = orientationFor(pc.part.size, pc.part.down, s.scale, room, pc.part.fixedDown);
       if (!o) return false;
       if (nest) {
         const [key, outline] = shapeOf(pc.part, o);
@@ -301,7 +306,6 @@ export function plan(input: PlanInput): Plan {
       }
     }
     // The packer decides what fits; the plate is then laid out the way Bambu Studio's auto-arrange would.
-    if (nest) centreNested(plate.layout, bed, exclude, half);
     const block = nest ? null : centredBlock(
       plate.layout.map((l) => ({ w: (l.rot ? l.d : l.w) + s.spacingMm, h: (l.rot ? l.w : l.d) + s.spacingMm })),
       packer.width,
@@ -314,10 +318,13 @@ export function plan(input: PlanInput): Plan {
         const b = block[i];
         return { ...l, x: half + b.x + b.w / 2, y: half + b.y + b.h / 2, w: b.rotated ? d : w, d: b.rotated ? w : d, rot: b.rotated ? 90 : 0 };
       });
+    if (nest || width < bed.x) centreNested(plate.layout, bed, exclude, half, reach);
     if (plate.layout.length === 0) {
       // Defensive: a piece that fits the bed by size but not after spacing. Place it alone, centred.
-      const o = orientationFor(seed.part.size, seed.part.down, s.scale, bed, seed.part.fixedDown)!;
-      plate.layout.push({ elem: seed.part.elem, x: bed.x / 2, y: bed.y / 2, w: o.w, d: o.d, h: o.h, rot: 0, down: o.down });
+      const o = orientationFor(seed.part.size, seed.part.down, s.scale, room, seed.part.fixedDown)!;
+      const turned = o.w > room.x || o.d > room.y;
+      const [w, d] = turned ? [o.d, o.w] : [o.w, o.d];
+      plate.layout.push({ elem: seed.part.elem, x: centreX(reach, bed, w), y: bed.y / 2, w, d, h: o.h, rot: turned ? 90 : 0, down: o.down });
       plate.items.set(seed.part.elem, 1);
       plate.grams = seed.part.est.grams;
       plate.seconds = seed.part.est.seconds;
@@ -358,17 +365,21 @@ function add(plate: PlannedPlate, pc: Piece) {
   if (!plate.legoColours.includes(pc.part.colour)) plate.legoColours.push(pc.part.colour);
 }
 
-/** A nested plate is packed into the front-left; move the whole block to the middle when that stays clear. */
-export function centreNested(layout: LayoutItem[], bed: { x: number; y: number }, exclude: { x: number; y: number; w: number; h: number }[], half: number) {
+/**
+ * A nested plate is packed into the front-left; move the whole block to the middle when that stays clear. On a two-nozzle
+ * printer (`reach`) that's where both nozzles reach, or the middle of what one does when it's too wide for that.
+ */
+export function centreNested(layout: LayoutItem[], bed: { x: number; y: number }, exclude: { x: number; y: number; w: number; h: number }[], half: number, reach: Span[] = [[0, bed.x]]) {
   if (!layout.length) return;
   const x0 = Math.min(...layout.map((l) => l.x - l.w / 2)), x1 = Math.max(...layout.map((l) => l.x + l.w / 2));
   const y0 = Math.min(...layout.map((l) => l.y - l.d / 2)), y1 = Math.max(...layout.map((l) => l.y + l.d / 2));
-  const dx = (bed.x - x1 - x0) / 2, dy = (bed.y - y1 - y0) / 2;
-  const clear = layout.every((l) => {
+  const dy = (bed.y - y1 - y0) / 2;
+  const clear = (dx: number, [from, to]: Span) => layout.every((l) => {
     const a = { x0: l.x + dx - l.w / 2 - half, x1: l.x + dx + l.w / 2 + half, y0: l.y + dy - l.d / 2 - half, y1: l.y + dy + l.d / 2 + half };
-    return a.x0 >= 0 && a.y0 >= 0 && a.x1 <= bed.x && a.y1 <= bed.y && exclude.every((e) => a.x1 <= e.x || a.x0 >= e.x + e.w || a.y1 <= e.y || a.y0 >= e.y + e.h);
+    return a.x0 >= from && a.y0 >= 0 && a.x1 <= to && a.y1 <= bed.y && exclude.every((e) => a.x1 <= e.x || a.x0 >= e.x + e.w || a.y1 <= e.y || a.y0 >= e.y + e.h);
   });
-  if (clear) for (const l of layout) [l.x, l.y] = [l.x + dx, l.y + dy];
+  const at = centres(reach, bed).find(({ x, span }) => clear(x - (x0 + x1) / 2, span));
+  if (at) for (const l of layout) [l.x, l.y] = [l.x + at.x - (x0 + x1) / 2, l.y + dy];
 }
 
 /** Filament swaps per printer id: consecutive plates on one printer with different filaments. */

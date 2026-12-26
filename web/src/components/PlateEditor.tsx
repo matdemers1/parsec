@@ -28,14 +28,23 @@ export function useProblems(plate: Plate, outlines: Poly[][]) {
     const bed = plate.bed!;
     const exclude = plate.exclude ?? [];
     const pieces = outlines.map((outline) => ({ outline }));
-    const hard = problems(pieces, bed, exclude, plate.minGap ?? 1);
+    const hard = problems(pieces, bed, exclude, plate.minGap ?? 1, plate.reach);
     // Outlines are rounded outward a little (up to a fraction of a mm), so "too close" allows a millimetre of slack:
     // pieces the planner set exactly the gap apart don't all light up.
     const soft = problems(pieces, bed, exclude, Math.max(plate.minGap ?? 1, (plate.spacing ?? 4) - TIGHT_SLACK)).filter((p): p is Extract<Problem, { kind: "overlap" }> => p.kind === "overlap");
     const bad = new Set(hard.flatMap((p) => (p.kind === "overlap" ? [p.i, p.j] : [p.i])));
     const close = soft.filter((p) => !bad.has(p.i) && !bad.has(p.j));
     return { hard, bad, close, tight: new Set(close.flatMap((p) => [p.i, p.j])) };
-  }, [outlines, plate.bed, plate.exclude, plate.minGap, plate.spacing]);
+  }, [outlines, plate.bed, plate.exclude, plate.minGap, plate.spacing, plate.reach]);
+}
+
+/** Why the pieces called `names` can't stay where they are on a two-nozzle printer, and what to do about it. */
+export function reachWords(plate: Plate, names: string[]): string {
+  const [[from, to]] = plate.reach!;
+  const who = names.length > 2 ? `${names.length} kinds of piece` : names.join(" and ");
+  const are = names.length > 1 ? "are" : "is";
+  if (plate.filaments?.length) return `${who} ${are} where only one nozzle reaches. With several colors, keep every piece between ${from} and ${to} mm from the left`;
+  return `The pieces are spread too wide for one nozzle, which reaches ${to - from} mm of this ${plate.bed!.x} mm bed. Move ${who} closer to the rest, or to another plate`;
 }
 
 export function BedView({ plate, className = "" }: { plate: Plate; className?: string }) {
@@ -118,6 +127,13 @@ export function Bed({
       <rect width={bed.x} height={bed.y} fill="url(#bed-grid)" />
       {/* Bambu's origin is front-left with Y going back; SVG's is top-left, so the bed is flipped once here. */}
       <g ref={g} transform={`translate(0 ${bed.y}) scale(1 -1)`}>
+        {plate.filaments?.length && plate.reach?.length === 1
+          ? [[0, plate.reach[0][0]], [plate.reach[0][1], bed.x]].map(([from, to]) => to > from && (
+              <rect key={from} x={from} y={0} width={to - from} height={bed.y} fill="rgb(var(--status-warn) / 0.12)">
+                <title>Only one nozzle reaches here</title>
+              </rect>
+            ))
+          : null}
         {(plate.exclude ?? []).map((e, i) => {
           const isTower = tower && e.x === tower.x && e.y === tower.y && e.w === tower.w && e.h === tower.h;
           return (

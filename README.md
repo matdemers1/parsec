@@ -85,7 +85,8 @@ sees the job start by itself, or straight from Parsec.
   asks for an AMS tray per filament. The shelf is charged per filament from the slicer's grams.
 - **Two nozzles, two AMS units (H2D, H2D Pro, H2C, X2D)**: Printers shows which nozzle each AMS feeds, and so does the
   send dialog. A plate sent to one prints each filament from the nozzle its tray's AMS is on. Multi-color plates keep
-  the back-left corner free for the prime tower, inside what both nozzles reach.
+  the back-left corner free for the prime tower, and all their pieces inside what both nozzles reach. A one-color plate
+  stays inside what one nozzle reaches (325 mm of an H2D's 350), so that's also the widest piece that fits.
 - **Plates in 3D**: a plate's page opens on the plate in 3D, every piece in its colors where it will print on that
   printer's bed, with the prime tower's corner marked; Layout switches to the top-down editor.
 

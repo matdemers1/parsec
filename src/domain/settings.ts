@@ -76,11 +76,71 @@ export interface PrinterProfile {
   focus?: string | null;
 }
 
+/** A stretch of the bed from left to right, x from-to in mm. */
+export type Span = [number, number];
+
 /**
- * On two-nozzle printers each nozzle misses a strip at one side of the bed: where both reach, as x from-to in mm, from
+ * On two-nozzle printers each nozzle misses a strip at one side of the bed: what the left and the right one reach, from
  * Bambu Studio 02.09's extruder_printable_area (PARSEC-T-22.6). One-nozzle printers reach the whole bed.
  */
-const BOTH_REACH: Record<string, [number, number]> = { h2d: [25, 325], "h2d-pro": [25, 325], h2c: [25, 325], x2d: [20.5, 256] };
+const NOZZLE_REACH: Record<string, [Span, Span]> = {
+  h2d: [[0, 325], [25, 350]],
+  "h2d-pro": [[0, 325], [25, 350]],
+  h2c: [[0, 325], [25, 330]],
+  x2d: [[0, 256], [20.5, 256]],
+};
+
+type Reaches = { model: string; bed: { x: number; y: number } };
+
+/** Where every nozzle reaches. */
+function bothReach(p: Reaches): Span {
+  const [l, r] = NOZZLE_REACH[p.model] ?? [[0, p.bed.x], [0, p.bed.x]];
+  return [Math.max(l[0], r[0]), Math.min(l[1], r[1])];
+}
+
+/**
+ * Where a plate's pieces may go, left to right: all of them inside any one of these. One filament prints from one nozzle,
+ * and Bambu Studio picks one that reaches every piece ("Auto For Flush"), or refuses the plate when neither does.
+ * Several filaments may each print from either nozzle, so their pieces stay where both reach. The widest comes first.
+ */
+export function reachOf(p: Reaches, filaments = 1): Span[] {
+  if (filaments > 1) return [bothReach(p)];
+  return NOZZLE_REACH[p.model] ?? [[0, p.bed.x]];
+}
+
+/** What the left (1) or right (2) nozzle reaches; the whole bed on a one-nozzle printer. */
+export const nozzleReach = (p: Reaches, nozzle: 1 | 2): Span => NOZZLE_REACH[p.model]?.[nozzle - 1] ?? [0, p.bed.x];
+
+/** The bed as far as one piece of this many filaments can use it: what decides whether it fits. */
+export function fitBed<B extends { x: number; y: number }>(p: { model: string; bed: B }, filaments = 1): B {
+  const [[from, to]] = reachOf(p, filaments);
+  return { ...p.bed, x: to - from };
+}
+
+/** The parts of the bed outside a span, to keep free while packing into it. */
+export function outside([from, to]: Span, bed: { x: number; y: number }): Rect[] {
+  return [
+    ...(from > 0 ? [{ x: 0, y: 0, w: from, h: bed.y }] : []),
+    ...(to < bed.x ? [{ x: to, y: 0, w: bed.x - to, h: bed.y }] : []),
+  ];
+}
+
+/**
+ * Where to centre something, best first, and the span it must stay in there: the middle of the bed or of what every
+ * nozzle reaches, so it prints from either, then the middle of what one of them reaches.
+ */
+export function centres(reach: Span[], bed: { x: number }): { x: number; span: Span }[] {
+  const all: Span = [Math.max(...reach.map((r) => r[0])), Math.min(...reach.map((r) => r[1]))];
+  const mid = (s: Span) => (s[0] + s[1]) / 2;
+  return [{ x: bed.x / 2, span: all }, ...[all, ...reach].map((span) => ({ x: mid(span), span }))];
+}
+
+/** Where the centre of a lone piece `w` mm wide goes, left to right, with a little room at its sides if there is any. */
+export function centreX(reach: Span[], bed: { x: number }, w: number): number {
+  const at = centres(reach, bed);
+  const fits = (room: number) => at.find(({ x, span }) => x - w / 2 >= span[0] + room && x + w / 2 <= span[1] - room);
+  return (fits(5) ?? fits(0) ?? at[at.length - 1]).x;
+}
 
 /** Room kept for the prime tower on a multi-colour plate: Bambu's tower is 60 mm wide, plus its brim and some depth. */
 export const TOWER_ROOM = 70;
@@ -91,7 +151,7 @@ export const TOWER_ROOM = 70;
  * corner, 5 mm in). Bambu's own default (15, 220) is out of the right nozzle's reach on an H2D.
  */
 export function towerSpot(p: { model: string; bed: { x: number; y: number } }): Rect {
-  const [x0] = BOTH_REACH[p.model] ?? [0, p.bed.x];
+  const [x0] = bothReach(p);
   return { x: x0 + 5, y: Math.max(0, p.bed.y - TOWER_ROOM - 5), w: TOWER_ROOM, h: TOWER_ROOM };
 }
 

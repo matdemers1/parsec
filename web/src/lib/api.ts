@@ -172,6 +172,8 @@ export interface Plate {
   exclude?: Rect[];
   /** A multi-colour plate's prime tower corner, kept free of pieces (PARSEC-T-22.6); it's in `exclude` too. */
   tower?: Rect | null;
+  /** The stretches of the bed, x from-to in mm, one of which must hold every piece: on two nozzles, less than all of it. */
+  reach?: [number, number][];
   /** Kept as is through re-plans (P-8). */
   pinned: boolean;
   editedAt: string | null;

@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Loading, PartThumb, PlatePicture } from "../../components/bits.tsx";
 import { useAsk } from "../../components/dialog.tsx";
 import { Icon } from "../../components/icons.tsx";
-import { Bed, round, useOutlines, useProblems, type Item } from "../../components/PlateEditor.tsx";
+import { Bed, reachWords, round, useOutlines, useProblems, type Item } from "../../components/PlateEditor.tsx";
 import { ReplanDialog } from "../../components/plates.tsx";
 import { Segmented } from "../../components/ui.tsx";
 import { api, ApiError, type Plate } from "../../lib/api.ts";
@@ -118,7 +118,11 @@ function Editor({ plate: p }: { plate: Plate }) {
   const kinds = [...new Set(picked.map((i) => layout[i]?.elem))];
   const pickedName = sel.size === 1 ? nameAt(picked[0]) : kinds.length === 1 ? `${sel.size} × ${names.get(kinds[0])}` : `${sel.size} pieces`;
   const start = at.get(p.id)?.start;
-  const why = [...new Set(hard.map((x) => (x.kind === "overlap" ? (nameAt(x.i) === nameAt(x.j) ? `Two of ${nameAt(x.i)} touch` : `${nameAt(x.i)} touches ${nameAt(x.j)}`) : x.kind === "edge" ? `${nameAt(x.i)} is over the edge of the bed` : `${nameAt(x.i)} is in the corner the printer needs`)))];
+  const far = [...new Set(hard.flatMap((x) => (x.kind === "reach" ? [nameAt(x.i)] : [])))];
+  const why = [
+    ...(far.length ? [reachWords(p, far)] : []),
+    ...new Set(hard.flatMap((x) => (x.kind === "reach" ? [] : x.kind === "overlap" ? (nameAt(x.i) === nameAt(x.j) ? `Two of ${nameAt(x.i)} touch` : `${nameAt(x.i)} touches ${nameAt(x.j)}`) : x.kind === "edge" ? `${nameAt(x.i)} is over the edge of the bed` : `${nameAt(x.i)} is in the corner the printer needs`))),
+  ];
   const strip = queue.slice(0, 40);
   const card = "rounded-[22px] bg-surface-raised p-[18px]";
   return (

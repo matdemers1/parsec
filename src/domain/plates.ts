@@ -6,7 +6,7 @@ import { RasterNest } from "./nest.ts";
 import { centreNested, NEST_RES, type LayoutItem } from "./planner.ts";
 import { Forbidden, NotFound, projectDirs, type Project } from "./projects.ts";
 import { ConflictError, projectModel, type PlateRow } from "./service.ts";
-import { towerSpot } from "./settings.ts";
+import { outside, reachOf, towerSpot, type Span } from "./settings.ts";
 import { fitKey, fitMesh, readStl, type Down, type FitScale, type FitZones } from "./stl.ts";
 
 /**
@@ -20,7 +20,7 @@ export const EDIT_MIN_GAP = 1;
 
 export class LayoutProblem extends Error {
   constructor(readonly problems: Problem[]) {
-    super(`that layout doesn't work: ${problems.map((p) => (p.kind === "overlap" ? `pieces ${p.i + 1} and ${p.j + 1} touch` : `piece ${p.i + 1} is ${p.kind === "edge" ? "off the bed" : "in the purge zone"}`)).join("; ")}`);
+    super(`that layout doesn't work: ${problems.map((p) => (p.kind === "overlap" ? `pieces ${p.i + 1} and ${p.j + 1} touch` : `piece ${p.i + 1} is ${p.kind === "edge" ? "off the bed" : p.kind === "reach" ? "out of the nozzle's reach" : "in the purge zone"}`)).join("; ")}`);
   }
 }
 
@@ -56,12 +56,15 @@ async function plateFor(sql: Sql, project: Project, id: number): Promise<PlateRo
   return p;
 }
 
-/** A printer's bed for laying out `plate`: a multi-colour plate also keeps the prime tower's corner free (PARSEC-T-22.6). */
+/**
+ * A printer's bed for laying out `plate`: a multi-colour plate also keeps the prime tower's corner free (PARSEC-T-22.6),
+ * and on a two-nozzle printer every piece stays inside one of the spans in `reach`.
+ */
 async function printerOf(sql: Sql, id: number, plate: Pick<PlateRow, "filaments">) {
   const [pr] = await sql<{ id: number; code: string; name: string; model: string; bed_x: number; bed_y: number; exclude: { x: number; y: number; w: number; h: number }[] }[]>`
     select id, code, name, model, bed_x, bed_y, exclude from printers where id = ${id}`;
   const bed = { x: pr.bed_x, y: pr.bed_y };
-  return { ...pr, bed, exclude: (plate.filaments?.length ?? 0) > 1 ? [...pr.exclude, towerSpot({ model: pr.model, bed })] : pr.exclude };
+  return { ...pr, bed, reach: reachOf({ model: pr.model, bed }, plate.filaments?.length || 1), exclude: (plate.filaments?.length ?? 0) > 1 ? [...pr.exclude, towerSpot({ model: pr.model, bed })] : pr.exclude };
 }
 
 /** Extents of a piece at its angle, from its outline. */
@@ -86,7 +89,7 @@ export async function saveLayout(sql: Sql, project: Project, plateId: number, it
     const rot = norm(it.rot);
     return { ...l, x: it.x, y: it.y, rot, ...extents(fps.get(`${l.elem}|${l.down}`)!, rot, scale) };
   });
-  const bad = problems(next.map((l) => ({ outline: place(fps.get(`${l.elem}|${l.down}`)!, l.x, l.y, l.rot, scale) })), pr.bed, pr.exclude, EDIT_MIN_GAP);
+  const bad = problems(next.map((l) => ({ outline: place(fps.get(`${l.elem}|${l.down}`)!, l.x, l.y, l.rot, scale) })), pr.bed, pr.exclude, EDIT_MIN_GAP, pr.reach);
   if (bad.length) throw new LayoutProblem(bad);
   await sql.begin(async (tx) => {
     await tx`update plates set layout = ${tx.json(next as never)}, pinned = true, edited_at = now(), downloaded_at = null where id = ${p.id}`;
@@ -128,17 +131,28 @@ export async function movePieces(sql: Sql, project: Project, fromId: number, idx
   });
   const keep = dst?.layout ?? [];
   const fps = await footprints(sql, project, [...keep, ...moving.map((l, k) => ({ elem: l.elem, down: downs[k] }))]);
-  const nest = new RasterNest(pr.bed.x, pr.bed.y, pr.exclude, { spacing: s.spacingMm, res: NEST_RES });
-  for (const l of keep) nest.occupy(place(fps.get(`${l.elem}|${l.down}`)!, l.x, l.y, l.rot, scale));
+  const there = keep.map((l) => place(fps.get(`${l.elem}|${l.down}`)!, l.x, l.y, l.rot, scale));
+  // Two nozzles: what's there has to stay in the reach of the one the new pieces print from too.
+  const spans = pr.reach.filter(([from, to]) => there.map(bbox).every((b) => b.x0 >= from - 1e-6 && b.x1 <= to + 1e-6));
+  if (!spans.length) throw new ConflictError(`plate ${dst!.seq}'s pieces are spread wider than a nozzle of the ${pr.name} reaches; rearrange it first`);
   const added: LayoutItem[] = [];
-  for (const [k, l] of moving.entries()) {
-    const fp = fps.get(`${l.elem}|${downs[k]}`)!.map((q) => q.map(([x, y]) => [x * scale, y * scale] as [number, number]));
-    const at = nest.insert(`${project.id}|${l.elem}|${downs[k]}|${scale}|${JSON.stringify(fp)}`, fp);
-    if (!at) throw new ConflictError(`no room on ${dst ? `plate ${dst.seq}` : "a new plate"} for ${part.get(l.elem)?.name || l.elem}`);
-    const o = part.get(l.elem)!.fit.on[printerId]!;
-    added.push({ elem: l.elem, x: at.x, y: at.y, rot: at.rot, down: downs[k], h: o.h, ...extents(fps.get(`${l.elem}|${downs[k]}`)!, at.rot, scale) });
-  }
-  if (!dst) centreNested(added, pr.bed, pr.exclude, s.spacingMm / 2);
+  const fill = (span: Span): string | null => {
+    added.length = 0;
+    const nest = new RasterNest(pr.bed.x, pr.bed.y, [...pr.exclude, ...outside(span, pr.bed)], { spacing: s.spacingMm, res: NEST_RES });
+    for (const o of there) nest.occupy(o);
+    for (const [k, l] of moving.entries()) {
+      const fp = fps.get(`${l.elem}|${downs[k]}`)!.map((q) => q.map(([x, y]) => [x * scale, y * scale] as [number, number]));
+      const at = nest.insert(`${project.id}|${l.elem}|${downs[k]}|${scale}|${JSON.stringify(fp)}`, fp);
+      if (!at) return l.elem;
+      const o = part.get(l.elem)!.fit.on[printerId]!;
+      added.push({ elem: l.elem, x: at.x, y: at.y, rot: at.rot, down: downs[k], h: o.h, ...extents(fps.get(`${l.elem}|${downs[k]}`)!, at.rot, scale) });
+    }
+    return null;
+  };
+  let noRoom: string | null = null;
+  for (const span of spans) if (!(noRoom = fill(span))) break;
+  if (noRoom) throw new ConflictError(`no room on ${dst ? `plate ${dst.seq}` : "a new plate"} for ${part.get(noRoom)?.name || noRoom}`);
+  if (!dst) centreNested(added, pr.bed, pr.exclude, s.spacingMm / 2, pr.reach);
   const left = src.layout.filter((_, i) => !pick.includes(i));
   const into = [...keep, ...added];
   const totals = (layout: LayoutItem[]) => {
@@ -222,7 +236,7 @@ export async function movePlate(sql: Sql, project: Project, plateId: number, pri
     return { elem: l.elem, o };
   });
   const fps = await footprints(sql, project, pieces.map((x) => ({ elem: x.elem, down: x.o.down })));
-  const nest = new RasterNest(pr.bed.x, pr.bed.y, pr.exclude, { spacing: s.spacingMm, res: NEST_RES });
+  const nest = new RasterNest(pr.bed.x, pr.bed.y, [...pr.exclude, ...outside(pr.reach[0], pr.bed)], { spacing: s.spacingMm, res: NEST_RES });
   // Biggest first, as the planner packs.
   const order = pieces.map((_, i) => i).sort((a, b) => pieces[b].o.w * pieces[b].o.d - pieces[a].o.w * pieces[a].o.d);
   const layout: LayoutItem[] = [];
@@ -234,7 +248,7 @@ export async function movePlate(sql: Sql, project: Project, plateId: number, pri
     if (!spot) throw new ConflictError(`plate ${p.seq}'s pieces don't all fit on one ${pr.name} bed; move some pieces to another plate first`);
     layout.push({ elem, x: spot.x, y: spot.y, rot: spot.rot, down: o.down, h: o.h, ...extents(fp, spot.rot, scale) });
   }
-  centreNested(layout, pr.bed, pr.exclude, s.spacingMm / 2);
+  centreNested(layout, pr.bed, pr.exclude, s.spacingMm / 2, pr.reach);
   return sql.begin(async (tx) => {
     const [{ seq }] = await tx<{ seq: number }[]>`select coalesce(max(seq), 0)::int + 1 as seq from plates where project_id = ${project.id} and printer_id = ${printerId}`;
     const [{ lo, hi }] = await tx<{ lo: number | null; hi: number | null }[]>`

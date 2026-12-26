@@ -9,6 +9,8 @@ import type { SliceBackend } from "./slicing.ts";
 import { uploadToPrinter } from "./printerFiles.ts";
 import type { Telemetry } from "../shared/telemetry.ts";
 import { BRAND } from "../brand.ts";
+import type { LayoutItem } from "./planner.ts";
+import { nozzleReach } from "./settings.ts";
 
 /**
  * Send a plate to its printer and start it (PARSEC-T-17.5): slice the plate's 3MF into a printable one (Bambu Studio's
@@ -111,6 +113,15 @@ export function sendRefusal(plate: Pick<PlateRow, "status" | "filaments">, t: Te
     }
   }
   return null;
+}
+
+/** Why a one-filament plate can't print from the nozzle the picked tray feeds: some of it is past that nozzle's reach. */
+export function reachRefusal(layout: LayoutItem[], p: { model: string; bed: { x: number; y: number } }, nozzles: (1 | 2)[] | undefined): string | null {
+  if (nozzles?.length !== 1) return null;
+  const [from, to] = nozzleReach(p, nozzles[0]);
+  if (layout.every((l) => l.x - l.w / 2 >= from - 0.01 && l.x + l.w / 2 <= to + 0.01)) return null;
+  const [side, other] = nozzles[0] === 1 ? ["left", "right"] : ["right", "left"];
+  return `that tray feeds the ${side} nozzle, which can't reach every piece: pick a tray for the ${other} one, or rearrange the plate`;
 }
 
 export interface SendDeps {

@@ -1237,6 +1237,36 @@ describe("plate editor, pins and outline nesting (P-8: PARSEC-T-8.1..8.4)", () =
     expect(after.pinned).toBe(true);
   });
 
+  it("on a two-nozzle printer, saving and moving keep a plate inside one nozzle's reach", async () => {
+    const p = await plate(a);
+    const [row] = await sql<{ printer_id: number }[]>`select printer_id from plates where id = ${a}`;
+    const [was] = await sql<{ model: string; bed_x: number; bed_y: number; exclude: unknown }[]>`select model, bed_x, bed_y, exclude from printers where id = ${row.printer_id}`;
+    const [before] = await sql<{ layout: unknown }[]>`select layout from plates where id = ${a}`;
+    await sql`update printers set model = 'h2d', bed_x = 350, bed_y = 320, exclude = '[]' where id = ${row.printer_id}`;
+    try {
+      expect(p.layout.length).toBeGreaterThan(1);
+      expect((await j(req(`${P}/plates/${a}`, { cookie: owner }))).reach).toEqual([[0, 325], [25, 350]]);
+      // Each piece against its own edge of the bed: neither nozzle reaches both.
+      const edge = (l: { elem: string; down: string }) => Math.max(...p.footprints[`${l.elem}|${l.down}`].flat().map(([x]) => x)) * p.scale + 1;
+      const put = (xs: number[]) => req(`${P}/plates/${a}/layout`, { method: "PUT", cookie: owner, json: { items: p.layout.map((l, i) => ({ i, x: xs[i] ?? 175, y: i < 2 ? 60 : 60 + 90 * (i - 1), rot: 0 })) } });
+      const [l, r] = [edge(p.layout[0]), 350 - edge(p.layout[1])];
+      const bad = await put([l, r]);
+      expect(bad.status).toBe(400);
+      expect((await j(bad)).problems).toMatchObject([{ kind: "reach" }]);
+      expect((await put([l, r - 25])).status).toBe(200);
+      expect((await put([l + 25, r])).status).toBe(200);
+      // A plate already spread too wide takes nothing more until it's rearranged; its own pieces can leave.
+      const wide = p.layout.map((x, i) => ({ ...x, x: [l, r][i] ?? 175, y: i < 2 ? 60 : 60 + 90 * (i - 1), rot: 0 }));
+      await sql`update plates set layout = ${sql.json(wide as never)} where id = ${a}`;
+      const more = await req(`${P}/plates/${b}/move`, { method: "POST", cookie: owner, json: { pieces: [0], to: a } });
+      expect(more.status).toBe(409);
+      expect((await j(more)).error).toMatch(/rearrange it first/);
+    } finally {
+      await sql`update plates set layout = ${sql.json(before.layout as never)} where id = ${a}`;
+      await sql`update printers set model = ${was.model}, bed_x = ${was.bed_x}, bed_y = ${was.bed_y}, exclude = ${sql.json(was.exclude as never)} where id = ${row.printer_id}`;
+    }
+  });
+
   it("the 3MF places every piece exactly where the layout says", async () => {
     const p = await plate(a);
     const res = await req(`${P}/plates/${a}/3mf`, { cookie: owner });

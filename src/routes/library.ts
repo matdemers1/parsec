@@ -18,6 +18,7 @@ import { bad, body, param } from "./access.ts";
 import { fileEstimates, type FileEstimate } from "../domain/reprint.ts";
 import { requireUser, type Env } from "./auth.ts";
 import { BRAND } from "../brand.ts";
+import { fitBed } from "../domain/settings.ts";
 
 /**
  * The model library (PARSEC-REQ-030, PARSEC-T-10.2): browse, thumbnails, downloads. Signed in, and only libraries you own
@@ -172,9 +173,9 @@ export function libraryRoutes() {
     const uses = await sql<{ file_id: number; kits: { id: number; name: string }[] }[]>`
       select i.file_id, json_agg(json_build_object('id', k.id, 'name', k.name) order by k.name) as kits from (select distinct kit_id, file_id from kit_items) i join kits k on k.id = i.kit_id
       where k.library_id = ${l.id} group by i.file_id`;
-    let printers = await sql<{ id: number; code: string; name: string; bed_x: number; bed_y: number; bed_z: number }[]>`
-      select id, code, name, bed_x, bed_y, bed_z from printers where owner_id = ${c.get("userId")!} order by id`;
-    if (!printers.length) printers = await sql`select id, code, name, bed_x, bed_y, bed_z from printers where owner_id = ${l.owner_id} order by id`;
+    let printers = await sql<{ id: number; code: string; name: string; model: string; bed_x: number; bed_y: number; bed_z: number }[]>`
+      select id, code, name, model, bed_x, bed_y, bed_z from printers where owner_id = ${c.get("userId")!} order by id`;
+    if (!printers.length) printers = await sql`select id, code, name, model, bed_x, bed_y, bed_z from printers where owner_id = ${l.owner_id} order by id`;
     return c.json({
       slug: l.slug,
       name: l.name,
@@ -187,7 +188,8 @@ export function libraryRoutes() {
       profile: l.profile,
       generated: isGenerated(l),
       colours: libraryColours(l),
-      printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name, bed: { x: p.bed_x, y: p.bed_y, z: p.bed_z } })),
+      // The bed as far as one piece can use it: narrower than the bed on a two-nozzle printer.
+      printers: printers.map((p) => ({ id: p.id, code: p.code, name: p.name, bed: fitBed({ model: p.model, bed: { x: p.bed_x, y: p.bed_y, z: p.bed_z } }) })),
       /** The kits each file is in. */
       uses: Object.fromEntries(uses.map((u) => [u.file_id, u.kits])),
       files: files.map((f) => fileView(f, est.get(f.id))),
@@ -209,12 +211,12 @@ export function libraryRoutes() {
    * biggest bed you have (the owner's, if you have no printers). Anyone who can see the library can; each file is
    * made once and shared. Returns the files with how many of each.
    */
-  /** The biggest bed you have, else the library owner's, else a 256 mm square. */
+  /** The biggest bed you have (as far as one piece can use it), else the library owner's, else a 256 mm square. */
   const bedFor = async (userId: string, l: Library) => {
-    const [bed] = await sql<{ x: number; y: number }[]>`
-      select bed_x as x, bed_y as y from printers where owner_id = ${userId} or owner_id = ${l.owner_id}
-      order by (owner_id = ${userId}) desc, bed_x * bed_y desc limit 1`;
-    return bed ?? { x: 256, y: 256 };
+    const rows = await sql<{ mine: boolean; model: string; x: number; y: number }[]>`
+      select owner_id = ${userId} as mine, model, bed_x as x, bed_y as y from printers where owner_id = ${userId} or owner_id = ${l.owner_id}`;
+    const beds = (rows.some((r) => r.mine) ? rows.filter((r) => r.mine) : rows).map((r) => fitBed({ model: r.model, bed: { x: r.x, y: r.y } }));
+    return beds.sort((a, b) => b.x * b.y - a.x * a.y)[0] ?? { x: 256, y: 256 };
   };
   const generateInput = z.union([
     z.object({

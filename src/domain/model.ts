@@ -122,7 +122,7 @@ export function buildParts(rows: PartRow[], slices: (Slice & { elem: string; gra
     const size = fitSize([r.size_x, r.size_y, r.size_z], fitScale);
     const vol = fitScale ? r.vol_mm3 * fitScale[0] * fitScale[1] * fitScale[2] : r.vol_mm3;
     const preset = r.preset_override ?? r.preset_auto;
-    const fit = fitPart(size, r.down, s.scale, printers, r.fixed_down ?? false, r.printer_id ?? null);
+    const fit = fitPart(size, r.down, s.scale, printers, r.fixed_down ?? false, r.printer_id ?? null, r.palette?.length || 1);
     const first = printers.find((p) => p.id === fit.printers[0]);
     const sl = slicesFor(byElem.get(r.elem) ?? [], first ? sliceKey(first) : undefined);
     const estBoth = {

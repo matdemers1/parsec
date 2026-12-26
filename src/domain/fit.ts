@@ -1,4 +1,4 @@
-import type { Bed, PrinterProfile } from "./settings.ts";
+import { fitBed, type Bed, type PrinterProfile } from "./settings.ts";
 import { DOWNS, orientedSize, type Down } from "./stl.ts";
 
 /** How a piece sits on the bed: which model direction rests on it, and the scaled footprint and height. */
@@ -46,10 +46,13 @@ export function orientationFor(size: [number, number, number], down: Down, scale
   return null;
 }
 
-/** `only`: the one printer to use, picked by hand (PARSEC-T-41.3). Let go if it doesn't take the piece, or isn't on the project. */
-export function fitPart(size: [number, number, number], down: Down, scale: number, printers: PrinterProfile[], fixed = false, only: number | null = null): Fit {
+/**
+ * `only`: the one printer to use, picked by hand (PARSEC-T-41.3). Let go if it doesn't take the piece, or isn't on the
+ * project. `filaments`: how many the piece prints in; on a two-nozzle printer that decides how wide it may be.
+ */
+export function fitPart(size: [number, number, number], down: Down, scale: number, printers: PrinterProfile[], fixed = false, only: number | null = null, filaments = 1): Fit {
   const on: Record<number, Orientation | null> = {};
-  for (const p of printers) on[p.id] = orientationFor(size, down, scale, p.bed, fixed);
+  for (const p of printers) on[p.id] = orientationFor(size, down, scale, fitBed(p, filaments), fixed);
   if (only !== null && on[only]) for (const p of printers) if (p.id !== only) on[p.id] = null;
   const ok = printers.filter((p) => on[p.id] !== null).map((p) => p.id);
   return { on, printers: ok, needsSplit: ok.length === 0, limited: ok.length > 0 && ok.length < printers.length };

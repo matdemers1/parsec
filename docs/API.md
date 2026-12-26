@@ -90,7 +90,7 @@ Reads work for anyone who can see the project; changes need **edit** (settings n
 | `PATCH board/steps/:id` | `{ name?, note? }` |
 | `GET stock` | Per filament this project uses: `onHand` on its owner's shelf, this project's `needNext` and `needAll`, `needAllProjects`, `short` (counts every project's next plates) |
 | `GET sources` | Models imported from elsewhere: `source { url, title, designer, license }`, `parts`, `committedAt` |
-| `GET plates/:id` | One plate: its view, `layout`, `bed`, `exclude` (no-print zones, plus the prime tower's corner on a multi-color plate), `tower` (that corner, or null), `scale`, outlines for the layout editor |
+| `GET plates/:id` | One plate: its view, `layout`, `bed`, `exclude` (no-print zones, plus the prime tower's corner on a multi-color plate), `tower` (that corner, or null), `reach` (stretches of the bed as `[from, to]` mm from the left, one of which must hold every piece: narrower than the bed on a two-nozzle printer), `scale`, outlines for the layout editor |
 | `GET plates/:id/preview.bin` | The plate in 3D, every piece where the layout puts it: `PRV2`, the library preview format (`src/shared/preview.ts`) with the plate's filament colors and a color per triangle. Add any `?v=` to skip the browser's hour of cache after a layout change |
 | `GET plates/:id/picture.png` | The plate as a small see-through picture: its pieces in their filament colors; `?bed=1` puts them on the bed. Add any `?v=` to skip the browser's cache |
 | `POST plates/:id/start` · `done` · `failed` | Check a plate off (the same undo window as the app) |

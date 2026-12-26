@@ -11,7 +11,7 @@ import { DEFAULT_MATERIAL, type Material, materialName } from "./materials.ts";
 import { cannotPrint, ensureTemplate, type ProfileSource, type TemplateRequest } from "./bambuProfiles.ts";
 import { printerLibrary } from "./printers.ts";
 import { projectById, projectDirs } from "./projects.ts";
-import { getSettings, parseSliceKey, projectPrinters, sliceKey, towerSpot, type Preset } from "./settings.ts";
+import { centreX, fitBed, getSettings, parseSliceKey, projectPrinters, reachOf, sliceKey, towerSpot, type Preset } from "./settings.ts";
 import { libraryFilePath } from "./library.ts";
 import { fitMesh, fitSize, readStl, readStlIndexed, type Down, type FitScale, type FitZones } from "./stl.ts";
 import { write3mf, write3mfFile } from "./threemf.ts";
@@ -241,8 +241,8 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
   if (!project || project.kind === "falcon") return 0;
   const s = await getSettings(sql, projectId);
   const printers = await projectPrinters(sql, projectId);
-  const parts = await sql<{ elem: string; size_x: number | null; size_y: number | null; size_z: number | null; down: Down; fit_scale: FitScale; fixed_down: boolean; library_file_id: number | null; preset: Preset; tris: number | null }[]>`
-    select elem, size_x, size_y, size_z, down, fit_scale, fixed_down, library_file_id, coalesce(preset_override, preset_auto) as preset, tris from parts where project_id = ${projectId}`;
+  const parts = await sql<{ elem: string; size_x: number | null; size_y: number | null; size_z: number | null; down: Down; fit_scale: FitScale; fixed_down: boolean; library_file_id: number | null; preset: Preset; tris: number | null; slots: number }[]>`
+    select elem, size_x, size_y, size_z, down, fit_scale, fixed_down, library_file_id, coalesce(preset_override, preset_auto) as preset, tris, coalesce(cardinality(palette), 1) as slots from parts where project_id = ${projectId}`;
   const have = new Set(
     (await sql<{ elem: string; model: string; preset: string }[]>`
       select elem, model, preset from part_slices where project_id = ${projectId} and scale = ${s.scale}
@@ -258,7 +258,7 @@ export async function ensureSlices(sql: Sql, projectId: number): Promise<number>
     if ((p.tris ?? 0) > SLICE_MAX_TRIS) continue;
     const size = fitSize([p.size_x, p.size_y!, p.size_z!], p.fit_scale);
     // One slice per model and nozzle (sliceKey): printers of the same kind share it (PARSEC-T-22.3).
-    const models = new Set(printers.filter((pr) => orientationFor(size, p.down, s.scale, pr.bed, p.fixed_down) && !cannotPrint(SEED, pr, project.material)).map((pr) => sliceKey(pr)));
+    const models = new Set(printers.filter((pr) => orientationFor(size, p.down, s.scale, fitBed(pr, p.slots), p.fixed_down) && !cannotPrint(SEED, pr, project.material)).map((pr) => sliceKey(pr)));
     // Library parts can be huge: slice only the preset they print in (the other falls back to a volume estimate).
     const presets: Preset[] = p.library_file_id ? [p.preset] : ["strength", "standard"];
     for (const model of models)
@@ -320,8 +320,16 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   } catch (e) {
     throw new SliceError((e as Error).message);
   }
-  const o = orientationFor(fitSize([part.size_x, part.size_y, part.size_z], part.fit_scale), part.down, Number(job.scale), lib.bed, part.fixed_down);
+  const here = { model: lib.key, bed: lib.bed };
+  const room = fitBed(here, slots);
+  const o = orientationFor(fitSize([part.size_x, part.size_y, part.size_z], part.fit_scale), part.down, Number(job.scale), room, part.fixed_down);
   if (!o) throw new SliceError(`doesn't fit the ${lib.name}`);
+  // Turned when it only fits that way round, and where a nozzle reaches all of it on a two-nozzle printer.
+  const turned = o.w > room.x || o.d > room.y;
+  const [w, d] = turned ? [o.d, o.w] : [o.w, o.d];
+  const reach = reachOf(here, slots);
+  let at = { x: centreX(reach, lib.bed, w), y: lib.bed.y / 2 };
+  const rot = turned ? 90 : 0;
   if (part.library_file_id) {
     // A library part (PARSEC-T-10.3): read straight from the library, indexed as it streams in, and the 3MF streamed to disk.
     const src = await libraryFilePath(sql, part.library_file_id);
@@ -338,7 +346,7 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
           filament: { name: materialName(material), hex: "#808080" },
           material,
           bedType: "Textured PEI Plate",
-          pieces: [{ elem: job.elem, x: lib.bed.x / 2, y: lib.bed.y / 2, rot: 0, down: o.down }],
+          pieces: [{ elem: job.elem, x: at.x, y: at.y, rot, down: o.down }],
           meshes: new Map([[job.elem, readStlIndexed(src)]]),
           noBrim: part.no_brim ? new Set([job.elem]) : undefined,
           supports: part.supports ? new Set([job.elem]) : undefined,
@@ -354,13 +362,12 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
   }
   // A multi-colour piece shares the bed with the prime tower (PARSEC-T-22.6): the tower in its corner, the piece in the
   // middle of the rest when it's big enough to reach the corner.
-  const tower = paint ? towerSpot({ model: lib.key, bed: lib.bed }) : undefined;
-  let at = { x: lib.bed.x / 2, y: lib.bed.y / 2 };
+  const tower = paint ? towerSpot(here) : undefined;
   if (tower) {
-    const [w, d] = [o.w, o.d];
+    const edge = reach[0][1];
     const clear = (x: number, y: number) => x - w / 2 >= tower.x + tower.w || y + d / 2 <= tower.y;
     if (!clear(at.x, at.y)) {
-      const right = { x: Math.min(lib.bed.x - w / 2 - 5, (tower.x + tower.w + lib.bed.x) / 2), y: at.y };
+      const right = { x: Math.min(edge - w / 2 - 5, (tower.x + tower.w + edge) / 2), y: at.y };
       const front = { x: at.x, y: Math.max(d / 2 + 5, tower.y / 2) };
       at = clear(right.x, right.y) ? right : clear(front.x, front.y) ? front : at;
     }
@@ -378,7 +385,7 @@ export async function jobThreeMf(sql: Sql, job: Job, seedDir: string): Promise<U
       filament: { name: materialName(material), hex: "#808080" },
       material,
       bedType: "Textured PEI Plate",
-      pieces: [{ elem: job.elem, x: at.x, y: at.y, rot: 0, down: o.down }],
+      pieces: [{ elem: job.elem, x: at.x, y: at.y, rot, down: o.down }],
       meshes: new Map([[job.elem, mesh]]),
       ...(paint ? { filaments: fils, paint: new Map([[job.elem, new Map(paint.tris)]]), tower } : {}),
       noBrim: part.no_brim ? new Set([job.elem]) : undefined,

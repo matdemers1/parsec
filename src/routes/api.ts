@@ -29,7 +29,7 @@ import {
   type PlateAction,
   type PlateRow,
 } from "../domain/service.ts";
-import { DEFAULT_SETTINGS, projectPrinters, saveSettings, towerSpot, UNPLANNED_SETTINGS, type Rect } from "../domain/settings.ts";
+import { DEFAULT_SETTINGS, projectPrinters, fitBed, reachOf, saveSettings, towerSpot, UNPLANNED_SETTINGS, type Rect } from "../domain/settings.ts";
 import { shownName, visitorPlate, visitorPrinter, visitorStock } from "../domain/publicPage.ts";
 import { projectActivity } from "../domain/activity.ts";
 import { ACTIVITY_KINDS } from "../shared/activity.ts";
@@ -92,7 +92,7 @@ import { projectRoad } from "../domain/road.ts";
 import { overviewWithFinish, schedule, workspace } from "../domain/workspace.ts";
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
-import { SendInput, sendRefusal, startSend, nozzleMapFor } from "../domain/sendPlate.ts";
+import { reachRefusal, SendInput, sendRefusal, startSend, nozzleMapFor } from "../domain/sendPlate.ts";
 import { attachRelayPrinter, createPairing, detachRelayPrinter, listRelays, renameRelay, revokeRelay } from "../domain/relay.ts";
 import { addBlocks, addClean, removeBlock, removeClean } from "../domain/upkeep.ts";
 import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn } from "../domain/handsOn.ts";
@@ -413,6 +413,8 @@ function projectRoutes() {
       // A multi-colour plate's prime tower corner is kept free like an excluded area (PARSEC-T-22.6).
       exclude: (p.filaments?.length ?? 0) > 1 ? [...pr.exclude, towerSpot({ model: pr.model, bed: { x: pr.bed_x, y: pr.bed_y } })] : pr.exclude,
       tower: (p.filaments?.length ?? 0) > 1 ? towerSpot({ model: pr.model, bed: { x: pr.bed_x, y: pr.bed_y } }) : null,
+      // The stretches of the bed, left to right, one of which must hold every piece: less than all of it on two nozzles.
+      reach: reachOf({ model: pr.model, bed: { x: pr.bed_x, y: pr.bed_y } }, p.filaments?.length || 1),
       scale: Number(p.scale),
       spacing: s.spacingMm,
       minGap: EDIT_MIN_GAP,
@@ -658,7 +660,9 @@ function projectRoutes() {
     await requireLivePrinter(sql, printer.id);
     if (printer.connection === "cloud") return c.json({ error: CLOUD_SEND, connection: "cloud" }, 409);
     if (!printer.watched) return c.json({ error: "set up live status for this printer first (over the LAN, or through a relay)" }, 409);
-    const why = sendRefusal(p, printer.telemetry, b.data);
+    const nozzles = nozzleMapFor(printer.telemetry, b.data);
+    const [pr] = await sql<{ model: string; x: number; y: number }[]>`select model, bed_x::float as x, bed_y::float as y from printers where id = ${p.printer_id}`;
+    const why = sendRefusal(p, printer.telemetry, b.data) ?? reachRefusal(p.layout, { model: pr.model, bed: pr }, nozzles);
     if (why) return c.json({ error: `Not sent: ${why}.` }, 409);
     const dirs = projectDirs(c.get("project"));
     try {
@@ -668,7 +672,7 @@ function projectRoutes() {
         printer.prefix,
         uid(c)!,
         b.data,
-        nozzleMapFor(printer.telemetry, b.data),
+        nozzles,
       );
       return c.json({ sendId: id, printerId: p.printer_id });
     } catch (e) {
@@ -804,7 +808,7 @@ function projectRoutes() {
         const pr = (await projectPrinters(sql, pid(c))).find((p) => p.id === printerId);
         if (!pr) return c.json({ error: "that printer isn't one of this project's" }, 400);
         const { s } = await projectModel(sql, pid(c));
-        if (!orientationFor(view.size, down ?? view.down, s.scale, pr.bed, down !== undefined || view.fixedDown)) return c.json({ error: `it doesn't fit ${pr.name}` }, 409);
+        if (!orientationFor(view.size, down ?? view.down, s.scale, fitBed(pr, view.palette?.length), down !== undefined || view.fixedDown)) return c.json({ error: `it doesn't fit ${pr.name}` }, 409);
       }
       if (qty !== undefined) {
         const { from } = await setQuantity(sql, pid(c), elem, qty, falcon);
