@@ -1,3 +1,4 @@
+import { filamentProgress } from "./filamentProgress.ts";
 import { endFocus, focusHours } from "./focus.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -653,6 +654,8 @@ export async function overview(sql: Sql, projectId: number) {
     stages: report.stages,
     steps: report.steps,
     byColour: [...byColour.values()].sort((a, b) => b.grams - a.grams).map(({ code, ...c }) => ({ ...c, filament: filaments.get(code ?? "") ?? null })),
+    // By what it prints in, finished ones too: LEGO colors that share a filament count together.
+    byFilament: filamentProgress(parts, printed, (lego) => mapped.get(lego)?.code, filaments),
     needsSplit,
   };
 }

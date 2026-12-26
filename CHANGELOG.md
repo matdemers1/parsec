@@ -7,6 +7,14 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.26.0 — 2026-12-26
+
+### New
+
+- **See how much of each filament color is printed** (a project's Filament tab, Printed so far). Every color it prints in
+  has its percent, weight and pieces, the furthest along first. Finished colors stay on the list, and picking one that
+  isn't finished shows its plates.
+
 ## 1.25.1 — 2026-12-26
 
 ### Fixed

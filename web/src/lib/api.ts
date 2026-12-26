@@ -299,6 +299,9 @@ export interface Settings {
   showName: boolean;
 }
 
+import type { FilamentProgress } from "../../../src/domain/filamentProgress.ts";
+export type { FilamentProgress };
+
 export interface Overview {
   settings: Settings;
   material: { id: Material; name: string };
@@ -317,6 +320,7 @@ export interface Overview {
   /** Filament swaps per printer id. */
   swaps: Record<string, number>;
   byColour: { colour: string; hex: string; pieces: number; done: number; grams: number; gramsDone: number; filament: Filament | null }[];
+  byFilament: FilamentProgress[];
   needsSplit: { elem: string; colour: string; qty: number; size: number[] }[];
 }
 interface Agg {

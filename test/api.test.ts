@@ -1062,6 +1062,7 @@ describe("STL folder import (P-6: PARSEC-REQ-022..024)", () => {
     const o = await j(req(`${P}/overview`, { cookie: owner }));
     expect(o.progress.of).toBe(8 + 2 + 6 + 2);
     expect(o.byColour.map((c: { colour: string }) => c.colour).sort()).toEqual(["Beige", "Black"]);
+    expect(o.byFilament.map((f: { name: string }) => f.name).sort()).toEqual(["Beige", "Black"]);
     // The v1 build didn't move.
     expect((await j(req("/api/overview"))).progress.of).toBe(7505);
   });

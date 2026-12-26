@@ -14,6 +14,7 @@ export async function everyPage(me: BrowserContext): Promise<{ inside: Record<st
     "project-plates": `${P}/queues`,
     "project-pieces": `${P}/parts`,
     "project-filament": `${P}/stock`,
+    "project-filament-printed": `${P}/stock?show=printed`,
     "project-steps": `${P}/steps`,
     "project-activity": `${P}/log`,
     "project-settings": `${P}/settings`,

@@ -6,7 +6,8 @@ import { ChangeColour, useColours } from "../../components/ChangeColour.tsx";
 import { Icon } from "../../components/icons.tsx";
 import { PanelLabel, SidePanel } from "../../components/SidePanel.tsx";
 import { Spool } from "../../components/Spool.tsx";
-import { api, type Plate, type StagedOverview, type StockRow } from "../../lib/api.ts";
+import { Tabs } from "../../components/ui.tsx";
+import { api, type FilamentProgress, type Plate, type StagedOverview, type StockRow } from "../../lib/api.ts";
 import { int, kg, pieces } from "../../lib/format.ts";
 import { useParts, usePlates, usePlateWords } from "../../lib/plates.ts";
 import { useProject } from "../../lib/project.tsx";
@@ -36,7 +37,98 @@ const have = (r: StockRow) => Math.max(0, r.onHand);
 
 export default function Filament() {
   const { info } = useProject();
-  return info && !info.role ? <Used /> : <Needs />;
+  return info && !info.role ? <Used /> : <Mine />;
+}
+
+/** For the people on the project: what to buy, or how far each color has got. */
+function Mine() {
+  const [params, setParams] = useSearchParams();
+  const show = params.get("show") === "printed" ? "printed" : "needed";
+  return (
+    <div className="space-y-4">
+      <Tabs
+        label="What to show"
+        value={show}
+        onChange={(v) => setParams(v === "printed" ? { show: v } : {}, { replace: true })}
+        tabs={[
+          { id: "needed", label: "Still needed" },
+          { id: "printed", label: "Printed so far" },
+        ]}
+      />
+      {show === "printed" ? <Printed /> : <Needs />}
+    </div>
+  );
+}
+
+/** Whole percents that never call an unfinished color finished, or a started one untouched. */
+const share = (f: Pick<FilamentProgress, "grams" | "gramsDone">, all: boolean) => {
+  const n = f.grams > 0 ? (100 * f.gramsDone) / f.grams : 0;
+  return all ? "100%" : n > 0 && n < 1 ? "<1%" : `${Math.min(99, Math.floor(n))}%`;
+};
+
+/** How much of each filament color is printed, the furthest along first and the finished ones last. */
+function Printed() {
+  const { base, to } = useProject();
+  const q = useQuery({ queryKey: [base, "overview"], queryFn: () => api<StagedOverview>(`${base}/overview`) });
+  if (!q.data) return <Loading q={q} what="the filament" />;
+  const rows = q.data.byFilament;
+  if (!rows.length) return <Empty title="Nothing to print yet">Once there are pieces, their colors show here.</Empty>;
+  const done = (f: FilamentProgress) => f.done >= f.pieces;
+  const far = (f: FilamentProgress) => (f.grams > 0 ? f.gramsDone / f.grams : 0);
+  const going = rows.filter((f) => !done(f)).sort((a, b) => far(b) - far(a) || b.grams - a.grams);
+  const finished = rows.filter(done);
+  const total = rows.reduce((a, f) => ({ grams: a.grams + f.grams, gramsDone: a.gramsDone + f.gramsDone }), { grams: 0, gramsDone: 0 });
+  const list = (fs: FilamentProgress[]) => (
+    <ul className="space-y-0.5">
+      {fs.map((f) => {
+        const row = "flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[14px] px-3 py-2.5 sm:flex-nowrap sm:px-4";
+        const inside = (
+          <>
+            <Spool hex={f.hex} size={40} />
+            <span className="min-w-0 flex-1 sm:max-w-[13rem]">
+              <span className="block truncate text-[15px] font-semibold">{f.name}</span>
+              <span className="block truncate text-[13px] text-fg-secondary">{done(f) ? pieces(f.pieces) : `${int(f.done)} of ${pieces(f.pieces)}`}</span>
+            </span>
+            <span className="order-last w-full sm:order-none sm:w-auto sm:min-w-0 sm:flex-1">
+              <span className="block h-[7px] overflow-hidden rounded-full bg-surface-control">
+                {f.done > 0 && <span className="filament-edge block h-full rounded-full" style={{ width: `${Math.max(1, 100 * far(f))}%`, background: f.hex }} />}
+              </span>
+              <span className="mt-1 block truncate text-[13px] text-fg-secondary">
+                {done(f) ? `${kg(f.grams)} printed` : f.done ? `${kg(f.gramsDone)} of ${kg(f.grams)}, ${kg(f.grams - f.gramsDone)} to go` : `${kg(f.grams)} to go`}
+              </span>
+            </span>
+            <span className={`shrink-0 text-right text-lg font-semibold tabular sm:w-20 ${done(f) ? "text-status-good" : ""}`}>{share(f, done(f))}</span>
+          </>
+        );
+        return (
+          <li key={f.code}>
+            {done(f) ? (
+              <div className={row}>{inside}</div>
+            ) : (
+              <Link to={to(`/queues?filament=${encodeURIComponent(f.code)}`)} className={`${row} hover:bg-surface-raised`}>
+                {inside}
+              </Link>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  return (
+    <div className="space-y-5">
+      <p className="px-3 text-sm text-fg-secondary sm:px-4">
+        <b className="font-semibold text-fg">{share(total, !going.length)}</b> of the filament is printed, {kg(total.gramsDone)} of {kg(total.grams)}. {finished.length > 0 && `${int(finished.length)} of ${int(rows.length)} colors ${finished.length === 1 ? "is" : "are"} finished.`}
+      </p>
+      {going.length > 0 && list(going)}
+      {finished.length > 0 && (
+        <section>
+          <h2 className="section px-3 pb-1 sm:px-4">All printed</h2>
+          {list(finished)}
+        </section>
+      )}
+      <p className="px-3 text-[13px] text-fg-muted sm:px-4">By weight, counting plates marked done. Purge and test prints aren't in it.</p>
+    </div>
+  );
 }
 
 /** For a visitor: how much of each color has gone into it and is still to come. The shelf is nobody else's business. */
