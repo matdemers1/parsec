@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
+import { strFromU8, unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hasThreads, offThread, setMeshWorker } from "../src/work/offThread.ts";
 import type { Plate3mfJob } from "../src/domain/meshwork.ts";
@@ -36,6 +37,10 @@ const plateFile = (out: string): Plate3mfJob => {
   };
 };
 
+/** What's in a 3MF, without the ids drawn at random each time it's written. */
+const contents = (path: string) =>
+  Object.fromEntries(Object.entries(unzipSync(new Uint8Array(readFileSync(path)))).map(([name, b]) => [name, strFromU8(b).replace(/UUID="[^"]+"/g, "")]));
+
 describe("mesh work off the web thread", () => {
   it("does it in place without the built bundle, and the same on threads with it", async () => {
     expect(hasThreads()).toBe(false);
@@ -50,7 +55,7 @@ describe("mesh work off the web thread", () => {
     await offThread("plateFile", join(dir, "b.3mf"), plateFile(join(dir, "b.3mf")));
     expect(there).toEqual(here);
     expect(readFileSync(join(dir, "b.json"), "utf8")).toBe(readFileSync(join(dir, "a.json"), "utf8"));
-    expect(readFileSync(join(dir, "b.3mf")).length).toBe(readFileSync(join(dir, "a.3mf")).length);
+    expect(contents(join(dir, "b.3mf"))).toEqual(contents(join(dir, "a.3mf")));
     // Written whole: nothing half-made is left behind.
     expect(readdirSync(dir).filter((f) => /\.(tmp|part)/.test(f))).toEqual([]);
   });
