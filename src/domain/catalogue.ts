@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
+import { checked } from "./bookletChecked.ts";
 import { falconImporter } from "./importers/falcon.ts";
 import { classifyPreset } from "./presets.ts";
 import { bounds, chooseDown, features, readStl, volume } from "./stl.ts";
@@ -91,8 +92,7 @@ function findFile(dir: string, name: string, listing: string[]): string | null {
 export async function importCatalogue(sql: Sql, projectId: number, filesDir: string, seedDir: string, log = console.log) {
   // Through the importer interface (PARSEC-REQ-024); the v1 rows ride along in `extra`.
   const read = await falconImporter.read(null as never, [join(filesDir, "Print Order.md")], []);
-  const rows = read.parts.map((p) => p.extra as unknown as PrintOrderRow);
-  const unprintable = read.unprintable ?? [];
+  const { rows, unprintable } = checked({ rows: read.parts.map((p) => p.extra as unknown as PrintOrderRow), unprintable: read.unprintable ?? [] });
   if (rows.length === 0) throw new Error("Print Order.md: no rows parsed");
   const listing = readdirSync(filesDir);
 
@@ -139,7 +139,7 @@ export async function importCatalogue(sql: Sql, projectId: number, filesDir: str
         if (s.g === undefined || s.sec === undefined || !known.has(s.elem)) continue;
         await tx`insert into part_slices (project_id, elem, scale, preset, grams, seconds)
           values (${projectId}, ${s.elem}, ${s.scale}, ${s.preset ?? defaultPreset}, ${s.g}, ${s.sec})
-          on conflict (project_id, elem, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds`;
+          on conflict (project_id, elem, model, scale, preset) do update set grams = excluded.grams, seconds = excluded.seconds`;
       }
     }
   });

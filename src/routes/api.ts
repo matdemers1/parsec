@@ -9,8 +9,8 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { config } from "../config.ts";
 import { sql } from "../db/index.ts";
-import { ensureRender, plate3mf } from "../domain/assets.ts";
-import { hasThreads } from "../work/offThread.ts";
+import { ensureRender, plate3mf, stlPath } from "../domain/assets.ts";
+import { hasThreads, offThread } from "../work/offThread.ts";
 import { platePicture, platePreview, plateSpots } from "../domain/platePreview.ts";
 import {
   colourReport,
@@ -84,7 +84,7 @@ import type { Slice } from "../domain/estimate.ts";
 import { allKits, itemPicture, itemToProject, itemUse, pieceToItem, whenNext } from "../domain/reprint.ts";
 import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, loadedSpools, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, listOrders, filamentShelf, ordersArrived, orderSpools, projectStock, removeSpool, scanBarcode, setOrdered, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
-import { DOWNS, type Down } from "../domain/stl.ts";
+import { DOWNS, type Down, type FitScale, type FitZones } from "../domain/stl.ts";
 import { orientationFor } from "../domain/fit.ts";
 import { bad, body, edit, editOrHost, owner, param, pid, pub, sendFile, uid } from "./access.ts";
 import { requireUser, type Env, clientIp } from "./auth.ts";
@@ -2286,20 +2286,27 @@ export function apiRoutes() {
 export function fileRoutes() {
   const files = new Hono<Env>();
   const safe = (name: string) => !name.includes("/") && !name.includes("\\") && !name.startsWith(".");
+  // `?size=print` gives a piece at the size it prints here (the project's scale and the piece's own fit), to cut up in
+  // Bambu Studio; without it, the file as it was added.
   files.get("/stl/:name", edit, async (c) => {
     const name = param(c, "name");
-    // A library part (PARSEC-T-10.3): its file straight from the library, under its own name.
-    const [lp] = await sql<{ library_file_id: number; path: string }[]>`
-      select p.library_file_id, f.path from parts p join library_files f on f.id = p.library_file_id
-      where p.project_id = ${c.get("project").id} and p.elem = ${name.replace(/\.stl$/i, "")}`;
-    if (lp) {
-      const src = await libraryFilePath(sql, lp.library_file_id);
-      if (!src) return c.json({ error: "not found" }, 404);
-      return sendFile(c, src, "model/stl", lp.path.split("/").pop());
-    }
-    const path = join(projectDirs(c.get("project")).files, name);
-    if (!safe(name) || !/\.stl$/i.test(name) || !existsSync(path)) return c.json({ error: "not found" }, 404);
-    return sendFile(c, path, "model/stl", name);
+    const project = c.get("project");
+    const [p] = await sql<{ elem: string; name: string; stl: string; library_file_id: number | null; path: string | null; fit_scale: FitScale; fit_zones: FitZones }[]>`
+      select p.elem, p.name, p.stl, p.library_file_id, f.path, p.fit_scale, p.fit_zones from parts p left join library_files f on f.id = p.library_file_id
+      where p.project_id = ${project.id} and p.elem = ${name.replace(/\.stl$/i, "")}`;
+    const files = projectDirs(project).files;
+    // A library part (PARSEC-T-10.3): its file straight from the library, under its own name. Any other name is a file in the project's folder.
+    const src = p?.library_file_id ? await libraryFilePath(sql, p.library_file_id) : p ? stlPath(files, p.stl) : safe(name) && /\.stl$/i.test(name) ? join(files, name) : null;
+    if (!src || !existsSync(src)) return c.json({ error: "not found" }, 404);
+    const as = p?.library_file_id ? p.path!.split("/").pop()! : name;
+    if (!p || c.req.query("size") !== "print") return sendFile(c, src, "model/stl", as);
+    const { s } = await projectModel(sql, project.id);
+    if (s.scale === 1 && !p.fit_scale && !p.fit_zones?.length) return sendFile(c, src, "model/stl", as, "private, no-cache");
+    const stl = await offThread("printStl", null, { src, scale: s.scale, fit_scale: p.fit_scale, fit_zones: p.fit_zones });
+    const pct = s.scale === 1 ? "print size" : `${Math.round(s.scale * 1000) / 10} percent`;
+    return new Response(new Uint8Array(stl), {
+      headers: { "Content-Type": "model/stl", "Content-Length": String(stl.length), "Cache-Control": "private, no-cache", "Content-Disposition": `attachment; filename="${as.replace(/\.stl$/i, "")} ${pct}.stl"` },
+    });
   });
   files.get("/thumbs/:name", edit, falconOnly, (c) => {
     const name = param(c, "name");

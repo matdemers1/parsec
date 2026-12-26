@@ -7,6 +7,20 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.25.1 — 2026-12-26
+
+### Fixed
+
+- **The STL of a piece comes at the size it prints** (Pieces, Get the STL, and STL file on a piece). On a build printed
+  bigger than its files, like the light freighter, it came at the original size, so a piece too big for the printers was
+  cut at the wrong size. It now has the project's scale and the piece's own fit in it, ready to cut in Bambu Studio.
+- An STL whose file name differs from its piece's, such as one ending in .STL, downloads instead of saying not found.
+- **The light freighter's 63 doubtful booklet pages are checked.** 48 were right; the other 15 pieces moved to the page
+  that first calls for them. How far you can build counts them there at once, and the plates follow at the next re-plan.
+- Loading the light freighter's print order into a new install works again; it stopped with a database error.
+- The light freighter no longer lists 33 pieces with no file. They're the figures, what they hold and the brick
+  separator, and the ship uses none of them.
+
 ## 1.25.0 — 2026-12-26
 
 ### New

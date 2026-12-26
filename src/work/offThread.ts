@@ -13,7 +13,7 @@ import { MESHWORK, type MeshWork } from "../domain/meshwork.ts";
  * right here.
  */
 type Lane = "files" | "pictures" | "plans";
-const LANE: Record<keyof MeshWork, Lane> = { plateFile: "files", plate3d: "pictures", picture: "pictures", render: "pictures", outline: "pictures", plan: "plans" };
+const LANE: Record<keyof MeshWork, Lane> = { plateFile: "files", plate3d: "pictures", picture: "pictures", render: "pictures", outline: "pictures", plan: "plans", printStl: "files" };
 const IDLE_MS = 60_000;
 
 let script = fileURLToPath(new URL("./meshWorker.js", import.meta.url));

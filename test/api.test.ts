@@ -22,11 +22,12 @@ import { cameraUpgrade, syncCameras } from "../src/domain/camera.ts";
 import { setWatcher } from "../src/routes/api.ts";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import { serialProbe } from "../src/domain/printers.ts";
-import { writeStl, type Down } from "../src/domain/stl.ts";
+import { bounds, parseStl, writeStl, type Down } from "../src/domain/stl.ts";
 import { itemTransform, write3mf } from "../src/domain/threemf.ts";
 import { decodePreview } from "../src/shared/preview.ts";
 import { bambuProject, paintedProject, box } from "./helpers.ts";
 import { projectDirs, type Project } from "../src/domain/projects.ts";
+import { CHECKED_PAGES, NOT_IN_THE_SHIP } from "../src/domain/bookletChecked.ts";
 import { place, problems } from "../src/shared/geom.ts";
 import { PART_ROWS, sliceRows } from "./helpers.ts";
 
@@ -114,6 +115,25 @@ describe("logged out (PARSEC-REQ-016, PARSEC-REQ-005)", () => {
     expect((await req("/api/auth/signup", { method: "POST", json: { invite: "not-a-real-invite-token", email: "x@y.z", password: "a-long-enough-password", human: "t" } })).status).toBe(404);
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from users`;
     expect(n).toBe(1);
+  });
+});
+
+describe("the checked booklet pages (migration 070)", () => {
+  it("moves the 15 pieces and their steps, clears the doubts, and drops only what isn't the ship's", async () => {
+    await sql.begin(async (tx) => {
+      await tx`insert into unprintable_parts (project_id, elem) select 1, unnest(${[...Object.keys(NOT_IN_THE_SHIP), "999"]}::text[])`;
+      await tx.unsafe(readFileSync("src/db/migrations/070_booklet_checked.sql", "utf8"));
+      const parts = await tx<{ elem: string; page: number; steps: string; on: number }[]>`
+        select p.elem, p.page, p.steps, b.booklet_step as on from parts p join step_parts sp on sp.project_id = p.project_id and sp.elem = p.elem join build_steps b on b.id = sp.step_id
+        where p.project_id = 1 and p.elem = any(${Object.keys(CHECKED_PAGES)})`;
+      expect(parts).toHaveLength(15);
+      for (const p of parts) expect({ page: p.page, steps: p.steps, on: p.on }, p.elem).toEqual({ ...CHECKED_PAGES[p.elem], on: Number(/\d+/.exec(p.steps)![0]) });
+      expect((await tx`select 1 from parts where project_id = 1 and confidence <> ''`).length).toBe(0);
+      expect(await tx`select elem from unprintable_parts where project_id = 1`).toEqual([{ elem: "999" }]);
+      throw new Error("roll back");
+    }).catch((e: Error) => {
+      if (e.message !== "roll back") throw e;
+    });
   });
 });
 
@@ -2722,6 +2742,31 @@ describe("deleting a part", () => {
     expect((await patch({ printerId: 9999 })).status).toBe(400);
     expect((await patch({ printerId: null, down: wall.down })).status).toBe(200);
     expect((await view()).parts.find((p) => p.elem === wall.elem)).toMatchObject({ printer: null, down: wall.down });
+  });
+
+  it("a part's STL comes as it was added, or at the size it prints", async () => {
+    const [{ id }] = await project;
+    const [wall] = await sql<{ elem: string; stl: string }[]>`select elem, stl from parts where project_id = ${id} and name = 'Trench wall'`;
+    const get = async (q = "") => {
+      const res = await req(`/files${P.replace("/api", "")}/stl/${wall.elem}.stl${q}`, { cookie: owner });
+      expect(res.status).toBe(200);
+      return { size: bounds(parseStl(Buffer.from(await res.arrayBuffer()))).size, as: res.headers.get("content-disposition") };
+    };
+    const plain = await get();
+    expect((await get("?size=print")).size).toEqual(plain.size);
+    const [was] = await sql<{ settings: { scale: number } }[]>`select settings from projects where id = ${id}`;
+    await sql`update projects set settings = settings || '{"scale": 2.5}'::jsonb where id = ${id}`;
+    await sql`update parts set fit_scale = '{0.95,1,1}' where project_id = ${id} and elem = ${wall.elem}`;
+    try {
+      const big = await get("?size=print");
+      [0.95 * 2.5, 2.5, 2.5].forEach((f, k) => expect(big.size[k]).toBeCloseTo(plain.size[k] * f, 3));
+      expect(big.as).toContain("250 percent.stl");
+      expect((await get()).size).toEqual(plain.size);
+    } finally {
+      await sql`update projects set settings = ${sql.json(was.settings)} where id = ${id}`;
+      await sql`update parts set fit_scale = null where project_id = ${id} and elem = ${wall.elem}`;
+    }
+    expect((await req(`/files${P.replace("/api", "")}/stl/${wall.elem}.stl?size=print`)).status).toBe(401);
   });
 
   it("a part with some printed keeps just those; the rest leave its steps and the queue", async () => {

@@ -307,6 +307,9 @@ function Tiles({ list, picked, onOpen }: { list: Part[]; picked?: string; onOpen
 
 // ---------- needs a look ----------
 
+/** What to do with a piece too big for every printer. The booklet's build takes no parts of its own, so its halves print from Bambu Studio. */
+const split = (falcon: boolean) => (falcon ? "Get the STL, already at the size it prints, then cut it and print it in Bambu Studio." : "Get the STL, already at the size it prints, cut it in Bambu Studio, then add the parts.");
+
 function Look({ data, parts, onOpen }: { data: PartsReport; parts: Part[]; onOpen: (p: Part) => void }) {
   const { files, falcon, canEdit } = useProject();
   const [every, setEvery] = useState(false);
@@ -327,7 +330,7 @@ function Look({ data, parts, onOpen }: { data: PartsReport; parts: Part[]; onOpe
       {big.length > 0 &&
         block(
           `${big.length} ${big.length === 1 ? "kind is" : "kinds are"} too big for your printers`,
-          `${pieces(big.reduce((a, p) => a + left(p), 0))}. They stay out of the plates. Get the file, split it, then add the parts back.`,
+          `${pieces(big.reduce((a, p) => a + left(p), 0))}. They stay out of the plates. ${split(falcon)}`,
           <ul className="space-y-2">
             {big.map((p) => (
               <li key={p.elem} className="card flex items-center gap-4 px-4 py-3">
@@ -341,7 +344,7 @@ function Look({ data, parts, onOpen }: { data: PartsReport; parts: Part[]; onOpe
                   </div>
                 </div>
                 {canEdit && (
-                  <a className="btn-ghost btn-sm" href={`${files}/stl/${encodeURIComponent(p.elem)}.stl`}>
+                  <a className="btn-ghost btn-sm" href={`${files}/stl/${encodeURIComponent(p.elem)}.stl?size=print`}>
                     <Icon name="download" className="h-4 w-4" />
                     <span className="hidden sm:inline">Get the </span>STL
                   </a>
@@ -472,7 +475,7 @@ function PieceSheet({ part: p, data, plates, asked, onClose }: { part: Part; dat
           </div>
         </>
       )}
-      {left(p) > 0 && p.needsSplit && <p className="mt-3 text-[13px] text-status-warn">Too big for every printer here, at {Math.round(long)} mm. Get the STL, split it, then add the parts.</p>}
+      {left(p) > 0 && p.needsSplit && <p className="mt-3 text-[13px] text-status-warn">Too big for every printer here, at {Math.round(long)} mm. {split(falcon)}</p>}
       {!p.needsSplit && !only && others.length > 0 && (
         <p className="mt-2 text-[13px] text-fg-secondary">
           Too big for {others.map((x) => x.name).join(" and ")}
@@ -610,7 +613,7 @@ function PieceSheet({ part: p, data, plates, asked, onClose }: { part: Part; dat
             </button>
           </div>
           <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-fg-secondary">
-            <a className="inline-flex items-center gap-1.5 hover:text-fg" href={`${files}/stl/${encodeURIComponent(p.elem)}.stl`}>
+            <a className="inline-flex items-center gap-1.5 hover:text-fg" href={`${files}/stl/${encodeURIComponent(p.elem)}.stl?size=print`}>
               <Icon name="download" className="h-4 w-4" />
               STL file
             </a>

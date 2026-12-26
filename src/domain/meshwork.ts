@@ -10,7 +10,7 @@ import { decodePaint, remapPaint, type PartPaint, type Tree } from "./paint.ts";
 import { plan, type LayoutItem } from "./planner.ts";
 import { decimate, encodePreview } from "./preview.ts";
 import { mul, renderPng, rotX, rotZ, THUMB_VIEW, type Mat3 } from "./render.ts";
-import { bounds, downRotation, fitMesh, indexMesh, meshCentre, orientedSize, readStl, readStlIndexed, type Down, type FitScale, type FitZones, type IndexedMesh, type Triangles } from "./stl.ts";
+import { bounds, downRotation, fitMesh, indexMesh, meshCentre, orientedSize, readStl, readStlIndexed, type Down, type FitScale, type FitZones, type IndexedMesh, type Triangles, writeStl } from "./stl.ts";
 import { write3mf, write3mfFile, type ThreeMfInput } from "./threemf.ts";
 
 /**
@@ -336,5 +336,18 @@ function picture(job: PictureJob): void {
   save(job.out, png);
 }
 
-export const MESHWORK = { render, outline, plateFile, plate3d, picture, plan };
+export interface PrintStlJob {
+  src: string;
+  scale: number;
+  fit_scale: FitScale;
+  fit_zones: FitZones;
+}
+
+/** A piece's STL at the size it prints here: its own fit, then the project's scale (the stored files are 1:1). */
+function printStl({ src, scale, fit_scale, fit_zones }: PrintStlJob): Uint8Array {
+  const fit = (fit_scale ?? [1, 1, 1]).map((v) => v * scale) as [number, number, number];
+  return new Uint8Array(writeStl(fitMesh(readStl(src), fit, fit_zones)));
+}
+
+export const MESHWORK = { render, outline, plateFile, plate3d, picture, plan, printStl };
 export type MeshWork = typeof MESHWORK;

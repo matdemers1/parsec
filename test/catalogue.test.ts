@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { CHECKED_PAGES, checked, NOT_IN_THE_SHIP } from "../src/domain/bookletChecked.ts";
 import { parsePrintOrder } from "../src/domain/catalogue.ts";
 import { totals } from "../src/domain/model.ts";
 import { fixtureParts } from "./helpers.ts";
@@ -19,6 +20,21 @@ describe("Print Order.md", () => {
   it("lists the 33 elements without an STL", () => {
     expect(unprintable).toHaveLength(33);
     expect(unprintable).toContain("6124646");
+  });
+  it("as checked against the booklet: 15 pages moved, none in doubt, and nothing of the ship missing", () => {
+    const now = checked({ rows, unprintable });
+    const steps = JSON.parse(readFileSync("seed/booklet-steps.json", "utf8")) as { step: number; page: number }[];
+    const moved = now.rows.filter((r, i) => r.page !== rows[i].page);
+    expect(moved.map((r) => r.elem).sort()).toEqual(Object.keys(CHECKED_PAGES).sort());
+    // Only pages in doubt moved, and each one's steps are its page's.
+    for (const r of moved) {
+      expect(rows.find((x) => x.elem === r.elem)!.confidence, r.elem).not.toBe("");
+      const on = steps.filter((x) => x.page === r.page).map((x) => x.step);
+      expect(r.steps, r.elem).toBe(on.length === 1 ? `step ${on[0]}` : `steps ${Math.min(...on)}–${Math.max(...on)}`);
+    }
+    expect(now.rows.every((r) => r.confidence === "")).toBe(true);
+    expect(now.unprintable).toEqual([]);
+    expect([...unprintable].sort()).toEqual(Object.keys(NOT_IN_THE_SHIP).sort());
   });
 });
 
