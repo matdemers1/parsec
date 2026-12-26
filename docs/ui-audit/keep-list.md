@@ -70,7 +70,6 @@ The old page that did it, and the screen that does it now. "New" came with the r
 | ✓ | `GET /api/printers/:id/commands` | Printers | On more than six pages |
 | ✓ | `GET /api/printers/:id/report` | Printers | On more than six pages |
 | ✓ | `GET /api/printers/:id/lan` | Account, Printers, Common prints, Plate | On more than six pages |
-| ✓ | `GET /api/printers/focus` | Printers | Printer page, Printers |
 | ✓ | `GET /api/printers/:id/connection/history` | Account, Printers, Common prints, Plate | On more than six pages |
 | ✓ | `GET /api/relays` | Account, Printers, Common prints, Plate | On more than six pages |
 | ✓ | `GET /api/bambu` | Account | Add a printer, Settings › Connections |
@@ -78,7 +77,6 @@ The old page that did it, and the screen that does it now. "New" came with the r
 | ✓ | `GET /api/printers/:id/shares` | Account, Printers, Project settings | Printer page, Project › Settings |
 | ✓ | `POST /api/printers/:id/command`: sent a command to {printer}: {label} | Printers | On more than six pages |
 | ✓ | `POST /api/printers`: added the printer {name} | Account | Add a printer |
-| ✓ | `PUT /api/printers/focus`: changed the color {printer} sticks to | Printers | Printer page, Printers |
 | ✓ | `PATCH /api/printers/:id`: renamed the printer {printer} | Printers, Account | Add a printer, Printer page |
 | ✓ | `DELETE /api/printers/:id`: removed the printer {printer} | Account | Printer page |
 | ✓ | `PUT /api/printers/:id/shares`: shared {printer} with {target} | Account, Printers, Project settings | Printer page, Project › Settings |

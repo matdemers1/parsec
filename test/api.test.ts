@@ -905,28 +905,33 @@ describe("the workshop: due dates, order, archive, workspace and schedule (PARSE
     expect(s.projects.map((p: { slug: string }) => p.slug)).toContain("freighter");
   });
 
-  it("a printer sticks to a colour until it's finished", async () => {
-    expect((await req("/api/printers/focus")).status).toBe(401);
-    const before = await j(req("/api/printers/focus", { cookie: owner }));
-    const [x1c, h2s] = before.printers;
-    expect(x1c.focus).toBe(null);
-    const black = before.colours.find((c: { code: string }) => c.code === "10101").code;
-    const put = (printers: unknown) => req("/api/printers/focus", { method: "PUT", cookie: owner, json: { printers } });
-    expect((await put([{ id: x1c.id, code: "nope" }])).status).toBe(404);
-    expect((await put([{ id: 999_999, code: black }])).status).toBe(404);
-    const set = await j(put([{ id: x1c.id, code: null }, { id: h2s.id, code: black }]));
-    expect(set).toMatchObject({ changed: 1, replanned: expect.any(Number) });
-    expect(set.replanned).toBeGreaterThan(0);
-    expect(set.printers[1]).toMatchObject({ focus: black, plates: expect.any(Number) });
-    expect(set.printers[1].plates).toBeGreaterThan(0);
+  it("a printer sticks to a colour a project gives it, until it's finished", async () => {
+    const info = async () => (await j(req("/api/p/freighter/project", { cookie: owner }))).printers as { id: number; focus: string | null; paused: boolean }[];
+    const ids = (await info()).map((p) => p.id);
+    const [x1c, h2s] = ids;
+    const black = "10101";
+    const put = (more: object, printerIds = ids) => req("/api/p/freighter/project/printers", { method: "PUT", cookie: owner, json: { printerIds, ...more } });
+    expect((await info()).map((p) => p.focus)).toEqual(ids.map(() => null));
+    expect((await put({ focus: [{ id: x1c, code: "nope" }] })).status).toBe(404);
+    expect((await put({ focus: [{ id: 999_999, code: black }] })).status).toBe(404);
+    expect((await j(put({ focus: [{ id: h2s, code: black }] }))).plates).toBeGreaterThan(0);
+    // Pausing another printer, or saving the list again, leaves it alone.
+    await j(put({ paused: [x1c] }));
+    await j(put({}));
+    expect((await info()).map((p) => p.focus)).toEqual([null, black]);
+    const card = async () => (await j(req("/api/workspace", { cookie: owner }))).printers.find((p: { id: number }) => p.id === h2s).focus;
+    expect(await card()).toMatchObject([{ slug: "freighter", plates: expect.any(Number), grams: expect.any(Number) }]);
+    expect((await card())[0].plates).toBeGreaterThan(0);
     const s = await j(req("/api/schedule?days=2", { cookie: owner }));
-    expect(s.printers[1].slots[0]).toMatchObject({ filamentCode: black, why: "focus" });
+    const first = s.printers[1].slots[0];
+    expect(first).toMatchObject({ slug: "freighter", filamentCode: black, why: "focus" });
     // Its last plate in the colour done: back to the usual order.
-    await sql`update plates set status = 'printing', started_at = now() where id = ${s.printers[1].slots[0].id}`;
+    await sql`update plates set status = 'printing', started_at = now() where id = ${first.id}`;
     const rest = await sql<{ id: number }[]>`
-      update plates set filament_code = '10100' where printer_id = ${h2s.id} and status in ('queued', 'printing') and filament_code = ${black} and id <> ${s.printers[1].slots[0].id} returning id`;
-    expect((await req(`/api/p/freighter/plates/${s.printers[1].slots[0].id}/done`, { method: "POST", cookie: owner })).status).toBe(200);
-    expect((await j(req("/api/printers/focus", { cookie: owner }))).printers[1].focus).toBe(null);
+      update plates set filament_code = '10100' where printer_id = ${h2s} and status in ('queued', 'printing') and filament_code = ${black} and id <> ${first.id} returning id`;
+    expect((await req(`/api/p/freighter/plates/${first.id}/done`, { method: "POST", cookie: owner })).status).toBe(200);
+    expect((await info()).map((p) => p.focus)).toEqual([null, null]);
+    expect(await card()).toEqual([]);
     await sql`update plates set filament_code = ${black} where id = any(${rest.map((r) => r.id)}::int[])`;
   });
 

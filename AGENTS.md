@@ -149,8 +149,9 @@ no entry.
 - `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Server,
   `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
   README section lists, and never turn it on by default.
-- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–067 so far).
-- `src/domain/focus.ts` a printer sticking to one color until it's finished: read by the planner (`printer.focus`), the
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–069 so far).
+- `src/domain/focus.ts` a printer sticking to one color for a project until it's finished
+  (`project_printers.focus_filament`; `printers.focus_filament` is unread): read by the planner (`printer.focus`), the
   shared queue (dispatch rule 11) and the stock hold (`focusCovered`). Change all three together.
 - `src/domain/alerts.ts` every message to a person goes through `deliver()` (prints) or `notifyUser()` (the rest), which
   mind their quiet hours. Don't call `sendBark` or `sendWeb` yourself.

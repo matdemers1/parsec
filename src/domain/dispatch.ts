@@ -17,8 +17,9 @@
  *     everything else on its printer, due dates included.
  * 10. A shared printer is its owner's first (PARSEC-P-19, 8 Dec 2026): projects of people it's shared with ("guests")
  *     queue after every project of the owner's, late or not; among themselves rules 2-6 apply.
- * 11. A printer can stick to a colour (23 Dec 2026, focus.ts): plates in it go before every other one of the owner's, late
- *     projects and each project's own order included, until none are left. Only common prints still go first.
+ * 11. A project can have a printer stick to a colour (23 Dec 2026; chosen per project since 26 Dec, focus.ts): its plates
+ *     in it go before every other one of the owner's, late projects and its own order included, until none are left. Only
+ *     common prints still go first. When several projects do, the list decides whose goes first.
  *
  * 11. A plate put off to save a trip (PARSEC-T-39.1) keeps its place and its printer waits for it.
  * 12. Nothing prints over time blocked out on a printer (PARSEC-T-40.3): a plate that would run into it waits until it's
@@ -58,6 +59,8 @@ export interface Lane {
   first?: boolean;
   /** A project of someone the printer is shared with (rule 10): after all of the owner's. */
   guest?: boolean;
+  /** The filament the printer sticks to for this project until it's finished (rule 11). */
+  focus?: string | null;
   material: string;
   /** The project's own queue on this printer, in its order. */
   plates: DPlate[];
@@ -72,8 +75,6 @@ export interface DispatchInput {
   horizonHours: number;
   maxPlates: number;
   spoolGrams: number;
-  /** The filament this printer sticks to until it's finished (rule 11). */
-  focus?: string | null;
   /** The earliest a plate can start at or after a moment (hands-on hours); every moment when left out. */
   startable?: (t: number) => number;
   /** Times nothing may print (rule 12), in ms. */
@@ -105,9 +106,9 @@ export interface Slot {
 }
 
 export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plate: DPlate; projectId: number; slug: string; project: string }[] } {
-  // Rule 11: a plate of only the printer's colour (a multi-colour plate still needs the others loaded).
-  const inFocus = (p: DPlate) => !!input.focus && p.filamentCode === input.focus && (p.slots?.length ?? 1) < 2;
-  const ordered = (l: Lane): Lane => (input.focus && !l.first ? { ...l, plates: [...l.plates.filter(inFocus), ...l.plates.filter((p) => !inFocus(p))] } : l);
+  // Rule 11: a plate of only the project's colour for this printer (a multi-colour plate still needs the others loaded).
+  const inFocus = (l: Lane, p: DPlate) => !!l.focus && p.filamentCode === l.focus && (p.slots?.length ?? 1) < 2;
+  const ordered = (l: Lane): Lane => (l.focus && !l.first ? { ...l, plates: [...l.plates.filter((p) => inFocus(l, p)), ...l.plates.filter((p) => !inFocus(l, p))] } : l);
   const queue = (ls: Lane[]) => ls.map(ordered).map((l) => ({ l, i: 0, eff: l.first ? -1 : (l.guest ? 2 : 0) + (l.late ? 0 : 1) }));
   let lanes = queue(input.lanes);
   let waits = false;
@@ -143,7 +144,7 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     let why: Why = pick.l.first ? "common print" : tier.length < cands.length ? "due date" : "order";
     // Rule 4: prefer the filament already loaded, up to about a spool of it.
     const next = head(pick);
-    const mine = pick.l.first ? [] : cands.filter((h) => !!h.l.guest === !!pick.l.guest && inFocus(head(h))).sort((a, b) => a.eff - b.eff || a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
+    const mine = pick.l.first ? [] : cands.filter((h) => !!h.l.guest === !!pick.l.guest && inFocus(h.l, head(h))).sort((a, b) => a.eff - b.eff || a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
     if (mine.length) {
       pick = mine[0];
       why = "focus";

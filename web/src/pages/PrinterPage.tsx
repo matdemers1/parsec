@@ -210,7 +210,7 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
       </div>
       <div className="space-y-3">
         {((t && (t.ams.units.length > 0 || t.ams.external)) || lane?.loaded) && <Loaded live={l} loaded={lane?.loaded ?? null} />}
-        {lane?.access === "owner" && <FocusNote printerId={lane.id} />}
+        <FocusNote focus={printer.focus} />
         {t && (
           <section className="card grid grid-cols-4 gap-2 p-5" aria-label="Temperatures">
             {(

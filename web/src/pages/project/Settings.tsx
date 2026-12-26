@@ -8,12 +8,13 @@ import { MaterialPicker } from "../../components/MaterialPicker.tsx";
 import { ReplanDialog } from "../../components/plates.tsx";
 import { FilterSelect, PageHead, SettingRow, SettingsCard } from "../../components/ui.tsx";
 import { api, type MyPrinter, type Settings as S } from "../../lib/api.ts";
-import { date, int } from "../../lib/format.ts";
+import { date, int, kg } from "../../lib/format.ts";
 import { useProject } from "../../lib/project.tsx";
 import { useToast } from "../../lib/toast.tsx";
 import { SourceLine } from "../../components/SourceLine.tsx";
 import type { ModelSource } from "../../lib/draft.ts";
 import { PeopleCard } from "./people.tsx";
+import { useStock } from "./stock.ts";
 
 /** A project's settings, for its owners (PARSEC-T-41.5): one row each, with what you'd change on the right. */
 export default function Settings() {
@@ -145,23 +146,54 @@ function PrintersCard() {
   const set = async (id: number, name: string, v: boolean) => {
     if (!v && !(await confirm({ title: `Stop printing this project on ${name}?`, body: on.length > 1 ? "Its waiting plates move to the other printers. What it has printed stays." : "It's the only printer here: nothing more prints until you add another.", action: "Stop using it" }))) return;
     const ids = v ? [...on, id] : on.filter((x) => x !== id);
-    // Paused printers stay paused while others are turned on or off (PARSEC-T-13.2).
+    // Paused printers stay paused while others are turned on or off (PARSEC-T-13.2), and keep their colour.
     save.mutate({ path: "/project/printers", method: "PUT", json: { printerIds: ids, paused: info!.printers.filter((p) => p.paused && ids.includes(p.id)).map((p) => p.id) }, say: v ? `${name} prints this project now.` : `${name} is off this project.` });
   };
+  const printers = info!.printers;
+  // What's left to print in each filament, the most first; a printer can stick to one of them (src/domain/focus.ts).
+  const stock = useStock().data ?? [];
+  const colours = stock.filter((c) => c.needAll > 0).sort((a, b) => b.needAll - a.needAll);
+  const change = (json: { paused?: number[]; focus?: { id: number; code: string | null }[] }, say: string) =>
+    save.mutate({ path: "/project/printers", method: "PUT", json: { printerIds: on, paused: printers.filter((p) => p.paused).map((p) => p.id), ...json }, say });
+  const pause = (id: number, name: string, v: boolean) =>
+    change({ paused: printers.filter((p) => (p.id === id ? v : p.paused)).map((p) => p.id) }, v ? `${name} is paused for this project.` : `${name} is back on this project.`);
+  const stick = (id: number, name: string, code: string) =>
+    change({ focus: [{ id, code: code || null }] }, code ? `${name} prints ${stock.find((c) => c.code === code)?.name ?? "that color"} until it's finished.` : `${name} prints any color.`);
   return (
-    <SettingsCard title="Printers">
+    <SettingsCard title="Printers" id="printers" note="Give a printer a color and it prints all of it first, ahead of your other projects. The other printers here leave that color to it.">
       {all.map((p) => {
-        const paused = info!.printers.find((x) => x.id === p.id)?.paused;
+        const here = printers.find((x) => x.id === p.id);
+        const paused = here?.paused;
+        const focus = here?.focus ?? "";
+        const gone = focus && !colours.some((c) => c.code === focus) ? stock.find((c) => c.code === focus) : undefined;
         const who = owner(p.id);
-        const note = [`${p.bed.x} × ${p.bed.y} × ${p.bed.z} mm`, paused && "taking a break from this project", who && `${who}'s, so these plates go after theirs`].filter(Boolean).join(", ");
+        const note = [`${p.bed.x} × ${p.bed.y} × ${p.bed.z} mm`, paused && "paused for this project", who && `${who}'s, so these plates go after theirs`].filter(Boolean).join(", ");
         return (
           <SettingRow key={p.id} title={p.name} note={note}>
+            {here && (
+              <>
+                <FilterSelect setting
+                  label={`Color ${p.name} prints until it's finished`}
+                  value={focus}
+                  disabled={save.isPending}
+                  onChange={(v) => stick(p.id, p.name, v)}
+                  options={[
+                    { id: "", label: "Any color" },
+                    ...(focus && !colours.some((c) => c.code === focus) ? [{ id: focus, label: gone ? `${gone.name}, none left` : "A color no longer used" }] : []),
+                    ...colours.map((c) => ({ id: c.code, label: c.code === focus ? `${c.name} until it's finished` : `${c.name}, ${kg(c.needAll)} left` })),
+                  ]}
+                />
+                <button type="button" className="btn-ghost" disabled={save.isPending} onClick={() => pause(p.id, p.name, !paused)}>
+                  {paused ? "Resume" : "Pause"}
+                </button>
+              </>
+            )}
             <Switch on={on.includes(p.id)} disabled={save.isPending} label={`Print this project on ${p.name}`} onChange={(v) => void set(p.id, p.name, v)} />
           </SettingRow>
         );
       })}
       <Note>
-        {all.length ? "To give a printer a break from this project, pause it from its menu on the Plates tab." : "You have no printers yet."} <Link className="link" to="/printers">{all.length ? "Your printers" : "Add one"}</Link>
+        {save.isPending ? "Planning the waiting plates again…" : all.length ? "A paused printer's waiting plates go to the others." : "You have no printers yet."} <Link className="link" to="/printers">{all.length ? "Your printers" : "Add one"}</Link>
       </Note>
     </SettingsCard>
   );

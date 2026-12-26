@@ -108,6 +108,11 @@ export async function setProjectMaterial(sql: Sql, projectId: number, material: 
       await tx`update parts set filament_code = ${to.code}, colour = ${to.name} where project_id = ${projectId} and filament_code = ${from}`;
       await tx`update parts set palette = array_replace(palette, ${from}, ${to.code}) where project_id = ${projectId} and ${from} = any(palette)`;
     }
+    // A printer sticking to a colour here sticks to its twin (focus.ts); one update, so a twin isn't swapped again.
+    if (twin.size) {
+      const from = [...twin.keys()], to = [...twin.values()].map((f) => f.code);
+      await tx`update project_printers pp set focus_filament = t.b from unnest(${from}::text[], ${to}::text[]) t(a, b) where pp.project_id = ${projectId} and pp.focus_filament = t.a`;
+    }
     for (const [hex, to] of again)
       await tx`update parts set filament_code = ${to.code}, colour = ${to.name} where project_id = ${projectId} and import_id is not null and source_colour = ${hex} and palette is null`;
     await tx`delete from part_slices where project_id = ${projectId}`;
@@ -287,7 +292,7 @@ async function planKept(t: Sql, projectId: number, s: Settings, printers: Printe
   // A printer whose nozzle can't take the project's filament (PARSEC-T-22.3) sits out like a paused one.
   const [{ material }] = await t<{ material: Material }[]>`select material from projects where id = ${projectId}`;
   const active = printers.filter((p) => !p.paused && !cannotPrint(sliceSeedDir(), p, material));
-  // A printer sticking to a colour prints every project's plates in it before anything else (focus.ts).
+  // Plates in the colour another project gave a printer print before anything else there (focus.ts).
   for (const [id, hours] of await focusHours(t, projectId, active)) startHours.set(id, (startHours.get(id) ?? 0) + hours);
   const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
   const result = active.length
@@ -359,7 +364,7 @@ export async function plateAction(sql: Sql, projectId: number, id: number, actio
       // A fresh plate off the bed: the check-in asks how it went (PARSEC: print check-in).
       await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now(), checked_at = null, outcome = null, failed_at = null, fail_reason = null where id = ${id}`;
       await chargePlate(tx as unknown as Sql, id);
-      await endFocus(tx as unknown as Sql, p.printer_id);
+      await endFocus(tx as unknown as Sql, projectId, p.printer_id);
     } else {
       if (p.status !== "printing") throw new ConflictError("only a printing plate can fail");
       // Back to the front of the same queue.
@@ -574,6 +579,8 @@ async function overviewBasis(sql: Sql, projectIds: number[]) {
           nozzle: pr.nozzle,
           nozzleType: pr.nozzleType ?? null,
           paused: pr.paused ?? false,
+          /** The colour it sticks to here (focus.ts); `overview` leaves it out, as visitors read that. */
+          focus: pr.focus ?? null,
           // Why it can't print this project's filament (PARSEC-T-22.3); null when it can.
           unable: cannotPrint(sliceSeedDir(), pr, material),
           queued: get("queued"),
@@ -640,6 +647,7 @@ export async function overview(sql: Sql, projectId: number) {
   const { needsSplit, ...head } = glance;
   return {
     ...head,
+    printers: head.printers.map(({ focus: _, ...p }) => p),
     swaps: filamentSwaps(allPlates),
     // Progress by stage (PARSEC-T-7.4): pieces and whole steps.
     stages: report.stages,

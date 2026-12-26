@@ -30,7 +30,7 @@ import type { Down } from "./stl.ts";
  * keeps its plates to itself: it takes no other parts and is never used to fill another part's plate. Smaller parts
  * still share. 1 is one part per plate, always; 0 is off.
  *
- * A printer that sticks to a colour (`printer.focus`, focus.ts) takes that colour's pieces first, from anywhere in the
+ * A printer that sticks to a colour for the project (`printer.focus`, focus.ts) takes that colour's pieces first, from anywhere in the
  * build and any kit group, whatever the spool length. The other printers leave them alone, unless a piece fits only
  * them. Printers with none left, and printers with no colour, share out the rest as usual.
  */

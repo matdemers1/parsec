@@ -7,6 +7,21 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.25.0 — 2026-12-26
+
+### New
+
+- **Choose each printer's color in the project** (Project settings, Printers): beside each printer, pick a color for it
+  to print until it's finished. It prints all of that color first, ahead of your other projects, and the project's other
+  printers leave the color to it.
+- **Pause or resume a printer from Project settings**, on the same line. Its waiting plates go to the others.
+
+### Better
+
+- Color per printer is now set for each project instead of once for the whole printer. Colors you had already chosen
+  carry over to the projects printing them, and the Color per printer button on Printers is gone. The color shown on a
+  printer names its project and takes you there to change it.
+
 ## 1.24.0 — 2026-12-26
 
 ### Better

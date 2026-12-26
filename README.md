@@ -45,9 +45,10 @@ sees the job start by itself, or straight from Parsec.
   nozzle profile for (15 as of 2.09), with bed, height, no-print zones and presets. A project prints on some of its
   owner's printers; fit, planner and 3MF templates read the profiles. The four dual-nozzle models (H2C, H2D, H2D Pro,
   X2D) aren't verified headless: the CLI wants a nozzle count, so Bambu Studio may ask for it when a plate opens.
-- **Color per printer** (`src/domain/focus.ts`): a printer can stick to one filament until it's finished. The planner
-  gives it that filament's pieces first and keeps them off the other printers (unless a piece fits only them); the
-  shared queue prints those plates first (dispatch rule 11). It ends when the printer has no plates left in it.
+- **Color per printer** (`src/domain/focus.ts`): in a project's settings, a printer can be given one filament to print
+  until it's finished. The planner gives it that filament's pieces first and keeps them off the project's other printers
+  (unless a piece fits only them); the shared queue prints those plates first, ahead of other projects (dispatch rule
+  11). It ends when the project has no plates left in it on that printer.
 - **Storage**: each non-v1 project gets `PROJECTS_DIR/<id>/{source,data}` (`/tank/parsec/projects` on Nebula); uploads
   count against a per-user quota (10 GiB default).
 

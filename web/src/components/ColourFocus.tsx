@@ -1,116 +1,26 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type PrinterFocus } from "../lib/api.ts";
+import { Link } from "react-router-dom";
+import type { WorkspacePrinter } from "../lib/api.ts";
 import { kg } from "../lib/format.ts";
-import { materialLabel } from "../lib/materials.ts";
-import { useToast } from "../lib/toast.tsx";
-import { Loading } from "./bits.tsx";
-import { Dialog, DialogActions } from "./dialog.tsx";
-import { Icon } from "./icons.tsx";
 
 /**
- * Sticking to a colour: each printer prints one filament until it's finished, so its AMS can hold several rolls of it
- * and run from one to the next. Set for all printers together, as they're chosen against each other and re-plan once.
+ * The colours a printer sticks to until they're finished, and how much of each is left. Each project chooses its own
+ * (src/domain/focus.ts), so a line goes to that project's printers, where it's changed.
  */
-const useFocus = () => useQuery({ queryKey: ["printer-focus"], queryFn: () => api<PrinterFocus>("/api/printers/focus"), refetchInterval: 120_000 });
-
-export function FocusButton() {
-  const [open, setOpen] = useState(false);
+export function FocusNote({ focus }: { focus: WorkspacePrinter["focus"] }) {
+  if (!focus.length) return null;
   return (
-    <>
-      <button type="button" className="btn-ghost" onClick={() => setOpen(true)}>
-        <Icon name="filament" className="h-4 w-4" />
-        Color per printer
-      </button>
-      {open && <FocusDialog onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-/** On a printer's card: the colour it's sticking to, and how much of it is left to print. */
-export function FocusNote({ printerId }: { printerId: number }) {
-  const q = useFocus();
-  const p = q.data?.printers.find((x) => x.id === printerId);
-  const c = q.data?.colours.find((x) => x.code === p?.focus);
-  if (!p || !c) return null;
-  return (
-    <div className="flex items-center gap-2 text-[13px] text-fg-secondary">
-      <span className="h-2.5 w-2.5 shrink-0 rounded-full filament-edge" style={{ background: c.hex }} />
-      {p.plates ? `${c.name} until it's finished: ${p.plates} ${p.plates === 1 ? "plate" : "plates"}, ${kg(p.grams)}` : `Set to ${c.name}, with no plates in it now`}
-    </div>
-  );
-}
-
-function FocusDialog({ onClose }: { onClose: () => void }) {
-  const q = useFocus();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [picked, setPicked] = useState<Record<number, string | null>>({});
-  const save = useMutation({
-    mutationFn: (printers: { id: number; code: string | null }[]) => api<PrinterFocus>("/api/printers/focus", { method: "PUT", json: { printers } }),
-    onSuccess: () => {
-      toast({ text: "Saved. Plates that haven't started are planned again.", tone: "good" });
-      void qc.invalidateQueries();
-      onClose();
-    },
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  const d = q.data;
-  const valueOf = (p: PrinterFocus["printers"][number]) => (p.id in picked ? picked[p.id] : p.focus);
-  const changes = d?.printers.filter((p) => valueOf(p) !== p.focus).map((p) => ({ id: p.id, code: valueOf(p) })) ?? [];
-  return (
-    <Dialog
-      title="Color per printer"
-      sub="A printer prints everything in its color first, from every project, and the others leave that color to it. When it's finished, it goes back to your usual order."
-      busy={save.isPending}
-      onClose={onClose}
-    >
-      {!d ? (
-        <Loading q={q} what="the colors" inline />
-      ) : (
-        <>
-          <ul className="space-y-4">
-            {d.printers.map((p) => {
-              const c = d.colours.find((x) => x.code === valueOf(p));
-              const sharing = c ? d.printers.filter((x) => valueOf(x) === c.code).length : 0;
-              return (
-                <li key={p.id} className="space-y-1.5">
-                  <div className="flex items-center gap-3">
-                    <label htmlFor={`focus-${p.id}`} className="w-28 shrink-0 truncate font-medium">
-                      {p.name}
-                    </label>
-                    <span className={`h-4 w-4 shrink-0 rounded-full ${c ? "filament-edge" : "border border-dashed border-edge-strong"}`} style={c && { background: c.hex }} />
-                    <select id={`focus-${p.id}`} className="input min-w-0 flex-1" value={valueOf(p) ?? ""} disabled={save.isPending} onChange={(e) => setPicked({ ...picked, [p.id]: e.target.value || null })}>
-                      <option value="">Any color</option>
-                      {d.colours.map((x) => (
-                        <option key={x.code} value={x.code}>
-                          {x.name} {materialLabel(x.material)}, {kg(x.needGrams)} to print
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {c && (
-                    <p className="text-xs text-fg-muted sm:pl-[7.75rem]">
-                      {[c.tracked ? `${kg(c.onHand)} on your shelf` : null, sharing > 1 ? `shared by ${sharing} printers` : null].filter(Boolean).join(", ")}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <p className="text-sm text-fg-secondary">
-            To run from one roll to the next, load rolls of the same filament and color, and turn on AMS filament backup on the printer or in Bambu Studio.
-          </p>
-          <DialogActions note={save.isPending ? "A big project can take a minute." : undefined}>
-            <button type="button" className="btn-ghost" disabled={save.isPending} onClick={onClose}>
-              Cancel
-            </button>
-            <button type="button" className="btn-primary" disabled={!changes.length || save.isPending} onClick={() => save.mutate(changes)}>
-              {save.isPending ? "Planning it again" : "Save and plan again"}
-            </button>
-          </DialogActions>
-        </>
-      )}
-    </Dialog>
+    <ul className="space-y-1.5">
+      {focus.map((f) => (
+        <li key={f.slug}>
+          <Link to={`/p/${f.slug}/settings#printers`} className="flex items-start gap-2 text-[13px] text-fg-secondary hover:text-fg">
+            <span className="mt-[5px] h-2.5 w-2.5 shrink-0 rounded-full filament-edge" style={{ background: f.hex }} />
+            <span className="min-w-0">
+              {f.plates ? `${f.name} until it's finished: ${f.plates} ${f.plates === 1 ? "plate" : "plates"}, ${kg(f.grams)}` : `Set to ${f.name}, with no plates in it now`}
+              <span className="block truncate text-fg-muted">{f.project}</span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }

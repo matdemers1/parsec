@@ -72,7 +72,7 @@ export interface PrinterProfile {
   nozzleType?: string | null;
   /** Paused for this project (PARSEC-T-13.2): it keeps its plates, but new ones are planned onto the others. */
   paused?: boolean;
-  /** The filament it sticks to until that colour is finished (focus.ts); null for none. */
+  /** The filament it sticks to for this project until that colour is finished (focus.ts); null for none. */
   focus?: string | null;
 }
 
@@ -210,7 +210,8 @@ interface PrinterRow {
   nozzle: number;
   nozzle_type?: string | null;
   paused?: boolean;
-  focus_filament?: string | null;
+  /** From project_printers: the colour it sticks to for that project. */
+  focus?: string | null;
 }
 
 export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
@@ -222,7 +223,7 @@ export const printerFromRow = (r: PrinterRow): PrinterProfile => ({
   exclude: r.exclude,
   nozzle: r.nozzle,
   nozzleType: r.nozzle_type ?? null,
-  focus: r.focus_filament ?? null,
+  focus: r.focus ?? null,
   ...(r.paused === undefined ? {} : { paused: r.paused }),
 });
 
@@ -234,7 +235,7 @@ export async function projectPrinters(sql: Sql, projectId: number): Promise<Prin
 /** The same for several projects at once. */
 export async function printersOf(sql: Sql, projectIds: number[]): Promise<Map<number, PrinterProfile[]>> {
   const rows = await sql<(PrinterRow & { for_project: number })[]>`
-    select p.*, pp.paused, pp.project_id as for_project from printers p join project_printers pp on pp.printer_id = p.id
+    select p.*, pp.paused, pp.focus_filament as focus, pp.project_id as for_project from printers p join project_printers pp on pp.printer_id = p.id
     where pp.project_id = any(${projectIds}::int[]) order by pp.position, p.id`;
   return new Map([...Map.groupBy(rows, (r) => r.for_project)].map(([id, l]) => [id, l.map(printerFromRow)]));
 }

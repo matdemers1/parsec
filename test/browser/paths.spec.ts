@@ -106,3 +106,34 @@ test("scanning a Bambu box adds its spool, and what you say goes before the list
   expect(wrong).toEqual([]);
   await context.close();
 });
+
+test("a printer is given a color in the project's settings, paused there and brought back", async ({ browser, baseURL }) => {
+  const { page, wrong } = await open(browser, baseURL!);
+  const { projects } = (await (await page.request.get("/api/workspace")).json()) as { projects: { slug: string; name: string; printers: { queued: number }[] }[] };
+  const p = projects.find((x) => x.printers.filter((y) => y.queued > 0).length > 1)!;
+  const link = async (name: string) => ((await (await page.request.get(`/api/p/${p.slug}/project`)).json()) as { printers: { name: string; paused: boolean; focus: string | null }[] }).printers.find((x) => x.name === name)!;
+  await page.goto(`/p/${p.slug}/settings`);
+  const colors = page.getByRole("combobox", { name: /^Color .* prints until it's finished$/ });
+  await expect(colors.first()).toBeVisible();
+  const label = (await colors.first().getAttribute("aria-label"))!;
+  const name = label.replace(/^Color /, "").replace(/ prints until it's finished$/, "");
+  const color = page.getByRole("combobox", { name: label });
+  await color.selectOption("");
+  await expect.poll(async () => (await link(name)).focus).toBe(null);
+  await expect(color).toBeEnabled({ timeout: 30_000 });
+  await expect(color.locator("option").nth(1)).toBeAttached();
+  const code = (await color.locator("option").nth(1).getAttribute("value"))!;
+  await color.selectOption(code);
+  await expect.poll(async () => (await link(name)).focus).toBe(code);
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await expect(pause.first()).toBeEnabled({ timeout: 30_000 });
+  await pause.first().click();
+  await expect.poll(async () => (await link(name)).paused).toBe(true);
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect.poll(async () => await link(name)).toMatchObject({ paused: false, focus: code });
+  // The printer says so, and takes you back here.
+  await page.goto("/printers");
+  await page.getByRole("link", { name: new RegExp(`(until it's finished|no plates in it now).*${p.name}`) }).first().click();
+  await expect(page).toHaveURL(`/p/${p.slug}/settings#printers`);
+  expect(wrong).toEqual([]);
+});

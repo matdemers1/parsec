@@ -76,6 +76,8 @@ export interface PrinterProfile {
   nozzleType?: NozzleType | null;
   /** Paused for this project (PARSEC-T-13.2). */
   paused?: boolean;
+  /** The filament it sticks to for this project until it's finished; null for none. */
+  focus?: string | null;
 }
 
 export type NozzleType = "stainless_steel" | "hardened_steel" | "tungsten_carbide";
@@ -498,13 +500,6 @@ export interface LibraryPrinter {
   presets: { machine: string; strength: string; standard: string; filament: string };
 }
 
-/** Which colour each of your printers sticks to: GET /api/printers/focus. */
-export interface PrinterFocus {
-  /** `plates` and `grams`: what's left on it in that colour. */
-  printers: { id: number; name: string; model: string; focus: string | null; plates: number; grams: number }[];
-  colours: { code: string; name: string; hex: string; material: Material; needGrams: number; onHand: number; tracked: boolean }[];
-}
-
 export interface MyPrinter extends PrinterProfile {
   projects: string[];
   access: PrinterAccess;
@@ -762,8 +757,8 @@ export interface WorkspacePrinter {
   connected: boolean;
   printing: (PlateBrief & { startedAt: string | null; finishAt: string | null; progress: number | null; overdue: boolean }) | null;
   next: ScheduleSlot[];
-  /** The filament it sticks to until it's finished; null for none. */
-  focus: string | null;
+  /** The colours it sticks to until they're finished, one a project that asked for it; `plates` and `grams` are what's left. */
+  focus: { slug: string; project: string; name: string; hex: string; plates: number; grams: number }[];
   pausedFor: { id: number; slug: string; name: string }[];
 }
 

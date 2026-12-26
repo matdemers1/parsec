@@ -1,4 +1,4 @@
-import { focusCovered } from "./focus.ts";
+import { focusCovered, IN_FOCUS } from "./focus.ts";
 import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type DPlate, type Lane, type Slot } from "./dispatch.ts";
 import { handsOn, nextStart } from "./handsOn.ts";
@@ -217,20 +217,19 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
         late: x.late,
         rank: x.p.rank,
         first: x.p.runout,
+        focus: x.o.printers.find((p) => p.id === pr.id)?.focus ?? null,
         material: x.p.material,
         // A run-out plate finishes the spool that's in the AMS, whatever the shelf says.
         plates: mine.map((q): DPlate => ({ id: q.id, seq: q.seq, filamentCode: q.filamentCode, filament: q.filament, hex: q.hex, slots: q.slots, seconds: q.seconds, grams: q.grams, pieces: q.pieces, short: !opts.ignoreShort && !x.p.runout && short.has(q.filamentCode), notBefore: q.holdUntil?.getTime() ?? null, downloadedAt: q.downloadedAt?.toISOString() ?? null })),
       });
     }
-    const focus = pr.focus ?? null;
-    if (focus) {
-      // Its colour keeps going while the shelf covers the next plate, so part-used rolls get finished (focus.ts).
-      const mine = lanes.filter((l) => !l.guest && !l.first);
-      const stock = mine.map((l) => all.get(l.projectId)!.short.find((s) => s.code === focus)).find((s) => s);
-      if (stock) {
-        const covered = await coveredBy(pr.ownerId, focus, stock.onHand);
-        for (const l of mine) for (const p of l.plates) if (covered.has(p.id)) p.short = false;
-      }
+    // A colour being finished keeps going while the shelf covers the next plate, so part-used rolls get used up (focus.ts).
+    for (const l of lanes) {
+      if (!l.focus || l.guest || l.first) continue;
+      const stock = all.get(l.projectId)!.short.find((s) => s.code === l.focus);
+      if (!stock) continue;
+      const covered = await coveredBy(pr.ownerId, l.focus, stock.onHand);
+      for (const p of l.plates) if (covered.has(p.id)) p.short = false;
     }
     const spoolGrams = Math.max(1000, ...[...all.values()].map((x) => x.o.settings.spoolGrams ?? 1000));
     const input: DispatchInput = {
@@ -241,7 +240,6 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
       horizonHours: opts.horizonHours,
       maxPlates: opts.maxPlates,
       spoolGrams,
-      focus,
       startable: startableBy.get(pr.ownerId),
       blocked: blocks.get(pr.id)?.map((b) => ({ from: b.from.getTime(), to: b.to.getTime() })),
       countWaiting: opts.countWaiting,
@@ -416,15 +414,25 @@ export async function workspace(sql: Sql, userId: string) {
     connected: t.live?.connected ?? false,
     printing: t.printing,
     next: t.slots.slice(0, 3),
-    focus: t.printer.focus ?? null,
+    focus: [] as { slug: string; project: string; name: string; hex: string; plates: number; grams: number }[],
     pausedFor: [] as { id: number; slug: string; name: string }[],
   }));
-  const pausedRows = tl.length
-    ? await sql<{ printer_id: number; project_id: number; slug: string; name: string }[]>`
-        select pp.printer_id, pj.id as project_id, pj.slug, pj.name from project_printers pp join projects pj on pj.id = pp.project_id
-        where pp.paused and pp.printer_id = any(${tl.map((t) => t.printer.id)}::int[]) and pj.archived_at is null order by pj.rank`
+  // Where each printer is paused, and the colour it sticks to, project by project (focus.ts).
+  const links = tl.length
+    ? await sql<{ printer_id: number; project_id: number; slug: string; name: string; paused: boolean; colour: string | null; hex: string | null; plates: number; grams: number }[]>`
+        select pp.printer_id, pj.id as project_id, pj.slug, pj.name, pp.paused, f.name as colour, f.hex, coalesce(n.plates, 0) as plates, coalesce(n.grams, 0) as grams
+        from project_printers pp join projects pj on pj.id = pp.project_id left join filaments f on f.code = pp.focus_filament
+          left join lateral (
+            select count(*)::int as plates, sum(p.grams)::float as grams from plates p
+            where f.code is not null and p.project_id = pp.project_id and p.printer_id = pp.printer_id and p.status in ('queued', 'printing') and ${IN_FOCUS(sql)}) n on true
+        where (pp.paused or f.code is not null) and pp.printer_id = any(${tl.map((t) => t.printer.id)}::int[]) and pj.archived_at is null order by pj.rank`
     : [];
-  for (const c of printerCards) c.pausedFor = pausedRows.filter((r) => r.printer_id === c.id).map((r) => ({ id: r.project_id, slug: r.slug, name: r.name }));
+  const pausedRows = links.filter((r) => r.paused);
+  for (const c of printerCards) {
+    c.pausedFor = pausedRows.filter((r) => r.printer_id === c.id).map((r) => ({ id: r.project_id, slug: r.slug, name: r.name }));
+    // Only projects this person is in: the rest aren't named.
+    c.focus = links.filter((r) => r.printer_id === c.id && !r.paused && r.colour && h.has(r.project_id)).map((r) => ({ slug: r.slug, project: r.name, name: r.colour!, hex: r.hex!, plates: r.plates, grams: r.grams }));
+  }
 
   // ---------- what needs you, worst first ----------
   const attention: Attention[] = [];

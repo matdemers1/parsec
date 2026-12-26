@@ -81,7 +81,6 @@ import { pipeline as pipe } from "node:stream/promises";
 import { buildParts } from "../domain/model.ts";
 import { EDIT_MIN_GAP, followFilament, footprints, LayoutProblem, movePieces, movePlate, saveLayout, setPinned } from "../domain/plates.ts";
 import type { Slice } from "../domain/estimate.ts";
-import { focusView, setFocus } from "../domain/focus.ts";
 import { allKits, itemPicture, itemToProject, itemUse, pieceToItem, whenNext } from "../domain/reprint.ts";
 import { addFile, addItem, amsSpools, cancelPlate, itemFiles, listItems, loadedSpools, LOW_PERCENT, printFirst, removeItem, renameItem, runoutPlates } from "../domain/runout.ts";
 import { addSpools, forgetBarcode, learnBarcode, listBarcodes, listSpools, listOrders, filamentShelf, ordersArrived, orderSpools, projectStock, removeSpool, scanBarcode, setOrdered, shelfStarted, ShelfError, startingCounts, startShelf, updateSpool } from "../domain/shelf.ts";
@@ -1215,11 +1214,11 @@ function projectRoutes() {
     return c.json({ ok: true, ...(replanned ?? {}) });
   });
 
-  /** Which of your printers this project prints on, in order, and which sit it out for now. Changing it re-plans. */
+  /** Which of your printers this project prints on, in order, which sit it out for now, and the colour each sticks to (focus.ts). Changing it re-plans. */
   r.put("/project/printers", owner, async (c) => {
-    const b = z.object({ printerIds: z.array(z.number().int()).max(20), paused: z.array(z.number().int()).max(20).optional() }).safeParse(await body(c));
+    const b = z.object({ printerIds: z.array(z.number().int()).max(20), paused: z.array(z.number().int()).max(20).optional(), focus: z.array(z.object({ id: z.number().int(), code: z.string().max(80).nullable() })).max(20).optional() }).safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    await setProjectPrinters(sql, pid(c), c.get("userId")!, b.data.printerIds, b.data.paused);
+    await setProjectPrinters(sql, pid(c), c.get("userId")!, b.data.printerIds, b.data.paused, b.data.focus);
     return c.json(await replan(sql, pid(c), uid(c), "printers changed"));
   });
 
@@ -1866,17 +1865,6 @@ function accountRoutes() {
     const added = await addPrinter(sql, SEED_DIR, c.get("userId")!, b.data);
     await audit(sql, { actorId: c.get("userId"), action: "printer.added", ip: clientIp(c), detail: { model: b.data.model, name: b.data.name } });
     return c.json(added);
-  });
-
-  /** Which colour each of your printers sticks to until it's finished (focus.ts). Changing one re-plans what prints there. */
-  r.get("/printers/focus", runPrinters, async (c) => c.json(await focusView(sql, c.get("userId")!)));
-  r.put("/printers/focus", runPrinters, async (c) => {
-    const b = z.object({ printers: z.array(z.object({ id: z.number().int(), code: z.string().max(80).nullable() })).min(1).max(50) }).safeParse(await body(c));
-    if (!b.success) return bad(c, b.error);
-    const { changed, projects } = await setFocus(sql, c.get("userId")!, b.data.printers);
-    for (const id of changed) await audit(sql, { actorId: c.get("userId"), action: "printer.focus", ip: clientIp(c), detail: { printerId: id, code: b.data.printers.find((p) => p.id === id)!.code } });
-    for (const id of projects) await replan(sql, id, c.get("userId")!, "printer colors");
-    return c.json({ changed: changed.length, replanned: projects.length, ...(await focusView(sql, c.get("userId")!)) });
   });
 
   r.patch("/printers/:id", runPrinters, async (c) => {

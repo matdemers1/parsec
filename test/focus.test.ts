@@ -61,14 +61,19 @@ describe("planning with a colour per printer", () => {
 let id = 0;
 const plate = (filamentCode: string, o: Partial<DPlate> = {}): DPlate => ({ id: ++id, seq: id, filamentCode, filament: filamentCode, hex: "#888888", seconds: 7200, grams: 600, pieces: 1, short: false, ...o });
 const lane = (projectId: number, plates: DPlate[], o: Partial<Lane> = {}): Lane => ({ projectId, slug: `p${projectId}`, project: `P${projectId}`, late: false, rank: projectId, material: "pla-basic", plates, ...o });
-const order = (lanes: Lane[], focus: string | null) =>
-  dispatch({ startAt: 0, loadedFilament: null, loadedMaterial: null, lanes, horizonHours: 1000, maxPlates: 100, spoolGrams: 1000, focus }).slots.map((s) => `${s.projectId}:${s.plate.filamentCode}`);
+/** Every project sticking to the same colour, or each lane's own when `focus` is left out. */
+const order = (lanes: Lane[], focus?: string | null) =>
+  dispatch({ startAt: 0, loadedFilament: null, loadedMaterial: null, lanes: focus === undefined ? lanes : lanes.map((l) => ({ ...l, focus })), horizonHours: 1000, maxPlates: 100, spoolGrams: 1000 }).slots.map((s) => `${s.projectId}:${s.plate.filamentCode}`);
 
 describe("the shared queue with a colour per printer (dispatch rule 11)", () => {
   it("prints the colour from every project first, past a spool, a late project and each project's own order", () => {
     const lanes = [lane(1, [plate("A"), plate("B"), plate("B"), plate("B")]), lane(2, [plate("C"), plate("B")], { late: true })];
     expect(order(lanes, "B")).toEqual(["2:B", "1:B", "1:B", "1:B", "2:C", "1:A"]);
     expect(order(lanes, null)[0]).toBe("2:C");
+  });
+  it("is each project's own: another project's plates in the colour wait, and two colours go one after the other", () => {
+    expect(order([lane(1, [plate("B"), plate("A")]), lane(2, [plate("A"), plate("B"), plate("B")], { focus: "B" })])).toEqual(["2:B", "2:B", "1:B", "1:A", "2:A"]);
+    expect(order([lane(1, [plate("C"), plate("A"), plate("A")], { focus: "A" }), lane(2, [plate("C"), plate("B"), plate("B")], { focus: "B" })])).toEqual(["1:A", "1:A", "2:B", "2:B", "1:C", "2:C"]);
   });
   it("still prints common prints first, and guests' plates last", () => {
     expect(order([lane(1, [plate("A"), plate("B")]), lane(2, [plate("C")], { first: true }), lane(3, [plate("B")], { guest: true })], "B")).toEqual(["2:C", "1:B", "1:A", "3:B"]);

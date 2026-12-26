@@ -259,9 +259,10 @@ export async function orderProjects(sql: Sql, userId: string, ids: number[]) {
 
 /**
  * Set which of the owner's printers this project prints on, in order, and which of them are paused (PARSEC-T-13.2).
- * Printers with plates on them can't be dropped; they can be paused.
+ * Printers with plates on them can't be dropped; they can be paused. `focus` gives printers the colour they stick to here
+ * (focus.ts), null for none; one it doesn't name keeps its own.
  */
-export async function setProjectPrinters(sql: Sql, projectId: number, userId: string, printerIds: number[], paused: number[] = []) {
+export async function setProjectPrinters(sql: Sql, projectId: number, userId: string, printerIds: number[], paused: number[] = [], focus: { id: number; code: string | null }[] = []) {
   return sql.begin(async (tx) => {
     for (const id of printerIds) {
       const [ok] = await tx`
@@ -273,9 +274,21 @@ export async function setProjectPrinters(sql: Sql, projectId: number, userId: st
       select distinct pr.code from plates p join printers pr on pr.id = p.printer_id
       where p.project_id = ${projectId} and p.status in ('printing', 'done') and not (p.printer_id = any(${printerIds}::int[]))`;
     if (dropped.length) throw new Forbidden(`${dropped.map((d) => d.code.toUpperCase()).join(", ")} has printed or is printing plates for this project; pause it instead`);
+    const colours = new Map((await tx<{ id: number; code: string | null }[]>`select printer_id as id, focus_filament as code from project_printers where project_id = ${projectId}`).map((r) => [r.id, r.code]));
+    for (const f of focus) {
+      if (!printerIds.includes(f.id)) throw new NotFound("that printer isn't on this project");
+      if (f.code !== null && f.code !== colours.get(f.id)) {
+        // One of the project's own colours: what its pieces print in, or what its LEGO colours map to.
+        const [ok] = await tx`
+          select 1 from parts where project_id = ${projectId} and (filament_code = ${f.code} or ${f.code} = any(palette))
+          union all select 1 from colour_map where project_id = ${projectId} and code = ${f.code} limit 1`;
+        if (!ok) throw new NotFound("nothing in this project prints in that color");
+      }
+      colours.set(f.id, f.code);
+    }
     await tx`delete from project_printers where project_id = ${projectId}`;
     let pos = 0;
-    for (const id of printerIds) await tx`insert into project_printers (project_id, printer_id, position, paused) values (${projectId}, ${id}, ${pos++}, ${paused.includes(id)})`;
+    for (const id of printerIds) await tx`insert into project_printers (project_id, printer_id, position, paused, focus_filament) values (${projectId}, ${id}, ${pos++}, ${paused.includes(id)}, ${colours.get(id) ?? null})`;
   });
 }
 

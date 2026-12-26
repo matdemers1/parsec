@@ -524,6 +524,10 @@ export async function seedDemo(sql: Sql, o: DemoOptions): Promise<DemoResult> {
     await stamp(now - 4 * HOUR);
   }
   // A print from outside the app, and finished projects marked done.
+  // One printer sticks to the colour that's next on it, until the project has no more of it.
+  await sql`update project_printers pp set focus_filament = (
+      select filament_code from plates p where p.project_id = pp.project_id and p.printer_id = pp.printer_id and p.status = 'queued' and p.filaments is null order by position limit 1)
+    where pp.project_id = ${project.desk.id} and pp.printer_id = ${printer.x1c.id}`;
   jobs.push({ printerId: printer.p1s.id, plateId: null, name: "3DBenchy", start: now - 9 * DAY - 3 * HOUR, end: now - 9 * DAY - 2 * HOUR, result: "finished", grams: 15, seconds: 3600, filament: code("pla-basic", "Orange") });
   for (const k of ["boardgame", "ornaments"]) await updateProject(sql, project[k].id, { archived: true });
   await stamp(now - 20 * DAY);
