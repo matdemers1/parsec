@@ -557,7 +557,7 @@ function projectRoutes() {
 
   /** Print some of a plate's pieces again (`count` of `elem`; 0 takes it back). Re-plans, so they're queued. */
   r.post("/plates/:id/reprint", edit, async (c) => {
-    const b = z.object({ elem: z.string().min(1).max(40), count: z.number().int().min(0) }).safeParse(await c.req.json().catch(() => null));
+    const b = z.object({ elem: z.string().min(1).max(200), count: z.number().int().min(0) }).safeParse(await c.req.json().catch(() => null));
     if (!b.success) return c.json({ error: "send elem and count (0 or more)" }, 400);
     return c.json(await reprintPieces(sql, pid(c), Number(param(c, "id")), b.data.elem, b.data.count, uid(c)));
   });
@@ -570,7 +570,7 @@ function projectRoutes() {
     const b = z
       .object({
         outcome: z.enum(["good", "some"]),
-        failed: z.array(z.object({ elem: z.string().min(1).max(40), count: z.number().int().min(0) })).max(500).default([]),
+        failed: z.array(z.object({ elem: z.string().min(1).max(200), count: z.number().int().min(0) })).max(500).default([]),
         // Which pieces exactly (their places in the plate's layout) and what went wrong; both optional (PARSEC-T-39.4).
         at: z.array(z.number().int().min(0)).max(2000).optional(),
         reason: z.enum(FAIL_REASONS).nullable().optional(),

@@ -272,6 +272,11 @@ describe("queues and check-off (PARSEC-REQ-002, PARSEC-REQ-004)", () => {
     expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", json: { outcome: "good" } })).status).toBe(401);
     expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "some", failed: [] } })).status).toBe(409);
     expect((await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "meh" } })).status).toBe(400);
+    // An imported part's id carries its file's name, so it can be long: read, then looked up on the plate.
+    const long = "packout-4-drawer-plate-v1-2-packout-plate-right-5x7";
+    const answered = await req(`/api/plates/${p.id}/check-in`, { method: "POST", cookie, json: { outcome: "good", failed: [{ elem: long, count: 0 }] } });
+    expect([answered.status, ((await answered.json()) as { error: string }).error]).toEqual([409, `plate has no ${long}`]);
+    expect((await req(`/api/plates/${p.id}/reprint`, { method: "POST", cookie, json: { elem: long, count: 1 } })).status).toBe(409);
 
     const [item] = [...v.items].sort((a: { count: number }, b: { count: number }) => b.count - a.count) as { elem: string; count: number }[];
     const queued = async () =>

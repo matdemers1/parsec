@@ -7,6 +7,13 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.27.1 — 2026-12-27
+
+### Fixed
+
+- **Checking a finished plate works for parts with long names.** The answer was refused with "send outcome (good or
+  some)…", and the plate kept asking. Printing some of its pieces again failed the same way.
+
 ## 1.27.0 — 2026-12-27
 
 ### New
