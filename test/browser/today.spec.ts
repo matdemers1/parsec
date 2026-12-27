@@ -20,6 +20,14 @@ const putOff = async (page: Page) => {
   await expect(later).toBeHidden();
 };
 
+/** At the printers all day and night: outside the usual 8 AM to 11 PM, Today rightly offers nothing to start. */
+test.beforeAll(async ({ browser, baseURL }) => {
+  const context = await owner(browser, baseURL!);
+  const r = await context.request.put("/api/me/hands-on", { data: { tz: "America/New_York", week: Array.from({ length: 7 }, () => [[0, 1440]]) }, headers: { origin: baseURL! } });
+  expect(r.ok()).toBe(true);
+  await context.close();
+});
+
 /**
  * PARSEC-T-39.6: what someone does at the printers every day, from Today. Check what came off the bed, get the next
  * plate's 3MF, the printer starts it, and it's done, then the same again with prints started from here.
