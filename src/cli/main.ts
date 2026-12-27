@@ -10,6 +10,7 @@ import { reconcileFiles } from "../domain/reconcile.ts";
 import { bootstrap } from "../boot.ts";
 import { addAddons } from "../domain/addons.ts";
 import { ensureRender, plate3mf } from "../domain/assets.ts";
+import { downloadNozzles } from "../domain/feeds.ts";
 import { loadSteps, renderPages } from "../domain/booklet.ts";
 import { importCatalogue } from "../domain/catalogue.ts";
 import { projectBySlug, projectDirs, type Project } from "../domain/projects.ts";
@@ -122,7 +123,7 @@ async function main() {
         select pl.* from plates pl join printers pr on pr.id = pl.printer_id where pl.project_id = ${pj.id} and pr.code = ${printer} and pl.seq = ${Number(seq)}`;
       if (!p) throw new Error(`no plate ${printer} #${seq}`);
       const dirs = projectDirs(pj);
-      const f = await plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: process.env.BED_TYPE ?? "Textured PEI Plate" });
+      const f = await plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: process.env.BED_TYPE ?? "Textured PEI Plate", nozzleMap: await downloadNozzles(sql, p) });
       writeFileSync(out, f.bytes());
       console.log(`${f.name}: ${p.pieces} pieces, ${p.preset}, ${p.filament_code} -> ${out}`);
       break;

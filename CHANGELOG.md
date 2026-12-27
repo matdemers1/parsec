@@ -7,6 +7,16 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.26.1 — 2026-12-26
+
+### Fixed
+
+- **A plate downloaded for a two-nozzle printer prints from the nozzle its AMS feeds** (H2D, H2D Pro, H2C, X2D). It left
+  the choice to Bambu Studio, which took the left nozzle even with the only AMS on the right. With an AMS on each side,
+  each color goes to the side that has it loaded; when Parsec can't tell, Bambu Studio still chooses.
+- **Large pieces are moved to where that nozzle reaches**, in the file you download and in plates sent from Parsec. A
+  piece wider than 300 mm could sit where only the other nozzle reached its edge.
+
 ## 1.26.0 — 2026-12-26
 
 ### New

@@ -358,6 +358,8 @@ no entry.
   (`filament_maps`, 1 = left), and the prime tower must sit where both nozzles reach (`towerSpot` in `settings.ts`;
   `NOZZLE_REACH` comes from `extruder_printable_area`), or the CLI fails with -102. A one-filament plate must fit inside one
   nozzle's span and a multi-filament one inside both's, or the CLI fails with -66 ("Some filaments cannot be mapped"):
+  a downloaded 3MF gets its map from the printer's last report, and its pieces are moved into that nozzle's reach as the
+  file is written (`src/domain/feeds.ts`), so a plate's stored layout can sit up to 25 mm left of the file's;
   lay out and check with `reachOf`, and ask whether a piece fits with `fitBed`, never the bare bed. No real H2D has printed from Parsec.
 - The Bambu Studio CLI keeps temporary files in its working folder: give every run its own (`cwd`), or concurrent
   slices read each other's output.

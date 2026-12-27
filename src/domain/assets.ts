@@ -7,8 +7,9 @@ import { DEFAULT_MATERIAL, type Material } from "./materials.ts";
 import { libraryFilePath } from "./library.ts";
 import type { Down, FitScale, FitZones } from "./stl.ts";
 import { ensureTemplate, readyTemplate } from "./bambuProfiles.ts";
-import { towerSpot } from "./settings.ts";
+import { towerSpot, type Rect } from "./settings.ts";
 import { stlPath, type Plate3mfJob } from "./meshwork.ts";
+import { aimLayout } from "./feeds.ts";
 import { offThread } from "../work/offThread.ts";
 
 export { partCutters, stlPath } from "./meshwork.ts";
@@ -49,7 +50,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   );
   const fils = codes.map((c) => known.get(c) ?? { name: c, hex: "#808080", cost_per_kg: null });
   const filament = { name: fils[0].name, hex: fils[0].hex };
-  const [printer] = await sql<{ code: string; model: string; nozzle: number; bed_x: number; bed_y: number }[]>`select code, model, nozzle, bed_x, bed_y from printers where id = ${plate.printer_id}`;
+  const [printer] = await sql<{ code: string; model: string; nozzle: number; bed_x: number; bed_y: number; exclude: Rect[] }[]>`select code, model, nozzle, bed_x, bed_y, exclude from printers where id = ${plate.printer_id}`;
   const rows = await sql<{ elem: string; stl: string; fit_scale: number[] | null; fit_zones: FitZones; no_brim: boolean; supports: boolean; hole_mm: number; library_file_id: number | null; cutter_stl: string | null; filament_code: string | null; palette: string[] | null; paint: string | null }[]>`
     select elem, stl, fit_scale, fit_zones, no_brim, supports, hole_mm, library_file_id, cutter_stl, filament_code, palette, paint from parts
     where project_id = ${plate.project_id} and elem in ${sql([...new Set(plate.layout.map((l) => l.elem))])}`;
@@ -70,7 +71,7 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
   // PLA Basic projects keep the keys (and cached files) they had before materials (PARSEC-T-13.1).
   const generic = [...(project?.kind === "falcon" ? [] : [project?.slug]), ...(material === DEFAULT_MATERIAL ? [] : [material])];
   // A one-colour plate on a 0.4 nozzle keeps the key it always had; nozzle, slots and paint join it only when they're there.
-  const more = [...(printer.nozzle !== 0.4 ? [["nozzle", printer.nozzle]] : []), ...(fils.length > 1 || fils.some((f) => f.cost_per_kg !== null) ? [["filaments", fils]] : []), ...(paint.length ? [["paint", rows.map((r) => [r.elem, r.paint, r.palette])]] : []), ...(opts.nozzleMap?.length ? [["nozzles", opts.nozzleMap]] : []), ...(fils.length > 1 ? [["tower", 1]] : [])];
+  const more = [...(printer.nozzle !== 0.4 ? [["nozzle", printer.nozzle]] : []), ...(fils.length > 1 || fils.some((f) => f.cost_per_kg !== null) ? [["filaments", fils]] : []), ...(paint.length ? [["paint", rows.map((r) => [r.elem, r.paint, r.palette])]] : []), ...(opts.nozzleMap?.length ? [["nozzles", opts.nozzleMap, "aimed"]] : []), ...(fils.length > 1 ? [["tower", 1]] : [])];
   const key = createHash("sha256")
     .update(JSON.stringify([printer.code, printer.model, plate.preset, Number(plate.scale), plate.layout, filament, opts.bedType, rows.map((r) => [r.elem, r.fit_scale, r.no_brim, r.supports, r.library_file_id, ...(r.hole_mm ? [r.hole_mm, "cut"] : []), ...(r.cutter_stl ? [r.cutter_stl] : []), ...(r.fit_zones?.length ? [["zones", r.fit_zones]] : [])]), 6, ...generic, ...more]))
     .digest("hex")
@@ -93,7 +94,8 @@ export async function plate3mf(sql: Sql, plate: PlateRow, opts: { filesDir: stri
       tower: fils.length > 1 ? towerSpot({ model: printer.model, bed: { x: printer.bed_x, y: printer.bed_y } }) : undefined,
       material,
       bedType: opts.bedType,
-      pieces: plate.layout.map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),
+      // Moved within reach of the nozzle it prints from, when that's set; the map is in the key.
+      pieces: (aimLayout(plate.layout, { model: printer.model, bed: { x: printer.bed_x, y: printer.bed_y }, exclude: printer.exclude }, opts.nozzleMap) ?? plate.layout).map((l) => ({ elem: l.elem, x: l.x, y: l.y, rot: l.rot, down: l.down })),
       noBrim: new Set(rows.filter((r) => r.no_brim).map((r) => r.elem)),
       supports: new Set(rows.filter((r) => r.supports).map((r) => r.elem)),
       holes: new Map(rows.filter((r) => r.hole_mm).map((r) => [r.elem, r.hole_mm])),

@@ -123,9 +123,12 @@ describe("checking a layout and a send against the nozzles", () => {
     expect(check([at(100, 150), at(330, 360)])).toEqual([{ i: 1, kind: "edge" }]);
   });
 
-  it("refuses a tray whose nozzle can't reach the plate, and takes the other", () => {
+  it("refuses a tray whose nozzle can't reach the plate even moved over, and takes the other", () => {
     const layout = [{ elem: "a", x: 162.5, y: 100, w: 320, d: 50, h: 5, rot: 0, down: "-z" as const }];
-    expect(reachRefusal(layout, H2D, [2])).toMatch(/feeds the right nozzle.*pick a tray for the left one/);
+    // Moving it over is enough on an empty bed, and not with a corner in the way.
+    expect(reachRefusal(layout, H2D, [2])).toBeNull();
+    const blocked = { ...H2D, exclude: [{ x: 330, y: 0, w: 20, h: 320 }] };
+    expect(reachRefusal(layout, blocked, [2])).toMatch(/feeds the right nozzle.*pick a tray for the left one/);
     expect(reachRefusal(layout, H2D, [1])).toBeNull();
     expect(reachRefusal(layout, H2D, undefined)).toBeNull();
     expect(reachRefusal(layout, H2S, [2])).toBeNull();

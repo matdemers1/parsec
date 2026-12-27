@@ -92,6 +92,7 @@ import { projectRoad } from "../domain/road.ts";
 import { overviewWithFinish, schedule, workspace } from "../domain/workspace.ts";
 import { printerForCommand, printerReport, printersLive } from "../domain/printerLive.ts";
 import { buildCommand, Command, refusal } from "../domain/commands.ts";
+import { downloadNozzles } from "../domain/feeds.ts";
 import { reachRefusal, SendInput, sendRefusal, startSend, nozzleMapFor } from "../domain/sendPlate.ts";
 import { attachRelayPrinter, createPairing, detachRelayPrinter, listRelays, renameRelay, revokeRelay } from "../domain/relay.ts";
 import { addBlocks, addClean, removeBlock, removeClean } from "../domain/upkeep.ts";
@@ -399,7 +400,9 @@ function projectRoutes() {
     // Someone who can print it is looking at it: make its 3MF now, so Download has it ready.
     if (hasThreads() && p.status !== "done" && atLeast(c.get("role"), "edit")) {
       const dirs = projectDirs(c.get("project"));
-      void plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE }).catch(() => {});
+      void downloadNozzles(sql, p)
+        .then((nozzleMap) => plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE, nozzleMap }))
+        .catch(() => {});
     }
     const parts = new Map((await sql<{ elem: string; name: string; supports: boolean }[]>`select elem, name, supports from parts where project_id = ${pid(c)} and elem in ${sql([...new Set(p.layout.map((l) => l.elem)), ""])}`).map((r) => [r.elem, r]));
     // While it prints on a watched printer: how far along it is, from the printer's last report.
@@ -613,7 +616,8 @@ function projectRoutes() {
     const [p] = await sql<PlateRow[]>`select * from plates where id = ${Number(param(c, "id"))} and project_id = ${pid(c)}`;
     if (!p) return c.json({ error: "no such plate" }, 404);
     const dirs = projectDirs(c.get("project"));
-    const f = await plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE });
+    // On a two-nozzle printer, from the nozzle its AMS feeds.
+    const f = await plate3mf(sql, p, { filesDir: dirs.files, dataDir: dirs.data, seedDir: SEED_DIR, bedType: BED_TYPE, nozzleMap: await downloadNozzles(sql, p) });
     // Taken to print from Bambu Studio: Today says so, and a re-plan leaves it alone for a few hours (PARSEC-T-39.3).
     if (p.status === "queued") await sql`update plates set downloaded_at = now() where id = ${p.id} and status = 'queued'`;
     return sendFile(c, f.path, "model/3mf", f.name, "private, no-store");
@@ -666,8 +670,8 @@ function projectRoutes() {
     if (printer.connection === "cloud") return c.json({ error: CLOUD_SEND, connection: "cloud" }, 409);
     if (!printer.watched) return c.json({ error: "set up live status for this printer first (over the LAN, or through a relay)" }, 409);
     const nozzles = nozzleMapFor(printer.telemetry, b.data);
-    const [pr] = await sql<{ model: string; x: number; y: number }[]>`select model, bed_x::float as x, bed_y::float as y from printers where id = ${p.printer_id}`;
-    const why = sendRefusal(p, printer.telemetry, b.data) ?? reachRefusal(p.layout, { model: pr.model, bed: pr }, nozzles);
+    const [pr] = await sql<{ model: string; x: number; y: number; exclude: Rect[] }[]>`select model, bed_x::float as x, bed_y::float as y, exclude from printers where id = ${p.printer_id}`;
+    const why = sendRefusal(p, printer.telemetry, b.data) ?? reachRefusal(p.layout, { model: pr.model, bed: pr, exclude: pr.exclude }, nozzles);
     if (why) return c.json({ error: `Not sent: ${why}.` }, 409);
     const dirs = projectDirs(c.get("project"));
     try {

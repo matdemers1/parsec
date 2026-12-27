@@ -224,6 +224,7 @@ describe("Bambu Studio's catalogue (PARSEC-T-22.1)", () => {
     expect(plate).toContain('<metadata key="filament_map_mode" value="Manual"/>');
     expect(plate).toContain('<metadata key="filament_maps" value="1 2 2"/>');
     const project = JSON.parse(strFromU8(files["Metadata/project_settings.config"])) as Record<string, string[]>;
+    expect(project.filament_map).toEqual(["1", "2", "2"]);
     expect(project.wipe_tower_x).toEqual(["35"]);
     expect(project.wipe_tower_y).toEqual(["250"]);
     // N x N purges whatever the nozzle count.

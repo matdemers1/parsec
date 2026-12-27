@@ -108,6 +108,9 @@ export function reachOf(p: Reaches, filaments = 1): Span[] {
   return NOZZLE_REACH[p.model] ?? [[0, p.bed.x]];
 }
 
+/** Whether this model has two nozzles, each with its own reach. */
+export const twoNozzles = (model: string): boolean => model in NOZZLE_REACH;
+
 /** What the left (1) or right (2) nozzle reaches; the whole bed on a one-nozzle printer. */
 export const nozzleReach = (p: Reaches, nozzle: 1 | 2): Span => NOZZLE_REACH[p.model]?.[nozzle - 1] ?? [0, p.bed.x];
 

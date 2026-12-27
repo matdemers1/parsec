@@ -46,7 +46,8 @@ export interface ThreeMfInput {
   paint?: Map<string, Map<number, string>>;
   /**
    * On a two-nozzle printer (H2D), the nozzle each filament prints from, in slot order: 1 = left, 2 = right, as in
-   * Bambu Studio's filament_map. Sending sets it from the trays picked, since each AMS feeds one nozzle (PARSEC-T-22.6).
+   * Bambu Studio's filament_map. Sending sets it from the trays picked, since each AMS feeds one nozzle (PARSEC-T-22.6), and a
+   * download from what the printer last reported (feeds.ts).
    * Left out, the slicer chooses ("Auto For Flush").
    */
   nozzleMap?: (1 | 2)[];
@@ -250,6 +251,11 @@ function packageFiles(input: Omit<ThreeMfInput, "meshes">, meshIds: Map<string, 
   // Your own price for a colour (PARSEC-T-22.2) over Bambu's list price; the printer's history reads it back for cost.
   const listed = Array.isArray(project.filament_cost) ? (project.filament_cost as string[]) : [];
   if (input.filaments?.some((f) => f.costPerKg != null)) project.filament_cost = fils.map((f, i) => ("costPerKg" in f && f.costPerKg != null ? String(f.costPerKg) : (listed[i] ?? listed[0] ?? "0")));
+  // The plate's map is what counts; the project says the same, so the two never disagree.
+  if (input.nozzleMap?.length) {
+    project.filament_map = input.nozzleMap.map(String);
+    project.filament_map_mode = "Manual";
+  }
   project.curr_bed_type = input.bedType;
   files["Metadata/project_settings.config"] = strToU8(JSON.stringify(project, null, 4));
   files["Metadata/slice_info.config"] = strToU8(
