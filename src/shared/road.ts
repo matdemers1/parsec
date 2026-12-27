@@ -19,6 +19,23 @@ export interface RoadPlate {
   filaments: string[];
   /** The parts on it. */
   parts: string[];
+  /** Other projects' plates its printer does first, since this project's plate before it. Left out when there are none. */
+  after?: Ahead[];
+}
+
+/** Plates of one other project ahead of a plate, and why they go first. */
+export interface Ahead {
+  /** Null when whoever is looking can't see that project. */
+  project: string | null;
+  plates: number;
+  why: "order" | "due date" | "loaded" | "common print";
+}
+
+/** Why a plate waits, in a sentence: "Waits for 3 plates from Lamp, higher in the project order, and 1 …". */
+export function waitsFor(after: Ahead[]) {
+  const why = { order: "higher in the project order", "due date": "which would miss its due date", loaded: "in the filament already loaded", "common print": "asked for next" };
+  const each = after.map((a) => `${a.plates} ${a.plates === 1 ? "plate" : "plates"} from ${a.project ?? "another project"}, ${why[a.why]}`);
+  return `Waits for ${each.length < 3 ? each.join(", and ") : `${each.slice(0, -1).join("; ")}; and ${each.at(-1)}`}.`;
 }
 
 /** A filament the shelf can't cover to the end of the project. */

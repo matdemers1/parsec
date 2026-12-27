@@ -162,10 +162,10 @@ async function readQueues(sql: Sql, userId: string, h: Health) {
     queued: Map.groupBy(rows.filter((r) => r.status === "queued"), (r) => r.printerId),
     liveBy: new Map(live.map((l) => [l.printer_id, l])),
     lastBy: new Map(lasts.map((l) => [l.printer_id, l])),
-    /** focus.ts's plates the shelf covers: read once for each colour. */
-    covered(owner: string, code: string, onHand: number) {
-      const key = `${owner}|${code}|${onHand}`;
-      return covered.get(key) ?? covered.set(key, focusCovered(sql, owner, code, onHand)).get(key)!;
+    /** focus.ts's plates the shelf covers: read once for each project's colour. */
+    covered(owner: string, projectId: number, code: string, grams: number) {
+      const key = `${owner}|${projectId}|${code}|${grams}`;
+      return covered.get(key) ?? covered.set(key, focusCovered(sql, owner, projectId, code, grams)).get(key)!;
     },
   };
 }
@@ -228,7 +228,7 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
       if (!l.focus || l.guest || l.first) continue;
       const stock = all.get(l.projectId)!.short.find((s) => s.code === l.focus);
       if (!stock) continue;
-      const covered = await coveredBy(pr.ownerId, l.focus, stock.onHand);
+      const covered = await coveredBy(pr.ownerId, l.projectId, l.focus, stock.onHand - stock.needAhead);
       for (const p of l.plates) if (covered.has(p.id)) p.short = false;
     }
     const spoolGrams = Math.max(1000, ...[...all.values()].map((x) => x.o.settings.spoolGrams ?? 1000));

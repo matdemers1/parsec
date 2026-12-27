@@ -7,6 +7,23 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.27.0 — 2026-12-27
+
+### New
+
+- **See why a plate waits.** On a project's Plates page, a plate that has other projects' plates ahead of it says how
+  many. Pick it to see which projects they're from and why they go first.
+
+### Better
+
+- **Your project order wins over a printer's color.** A printer set to finish a color did all of it before anything from
+  your other projects, even ones higher on your list. Now the color only decides the order inside its own project.
+- Projects higher on your list also get the filament they need next before a lower one finishes its color with it.
+
+### Fixed
+
+- Schedule no longer says a plate goes first because of a due date when it was only ahead of a guest's plates.
+
 ## 1.26.1 — 2026-12-26
 
 ### Fixed

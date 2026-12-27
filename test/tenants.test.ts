@@ -135,6 +135,17 @@ describe("what a visitor to a public project gets", () => {
     expect(own.find((x: { code: string }) => x.code === teal)).toMatchObject({ onHand: 1777, tracked: true });
   });
 
+  it("not that other projects' plates go first on its printer", async () => {
+    const secret = await project(host, "Secret lamp", { printerIds: [printer] });
+    await sql`update projects set rank = 0 where id = ${secret.id}`;
+    await sql`insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, status)
+      values (${secret.id}, ${printer}, '10300', ${[]}, 'standard', 1, 1, 1, 50, 3600, 1, 1, ${sql.json([])}, 'queued')`;
+    const after = async (cookie?: string) => (await j(req(`/api/p/${slug}/road`, { cookie }))).plates.map((p: { after?: object[] }) => p.after);
+    expect(await after()).toEqual([undefined]);
+    expect(await after(host.cookie)).toEqual([[{ project: "Secret lamp", plates: 1, why: "order" }]]);
+    await sql`delete from projects where id = ${secret.id}`;
+  });
+
   it("nowhere says who the owner is, until they turn their name on", async () => {
     await sql`update users set display_name = 'Casey Example' where id = ${host.id}`;
     const all = async () => (await Promise.all(["/project", "/overview", "/queues", "/road", "/parts", "/stock", "/activity", "/posts", "/timeline", "/steps", "/settings", "/sources", "/colours"].map(async (x) => (await req(`/api/p/${slug}${x}`)).text()))).join("\n");

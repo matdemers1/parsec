@@ -47,8 +47,8 @@ sees the job start by itself, or straight from Parsec.
   X2D) aren't verified headless: the CLI wants a nozzle count, so Bambu Studio may ask for it when a plate opens.
 - **Color per printer** (`src/domain/focus.ts`): in a project's settings, a printer can be given one filament to print
   until it's finished. The planner gives it that filament's pieces first and keeps them off the project's other printers
-  (unless a piece fits only them); the shared queue prints those plates first, ahead of other projects (dispatch rule
-  11). It ends when the project has no plates left in it on that printer.
+  (unless a piece fits only them); the shared queue prints those plates before the project's others (dispatch rule 11),
+  while the project order still decides which project goes first. It ends when the project has no plates left in it on that printer.
 - **Storage**: each non-v1 project gets `PROJECTS_DIR/<id>/{source,data}` (`/tank/parsec/projects` on Nebula); uploads
   count against a per-user quota (10 GiB default).
 

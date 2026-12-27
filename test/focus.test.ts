@@ -66,14 +66,24 @@ const order = (lanes: Lane[], focus?: string | null) =>
   dispatch({ startAt: 0, loadedFilament: null, loadedMaterial: null, lanes: focus === undefined ? lanes : lanes.map((l) => ({ ...l, focus })), horizonHours: 1000, maxPlates: 100, spoolGrams: 1000 }).slots.map((s) => `${s.projectId}:${s.plate.filamentCode}`);
 
 describe("the shared queue with a colour per printer (dispatch rule 11)", () => {
-  it("prints the colour from every project first, past a spool, a late project and each project's own order", () => {
+  it("prints the colour before a project's other plates, past a spool, and leaves the order of projects alone", () => {
     const lanes = [lane(1, [plate("A"), plate("B"), plate("B"), plate("B")]), lane(2, [plate("C"), plate("B")], { late: true })];
-    expect(order(lanes, "B")).toEqual(["2:B", "1:B", "1:B", "1:B", "2:C", "1:A"]);
+    expect(order(lanes, "B")).toEqual(["2:B", "2:C", "1:B", "1:B", "1:B", "1:A"]);
     expect(order(lanes, null)[0]).toBe("2:C");
   });
-  it("is each project's own: another project's plates in the colour wait, and two colours go one after the other", () => {
-    expect(order([lane(1, [plate("B"), plate("A")]), lane(2, [plate("A"), plate("B"), plate("B")], { focus: "B" })])).toEqual(["2:B", "2:B", "1:B", "1:A", "2:A"]);
-    expect(order([lane(1, [plate("C"), plate("A"), plate("A")], { focus: "A" }), lane(2, [plate("C"), plate("B"), plate("B")], { focus: "B" })])).toEqual(["1:A", "1:A", "2:B", "2:B", "1:C", "2:C"]);
+  it("doesn't put a project ahead of one above it: only the filament already loaded does, up to a spool (rule 4)", () => {
+    expect(order([lane(1, [plate("B"), plate("A")]), lane(2, [plate("A"), plate("B"), plate("B")], { focus: "B" })])).toEqual(["1:B", "2:B", "1:A", "2:B", "2:A"]);
+    expect(order([lane(1, [plate("C"), plate("A"), plate("A")], { focus: "A" }), lane(2, [plate("C"), plate("B"), plate("B")], { focus: "B" })])).toEqual(["1:A", "1:A", "1:C", "2:B", "2:B", "2:C"]);
+  });
+  it("holds its turn: a lower project's plate in the loaded filament doesn't break in", () => {
+    const lanes = [lane(1, [plate("A"), plate("B")], { focus: "B" }), lane(2, [plate("A")])];
+    const r = dispatch({ startAt: 0, loadedFilament: "A", loadedMaterial: "pla-basic", lanes, horizonHours: 1000, maxPlates: 100, spoolGrams: 1000 }).slots;
+    expect(r.map((s) => `${s.projectId}:${s.plate.filamentCode} ${s.why}`)).toEqual(["1:B focus", "1:A order", "2:A order"]);
+  });
+  it("calls it a due date only when a late project goes ahead, not when a guest's waits", () => {
+    const why = (o: Partial<Lane>) => dispatch({ startAt: 0, loadedFilament: null, loadedMaterial: null, lanes: [lane(1, [plate("A")]), lane(2, [plate("A")], o)], horizonHours: 1000, maxPlates: 1, spoolGrams: 1000 }).slots[0].why;
+    expect(why({ guest: true })).toBe("order");
+    expect(why({ late: true })).toBe("due date");
   });
   it("still prints common prints first, and guests' plates last", () => {
     expect(order([lane(1, [plate("A"), plate("B")]), lane(2, [plate("C")], { first: true }), lane(3, [plate("B")], { guest: true })], "B")).toEqual(["2:C", "1:B", "1:A", "3:B"]);

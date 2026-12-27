@@ -267,7 +267,7 @@ function projectRoutes() {
   r.get("/overview", pub, async (c) => c.json(await overviewWithFinish(sql, pid(c))));
 
   r.get("/road", pub, async (c) => {
-    const road = await projectRoad(sql, pid(c));
+    const road = await projectRoad(sql, pid(c), c.get("role") ? c.get("userId")! : null);
     return c.json(c.get("role") ? road : { ...road, runsOut: [] });
   });
 

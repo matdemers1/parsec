@@ -18,8 +18,8 @@
  * 10. A shared printer is its owner's first (PARSEC-P-19, 8 Dec 2026): projects of people it's shared with ("guests")
  *     queue after every project of the owner's, late or not; among themselves rules 2-6 apply.
  * 11. A project can have a printer stick to a colour (23 Dec 2026; chosen per project since 26 Dec, focus.ts): its plates
- *     in it go before every other one of the owner's, late projects and its own order included, until none are left. Only
- *     common prints still go first. When several projects do, the list decides whose goes first.
+ *     in it go before the project's own others until none are left. Between projects rules 2, 6, 9 and 10 decide as ever
+ *     (27 Dec 2026: the owner's order wins), but while it's a sticking project's turn, rule 4 doesn't break in.
  *
  * 11. A plate put off to save a trip (PARSEC-T-39.1) keeps its place and its printer waits for it.
  * 12. Nothing prints over time blocked out on a printer (PARSEC-T-40.3): a plate that would run into it waits until it's
@@ -141,13 +141,11 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
     const level = Math.min(...cands.map((h) => h.eff));
     const tier = cands.filter((h) => h.eff === level).sort((a, b) => a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
     let pick = tier[0];
-    let why: Why = pick.l.first ? "common print" : tier.length < cands.length ? "due date" : "order";
+    let why: Why = pick.l.first ? "common print" : pick.l.late && tier.length < cands.length ? "due date" : "order";
     // Rule 4: prefer the filament already loaded, up to about a spool of it.
     const next = head(pick);
-    const mine = pick.l.first ? [] : cands.filter((h) => !!h.l.guest === !!pick.l.guest && inFocus(h.l, head(h))).sort((a, b) => a.eff - b.eff || a.l.rank - b.l.rank || a.l.projectId - b.l.projectId);
-    if (mine.length) {
-      pick = mine[0];
-      why = "focus";
+    if (!pick.l.first && inFocus(pick.l, next)) {
+      if (why === "order") why = "focus";
     } else if (!pick.l.first && filament && next.filamentCode !== filament && filamentRun < input.spoolGrams) {
       const loaded = tier.find((h) => h.l.material === pick.l.material && head(h).filamentCode === filament);
       if (loaded) {

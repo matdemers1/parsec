@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { coverage, plateMatches, plateNeeds, type PlateFilter } from "../../../../src/shared/plateFilter.ts";
-import type { RoadPlate } from "../../../../src/shared/road.ts";
+import { waitsFor, type RoadPlate } from "../../../../src/shared/road.ts";
 import { Bar, Empty, Loading, PartThumb, PlatePicture, Swatch } from "../../components/bits.tsx";
 import { Menu, MenuItem } from "../../components/dialog.tsx";
 import { Icon } from "../../components/icons.tsx";
@@ -349,6 +349,8 @@ export function Rows({ plates, at, words, one, picked, onPick, printers, first: 
           const first = p.status === "queued" && !seen.has(p.printerId) && !at.get(p.id)?.waits;
           if (first) seen.add(p.printerId);
           const s = standing(p, at, first);
+          const after = at.get(p.id)?.after;
+          const ahead = after?.reduce((a, x) => a + x.plates, 0) ?? 0;
           return (
             <li key={p.id} className={`flex cursor-pointer items-center gap-3 rounded-[14px] px-3 py-2 sm:gap-4 sm:px-4 ${picked === p.id ? "bg-surface-control" : "hover:bg-surface-raised"}`} onClick={() => onPick(p)}>
               <PlatePicture plate={{ id: p.id, slug: slug!, hex: p.filament.hex }} className="h-11 w-11 !bg-transparent" dim={p.status === "done"} />
@@ -372,6 +374,11 @@ export function Rows({ plates, at, words, one, picked, onPick, printers, first: 
                 <span className="block truncate sm:hidden">{standing(p, at, first, true).text}</span>
                 {!one && <span className="block truncate text-[13px] font-normal text-fg-muted">{p.printerName}</span>}
                 {p.failCount > 0 && p.status !== "done" && <span className="block text-xs text-status-bad">Failed {p.failCount === 1 ? "once" : `${p.failCount} times`}</span>}
+                {p.status === "queued" && !taken(p) && after && (
+                  <span className="block truncate text-xs font-normal text-fg-muted" title={waitsFor(after)}>
+                    After {int(ahead)} other {ahead === 1 ? "plate" : "plates"}
+                  </span>
+                )}
                 {p.pinned && p.status === "queued" && <span className="block text-xs text-fg-muted">Kept as it is</span>}
               </div>
               <div className="-mr-1 hidden w-[7.25rem] shrink-0 items-center justify-end gap-1 sm:flex" onClick={(e) => e.stopPropagation()}>
@@ -504,6 +511,7 @@ function PlateSheet({ plate: p, printers, onClose, asked = true }: { plate: Plat
   const wide = useWide();
   const { to, canEdit, falcon, slug } = useProject();
   const at = useRoadPlates();
+  const after = at.get(p.id)?.after;
   const acts = usePlateActs();
   const parts = useParts().data;
   const stock = useStock(canEdit).data;
@@ -541,6 +549,7 @@ function PlateSheet({ plate: p, printers, onClose, asked = true }: { plate: Plat
         {s.text}
         {p.pinned && p.status === "queued" && <span className="font-normal text-fg-secondary">. Kept as it is</span>}
       </p>
+      {p.status === "queued" && after && <p className="mt-1 text-[13px] text-fg-secondary">{waitsFor(after)}</p>}
       <PanelLabel>On this plate</PanelLabel>
       <div className="space-y-1.5">
         {items.slice(0, 4).map((i) => (

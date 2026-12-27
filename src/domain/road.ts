@@ -1,14 +1,15 @@
 import type { Sql } from "../db/index.ts";
-import { runsOut, type Road, type RoadPlate } from "../shared/road.ts";
+import { runsOut, type Ahead, type Road, type RoadPlate } from "../shared/road.ts";
 import { listProjects } from "./projects.ts";
 import { shelfOwner, shelfReport, PLATE_USE } from "./shelf.ts";
 import { health, settleFinish, timelines } from "./workspace.ts";
 
 /**
  * The bar at the top of a project (PARSEC-T-41.1): every plate it has left and when it's planned, from the queues of
- * its owner's printers, and which filaments run out on the way.
+ * its owner's printers, and which filaments run out on the way. `viewer` is who's asking: other projects ahead of a plate
+ * are named only if they can see them, and a visitor (null) isn't told of any.
  */
-export async function projectRoad(sql: Sql, projectId: number): Promise<Road> {
+export async function projectRoad(sql: Sql, projectId: number, viewer: string | null = null): Promise<Road> {
   const now = new Date().toISOString();
   const owner = await shelfOwner(sql, projectId);
   const [counts] = await sql<{ done: number }[]>`select count(*)::int as done from plates where project_id = ${projectId} and status = 'done'`;
@@ -27,10 +28,25 @@ export async function projectRoad(sql: Sql, projectId: number): Promise<Road> {
   await settleFinish(sql, owner, h);
   const all = { horizonHours: 24 * 730, maxPlates: 5000 };
   const tl = await timelines(sql, owner, h, { ...all, countWaiting: true });
-  const when = new Map<number, { start: string; end: string | null; waits: boolean }>();
+  // Which other projects the one asking can see by name; a visitor isn't told about others at all.
+  const seen = viewer === null ? null : new Set((await listProjects(sql, viewer, { runout: true })).filter((p) => p.role || p.public).map((p) => p.id));
+  const when = new Map<number, { start: string; end: string | null; waits: boolean; after?: Ahead[] }>();
   for (const t of tl) {
     if (t.printing?.projectId === projectId) when.set(t.printing.id, { start: t.printing.startedAt?.toISOString() ?? now, end: t.printing.overdue ? now : t.printing.finishAt, waits: false });
-    for (const s of t.slots) if (s.projectId === projectId) when.set(s.id, { start: s.start, end: s.end, waits: "waits" in s });
+    let ahead = new Map<string, Ahead>();
+    for (const s of t.slots) {
+      const waits = "waits" in s;
+      if (s.projectId === projectId) {
+        when.set(s.id, { start: s.start, end: s.end, waits, ...(seen && ahead.size && !waits ? { after: [...ahead.values()] } : {}) });
+        ahead = new Map();
+        continue;
+      }
+      const why = s.why === "focus" ? "order" : s.why;
+      const project = s.slug && seen?.has(s.projectId) ? s.project : null;
+      const key = `${s.projectId}|${why}`;
+      const a = ahead.get(key) ?? { project, plates: 0, why };
+      ahead.set(key, { ...a, plates: a.plates + 1 });
+    }
   }
   const plates = mine.map((p) => ({ ...bare(p), ...when.get(p.id) }));
   const ends = plates.flatMap((p) => (p.end ? [Date.parse(p.end)] : []));

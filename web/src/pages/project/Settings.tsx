@@ -160,7 +160,7 @@ function PrintersCard() {
   const stick = (id: number, name: string, code: string) =>
     change({ focus: [{ id, code: code || null }] }, code ? `${name} prints ${stock.find((c) => c.code === code)?.name ?? "that color"} until it's finished.` : `${name} prints any color.`);
   return (
-    <SettingsCard title="Printers" id="printers" note="Give a printer a color and it prints all of it first, ahead of your other projects. The other printers here leave that color to it.">
+    <SettingsCard title="Printers" id="printers" note="Give a printer a color and it prints all of it before this project's other colors. Your project order still decides which project goes first. The other printers here leave that color to it.">
       {all.map((p) => {
         const here = printers.find((x) => x.id === p.id);
         const paused = here?.paused;

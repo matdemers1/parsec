@@ -1,5 +1,5 @@
 import { filamentProgress } from "./filamentProgress.ts";
-import { endFocus, focusHours } from "./focus.ts";
+import { endFocus } from "./focus.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Sql } from "../db/index.ts";
@@ -293,8 +293,6 @@ async function planKept(t: Sql, projectId: number, s: Settings, printers: Printe
   // A printer whose nozzle can't take the project's filament (PARSEC-T-22.3) sits out like a paused one.
   const [{ material }] = await t<{ material: Material }[]>`select material from projects where id = ${projectId}`;
   const active = printers.filter((p) => !p.paused && !cannotPrint(sliceSeedDir(), p, material));
-  // Plates in the colour another project gave a printer print before anything else there (focus.ts).
-  for (const [id, hours] of await focusHours(t, projectId, active)) startHours.set(id, (startHours.get(id) ?? 0) + hours);
   const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
   const result = active.length
     ? await offThread("plan", null, { parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
