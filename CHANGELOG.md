@@ -7,6 +7,18 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.30.0 — 2026-12-29
+
+### Better
+
+- **Every loaded spool says what plastic it is.** Under its color it now reads Bambu PLA Basic, Bambu PETG HF and so on,
+  so two black spools can't be mistaken for each other. It's on the printer's page, Printers, Filament › In the printers,
+  and when you pick a spool to print with. A spool without a Bambu tag shows the type set at the printer.
+- **What to load next says its plastic too,** on Printers and Filament.
+- **A printer watched through Bambu's cloud has a page made for reading.** No empty space for a camera and no controls that
+  can't be used: the plate on the bed, what's loaded, and its temperatures, fans and settings on one page. A line at the
+  top says it's view only, and how to switch if you want controls and the camera.
+
 ## 1.29.0 — 2026-12-29
 
 ### New

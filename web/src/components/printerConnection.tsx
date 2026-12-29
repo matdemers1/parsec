@@ -30,7 +30,7 @@ export function HostedPrintersNote({ className = "" }: { className?: string }) {
 /** Why a LAN-only feature isn't there, per connection; null when it is. */
 export const LAN_ONLY = {
   controls: "Controls need the printer on LAN Only with Developer Mode. Through the cloud, Bambu only lets its own apps control the printer.",
-  camera: "The camera needs LAN Only. Through the cloud, watch it in Bambu Handy or Studio.",
+  viewOnly: "It's watched through Bambu's cloud. Put it on LAN Only with Developer Mode to control it and see its camera here.",
   relayCamera: "The camera doesn't come through a relay yet. Watch it in Bambu Handy or Studio for now.",
   storage: "The printer's storage card is only reachable over the LAN.",
 };
@@ -49,16 +49,20 @@ export function health(live: PrinterLive | undefined, now = Date.now()): { tone:
   return { tone: quiet ? "warn" : "good", words: `heard from it ${since(live.updatedAt, now)}` };
 }
 
-/** Stand-in for the camera on a printer Parsec watches through the cloud, or through a relay (PARSEC-T-23.4). */
-export function CloudCamera({ relay = false }: { relay?: boolean }) {
+/** On top of a printer watched through Bambu's cloud: the page is for looking, and what switching would add. */
+export function ViewOnlyNote({ mine }: { mine: boolean }) {
   return (
-    <div className="grid aspect-video w-full place-items-center bg-surface-sunken p-6 text-center text-sm text-fg-muted">
-      <div className="max-w-xs space-y-1">
-        <Icon name={relay ? "swap" : "cloud"} className="mx-auto h-6 w-6" />
-        <div className="font-medium text-fg-secondary">{relay ? "No camera through a relay yet" : "No camera through the cloud"}</div>
-        <div>{relay ? LAN_ONLY.relayCamera : LAN_ONLY.camera}</div>
-      </div>
-    </div>
+    <section className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-surface-raised px-4 py-3 text-[15px]" aria-label="View only">
+      <Icon name="eye" className="h-[18px] w-[18px] shrink-0 text-fg-secondary" />
+      <p className="min-w-0 flex-1 basis-64 text-fg-secondary">
+        <span className="font-medium text-fg">View only.</span> {LAN_ONLY.viewOnly}
+      </p>
+      {mine && (
+        <Link to="?tab=setup#connection" className="text-sm font-medium hover:underline">
+          How to switch
+        </Link>
+      )}
+    </section>
   );
 }
 

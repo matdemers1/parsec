@@ -92,7 +92,8 @@ export function PrintButtons({ printer, live, plate, small }: { printer: { id: n
   const [stopping, setStopping] = useState(false);
   const t = live?.telemetry;
   const off = cantControl(live);
-  if (!t) return null;
+  // Through Bambu's cloud nothing can be sent, so there are no buttons to grey out.
+  if (!t || live.connection === "cloud") return null;
   const btn = small ? "btn-sm" : "";
   const running = t.state === "RUNNING" || t.state === "PREPARE";
   const paused = t.state === "PAUSE";

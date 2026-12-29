@@ -10,7 +10,7 @@ import { BackButton } from "../components/Downtime.tsx";
 import { Icon } from "../components/icons.tsx";
 import { LanSettings } from "../components/LanSettings.tsx";
 import { cardOf, clockDay, downText, type PrinterCard } from "../components/PrinterCards.tsx";
-import { CloudCamera, ConnectionSettings, ConnectionThisWeek, health, HostedPrintersNote, useConnectionHistory } from "../components/printerConnection.tsx";
+import { ConnectionSettings, ConnectionThisWeek, health, HostedPrintersNote, LAN_ONLY, useConnectionHistory, ViewOnlyNote } from "../components/printerConnection.tsx";
 import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintButtons, SpeedControl, usePrinterCommand } from "../components/printerControls.tsx";
 import { Timelapses } from "../components/printerJobs.tsx";
 import { ACCESS_INFO, personName, PrinterSharePanel, YOUR_ACCESS } from "../components/sharing.tsx";
@@ -20,7 +20,7 @@ import { Pill, SettingRow, SettingsCard, Tabs, type Tone } from "../components/u
 import { useCheckIns } from "../components/CheckIn.tsx";
 import { api, NOZZLE_TYPES, type MyPrinter, type NozzleType, type PrinterShare, type WorkspacePrinter } from "../lib/api.ts";
 import { BRAND } from "../lib/brand.ts";
-import { useTrayName } from "../lib/colourName.ts";
+import { spoolKind, useTrayName } from "../lib/colourName.ts";
 import { ago, hours, kg } from "../lib/format.ts";
 import { gapsOf } from "../lib/planGaps.ts";
 import { gramsLeft, MODEL_NAMES, usePrintersLive, type AmsTray, type PrinterIssue, type PrinterLive, type Telemetry } from "../lib/printers.ts";
@@ -72,7 +72,7 @@ export function PrinterPage() {
   const card = cardOf(printer, l, pending);
   const [word, tone] = (card.state === "off" && printer.down ? DOWN : STATE[card.state]);
   const mine = printer.access === "owner" && can("printers.manage");
-  const tabs: { id: Tab; label: string }[] = [{ id: "now", label: "Now" }, ...(l?.watched ? [{ id: "controls" as const, label: "Controls" }] : []), { id: "history", label: "History" }, ...(mine ? [{ id: "setup" as const, label: "Setup" }] : [])];
+  const tabs: { id: Tab; label: string }[] = [{ id: "now", label: "Now" }, ...(l?.watched && l.connection !== "cloud" ? [{ id: "controls" as const, label: "Controls" }] : []), { id: "history", label: "History" }, ...(mine ? [{ id: "setup" as const, label: "Setup" }] : [])];
   const tab = tabs.find((x) => x.id === params.get("tab"))?.id ?? "now";
   const h = health(l);
   const way = l?.connection === "lan" ? "On your network" : l?.connection === "cloud" ? "Through Bambu's cloud" : l?.connection === "relay" ? "Through a relay" : null;
@@ -108,6 +108,7 @@ export function PrinterPage() {
         </div>
       </header>
       <Tabs label="This printer" tabs={tabs} value={tab} onChange={(v) => setParams(v === "now" ? {} : { tab: v }, { replace: true })} />
+      {tab === "now" && l?.connection === "cloud" && <ViewOnlyNote mine={mine} />}
       {tab === "now" ? <Now printer={printer} live={l} card={card} mine={mine} /> : tab === "controls" ? <Controls printer={printer} live={l} /> : tab === "history" ? <History printer={printer} live={l} mine={mine} /> : <Setup printer={printer} reported={t?.nozzle ?? null} firmware={t?.firmware ?? null} />}
     </div>
   );
@@ -136,61 +137,77 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
   const issues = t ? [...t.hms, ...(t.printError ? [t.printError] : [])] : [];
   const running = active(t) || card.state === "print";
   const who = mine ? (shares.data?.shares ?? []).map(personName) : [];
+  // Bambu's cloud tells what the printer is doing and takes no commands: this page is then all there is, to read.
+  const viewOnly = l?.connection === "cloud";
+  const spools = ((t && (t.ams.units.length > 0 || t.ams.external)) || lane?.loaded) && (
+    <Loaded live={l} loaded={lane?.loaded ?? null} wide={viewOnly}>
+      {viewOnly && printer.focus.length > 0 && (
+        <div className="border-t border-edge pt-4">
+          <FocusNote focus={printer.focus} />
+        </div>
+      )}
+    </Loaded>
+  );
+  const pictured = viewOnly || l?.connection === "relay" ? card.plate : null;
   return (
     <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_344px]">
       <div className="min-w-0 space-y-4">
         <section className="overflow-hidden rounded-[28px] bg-surface-raised">
-          {l?.watched && l.connected && <Watch printer={printer} live={l} who={who} />}
-          <div className="p-6 max-sm:p-4">
-            {running ? (
-              <>
-                <div className="text-[15px] text-fg-secondary">{plate ? `${plate.project}, plate ${plate.seq}` : (card.outside ?? `A job ${BRAND.name} didn't send`)}</div>
-                <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
-                  <div className={`text-[34px] font-semibold leading-tight tracking-[-0.01em] tabular ${card.state === "pause" ? "text-status-warn" : ""}`}>{card.state === "pause" ? "Paused" : card.state === "heat" ? "Getting ready" : card.minutesLeft !== null ? left(card.minutesLeft) : "Printing"}</div>
-                  <div className="text-right max-sm:text-left">
-                    {card.finishAt && card.state === "print" && <div className="text-[15px] font-semibold tabular">Off the bed at {clockDay(card.finishAt)}</div>}
-                    <div className="text-sm text-fg-secondary tabular">
-                      {[card.percent !== null ? `${card.percent}%` : null, t?.job.layer && t.job.layers ? `layer ${t.job.layer} of ${t.job.layers}` : null, sofar ? `${sofar} so far` : null].filter(Boolean).join(", ")}
+          {l?.connection === "lan" && l.connected && <Watch printer={printer} live={l} who={who} />}
+          <div className={pictured ? "flex items-center gap-6 p-6 max-sm:block max-sm:p-4 lg:max-xl:block" : "p-6 max-sm:p-4"}>
+            {pictured && <PlatePicture plate={pictured} bed className="h-[168px] w-[208px] shrink-0 rounded-[20px] max-sm:mb-4 max-sm:h-40 max-sm:w-full lg:max-xl:mb-5 lg:max-xl:w-full" dim={card.state === "off"} />}
+            <div className="min-w-0 flex-1">
+              {running ? (
+                <>
+                  <div className="text-[15px] text-fg-secondary">{plate ? `${plate.project}, plate ${plate.seq}` : (card.outside ?? `A job ${BRAND.name} didn't send`)}</div>
+                  <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+                    <div className={`text-[34px] font-semibold leading-tight tracking-[-0.01em] tabular ${card.state === "pause" ? "text-status-warn" : ""}`}>{card.state === "pause" ? "Paused" : card.state === "heat" ? "Getting ready" : card.minutesLeft !== null ? left(card.minutesLeft) : "Printing"}</div>
+                    <div className="text-right max-sm:text-left">
+                      {card.finishAt && card.state === "print" && <div className="text-[15px] font-semibold tabular">Off the bed at {clockDay(card.finishAt)}</div>}
+                      <div className="text-sm text-fg-secondary tabular">
+                        {[card.percent !== null ? `${card.percent}%` : null, t?.job.layer && t.job.layers ? `layer ${t.job.layer} of ${t.job.layers}` : null, sofar ? `${sofar} so far` : null].filter(Boolean).join(", ")}
+                      </div>
                     </div>
                   </div>
-                </div>
-                {card.percent !== null && <Bar value={card.percent} of={100} colour={card.state === "pause" ? "rgb(var(--status-warn))" : undefined} className="mt-3 h-2" />}
-                {t?.stage && t.stage.code !== 0 && <p className={`mt-2 text-sm ${t.stage.attention ? "text-status-warn" : "text-fg-secondary"}`}>{t.stage.label}</p>}
-                <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-[15px]">
-                  {t && active(t) && (
-                    <span className="flex max-w-full flex-wrap items-center gap-2.5">
-                      <span className="text-fg-secondary">Speed</span>
-                      <SpeedControl printerId={printer.id} t={t} disabled={!!off} />
-                    </span>
+                  {card.percent !== null && <Bar value={card.percent} of={100} colour={card.state === "pause" ? "rgb(var(--status-warn))" : undefined} className="mt-3 h-2" />}
+                  {t?.stage && t.stage.code !== 0 && <p className={`mt-2 text-sm ${t.stage.attention ? "text-status-warn" : "text-fg-secondary"}`}>{t.stage.label}</p>}
+                  <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-[15px]">
+                    {t && active(t) && (
+                      <span className="flex max-w-full flex-wrap items-center gap-2.5">
+                        <span className="text-fg-secondary">Speed</span>
+                        <SpeedControl printerId={printer.id} t={t} disabled={!!off} />
+                      </span>
+                    )}
+                    {t?.camera.timelapse != null && (
+                      <span>
+                        <span className="text-fg-secondary">Timelapse</span> <span className="font-medium">{t.camera.timelapse ? "On" : "Off"}</span>
+                      </span>
+                    )}
+                    {plate?.slug && (
+                      <PlateLink plate={plate} className="ml-auto text-sm font-medium hover:underline">
+                        Open plate {plate.seq}
+                      </PlateLink>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+                  <div className="min-w-[min(100%,15rem)] flex-1">
+                    <div className={`text-[28px] font-semibold leading-tight ${todo ? (todo.tone === "bad" ? "text-status-bad" : "text-status-warn") : card.state === "fail" ? "text-status-bad" : ""}`}>{todo ? todo.now : card.state === "off" ? card.text : card.state === "fail" ? "The last print failed" : card.state === "clear" ? "Clear the bed" : "Nothing on the bed"}</div>
+                    <div className="mt-0.5 text-[15px] text-fg-secondary">{todo ? todo.under : card.state === "off" ? (printer.down ? downText(printer.down) : "Turn it on and it's found by itself.") : printer.next[0] ? `Next: ${printer.next[0].project}, plate ${printer.next[0].seq}, in ${printer.next[0].filament}.` : "Nothing is waiting for it."}</div>
+                  </div>
+                  {!todo && card.state === "off" && printer.down && printer.access === "owner" && <BackButton printerId={printer.id} blockId={printer.down.id} />}
+                  {todo && (
+                    <button type="button" className="btn-primary btn-lg" onClick={todo.act}>
+                      <Icon name={todo.icon} className="h-5 w-5" />
+                      {todo.primary}
+                    </button>
                   )}
-                  {t?.camera.timelapse != null && (
-                    <span>
-                      <span className="text-fg-secondary">Timelapse</span> <span className="font-medium">{t.camera.timelapse ? "On" : "Off"}</span>
-                    </span>
-                  )}
-                  {plate?.slug && (
-                    <PlateLink plate={plate} className="ml-auto text-sm font-medium hover:underline">
-                      Open plate {plate.seq}
-                    </PlateLink>
-                  )}
                 </div>
-              </>
-            ) : (
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
-                <div className="min-w-[min(100%,15rem)] flex-1">
-                  <div className={`text-[28px] font-semibold leading-tight ${todo ? (todo.tone === "bad" ? "text-status-bad" : "text-status-warn") : card.state === "fail" ? "text-status-bad" : ""}`}>{todo ? todo.now : card.state === "off" ? card.text : card.state === "fail" ? "The last print failed" : card.state === "clear" ? "Clear the bed" : "Nothing on the bed"}</div>
-                  <div className="mt-0.5 text-[15px] text-fg-secondary">{todo ? todo.under : card.state === "off" ? (printer.down ? downText(printer.down) : "Turn it on and it's found by itself.") : printer.next[0] ? `Next: ${printer.next[0].project}, plate ${printer.next[0].seq}, in ${printer.next[0].filament}.` : "Nothing is waiting for it."}</div>
-                </div>
-                {!todo && card.state === "off" && printer.down && printer.access === "owner" && <BackButton printerId={printer.id} blockId={printer.down.id} />}
-                {todo && (
-                  <button type="button" className="btn-primary btn-lg" onClick={todo.act}>
-                    <Icon name={todo.icon} className="h-5 w-5" />
-                    {todo.primary}
-                  </button>
-                )}
-              </div>
-            )}
-            {off && l?.watched && l.connected && printer.access === "owner" && <p className="mt-3 text-[13px] text-fg-secondary">{off}</p>}
+              )}
+              {off && !viewOnly && l?.watched && l.connected && printer.access === "owner" && <p className="mt-3 text-[13px] text-fg-secondary">{off}</p>}
+              {l?.connection === "relay" && l.connected && <p className="mt-3 text-[13px] text-fg-secondary">{LAN_ONLY.relayCamera}</p>}
+            </div>
           </div>
         </section>
         {!l?.watched && printer.access === "owner" && (
@@ -209,12 +226,14 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
             )}
           </section>
         )}
-        {issues.length > 0 && <Errors printerId={printer.id} issues={issues} disabled={!!off} hosted={hosted} />}
+        {issues.length > 0 && <Errors printerId={printer.id} issues={issues} disabled={!!off} viewOnly={viewOnly} hosted={hosted} />}
+        {viewOnly && spools}
+        {viewOnly && t && l.connected && <Readings printer={printer} t={t} />}
       </div>
       <div className="space-y-3">
-        {((t && (t.ams.units.length > 0 || t.ams.external)) || lane?.loaded) && <Loaded live={l} loaded={lane?.loaded ?? null} />}
-        <FocusNote focus={printer.focus} />
-        {t && (
+        {!viewOnly && spools}
+        {(!viewOnly || !spools) && <FocusNote focus={printer.focus} />}
+        {t && !viewOnly && (
           <section className="card grid grid-cols-4 gap-2 p-5" aria-label="Temperatures">
             {(
               [
@@ -279,7 +298,6 @@ function Watch({ printer, live: l, who }: { printer: WorkspacePrinter; live: Pri
     document.addEventListener("visibilitychange", hide);
     return () => document.removeEventListener("visibilitychange", hide);
   }, []);
-  if (l.connection === "cloud" || l.connection === "relay") return <CloudCamera relay={l.connection === "relay"} />;
   if (l.telemetry?.camera.liveview === false)
     return (
       <div className="grid aspect-[21/9] w-full place-items-center bg-surface-sunken p-6 text-center text-sm text-fg-secondary">
@@ -315,61 +333,127 @@ const humid = (u: Telemetry["ams"]["units"][number]) => {
   return [u.humidity !== null ? `${dry}, ${u.humidity}%` : u.humidityLevel !== null ? `humidity ${u.humidityLevel} of 5` : null, u.temp !== null ? `${Math.round(u.temp)}°` : null].filter(Boolean).join(", ");
 };
 
-function Loaded({ live: l, loaded }: { live: PrinterLive | undefined; loaded: { name: string; hex: string } | null }) {
+/** What's in each slot: its colour, what plastic it is, and how much is left. `wide` puts the slots side by side. */
+function Loaded({ live: l, loaded, wide, children }: { live: PrinterLive | undefined; loaded: { name: string; hex: string } | null; wide?: boolean; children?: ReactNode }) {
   const t = l?.connected ? l.telemetry : null;
   const name = useTrayName();
-  const block = (tr: AmsTray, label: string) => (
-    <li key={label} className="min-w-0">
-      <FilamentBlock hex={tr.empty ? null : tr.colour} left={tr.remain} active={tr.active} className="h-[60px]" label={`${label}: ${tr.empty ? "empty" : name(tr)}${tr.active ? ", in use" : ""}`} />
-      <span className="mt-2 block truncate text-[13px] font-semibold leading-tight" title={[tr.brand ?? tr.type, tr.empty ? null : name(tr)].filter(Boolean).join(", ")}>
-        {tr.empty ? "Empty" : name(tr)}
-      </span>
-      <span className={`block truncate text-[13px] tabular ${tr.remain !== null && tr.remain < 20 ? "text-status-warn" : "text-fg-secondary"}`}>{tr.empty ? "" : gramsLeft(tr) !== null ? `${gramsLeft(tr)} g` : (tr.type ?? "")}</span>
-    </li>
-  );
+  const slot = (tr: AmsTray, label: string, where: string) => {
+    const grams = gramsLeft(tr);
+    const amount = grams !== null && <span className={`tabular ${tr.remain! < 20 ? "text-status-warn" : "text-fg-secondary"}`}>{grams} g</span>;
+    return (
+      <li key={label} className="flex min-w-0 items-center gap-3.5">
+        <span className={wide ? "w-[60px] shrink-0" : "w-12 shrink-0"}>
+          <FilamentBlock hex={tr.empty ? null : tr.colour} left={tr.remain} active={tr.active} className={wide ? "h-[68px]" : "h-12"} label={`${label}: ${tr.empty ? "empty" : `${name(tr)}, ${spoolKind(tr)}`}${tr.active ? ", in use" : ""}`} />
+        </span>
+        <span className="min-w-0 flex-1 text-[13px] leading-snug">
+          <span className={`block truncate text-[15px] ${tr.empty ? "text-fg-secondary" : "font-semibold"}`}>{tr.empty ? "Empty" : name(tr)}</span>
+          {!tr.empty && <span className="block break-words">{spoolKind(tr)}</span>}
+          <span className="block text-fg-secondary">
+            {wide && amount ? <>{amount}, </> : null}
+            {wide && amount ? where.toLowerCase() : where}
+            {tr.active ? ", in use" : ""}
+          </span>
+        </span>
+        {!wide && amount && <span className="shrink-0 text-sm">{amount}</span>}
+      </li>
+    );
+  };
+  const list = wide ? "grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2 2xl:grid-cols-4" : "space-y-3";
   if (!t || (!t.ams.units.length && !t.ams.external))
     return (
       <section className="card p-5">
         <h2 className="mb-3 text-[17px] font-semibold">Loaded</h2>
         <LoadedRow live={undefined} loaded={loaded} want={null} />
+        {children}
       </section>
     );
   return (
-    <section className="card space-y-4 p-5">
+    <section className="card space-y-5 p-5">
       {t.ams.units.map((u, i) => (
         <div key={u.id}>
-          <div className="mb-2.5 flex items-baseline justify-between gap-2">
+          <div className={`mb-3.5 ${wide ? "flex flex-wrap items-baseline justify-between gap-x-3" : ""}`}>
             <h2 className="text-[17px] font-semibold">{i === 0 ? "Loaded" : `${u.name} ${i + 1}`}</h2>
-            <span className="text-[13px] text-fg-secondary">
-              {u.name}
-              {u.nozzle ? ` (${u.nozzle} nozzle)` : ""} {humid(u)}
-            </span>
+            <p className="text-[13px] text-fg-secondary">{[`${u.name}${u.nozzle ? ` (${u.nozzle} nozzle)` : ""}`, humid(u)].filter(Boolean).join(", ")}</p>
           </div>
-          <ul className="grid grid-cols-4 gap-2.5">
-            {u.trays.map((tr) => block(tr, `${u.name} slot ${tr.slot + 1}`))}
-            {i === t.ams.units.length - 1 && t.ams.external && !t.ams.external.empty && block(t.ams.external, "Outside holder")}
+          <ul className={list}>
+            {u.trays.map((tr) => slot(tr, `${u.name} ${i + 1} slot ${tr.slot + 1}`, `Slot ${tr.slot + 1}`))}
+            {i === t.ams.units.length - 1 && t.ams.external && !t.ams.external.empty && slot(t.ams.external, "Outside holder", "Outside holder")}
           </ul>
         </div>
       ))}
       {!t.ams.units.length && t.ams.external && (
         <div>
-          <h2 className="mb-2.5 text-[17px] font-semibold">Loaded</h2>
-          <ul className="grid grid-cols-4 gap-2.5">{block(t.ams.external, "Outside holder")}</ul>
+          <h2 className="mb-3.5 text-[17px] font-semibold">Loaded</h2>
+          <ul className={list}>{slot(t.ams.external, "Outside holder", "Outside holder")}</ul>
         </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+/** Everything a printer says about itself, to read: for one Parsec can't control. */
+function Readings({ printer, t }: { printer: WorkspacePrinter; t: Telemetry }) {
+  const temp = (x: Telemetry["temps"]["nozzle"]): [string, string | null] | null => (x ? [`${x.current}°`, x.target && x.target !== x.current ? `heading for ${x.target}°` : null] : null);
+  const fan = (n: number | null): [string, null] | null => (n === null ? null : [n ? `${n}%` : "Off", null]);
+  const on = (v: boolean | null, note: string | null = null): [string, string | null] | null => (v === null ? null : [v ? "On" : "Off", v ? note : null]);
+  const groups: [string, [string, [string, string | null] | null][]][] = [
+    ["Temperatures", [["Nozzle", temp(t.temps.nozzle)], ["Bed", temp(t.temps.bed)], ["Chamber", temp(t.temps.chamber)]]],
+    ["Fans", [["Part", fan(t.fans.part)], ["Side", fan(t.fans.aux)], ["Chamber", fan(t.fans.chamber)], ["Hotend", fan(t.fans.heatbreak)]]],
+    [
+      "Set at the printer",
+      [
+        ["Spaghetti check", on(t.detection.spaghetti, t.detection.sensitivity)],
+        ["First layer check", on(t.detection.firstLayer)],
+        ["Build plate check", on(t.detection.buildPlate)],
+        ["Camera recording", on(t.camera.recording)],
+        ["Chamber light", on(t.lights.chamber)],
+        ["Door", t.doorOpen === null ? null : [t.doorOpen ? "Open" : "Closed", null]],
+      ],
+    ],
+  ];
+  const shown = groups.map(([title, rows]) => [title, rows.filter(([, v]) => v)] as const).filter(([, rows]) => rows.length);
+  if (!shown.length) return null;
+  return (
+    <section className="card p-5" aria-label="What it reports">
+      <div className="grid grid-cols-1 gap-x-10 gap-y-6 sm:grid-cols-2 xl:grid-cols-3">
+        {shown.map(([title, rows]) => (
+          <div key={title}>
+            <h2 className="mb-1.5 text-[17px] font-semibold">{title}</h2>
+            <dl className="text-[15px]">
+              {rows.map(([k, v]) => (
+                <div key={k} className="flex items-baseline justify-between gap-3 py-1">
+                  <dt className="text-fg-secondary">{k}</dt>
+                  <dd className="text-right font-medium tabular">
+                    {v![0]}
+                    {v![1] && <span className="font-normal text-fg-secondary">, {v![1]}</span>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+      {(printer.access === "owner" || printer.access === "control") && (
+        <a className="mt-4 inline-block text-sm font-medium hover:underline" href={`/api/printers/${printer.id}/report`} target="_blank" rel="noreferrer" title="The printer's last full report, as it sent it">
+          Everything it reports
+        </a>
       )}
     </section>
   );
 }
 
-function Errors({ printerId, issues, disabled, hosted }: { printerId: number; issues: PrinterIssue[]; disabled: boolean; hosted: boolean }) {
+function Errors({ printerId, issues, disabled, viewOnly, hosted }: { printerId: number; issues: PrinterIssue[]; disabled: boolean; viewOnly: boolean; hosted: boolean }) {
   const cmd = usePrinterCommand(printerId);
   return (
     <section id="errors" className="card scroll-mt-20 p-5">
       <div className="mb-1 flex items-center justify-between gap-3">
         <h2 className="text-[17px] font-semibold">{issues.length === 1 ? "The printer reports a problem" : `The printer reports ${issues.length} problems`}</h2>
-        <button className="btn-ghost btn-sm" disabled={disabled || cmd.isPending} onClick={() => cmd.mutate({ kind: "clearError" })} title="Tell the printer you've dealt with it">
-          Clear {issues.length === 1 ? "it" : "them"}
-        </button>
+        {!viewOnly && (
+          <button className="btn-ghost btn-sm" disabled={disabled || cmd.isPending} onClick={() => cmd.mutate({ kind: "clearError" })} title="Tell the printer you've dealt with it">
+            Clear {issues.length === 1 ? "it" : "them"}
+          </button>
+        )}
       </div>
       <ul className="divide-y divide-edge">
         {issues.map((h) => {
@@ -467,7 +551,8 @@ function Slots({ printerId, t, disabled }: { printerId: number; t: Telemetry; di
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-medium">{tr.empty ? "Empty" : name(tr)}</span>
                 <span className="block truncate text-[13px] text-fg-secondary">
-                  {t.ams.units.length > 1 ? `${u.name} ${i + 1}, slot` : "Slot"} {tr.slot + 1}
+                  {tr.empty ? "" : `${spoolKind(tr)}, `}
+                  {t.ams.units.length > 1 ? `${u.name} ${i + 1}, slot` : tr.empty ? "Slot" : "slot"} {tr.slot + 1}
                   {tr.active ? ", in use" : ""}
                 </span>
               </span>

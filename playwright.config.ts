@@ -5,7 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
  * `npm run test:browser` builds the pages first. On a Mac it uses the Chrome that's installed; in CI, Playwright's.
  */
 const PORT = Number(process.env.BROWSER_PORT ?? 8899);
-const EVERY = ["every-page.spec.ts", "refresh.spec.ts"];
+const EVERY = ["every-page.spec.ts", "refresh.spec.ts", "cloud-printer.spec.ts"];
+const TODAY = "today.spec.ts";
 const AWAY = "away.spec.ts";
 export default defineConfig({
   testDir: "test/browser",
@@ -20,9 +21,11 @@ export default defineConfig({
   workers: 3,
   projects: [
     { name: "every page", testMatch: EVERY },
-    { name: "doing things", testIgnore: [...EVERY, AWAY], dependencies: ["every page"] },
+    { name: "doing things", testIgnore: [...EVERY, TODAY, AWAY], dependencies: ["every page"] },
+    // Works through the desk project's plates, which a re-plan started by another test would replace under it.
+    { name: "today", testMatch: TODAY, dependencies: ["doing things"] },
     // Takes printers out from under everything else, so it goes last.
-    { name: "away", testMatch: AWAY, dependencies: ["doing things"] },
+    { name: "away", testMatch: AWAY, dependencies: ["today"] },
   ],
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
   use: { ...devices["Desktop Chrome"], channel: process.env.CI ? undefined : "chrome", baseURL: `http://localhost:${PORT}`, colorScheme: "dark", trace: "retain-on-failure", actionTimeout: 10_000 },

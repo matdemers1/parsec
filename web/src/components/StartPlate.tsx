@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api } from "../lib/api.ts";
 import { hours } from "../lib/format.ts";
 import type { PrinterLive } from "../lib/printers.ts";
+import { spoolKind, useTrayName } from "../lib/colourName.ts";
 import { atWhen, loadedTrays, matchTrays, soft, useToday, wants, type PlanPlate } from "../lib/today.ts";
 import { Bar, PlatePicture } from "./bits.tsx";
 import { Dialog, Switch } from "./dialog.tsx";
@@ -54,6 +55,7 @@ export function StartWindow({ printer, plate, bedClear: said, live, onClose }: {
   const today = useToday();
   const t = live?.watched && live.connected ? live.telemetry : null;
   const loaded = useMemo(() => loadedTrays(live), [live]);
+  const name = useTrayName();
   const want = useMemo(() => wants(plate), [plate]);
   const guess = useMemo(() => matchTrays(want, loaded, plate.material), [want, loaded, plate.material]);
   /** Trays picked by hand, over the guess. */
@@ -101,7 +103,7 @@ export function StartWindow({ printer, plate, bedClear: said, live, onClose }: {
             {loaded.map((l, i) =>
               want.length > 1 && l.tray === "external" ? null : (
                 <option key={i} value={i}>
-                  {l.label}: {l.t.brand ?? l.t.type ?? "untagged"}
+                  {l.label}: {name(l.t)}, {spoolKind(l.t)}
                   {l.grams !== null ? `, ${l.grams} g left` : ""}
                 </option>
               ),

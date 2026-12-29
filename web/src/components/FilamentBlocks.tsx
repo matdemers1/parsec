@@ -1,4 +1,5 @@
-import { useTrayName } from "../lib/colourName.ts";
+import { spoolKind, useTrayName } from "../lib/colourName.ts";
+import { useMaterials } from "../lib/materials.ts";
 import type { AmsTray, PrinterLive } from "../lib/printers.ts";
 import { loadedTrays, loadOf } from "../lib/today.ts";
 import type { ScheduleSlot } from "../lib/api.ts";
@@ -20,6 +21,8 @@ export function FilamentBlock({ hex, left, active, className = "h-[84px]", label
 
 interface Want {
   name: string;
+  /** The plate's material id. */
+  material: string;
   hex: string;
   /** null: before the next plate can start. */
   at: string | null;
@@ -29,7 +32,7 @@ interface Want {
 export function wanted(plates: ScheduleSlot[], live: PrinterLive | undefined, now: boolean): Want | null {
   for (const [i, p] of plates.entries()) {
     const l = loadOf({ ...p, slots: p.slots ?? null }, live);
-    if (l.state === "swap" || (l.state === "guess" && !l.same)) return { name: l.name, hex: l.hex, at: i === 0 && now ? null : p.start };
+    if (l.state === "swap" || (l.state === "guess" && !l.same)) return { name: l.name, material: p.material, hex: l.hex, at: i === 0 && now ? null : p.start };
     // Without a look inside, only the next change is worth guessing at.
     if (l.state === "guess" && i > 0) return null;
   }
@@ -44,12 +47,13 @@ const amount = (t: AmsTray, grams: number | null) => (grams !== null ? `${grams}
  */
 export function LoadedRow({ live, loaded, want, onShelf, small }: { live: PrinterLive | undefined; loaded: { name: string; hex: string } | null; want: Want | null; onShelf?: number | null; small?: boolean }) {
   const name = useTrayName();
+  const materials = useMaterials();
   const trays = loadedTrays(live);
   const seen = !!live?.watched && live.connected && !!live.telemetry;
   const h = small ? "h-9 rounded-[11px]" : trays.length > 4 ? "h-[52px]" : "h-[84px]";
   const swap = want && !want.at && (seen ? trays.length === 1 : !!loaded);
   if (!trays.length && !loaded && !want) return null;
-  const Item = ({ title, sub, warn, children }: { title: string; sub: string; warn?: boolean; children: React.ReactNode }) => (
+  const Item = ({ title, kind, sub, warn, children }: { title: string; kind?: string; sub: string; warn?: boolean; children: React.ReactNode }) => (
     <li className={small ? "w-9" : "min-w-0 max-w-[92px] flex-1 basis-[62px]"}>
       {children}
       {!small && (
@@ -57,13 +61,14 @@ export function LoadedRow({ live, loaded, want, onShelf, small }: { live: Printe
           <span className={`mt-2 block truncate text-[13px] font-semibold leading-tight ${warn ? "text-status-warn" : ""}`} title={title}>
             {title}
           </span>
+          {kind && <span className="mt-0.5 line-clamp-2 block text-[13px] leading-tight text-fg-secondary" title={kind}>{kind}</span>}
           <span className={`block truncate text-[13px] tabular ${warn ? "text-status-warn" : "text-fg-secondary"}`}>{sub}</span>
         </>
       )}
     </li>
   );
   const next = want && (
-    <Item title={want.name} sub={want.at ? clockDay(new Date(want.at)) : onShelf != null ? `${onShelf} g` : "Next"} warn={!!want.at || !swap}>
+    <Item title={want.name} kind={materials.list.find((m) => m.id === want.material)?.line} sub={want.at ? clockDay(new Date(want.at)) : onShelf != null ? `${onShelf} g` : "Next"} warn={!!want.at || !swap}>
       {swap ? (
         <FilamentBlock hex={want.hex} left={100} className={h} label={`Next: ${want.name}`} />
       ) : (
@@ -77,8 +82,8 @@ export function LoadedRow({ live, loaded, want, onShelf, small }: { live: Printe
     <ul className={`flex ${small ? "gap-1.5" : "gap-2.5"}`} aria-label="Loaded">
       {seen
         ? trays.map((l) => (
-            <Item key={l.label} title={name(l.t)} sub={amount(l.t, l.grams)}>
-              <FilamentBlock hex={l.t.colour} left={l.t.remain} className={h} label={`${l.label}: ${name(l.t)}${l.t.remain !== null ? `, ${l.t.remain}% left` : ""}`} />
+            <Item key={l.label} title={name(l.t)} kind={spoolKind(l.t)} sub={amount(l.t, l.grams)}>
+              <FilamentBlock hex={l.t.colour} left={l.t.remain} className={h} label={`${l.label}: ${name(l.t)}, ${spoolKind(l.t)}${l.t.remain !== null ? `, ${l.t.remain}% left` : ""}`} />
             </Item>
           ))
         : loaded && (

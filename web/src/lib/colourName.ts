@@ -33,6 +33,16 @@ export function trayName(t: Pick<AmsTray, "colour" | "type" | "brand">, known: K
   return best && best.d < 20 ? best.k.name : colourWord(t.colour);
 }
 
+/**
+ * What a spool is, beside its colour: "Bambu PETG HF" from a Bambu tag, or only the type set at the printer ("PETG").
+ * Two black spools can be different plastics, so this goes wherever a loaded spool is shown.
+ */
+export function spoolKind(t: Pick<AmsTray, "type" | "brand">): string {
+  const line = t.brand?.trim();
+  if (!line) return t.type ?? "Type not known";
+  return /^(bambu|generic)\b/i.test(line) ? line : `Bambu ${line}`;
+}
+
 export function useTrayName() {
   const q = useQuery({ queryKey: ["filaments"], queryFn: () => api<Known[]>("/api/filaments"), staleTime: 10 * 60_000 });
   return useCallback((t: Pick<AmsTray, "colour" | "type" | "brand">) => trayName(t, q.data ?? []), [q.data]);

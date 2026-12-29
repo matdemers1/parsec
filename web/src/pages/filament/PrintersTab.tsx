@@ -7,9 +7,10 @@ import { Spool } from "../../components/Spool.tsx";
 import { FilterSelect } from "../../components/ui.tsx";
 import type { AmsSpool, CommonView, ScheduleView, Shelf } from "../../lib/api.ts";
 import { BRAND } from "../../lib/brand.ts";
-import { useTrayName } from "../../lib/colourName.ts";
+import { spoolKind, useTrayName } from "../../lib/colourName.ts";
 import { fitting, putAway, readAway, spoolKey, useCommon, useCommonActions } from "../../lib/common.ts";
 import { hours, kg } from "../../lib/format.ts";
+import { useMaterials } from "../../lib/materials.ts";
 import { usePrintersLive, type PrinterLive } from "../../lib/printers.ts";
 import { shortWhen } from "../../lib/road.ts";
 import { loadedTrays, soft } from "../../lib/today.ts";
@@ -51,6 +52,8 @@ function Printer({ p, lane, shelf }: { p: PrinterLive; lane: Lane | undefined; s
   const plates = useMemo(() => lane?.slots.filter((s) => !s.waits) ?? [], [lane]);
   const next = plates[0];
   const want = p.access === "owner" ? wanted(plates.slice(0, 6), p, !lane?.printing && !lane?.outside) : null;
+  const materials = useMaterials();
+  const wantKind = want ? materials.list.find((m) => m.id === want.material)?.line : undefined;
   const have = want ? shelf.filaments.find((f) => f.name === want.name && plates.some((x) => x.filamentCode === f.code || x.slots?.some((y) => y.code === f.code))) : undefined;
   const printing = lane?.printing;
   const line = printing
@@ -81,11 +84,11 @@ function Printer({ p, lane, shelf }: { p: PrinterLive; lane: Lane | undefined; s
           return (
             <li key={l.label} className={CELL} title={l.label}>
               <span className="w-[62px] shrink-0">
-                <FilamentBlock hex={l.t.colour} left={l.t.remain} active={!!l.t.active && !!printing} className="h-[70px]" label={`${l.label}: ${name(l.t)}`} />
+                <FilamentBlock hex={l.t.colour} left={l.t.remain} active={!!l.t.active && !!printing} className="h-[70px]" label={`${l.label}: ${name(l.t)}, ${spoolKind(l.t)}`} />
               </span>
               <span className="min-w-0">
                 <span className="block truncate text-[15px] font-semibold">{name(l.t)}</span>
-                <span className="block truncate text-[13px] text-fg-secondary">{l.t.brand ?? l.t.type}</span>
+                <span className="block text-[13px] leading-snug text-fg-secondary">{spoolKind(l.t)}</span>
                 <span className={`block truncate text-[13px] tabular ${few ? "text-status-warn" : "text-fg-secondary"}`}>{l.grams !== null ? kg(l.grams) : "Amount not known"}</span>
               </span>
             </li>
@@ -110,6 +113,7 @@ function Printer({ p, lane, shelf }: { p: PrinterLive; lane: Lane | undefined; s
             </span>
             <span className="min-w-0">
               <span className="block truncate text-[15px] font-semibold">{want.name}</span>
+              {wantKind && <span className="block text-[13px] leading-snug text-fg-secondary">{wantKind}</span>}
               <span className={`block truncate text-[13px] ${want.at ? "text-fg-secondary" : "text-status-warn"}`}>{want.at ? `Load ${shortWhen(want.at)}` : "Load it next"}</span>
               {have && <span className={`block truncate text-[13px] tabular ${have.onHand >= 1 ? "text-fg-secondary" : "text-status-warn"}`}>{have.onHand >= 1 ? `You have ${kg(have.onHand)}` : "None on the shelf"}</span>}
             </span>
