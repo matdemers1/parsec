@@ -2,7 +2,7 @@ import { jobName } from "./telemetry.ts";
 import { focusCovered, IN_FOCUS } from "./focus.ts";
 import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type DPlate, type Lane, type Slot } from "./dispatch.ts";
-import { handsOn, nextStart } from "./handsOn.ts";
+import { awayFor, handsOn, nextStart } from "./handsOn.ts";
 import { paces } from "./pace.ts";
 import { blocksFor, cleanedFor } from "./upkeep.ts";
 import { listProjects, projectFaces } from "./projects.ts";
@@ -126,10 +126,11 @@ async function readQueues(sql: Sql, userId: string, h: Health) {
   const printers = await userPrinters(sql, userId);
   const ids = printers.map((p) => p.id);
   const owned = [...new Set(printers.map((p) => p.ownerId))];
-  const [blocks, hands, others] = await Promise.all([
+  const [blocks, away, hands, others] = await Promise.all([
     blocksFor(sql, ids),
+    awayFor(sql, owned),
     // Plates start in the hands-on hours of whoever owns the printer (PARSEC-T-16.8, P-19).
-    Promise.all(owned.map(async (o) => [o, nextStart(await handsOn(sql, o))] as const)),
+    Promise.all(owned.map(async (o) => [o, await handsOn(sql, o)] as const)),
     // Every printer's queue is the same for everyone who sees it (PARSEC-P-19): add the other active projects on these
     // printers, ones this user isn't in (theirs on a shared printer, or a guest's on one of theirs).
     sql<{ id: number }[]>`
@@ -163,7 +164,8 @@ async function readQueues(sql: Sql, userId: string, h: Health) {
   return {
     printers,
     blocks,
-    startableBy: new Map<string, (t: number) => number>(hands),
+    away,
+    startableBy: new Map<string, (t: number) => number>(hands.map(([o, h]) => [o, nextStart(h, away.get(o))])),
     guests,
     owners: new Set(owners.map((r) => `${r.project_id}:${r.user_id}`)),
     printing: rows.filter((r) => r.status === "printing"),
@@ -195,7 +197,7 @@ function queuesFor(sql: Sql, userId: string, h: Health) {
  * once for each, so don't change plates between two calls with the same one.
  */
 export async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number; countWaiting?: boolean; ignoreShort?: boolean }) {
-  const { printers, blocks, startableBy, guests, owners, printing, again, queued: queues, liveBy, lastBy, covered: coveredBy } = await queuesFor(sql, userId, h);
+  const { printers, blocks, away, startableBy, guests, owners, printing, again, queued: queues, liveBy, lastBy, covered: coveredBy } = await queuesFor(sql, userId, h);
   const now = Date.now();
   const all: Health = guests.size ? new Map([...h, ...guests]) : h;
   const ownedBy = (projectId: number, userId: string) => owners.has(`${projectId}:${userId}`);
@@ -260,17 +262,25 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
       maxPlates: opts.maxPlates,
       spoolGrams,
       startable: startableBy.get(pr.ownerId),
-      blocked: blocks.get(pr.id)?.map((b) => ({ from: b.from.getTime(), to: b.to.getTime() })),
+      away: away.get(pr.ownerId)?.map((a) => ({ from: a.from.getTime(), to: a.to.getTime() })),
+      blocked: blocks.get(pr.id)?.map((b) => ({ from: b.from.getTime(), to: b.to?.getTime() ?? Infinity })),
       countWaiting: opts.countWaiting,
     };
     const d = dispatch(input);
+    const down = blocks.get(pr.id)?.find((b) => b.from.getTime() <= now);
     const started = now_?.startedAt ? now_.startedAt.getTime() : null;
     const progress = l?.connected && l.percent !== null ? l.percent / 100 : started && finishAt ? Math.min(0.99, Math.max(0, (now - started) / (finishAt - started))) : null;
     out.push({
       printer: pr,
       input,
       live: l ?? null,
-      blocks: (blocks.get(pr.id) ?? []).map((b) => ({ id: b.id, from: b.from.toISOString(), to: b.to.toISOString(), note: b.note })),
+      blocks: (blocks.get(pr.id) ?? []).map((b) => ({ id: b.id, from: b.from.toISOString(), to: b.to?.toISOString() ?? null, note: b.note, moved: b.stays !== null })),
+      /** Down for maintenance now. */
+      down: down ? { id: down.id, to: down.to?.toISOString() ?? null, note: down.note } : null,
+      /** When its owner is away. */
+      away: (away.get(pr.ownerId) ?? []).map((a) => ({ from: a.from.toISOString(), to: a.to.toISOString() })),
+      /** Plates wait for it with nobody knowing when it's back. */
+      noReturn: !!blocks.get(pr.id)?.some((b) => !b.to),
       /** What the plan takes to be loaded: what printed here last. */
       loaded: last ? { name: last.name, hex: last.hex } : null,
       printing: now_ ? { ...brief(now_), ...(mayName(now_.projectId) ? {} : unnamed), startedAt: now_.startedAt, finishAt: finishAt ? new Date(finishAt).toISOString() : null, progress, overdue } : null,
@@ -303,6 +313,7 @@ export async function settleFinish(sql: Sql, userId: string, h: Health) {
     const tl = await timelines(sql, userId, h, { horizonHours: 24 * 730, maxPlates: 5000, countWaiting: true });
     const ends = new Map<number, number>();
     const waiting = new Set<number>();
+    const without = new Map<number, string>();
     const last = (id: number, at: number) => ends.set(id, Math.max(ends.get(id) ?? 0, at));
     for (const t of tl) {
       if (t.printing?.finishAt) last(t.printing.projectId, Date.parse(t.printing.finishAt));
@@ -310,12 +321,17 @@ export async function settleFinish(sql: Sql, userId: string, h: Health) {
         last(s.projectId, Date.parse(s.end));
         if (s.waits) waiting.add(s.projectId);
       }
+      // A printer nobody knows the return of holds plates no date can count.
+      if (t.noReturn) {
+        const planned = new Set(t.slots.map((s) => s.id));
+        for (const l of t.input.lanes) if (l.plates.some((p) => !planned.has(p.id))) without.set(l.projectId, t.printer.name);
+      }
     }
     let changed = false;
     for (const x of h.values()) {
       const end = ends.get(x.p.id);
       if (end === undefined || x.done) continue;
-      x.o.eta = { ...x.o.eta, date: new Date(end).toISOString(), days: Math.max(0, (end - Date.now()) / 86400_000), handsOn: true, needsFilament: waiting.has(x.p.id) };
+      x.o.eta = { ...x.o.eta, date: new Date(end).toISOString(), days: Math.max(0, (end - Date.now()) / 86400_000), handsOn: true, needsFilament: waiting.has(x.p.id), needsPrinter: without.get(x.p.id) ?? null };
       const late = lateFor(x.p.dueDate, x.o.eta.date);
       if (late !== x.late) changed = true;
       x.late = late;
@@ -434,6 +450,7 @@ export async function workspace(sql: Sql, userId: string) {
     connected: t.live?.connected ?? false,
     printing: t.printing,
     outside: t.outside,
+    down: t.down,
     next: t.slots.slice(0, 3),
     focus: [] as { slug: string; project: string; name: string; hex: string; plates: number; grams: number }[],
     pausedFor: [] as { id: number; slug: string; name: string }[],
@@ -466,7 +483,7 @@ export async function workspace(sql: Sql, userId: string) {
     }
     const up = t.slots[0];
     const p = t.printing;
-    if (!p && up) {
+    if (!p && up && !t.down && !t.away.some((a) => Date.parse(a.from) <= Date.now())) {
       attention.push({ id: `idle-${t.printer.id}`, kind: "idle", severity: "warn", title: `${name} is free`, detail: `Next: ${up.project} ${plateNo(up.seq)} in ${up.filament}`, projectId: up.projectId, printerId: t.printer.id, action: { label: "Start it", to: `/p/${up.slug}/plates/${up.id}` } });
     } else if (p?.overdue) {
       attention.push({
@@ -558,6 +575,7 @@ export async function schedule(sql: Sql, userId: string, days = 7, countWaiting 
   return {
     from: new Date().toISOString(),
     days,
+    away: (await awayFor(sql, [userId])).get(userId) ?? [],
     projects: [...h.values()].map(({ p, late }) => ({ id: p.id, slug: p.slug, name: p.name, rank: p.rank, material: p.material, late, runout: p.runout })),
     printers: tl.map((t) => ({
       id: t.printer.id,
@@ -574,6 +592,7 @@ export async function schedule(sql: Sql, userId: string, days = 7, countWaiting 
       waiting: t.waiting,
       loaded: t.loaded,
       blocks: t.blocks,
+      away: t.away,
       cleaned: cleaned.get(t.printer.id) ?? null,
     })),
     jobs: jobs(tl, 24),

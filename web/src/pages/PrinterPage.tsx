@@ -6,9 +6,10 @@ import { CameraStill, LiveCamera } from "../components/Camera.tsx";
 import { useAsk } from "../components/dialog.tsx";
 import { FocusNote } from "../components/ColourFocus.tsx";
 import { FilamentBlock, LoadedRow } from "../components/FilamentBlocks.tsx";
+import { BackButton } from "../components/Downtime.tsx";
 import { Icon } from "../components/icons.tsx";
 import { LanSettings } from "../components/LanSettings.tsx";
-import { cardOf, clockDay, type PrinterCard } from "../components/PrinterCards.tsx";
+import { cardOf, clockDay, downText, type PrinterCard } from "../components/PrinterCards.tsx";
 import { CloudCamera, ConnectionSettings, ConnectionThisWeek, health, HostedPrintersNote, useConnectionHistory } from "../components/printerConnection.tsx";
 import { cantControl, CommandLog, DetectionPanel, FansPanel, MotionPanel, PrintButtons, SpeedControl, usePrinterCommand } from "../components/printerControls.tsx";
 import { Timelapses } from "../components/printerJobs.tsx";
@@ -43,6 +44,7 @@ const modelOf = (p: { name: string; model: string }) => {
 const active = (t: Telemetry | null | undefined) => !!t && ["RUNNING", "PAUSE", "PREPARE", "SLICING"].includes(t.state ?? "");
 const H2_MODELS = new Set(["h2s", "h2d", "h2d-pro", "h2c"]);
 
+const DOWN: [string, Tone] = ["Down", "muted"];
 const STATE: Record<PrinterCard["state"], [string, Tone]> = { print: ["Printing", "good"], heat: ["Getting ready", "good"], clear: ["Clear the bed", "warn"], pause: ["Paused", "warn"], fail: ["Stopped", "bad"], idle: ["Free", "muted"], off: ["Not connected", "muted"] };
 
 export function PrinterPage() {
@@ -68,7 +70,7 @@ export function PrinterPage() {
   const l = live.data?.find((p) => p.id === printer.id);
   const t = l?.telemetry ?? null;
   const card = cardOf(printer, l, pending);
-  const [word, tone] = STATE[card.state];
+  const [word, tone] = (card.state === "off" && printer.down ? DOWN : STATE[card.state]);
   const mine = printer.access === "owner" && can("printers.manage");
   const tabs: { id: Tab; label: string }[] = [{ id: "now", label: "Now" }, ...(l?.watched ? [{ id: "controls" as const, label: "Controls" }] : []), { id: "history", label: "History" }, ...(mine ? [{ id: "setup" as const, label: "Setup" }] : [])];
   const tab = tabs.find((x) => x.id === params.get("tab"))?.id ?? "now";
@@ -129,7 +131,7 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
   const now = Date.now();
   const gap = lane ? gapsOf(lane, now, now + 14 * 86400_000)[0] : undefined;
   const task = today.data?.todo.find((x) => x.printer.id === printer.id);
-  const todo = task && !active(t) ? job(task) : null;
+  const todo = task && !active(t) && !(card.state === "off" && printer.down) ? job(task) : null;
   const sofar = t?.job.startedAt ? hours((now - Date.parse(t.job.startedAt)) / 3600_000) : null;
   const issues = t ? [...t.hms, ...(t.printError ? [t.printError] : [])] : [];
   const running = active(t) || card.state === "print";
@@ -176,9 +178,10 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
             ) : (
               <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
                 <div className="min-w-[min(100%,15rem)] flex-1">
-                  <div className={`text-[28px] font-semibold leading-tight ${todo ? (todo.tone === "bad" ? "text-status-bad" : "text-status-warn") : card.state === "fail" ? "text-status-bad" : ""}`}>{todo ? todo.now : card.state === "off" ? "Offline" : card.state === "fail" ? "The last print failed" : card.state === "clear" ? "Clear the bed" : "Nothing on the bed"}</div>
-                  <div className="mt-0.5 text-[15px] text-fg-secondary">{todo ? todo.under : card.state === "off" ? "Turn it on and it's found by itself." : printer.next[0] ? `Next: ${printer.next[0].project}, plate ${printer.next[0].seq}, in ${printer.next[0].filament}.` : "Nothing is waiting for it."}</div>
+                  <div className={`text-[28px] font-semibold leading-tight ${todo ? (todo.tone === "bad" ? "text-status-bad" : "text-status-warn") : card.state === "fail" ? "text-status-bad" : ""}`}>{todo ? todo.now : card.state === "off" ? card.text : card.state === "fail" ? "The last print failed" : card.state === "clear" ? "Clear the bed" : "Nothing on the bed"}</div>
+                  <div className="mt-0.5 text-[15px] text-fg-secondary">{todo ? todo.under : card.state === "off" ? (printer.down ? downText(printer.down) : "Turn it on and it's found by itself.") : printer.next[0] ? `Next: ${printer.next[0].project}, plate ${printer.next[0].seq}, in ${printer.next[0].filament}.` : "Nothing is waiting for it."}</div>
                 </div>
+                {!todo && card.state === "off" && printer.down && printer.access === "owner" && <BackButton printerId={printer.id} blockId={printer.down.id} />}
                 {todo && (
                   <button type="button" className="btn-primary btn-lg" onClick={todo.act}>
                     <Icon name={todo.icon} className="h-5 w-5" />

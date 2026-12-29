@@ -2,7 +2,7 @@ import { printName } from "../shared/format.ts";
 import { jobName } from "./telemetry.ts";
 import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type Slot } from "./dispatch.ts";
-import { DEFAULT_HANDS_ON, handsOn, type HandsOn } from "./handsOn.ts";
+import { awayFor, DEFAULT_HANDS_ON, handsOn, type HandsOn } from "./handsOn.ts";
 import { listProjects } from "./projects.ts";
 import { pendingCheckIns, pendingRuns } from "./service.ts";
 import { listOrders } from "./shelf.ts";
@@ -64,7 +64,7 @@ export function visits(jobs: PlanJob[]): PlanVisit[] {
 const windowsOf = (h: HandsOn, date: string) => h.week[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? [];
 
 /** Visits and events by day: today first, then every day up to `days` ahead, empty ones too. */
-export function planDays(input: { now: number; handsOn: HandsOn; visits: PlanVisit[]; events: PlanEvent[]; days: number }): PlanDay[] {
+export function planDays(input: { now: number; handsOn: HandsOn; away?: { from: Date; to: Date }[]; visits: PlanVisit[]; events: PlanEvent[]; days: number }): PlanDay[] {
   const local = localDay(input.handsOn.tz);
   const today = local(input.now).date;
   const out: PlanDay[] = [];
@@ -72,13 +72,13 @@ export function planDays(input: { now: number; handsOn: HandsOn; visits: PlanVis
     const date = new Date(Date.parse(`${today}T12:00:00Z`) + away * 24 * HOUR).toISOString().slice(0, 10);
     const mine = input.visits.filter((v) => local(Date.parse(v.at)).date === date);
     const events = input.events.filter((e) => local(Date.parse(e.at)).date === date).sort((a, b) => a.at.localeCompare(b.at));
-    out.push({ date, away, visits: mine, events, minutes: mine.reduce((a, v) => a + v.minutes, 0), free: freeTime(input.handsOn, date, mine, local, away === 0 ? input.now : null) });
+    out.push({ date, away, visits: mine, events, minutes: mine.reduce((a, v) => a + v.minutes, 0), free: freeTime(input.handsOn, date, mine, local, away === 0 ? input.now : null, input.away) });
   }
   return out;
 }
 
 /** The longest gap between visits inside the day's hands-on hours, from `now` on when it's today. */
-function freeTime(h: HandsOn, date: string, day: PlanVisit[], local: ReturnType<typeof localDay>, now: number | null): PlanDay["free"] {
+function freeTime(h: HandsOn, date: string, day: PlanVisit[], local: ReturnType<typeof localDay>, now: number | null, gone: { from: Date; to: Date }[] = []): PlanDay["free"] {
   // A moment whose local time is known, to turn minutes of this day into moments (good enough across a clock change).
   const anchor = Date.parse(`${date}T12:00:00Z`);
   const at = local(anchor);
@@ -87,7 +87,8 @@ function freeTime(h: HandsOn, date: string, day: PlanVisit[], local: ReturnType<
   for (const [a, b] of windowsOf(h, date)) {
     const from = Math.max(toMs(a), now ?? 0), to = toMs(b);
     let t = from;
-    for (const v of [...day.map((x) => ({ s: Date.parse(x.at), e: Date.parse(x.at) + x.minutes * MIN })), { s: to, e: to }]) {
+    const taken = [...day.map((x) => ({ s: Date.parse(x.at), e: Date.parse(x.at) + x.minutes * MIN })), ...gone.map((g) => ({ s: g.from.getTime(), e: g.to.getTime() }))].sort((a, b) => a.s - b.s);
+    for (const v of [...taken, { s: to, e: to }]) {
       const s = Math.min(Math.max(v.s, from), to);
       if (s - t > (best ? best.to - best.from : 0)) best = { from: t, to: s };
       t = Math.max(t, Math.min(v.e, to));
@@ -175,7 +176,7 @@ const planPlate = (s: Slot): PlanPlate => ({
   swap: s.swap,
   materialChange: s.materialChange,
   material: s.material,
-  downloadedAt: s.plate.downloadedAt ?? null,
+  ...(s.why === "away" ? { away: true as const } : {}), downloadedAt: s.plate.downloadedAt ?? null,
 });
 const job = (p: { id: number; name: string }, s: Slot, clear: boolean): PlanJob => ({ printerId: p.id, printer: p.name, at: iso(s.start), clear, plate: planPlate(s) });
 
@@ -258,6 +259,7 @@ export async function today(sql: Sql, userId: string): Promise<Today> {
   await settleFinish(sql, userId, h);
   const now = Date.now();
   const hours = (await handsOn(sql, userId)) ?? DEFAULT_HANDS_ON;
+  const away = (await awayFor(sql, [userId])).get(userId) ?? [];
   const local = localDay(hours.tz);
   const tl = await timelines(sql, userId, h, { horizonHours: DAYS * 24, maxPlates: 200 });
   const checks = await pendingCheckIns(sql, userId);
@@ -298,7 +300,7 @@ export async function today(sql: Sql, userId: string): Promise<Today> {
     events.push({ kind: "project", at: o.eta.date, slug: p.slug, project: p.name, daysEarly: p.dueDate ? daysBetween(local(end).date, p.dueDate) : null });
   }
   const all = visits(jobs);
-  const days = planDays({ now, handsOn: hours, visits: all, events, days: DAYS });
+  const days = planDays({ now, handsOn: hours, away, visits: all, events, days: DAYS });
 
   // ---------- have these ready ----------
   const by = neededBy(mine.map((t) => t.input));
@@ -324,6 +326,7 @@ export async function today(sql: Sql, userId: string): Promise<Today> {
     now: iso(now),
     tz: hours.tz,
     hands: windowsOf(hours, local(now).date),
+    away: away.filter((a) => a.from.getTime() < now + DAYS * 24 * HOUR).map((a) => ({ from: iso(a.from.getTime()), to: iso(a.to.getTime()) }))[0] ?? null,
     printers: tl.length,
     printing: printing.length,
     projects: active.filter((p) => !p.runout).length,

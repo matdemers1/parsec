@@ -19,7 +19,7 @@ The pictures show the demo data (`npm run cli -- demo`, below).
 - **Projects** (`/projects`, `/p/<slug>`): one bar for the whole project with when each plate is done, then its plates,
   pieces, filament, build steps and activity.
 - **Printers** (`/printers`): what each one is doing, what's loaded and what's next; **Schedule** looks one or two weeks
-  ahead, with free time to block out for maintenance.
+  ahead, with free time to block out for maintenance, printers that are away for repair, and the days you're away.
 - **Filament** (`/filament`): the shelf by kind, maker or color, what to buy by which day, and what's in the printers.
 - **Library** (`/library`): things you print again, kits, model sets and a Gridfinity drawer planner.
 - **Stats** (`/stats`), **Settings** (`/account`) and **Admin** (`/admin`).

@@ -22,6 +22,8 @@ export interface PlanPlate {
   materialChange: boolean;
   material: string;
   downloadedAt: string | null;
+  /** The last one before a time away: the longest its project has. */
+  away?: true;
 }
 
 /** One printer's part of a visit: clear the bed (when something's on it), load a spool (when it changes), start a plate. */
@@ -105,6 +107,8 @@ export interface Today {
   tz: string;
   /** Today's hands-on hours, minutes after midnight. */
   hands: [number, number][];
+  /** The time away you're in, or the one that begins in the next days. */
+  away: { from: string; to: string } | null;
   printers: number;
   printing: number;
   projects: number;

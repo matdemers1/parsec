@@ -14,7 +14,7 @@ function road(n: number, o: { lanes?: number; hours?: number; pieces?: number; p
     const start = Math.floor(i / lanes) * hours;
     return { id: i + 1, seq: i + 1, printerId: i % lanes, status: "queued", start: at(start), end: at(start + hours), waits: o.waits?.(i) ?? false, pieces, filaments: ["A"], parts: [`p${i % 5}`] };
   });
-  return { now: at(0), finish: n ? plates.map((p) => p.end!).sort().at(-1)! : null, needsFilament: plates.some((p) => p.waits), pieces: printed, of: printed + n * pieces, done: printed / pieces, plates, runsOut: [] };
+  return { now: at(0), finish: n ? plates.map((p) => p.end!).sort().at(-1)! : null, needsFilament: plates.some((p) => p.waits), needsPrinter: null, pieces: printed, of: printed + n * pieces, done: printed / pieces, plates, runsOut: [] };
 }
 
 const WIDTHS = [260, 320, 380, 520, 700, 900, 1160, 1600];

@@ -9,8 +9,11 @@ export interface Block {
   id: number;
   printerId: number;
   from: Date;
-  to: Date;
+  /** Null: until someone says it's back. */
+  to: Date | null;
   note: string;
+  /** The plates that stayed when the rest moved to other printers; null when they all wait for it. */
+  stays: number[] | null;
 }
 
 /** Blocked-out times that aren't over, by printer. */
@@ -18,25 +21,27 @@ export async function blocksFor(sql: Sql, printerIds: number[]): Promise<Map<num
   const out = new Map<number, Block[]>();
   if (!printerIds.length) return out;
   const rows = await sql<Block[]>`
-    select id, printer_id as "printerId", from_at as "from", to_at as "to", note from printer_blocks
-    where printer_id = any(${printerIds}::int[]) and to_at > now() order by from_at`;
+    select id, printer_id as "printerId", from_at as "from", to_at as "to", note, stays from printer_blocks
+    where printer_id = any(${printerIds}::int[]) and (to_at is null or to_at > now()) order by from_at`;
   for (const r of rows) out.set(r.printerId, [...(out.get(r.printerId) ?? []), r]);
   return out;
 }
 
 /** Block a time out on some of your printers. Null when one isn't yours. */
-export async function addBlocks(sql: Sql, userId: string, b: { printerIds: number[]; from: Date; to: Date; note: string }): Promise<Block[] | null> {
+export async function addBlocks(sql: Sql, userId: string, b: { printerIds: number[]; from: Date; to: Date | null; note: string }): Promise<Block[] | null> {
   const ids = [...new Set(b.printerIds)];
   const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from printers where id = any(${ids}::int[]) and owner_id = ${userId}`;
   if (n !== ids.length) return null;
   return await sql<Block[]>`
     insert into printer_blocks ${sql(ids.map((id) => ({ printer_id: id, from_at: b.from, to_at: b.to, note: b.note, created_by: userId })))}
-    returning id, printer_id as "printerId", from_at as "from", to_at as "to", note`;
+    returning id, printer_id as "printerId", from_at as "from", to_at as "to", note, stays`;
 }
 
-export async function removeBlock(sql: Sql, userId: string, printerId: number, id: number): Promise<boolean> {
-  const r = await sql`delete from printer_blocks b using printers p where b.id = ${id} and b.printer_id = ${printerId} and p.id = b.printer_id and p.owner_id = ${userId}`;
-  return r.count > 0;
+/** Free a time again. Null when there's no such time; `moved` when its plates had gone to other printers. */
+export async function removeBlock(sql: Sql, userId: string, printerId: number, id: number): Promise<{ moved: boolean } | null> {
+  const [r] = await sql<{ moved: boolean }[]>`
+    delete from printer_blocks b using printers p where b.id = ${id} and b.printer_id = ${printerId} and p.id = b.printer_id and p.owner_id = ${userId} returning b.stays is not null as moved`;
+  return r ?? null;
 }
 
 export async function addClean(sql: Sql, userId: string, printerId: number, note = ""): Promise<number | null> {

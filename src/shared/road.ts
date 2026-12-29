@@ -58,6 +58,8 @@ export interface Road {
   finish: string | null;
   /** The finish counts plates whose filament isn't here yet. */
   needsFilament: boolean;
+  /** Plates wait for this printer, and nobody has said when it's back: the finish leaves them out. */
+  needsPrinter: string | null;
   pieces: number;
   of: number;
   /** Plates done. */

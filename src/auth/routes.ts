@@ -212,7 +212,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/stats/printers/:id/sync": on("printers.manage", "printer.history_synced"),
 
   // ---------- your own account ----------
-  ...reads("signed-in", "/api/me/storage", "/api/me/alerts", "/api/me/hands-on", "/api/me/power-rate", "/api/me/tokens", "/api/me/sessions", "/api/groups"),
+  ...reads("signed-in", "/api/me/storage", "/api/me/alerts", "/api/me/hands-on", "/api/me/away", "/api/me/power-rate", "/api/me/tokens", "/api/me/sessions", "/api/groups"),
   "PATCH /api/me": on("signed-in", "me.settings_changed"),
   "DELETE /api/me/sessions/:id": on("signed-in", "session.revoked"),
   "POST /api/me/sessions/end-others": on("signed-in", "session.others_revoked"),
@@ -222,6 +222,8 @@ export const ROUTES: Record<string, RouteRule> = {
   "DELETE /api/me/alerts/devices/:id": on("signed-in", "me.settings_changed"),
   "POST /api/me/alerts/test": quiet("signed-in", "sends a test alert to yourself"),
   "PUT /api/me/hands-on": on("signed-in", "me.settings_changed"),
+  "POST /api/me/away": on("signed-in", "me.settings_changed"),
+  "DELETE /api/me/away/:id": on("signed-in", "me.settings_changed"),
   "PUT /api/me/power-rate": on("signed-in", "me.settings_changed"),
   "POST /api/me/tokens": on("tokens.create", "token.created"),
   "DELETE /api/me/tokens/:id": on("signed-in", "token.revoked"),

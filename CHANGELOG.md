@@ -7,6 +7,22 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.29.0 — 2026-12-29
+
+### New
+
+- **Say when you're away.** Under Printers › Schedule, or Settings › When you're around, add the days you're gone.
+  What's printing finishes, nothing new is planned until you're back, and finish dates follow. The last plate before you
+  leave is the longest its project has.
+- **Take a printer out for maintenance.** Give it a start and an end, or leave the end open until you say it's back, with
+  a note such as which shop has it. You're asked each time whether its plates move to your other printers or wait for it.
+  Its card says it's down instead of offline.
+
+### Better
+
+- Maintenance can last up to 90 days instead of two weeks.
+- When plates wait for a printer nobody knows the return of, the project's finish date says it leaves them out.
+
 ## 1.28.0 — 2026-12-29
 
 ### New

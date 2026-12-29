@@ -125,8 +125,8 @@ describe("looking after a printer", () => {
     expect((await req(`/api/printers/${printer}/blocks/${blocks[0].id}`, owner.cookie, "DELETE")).status).toBe(200);
   });
 
-  it("refuses a time that ends before it starts, is over, or runs past two weeks", async () => {
-    for (const [a, b] of [[2, 1], [-5, -2], [1, 24 * 15]])
+  it("refuses a time that ends before it starts, is over, or runs past 90 days", async () => {
+    for (const [a, b] of [[2, 1], [-5, -2], [1, 24 * 92]])
       expect((await req("/api/printer-blocks", owner.cookie, "POST", { printerIds: [printer], from: new Date(Date.now() + a * H), to: new Date(Date.now() + b * H) })).status).toBe(400);
   });
 

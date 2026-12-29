@@ -94,8 +94,9 @@ import { buildCommand, Command, refusal } from "../domain/commands.ts";
 import { downloadNozzles } from "../domain/feeds.ts";
 import { reachRefusal, SendInput, sendRefusal, startSend, nozzleMapFor } from "../domain/sendPlate.ts";
 import { attachRelayPrinter, createPairing, detachRelayPrinter, listRelays, renameRelay, revokeRelay } from "../domain/relay.ts";
-import { addBlocks, addClean, removeBlock, removeClean } from "../domain/upkeep.ts";
-import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn } from "../domain/handsOn.ts";
+import { addClean, removeClean } from "../domain/upkeep.ts";
+import { bringBack, takeDown } from "../domain/away.ts";
+import { handsOn, HandsOnSchema, saveHandsOn, type HandsOn, addAway, awayFor, removeAway } from "../domain/handsOn.ts";
 import { powerRate } from "../domain/stats.ts";
 import { holdPlate, today } from "../domain/today.ts";
 import { alertSettings, parseBarkUrl, saveAlertSettings, sendBark, sendWeb, vapidKeys } from "../domain/alerts.ts";
@@ -118,6 +119,9 @@ import { addProjectMember, people, printerAccess, printerShares, PRINTER_LEVELS,
 import { audit, userCan } from "../auth/rbac.ts";
 import { edition } from "../edition.ts";
 import { BRAND } from "../brand.ts";
+
+/** A printer out or a person away, in one go. */
+const LONGEST_OUT = 90 * 86400_000;
 
 /** Site permissions on top of signing in (PARSEC-P-18). */
 const runPrinters = requirePermission(sql, "printers.manage");
@@ -1371,24 +1375,28 @@ function accountRoutes() {
     return c.json(await schedule(sql, c.get("userId")!, days, c.req.query("waiting") === "1"));
   });
 
-  /** Block time out on printers of yours for maintenance: the plan keeps it clear (PARSEC-T-40.3). */
+  /**
+   * Block time out on printers of yours for maintenance: the plan keeps it clear (PARSEC-T-40.3). `to` null is until
+   * you say it's back; `plates: "move"` sends what waits on them to your other printers.
+   */
   r.post("/printer-blocks", runPrinters, async (c) => {
     const b = z
-      .object({ printerIds: z.array(z.number().int()).min(1).max(200), from: z.coerce.date(), to: z.coerce.date(), note: z.string().trim().max(200).default("") })
-      .refine((x) => x.to > x.from && x.to.getTime() - x.from.getTime() <= 14 * 86400_000, "up to two weeks, ending after it starts")
-      .refine((x) => x.to.getTime() > Date.now() && x.from.getTime() < Date.now() + 366 * 86400_000, "sometime in the next year")
+      .object({ printerIds: z.array(z.number().int()).min(1).max(200), from: z.coerce.date(), to: z.union([z.null(), z.coerce.date()]), note: z.string().trim().max(200).default(""), plates: z.enum(["keep", "move"]).default("keep") })
+      .refine((x) => !x.to || (x.to > x.from && x.to.getTime() - x.from.getTime() <= LONGEST_OUT), "up to 90 days, ending after it starts")
+      .refine((x) => (!x.to || x.to.getTime() > Date.now()) && x.from.getTime() < Date.now() + 366 * 86400_000, "sometime in the next year")
       .safeParse(await body(c));
     if (!b.success) return bad(c, b.error);
-    const made = await addBlocks(sql, c.get("userId")!, b.data);
+    const made = await takeDown(sql, c.get("userId")!, b.data);
     if (!made) return c.json({ error: "no such printer" }, 404);
-    await audit(sql, { actorId: c.get("userId"), action: "printer.blocked", ip: clientIp(c), detail: { printerIds: b.data.printerIds, from: b.data.from, to: b.data.to } });
-    return c.json({ blocks: made });
+    await audit(sql, { actorId: c.get("userId"), action: "printer.blocked", ip: clientIp(c), detail: { printerIds: b.data.printerIds, from: b.data.from, to: b.data.to, plates: b.data.plates } });
+    return c.json(made);
   });
   r.delete("/printers/:id/blocks/:blockId", runPrinters, async (c) => {
     const id = Number(param(c, "id"));
-    if (!(await removeBlock(sql, c.get("userId")!, id, Number(param(c, "blockId"))))) return c.json({ error: "no such time" }, 404);
+    const back = await bringBack(sql, c.get("userId")!, id, Number(param(c, "blockId")));
+    if (!back) return c.json({ error: "no such time" }, 404);
     await audit(sql, { actorId: c.get("userId"), action: "printer.unblocked", ip: clientIp(c), detail: { printerId: id } });
-    return c.json({ ok: true });
+    return c.json({ ok: true, ...back });
   });
   /** Note a clean: the hours printed count from now (PARSEC-T-40.3). */
   r.post("/printers/:id/cleans", runPrinters, async (c) => {
@@ -2130,6 +2138,23 @@ function accountRoutes() {
     if (!b.success) return bad(c, b.error);
     await saveHandsOn(sql, c.get("userId")!, b.data as HandsOn);
     return c.json(await handsOn(sql, c.get("userId")!));
+  });
+
+  // ---------- time away: nothing starts on your printers until you're back ----------
+  r.get("/me/away", requireUser, async (c) => c.json({ away: (await awayFor(sql, [c.get("userId")!])).get(c.get("userId")!) ?? [] }));
+  r.post("/me/away", requireUser, async (c) => {
+    const b = z
+      .object({ from: z.coerce.date(), to: z.coerce.date(), note: z.string().trim().max(200).default("") })
+      .refine((x) => x.to > x.from && x.to.getTime() - x.from.getTime() <= LONGEST_OUT, "up to 90 days, ending after it starts")
+      .refine((x) => x.to.getTime() > Date.now() && x.from.getTime() < Date.now() + 366 * 86400_000, "sometime in the next year")
+      .safeParse(await body(c));
+    if (!b.success) return bad(c, b.error);
+    return c.json(await addAway(sql, c.get("userId")!, b.data));
+  });
+  r.delete("/me/away/:id", requireUser, async (c) => {
+    const id = Number(param(c, "id"));
+    if (!Number.isInteger(id) || !(await removeAway(sql, c.get("userId")!, id))) return c.json({ error: "no such time" }, 404);
+    return c.json({ ok: true });
   });
 
   // ---------- electricity (PARSEC-P-20): $/kWh for the Stats page's print costs; null goes back to the US average ----------

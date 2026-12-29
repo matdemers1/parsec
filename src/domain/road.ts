@@ -23,7 +23,7 @@ export async function projectRoad(sql: Sql, projectId: number, viewer: string | 
   const base = { now, done: counts.done, pieces: me?.o.progress.pieces ?? 0, of: me?.o.progress.of ?? 0 };
   const bare = (p: (typeof mine)[number]): RoadPlate => ({ id: p.id, seq: p.seq, printerId: p.printer_id, status: p.status, start: null, end: null, waits: false, pieces: p.pieces, filaments: p.filaments, parts: p.parts });
   // Archived (or nobody's): nothing plans it.
-  if (!owner || !me) return { ...base, finish: null, needsFilament: false, plates: mine.map(bare), runsOut: [] };
+  if (!owner || !me) return { ...base, finish: null, needsFilament: false, needsPrinter: null, plates: mine.map(bare), runsOut: [] };
 
   await settleFinish(sql, owner, h);
   const all = { horizonHours: 24 * 730, maxPlates: 5000 };
@@ -41,7 +41,7 @@ export async function projectRoad(sql: Sql, projectId: number, viewer: string | 
         ahead = new Map();
         continue;
       }
-      const why = s.why === "focus" ? "order" : s.why;
+      const why = s.why === "focus" || s.why === "away" ? "order" : s.why;
       const project = s.slug && seen?.has(s.projectId) ? s.project : null;
       const key = `${s.projectId}|${why}`;
       const a = ahead.get(key) ?? { project, plates: 0, why };
@@ -71,6 +71,7 @@ export async function projectRoad(sql: Sql, projectId: number, viewer: string | 
     ...base,
     finish,
     needsFilament: plates.some((p) => p.waits),
+    needsPrinter: viewer === null ? null : (me.o.eta.needsPrinter ?? null),
     plates,
     runsOut: [...out].map(([code, r]) => ({ code, name: names.get(code)!.name, hex: names.get(code)!.hex, at: r.at, need: need(code), onHand: have.get(code)!, short: r.short })).sort((a, b) => a.at.localeCompare(b.at)),
   };

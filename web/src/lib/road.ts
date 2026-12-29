@@ -58,7 +58,7 @@ export function finishLine(road: Road, due: string | null, opts: { paused?: bool
   const off = due ? daysUntil(due) - n : null;
   const days = (d: number) => `${d} ${d === 1 ? "day" : "days"}`;
   const slack = off === null ? "" : off === 0 ? ", on the day it's due" : off > 0 ? `, ${days(off)} early` : `, ${days(-off)} late`;
-  return { text: `All done ${when}${slack}${road.needsFilament ? `, if the missing filament comes in time` : ""}`, late: off !== null && off < 0 };
+  return { text: `All done ${when}${slack}${road.needsFilament ? `, if the missing filament comes in time` : ""}${road.needsPrinter ? `, apart from what waits for ${road.needsPrinter}` : ""}`, late: off !== null && off < 0 };
 }
 
 /** Whether there's room for a panel beside the list. */

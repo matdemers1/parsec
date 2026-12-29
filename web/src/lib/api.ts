@@ -762,6 +762,8 @@ export interface WorkspacePrinter {
   printing: (PlateBrief & { startedAt: string | null; finishAt: string | null; progress: number | null; overdue: boolean }) | null;
   /** On the bed with no plate to stand for it: a print started elsewhere (`name`), or a finished plate's file once more (`plate`). */
   outside: { name: string | null; plate: PlateBrief | null; finishAt: string; percent: number | null } | null;
+  /** Down for maintenance now; `to` null until someone says it's back. */
+  down: { id: number; to: string | null; note: string } | null;
   next: ScheduleSlot[];
   /** The colours it sticks to until they're finished, one a project that asked for it; `plates` and `grams` are what's left. */
   focus: { slug: string; project: string; name: string; hex: string; plates: number; grams: number }[];
@@ -796,7 +798,7 @@ export interface ScheduleSlot extends PlateBrief {
   materialChange: boolean;
   material: Material;
   /** Why it goes here (PARSEC-T-16.5 rules). */
-  why: "due date" | "order" | "loaded" | "common print" | "focus";
+  why: "due date" | "order" | "loaded" | "common print" | "focus" | "away";
   downloadedAt: string | null;
   /** Planned as if its filament had arrived; until then it waits (PARSEC-T-40.2). */
   waits?: boolean;
@@ -816,6 +818,8 @@ export interface ScheduleJob {
 export interface ScheduleView {
   from: string;
   days: number;
+  /** Your times away. */
+  away: { id: number; from: string; to: string; note: string }[];
   projects: { id: number; slug: string; name: string; rank: number; material: Material; late: boolean; runout?: boolean }[];
   printers: {
     id: number;
@@ -833,7 +837,9 @@ export interface ScheduleView {
     /** What printed here last, for a printer nobody can see into. */
     loaded: { name: string; hex: string } | null;
     /** Times blocked out for maintenance (PARSEC-T-40.3). */
-    blocks: { id: number; from: string; to: string; note: string }[];
+    blocks: { id: number; from: string; /** Null: until someone says it's back. */ to: string | null; note: string; /** Its plates went to other printers. */ moved: boolean }[];
+    /** When its owner is away. */
+    away: { from: string; to: string }[];
     /** Its last clean and the hours printed since; null when nobody has said. */
     cleaned: { at: string; hours: number } | null;
   }[];

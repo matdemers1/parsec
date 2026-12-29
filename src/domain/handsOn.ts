@@ -41,8 +41,51 @@ export async function saveHandsOn(sql: Sql, userId: string, h: HandsOn) {
   await sql`update users set hands_on = ${sql.json({ tz: h.tz, week } as never)} where id = ${userId}`;
 }
 
-/** The earliest moment at or after `t` (ms) inside a hands-on window: when the next plate can start. */
-export function nextStart(h: HandsOn): (t: number) => number {
+/** A time someone can't get to their printers, on top of the week (`time_away`). */
+export interface Away {
+  id: number;
+  from: Date;
+  to: Date;
+  note: string;
+}
+
+/** Times away that aren't over, by person. */
+export async function awayFor(sql: Sql, userIds: string[]): Promise<Map<string, Away[]>> {
+  if (!userIds.length) return new Map();
+  const rows = await sql<(Away & { userId: string })[]>`
+    select id, user_id as "userId", from_at as "from", to_at as "to", note from time_away where user_id = any(${userIds}::uuid[]) and to_at > now() order by from_at`;
+  return Map.groupBy(rows, (r) => r.userId);
+}
+
+export async function addAway(sql: Sql, userId: string, a: { from: Date; to: Date; note: string }): Promise<Away> {
+  const [r] = await sql<Away[]>`
+    insert into time_away (user_id, from_at, to_at, note) values (${userId}, ${a.from}, ${a.to}, ${a.note}) returning id, from_at as "from", to_at as "to", note`;
+  return r;
+}
+
+export async function removeAway(sql: Sql, userId: string, id: number): Promise<boolean> {
+  return (await sql`delete from time_away where id = ${id} and user_id = ${userId}`).count > 0;
+}
+
+/**
+ * The earliest moment at or after `t` (ms) inside a hands-on window and not in a time away: when the next plate can
+ * start.
+ */
+export function nextStart(h: HandsOn, away: { from: Date; to: Date }[] = []): (t: number) => number {
+  const inWeek = weekStart(h);
+  if (!away.length) return inWeek;
+  return (t) => {
+    for (;;) {
+      if (!Number.isFinite(t)) return t;
+      const start = inWeek(t);
+      const gone = away.find((a) => start >= a.from.getTime() && start < a.to.getTime());
+      if (!gone) return start;
+      t = gone.to.getTime();
+    }
+  };
+}
+
+function weekStart(h: HandsOn): (t: number) => number {
   if (h.week.every((d) => d.length === 0)) return (t) => t;
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone: h.tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
   const local = (ms: number) => {
@@ -58,6 +101,7 @@ export function nextStart(h: HandsOn): (t: number) => number {
   };
   const week = h.week.map((d) => [...d].sort((a, b) => a[0] - b[0]));
   return (t) => {
+    if (!Number.isFinite(t)) return t;
     const p = local(t);
     for (let k = 0; k <= 7; k++) {
       const day = new Date(Date.UTC(p.y, p.m - 1, p.d + k));

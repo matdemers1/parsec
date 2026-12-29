@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Loading } from "../../components/bits.tsx";
 import { Dialog, DialogActions, Menu, MenuItem } from "../../components/dialog.tsx";
+import { AwayCard } from "../../components/Downtime.tsx";
 import { Icon } from "../../components/icons.tsx";
 import { FilterSelect, PageHead, SettingRow } from "../../components/ui.tsx";
 import { api } from "../../lib/api.ts";
@@ -87,6 +88,7 @@ export default function Hours() {
             </SettingRow>
           </section>
           <p className="mt-4 text-sm text-fg-secondary">{hoursAWeek(h) ? `That's ${Math.round(hoursAWeek(h) * 2) / 2} hours a week.` : "With no hours set, plates count as started the moment the last one ends."}</p>
+          <AwayCard className="card mt-4 p-6" />
           {day !== null && <EditDay day={day} w={h.week[day]} onClose={() => setDay(null)} onSave={(w) => (save.mutate({ ...h, week: h.week.map((x, i) => (i === day ? w : x)) }), setDay(null))} />}
         </>
       )}

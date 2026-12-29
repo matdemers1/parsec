@@ -316,6 +316,9 @@ The old page that did it, and the screen that does it now. "New" came with the r
 | ✓ | `PATCH /api/me/alerts/devices/:id`: changed their own settings | New | Settings › Messages, Settings › Sign-in, Settings › You |
 | ✓ | `DELETE /api/me/alerts/devices/:id`: changed their own settings | Account | Settings › Messages, Settings › Sign-in, Settings › You |
 | ✓ | `POST /api/me/alerts/test` | Account | Settings › Messages, Settings › Sign-in, Settings › You |
+| ✓ | `GET /api/me/away` | New | Printers › Schedule |
+| ✓ | `POST /api/me/away`: said when they're away | New | Printers › Schedule |
+| ✓ | `DELETE /api/me/away/:id`: took back a time away | New | Printers › Schedule |
 | ✓ | `PUT /api/me/hands-on`: changed their own settings | Account | Settings › When you're around |
 | ✓ | `PUT /api/me/power-rate`: changed their own settings | Account | Settings › You |
 | ✓ | `POST /api/me/tokens`: made the API token {name} | Account | Settings › Connections |

@@ -3,8 +3,9 @@ import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Bar, Empty, Loading, PlateLink, PlatePicture } from "../components/bits.tsx";
 import { FocusNote } from "../components/ColourFocus.tsx";
 import { LoadedRow, wanted } from "../components/FilamentBlocks.tsx";
+import { BackButton } from "../components/Downtime.tsx";
 import { Icon } from "../components/icons.tsx";
-import { clockDay, needsYou, usePrinterCards, type PrinterCard } from "../components/PrinterCards.tsx";
+import { clockDay, downText, needsYou, usePrinterCards, type PrinterCard } from "../components/PrinterCards.tsx";
 import { cantControl, usePrinterCommand } from "../components/printerControls.tsx";
 import { ScheduleBoard } from "../components/ScheduleBoard.tsx";
 import { useCards, type Card } from "../components/todo.tsx";
@@ -78,7 +79,7 @@ export function Printers() {
 function QuietSub({ sched }: { sched: ScheduleView | undefined }) {
   if (!sched) return <>&nbsp;</>;
   const blocked = sched.printers.flatMap((p) => p.blocks).sort((a, b) => a.from.localeCompare(b.from))[0];
-  if (blocked) return <>{dayName(blocked.from)} is set aside for maintenance.</>;
+  if (blocked && Date.parse(blocked.from) > Date.now()) return <>{dayName(blocked.from)} is set aside for maintenance.</>;
   return <>What every printer does over the next two weeks, and when it's free.</>;
 }
 const dayName = (at: string) => new Date(at).toLocaleDateString(undefined, { weekday: "long" });
@@ -126,14 +127,17 @@ function words(c: PrinterCard, job: Card | undefined, lane: Lane | undefined): {
   if (job) return { big: job.now, line: job.under, tone: job.tone === "bad" ? "bad" : "warn" };
   if (c.state === "fail") return { big: "Stopped", line: trouble ?? plate ?? "The last print didn't finish", tone: "bad" };
   if (c.state === "clear") return { big: c.printer.printing?.overdue ? "Should be done" : "Clear the bed", line: plate ? `${plate} is done` : "The last print is done", tone: "warn" };
+  if (c.state === "off" && c.printer.down) return { big: "Down for maintenance", line: downText(c.printer.down), tone: "off" };
   if (c.state === "off") return { big: "Offline", line: "Turn it on and it's found by itself", tone: "off" };
   if (lane?.waiting.length) return { big: "Waiting for filament", line: `${lane.waiting[0].project} needs ${lane.waiting[0].filament}`, tone: "off" };
   return { big: "Free", line: c.printer.next.length ? "Its next plate can start any time" : "Nothing is waiting for it", tone: "off" };
 }
 const TONE = { "": "", warn: "text-status-warn", bad: "text-status-bad", off: "text-fg-secondary" };
 
-function Column({ card: c, job, first, lane, now }: { card: PrinterCard; job: Card | undefined; first: boolean; lane: Lane | undefined; now: number }) {
+function Column({ card: c, job: asked, first, lane, now }: { card: PrinterCard; job: Card | undefined; first: boolean; lane: Lane | undefined; now: number }) {
   const cmd = usePrinterCommand(c.id);
+  // Down for maintenance comes first: a plate to check from before has its own line at the top.
+  const job = c.state === "off" && c.printer.down ? undefined : asked;
   const w = words(c, job, lane);
   const steer = !cantControl(c.live);
   const running = ["print", "heat", "pause"].includes(c.state);
@@ -150,6 +154,8 @@ function Column({ card: c, job, first, lane, now }: { card: PrinterCard; job: Ca
         Resume
       </button>
     ) : null
+  ) : c.state === "off" && c.printer.down && c.printer.access === "owner" ? (
+    <BackButton printerId={c.id} blockId={c.printer.down.id} className="btn-ghost max-sm:w-full" />
   ) : job ? (
     <button type="button" className={`${first ? "btn-primary" : "btn-ghost"} max-w-full max-sm:w-full`} onClick={job.act}>
       <Icon name={job.icon} className="h-4 w-4 shrink-0" />
@@ -169,7 +175,7 @@ function Column({ card: c, job, first, lane, now }: { card: PrinterCard; job: Ca
           </Link>
           {c.printer.owner && <span className="block truncate text-[13px] text-fg-secondary">{c.printer.owner} shares it with you</span>}
         </h2>
-        <span className="shrink-0 pt-0.5 text-[13px] text-fg-muted max-sm:hidden">{c.state === "off" ? "Not connected" : !c.printer.watched ? "Not watched" : ""}</span>
+        <span className="shrink-0 pt-0.5 text-[13px] text-fg-muted max-sm:hidden">{c.state === "off" ? (c.printer.down ? "" : "Not connected") : !c.printer.watched ? "Not watched" : ""}</span>
       </div>
       <Link to={`/printers/${c.ref}`} tabIndex={-1} aria-hidden className="block max-sm:absolute max-sm:right-3 max-sm:top-3">
         <PlatePicture plate={picture} bed dim={c.state === "off"} className="h-[200px] w-full !bg-transparent max-sm:h-[84px] max-sm:w-[116px]" />
@@ -210,7 +216,7 @@ function Column({ card: c, job, first, lane, now }: { card: PrinterCard; job: Ca
         )}
       </div>
       <div className="mt-auto max-sm:hidden">
-        {lane && (
+        {lane && (gap || !c.printer.down) && (
           <Link to="/printers?view=schedule" className="mt-5 flex items-center gap-2 rounded-xl bg-surface-sunken px-3 py-2 text-[13px] hover:bg-surface-control">
             <Icon name="schedule" className="h-4 w-4 text-fg-secondary" />
             <span className="font-semibold tabular">{free ?? "Busy for two weeks"}</span>

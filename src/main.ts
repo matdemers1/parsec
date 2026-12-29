@@ -14,6 +14,7 @@ import { replan } from "./domain/service.ts";
 import { backendFromEnv, setSliceSeedDir, startSliceWorker } from "./domain/slicing.ts";
 import { loadCatalogue } from "./domain/bambuProfiles.ts";
 import { checkInPath, printerEvents, startWatcher } from "./domain/watcher.ts";
+import { startReturns } from "./domain/away.ts";
 import { notify, startQuietHours, type Alert } from "./domain/alerts.ts";
 import { cameraUpgrade, startCameraSync } from "./domain/camera.ts";
 import { RawArchive } from "./domain/history.ts";
@@ -90,6 +91,8 @@ process.on("unhandledRejection", (e) => log.error({ component: "unhandled", err:
 // Diagnostics are kept 30 days (PARSEC-T-21.2).
 startDiagPrune(sql);
 startHousekeeping(sql);
+// Printers back from maintenance get their share of the plates again.
+startReturns(sql);
 // The install count (PARSEC-T-24.5): off unless PARSEC_INSTALL_PING=on, self-hosted only.
 startInstallPing(sql);
 // Linked Bambu accounts are checked every 6 hours (PARSEC-T-21.3).

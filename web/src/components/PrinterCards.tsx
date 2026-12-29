@@ -47,6 +47,9 @@ export function clockDay(d: Date) {
 /** What to call a print no plate stands for: its file's name, or the finished plate it's another copy of. */
 export const outsideName = (o: NonNullable<WorkspacePrinter["outside"]>) => (o.plate ? `${o.plate.project}, plate ${o.plate.seq} again` : (o.name ?? "Someone else's print"));
 
+/** Under "Down for maintenance": until when, and the note. */
+export const downText = (d: NonNullable<WorkspacePrinter["down"]>) => `${d.to ? `Until ${clockDay(new Date(d.to))}` : "Until it's back"}.${d.note ? ` ${d.note}` : ""}`;
+
 export function cardOf(printer: WorkspacePrinter, live: PrinterLive | undefined, pending: PendingCheckIn[] = []): PrinterCard {
   const base = { id: printer.id, ref: printer.ref, name: printer.name, printer, live };
   const out = printer.outside;
@@ -55,6 +58,8 @@ export function cardOf(printer: WorkspacePrinter, live: PrinterLive | undefined,
   const on = printer.printing;
   const card = (state: CardState, text: string, more: Partial<PrinterCard> = {}): PrinterCard => ({ ...base, state, text, percent: null, outside: null, plate: on, finishAt: null, minutesLeft: null, ...more });
   const t = live?.watched && live.connected ? live.telemetry : null;
+  // Nothing is planned on it, and nobody minds that it's off; unless it's printing something after all.
+  if (printer.down && !on && !(t && ["RUNNING", "PREPARE", "PAUSE"].includes(t.state ?? ""))) return card("off", "Down for maintenance");
   if (printer.watched && live && (!live.connected || !live.watched)) return card("off", "Offline");
   const percent = t?.job.percent ?? (on?.progress != null ? Math.round(on.progress * 100) : null);
   const left = t ? t.job.remainingMin : null;
@@ -281,7 +286,7 @@ function Closer({ card: c }: { card: PrinterCard }) {
   const cmd = usePrinterCommand(c.id);
   const next = c.printer.next[0];
   const t = c.live?.telemetry;
-  const [word, tone] = WORD[c.state];
+  const [word, tone] = c.state === "off" && c.printer.down ? ["Down", WORD.off[1]] : WORD[c.state];
   const steer = !cantControl(c.live);
   return (
     <div className="space-y-3.5">
@@ -298,7 +303,7 @@ function Closer({ card: c }: { card: PrinterCard }) {
           </div>
         </div>
       ) : (
-        <div className="text-[13px] text-fg-secondary">{next ? `Next: ${next.project}, plate ${next.seq}, in ${next.filament}` : c.state === "off" ? "Turn it on and it's found by itself." : "Nothing is waiting for it."}</div>
+        <div className="text-[13px] text-fg-secondary">{next ? `Next: ${next.project}, plate ${next.seq}, in ${next.filament}` : c.state === "off" ? (c.printer.down ? downText(c.printer.down) : "Turn it on and it's found by itself.") : "Nothing is waiting for it."}</div>
       )}
       {hasBar(c) && (
         <div className="space-y-1.5">

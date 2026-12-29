@@ -103,6 +103,12 @@ export function Today() {
           ) : d.printing > 0 ? (
             `${d.printing} printing`
           ) : null}
+          {d.away && (
+            <Link to="/printers?view=schedule" className="whitespace-nowrap hover:text-fg max-sm:block sm:ml-3">
+              <Icon name="door" className="mr-1.5 inline h-4 w-4 align-[-2px]" />
+              {Date.parse(d.away.from) <= now.getTime() ? `Away until ${atWhen(d.away.to, now)}` : `You leave ${atWhen(d.away.from, now)}`}
+            </Link>
+          )}
         </div>
       </div>
       {cards && cards.length > 0 && (

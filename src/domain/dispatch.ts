@@ -23,7 +23,9 @@
  *
  * 11. A plate put off to save a trip (PARSEC-T-39.1) keeps its place and its printer waits for it.
  * 12. Nothing prints over time blocked out on a printer (PARSEC-T-40.3): a plate that would run into it waits until it's
- *     over, a long one that starts well before it too.
+ *     over, a long one that starts well before it too. A time with no end (`to` is Infinity) keeps the rest waiting.
+ * 13. The last plate before its owner goes away is the project's longest (29 Dec 2026), so the printer works on while
+ *     nobody is there. Which project it's for is decided as ever.
  *
  * Pure: it takes the queues and returns a timeline, so it can be tested without a database.
  */
@@ -77,6 +79,8 @@ export interface DispatchInput {
   spoolGrams: number;
   /** The earliest a plate can start at or after a moment (hands-on hours); every moment when left out. */
   startable?: (t: number) => number;
+  /** Times the printer's owner is away (rule 13), in ms; `startable` already keeps starts out of them. */
+  away?: { from: number; to: number }[];
   /** Times nothing may print (rule 12), in ms. */
   blocked?: { from: number; to: number }[];
   /**
@@ -86,7 +90,7 @@ export interface DispatchInput {
   countWaiting?: boolean;
 }
 
-export type Why = "due date" | "order" | "loaded" | "common print" | "focus";
+export type Why = "due date" | "order" | "loaded" | "common print" | "focus" | "away";
 
 export interface Slot {
   plate: DPlate;
@@ -129,6 +133,16 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
       ready = inWay.to;
     }
   };
+  /** Rule 13: what to start instead of `plate` at `start`, when whoever starts them is gone before the next one could. */
+  const longest = (h: (typeof lanes)[number], plate: DPlate, start: number): DPlate => {
+    const next = startFor(start + plate.seconds * 1000, 0);
+    if (h.l.first || !input.away?.some((a) => start < a.from && next >= a.to)) return plate;
+    const sticks = inFocus(h.l, plate);
+    return h.l.plates
+      .slice(h.i)
+      .filter((p) => !p.short && (p.notBefore ?? 0) <= start && (!sticks || inFocus(h.l, p)) && startFor(start, p.seconds * 1000) === start)
+      .reduce((a, b) => (b.seconds > a.seconds ? b : a), plate);
+  };
   const until = input.startAt + input.horizonHours * 3600_000;
   while (slots.length < input.maxPlates && t < until) {
     const cands = lanes.filter((h) => head(h));
@@ -153,10 +167,14 @@ export function dispatch(input: DispatchInput): { slots: Slot[]; waiting: { plat
         why = "loaded";
       }
     }
-    const plate = head(pick);
-    const ready = Math.max(t, plate.notBefore ?? 0);
-    const start = startFor(ready, plate.seconds * 1000);
+    const first = head(pick);
+    const start = startFor(Math.max(t, first.notBefore ?? 0), first.seconds * 1000);
     if (start >= until) break;
+    const plate = longest(pick, first, start);
+    if (plate !== first) {
+      why = "away";
+      pick.l = { ...pick.l, plates: [...pick.l.plates.slice(0, pick.i), plate, ...pick.l.plates.slice(pick.i).filter((p) => p !== plate)] };
+    }
     pick.i++;
     const swap = filament !== null && plate.filamentCode !== filament;
     const materialChange = material !== null && pick.l.material !== material;

@@ -5,12 +5,13 @@ import { dayAt, GAP, quietDay } from "../../../src/shared/schedule.ts";
 import { api, type ScheduleSlot, type ScheduleView } from "../lib/api.ts";
 import { BRAND } from "../lib/brand.ts";
 import { hours, pieces } from "../lib/format.ts";
-import { busyOf, gapsOf, long, type Lane } from "../lib/planGaps.ts";
+import { busyOf, endOf, gapsOf, long, takenOf, type Lane } from "../lib/planGaps.ts";
 import { useSession } from "../lib/session.tsx";
 import { atWhen, soft, useToday } from "../lib/today.ts";
 import { useToast } from "../lib/toast.tsx";
 import { PlateLink, PlatePicture } from "./bits.tsx";
-import { Check, Dialog, DialogActions, Field, Popover } from "./dialog.tsx";
+import { Popover } from "./dialog.tsx";
+import { AwayCard, BackButton, DownDialog, isDown, untilText, useBlocks } from "./Downtime.tsx";
 import { Icon } from "./icons.tsx";
 import { clockDay, outsideName } from "./PrinterCards.tsx";
 import { clock, FilterSelect, Segmented } from "./ui.tsx";
@@ -47,8 +48,9 @@ export function ScheduleBoard({ sched }: { sched: ScheduleView }) {
       <div className="mt-10 grid grid-cols-1 items-start gap-x-11 gap-y-8 min-[1440px]:grid-cols-[minmax(0,1fr)_348px]">
         <DayByDay sched={sched} days={days} now={now} pick={pick} filter={planned.length > 1 && <FilterSelect label="Project" value={project} onChange={setProject} options={[{ id: "", label: "Every project" }, ...planned.map((p) => ({ id: String(p.id), label: p.name }))]} />} />
         {mine.length > 0 && (
-          <div className="max-xl:-order-1">
+          <div className="space-y-5 max-xl:-order-1">
             <Maintenance sched={sched} printers={mine} now={now} />
+            <AwayCard />
           </div>
         )}
       </div>
@@ -151,16 +153,17 @@ function LaneRow({ lane: p, now, until, x, width, pick, show, measure }: { lane:
     return [{ ...s, mid }];
   });
   const last = busyOf(p, now).reduce((a, b) => Math.max(a, b.end), 0);
-  const mark = p.blocks.find((b) => Date.parse(b.to) > now);
+  const mark = p.blocks.find((b) => endOf(b) > now);
+  const down = mark && isDown(mark, now) ? mark : null;
   return (
     <div className="sm:grid sm:grid-cols-[190px_minmax(0,1fr)] sm:items-center sm:gap-x-12 sm:rounded-[28px] sm:bg-surface-raised sm:px-6 sm:py-7">
       <div className="min-w-0 max-sm:mb-2.5 max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-3">
         <Link to={`/printers/${p.ref}`} className="block truncate text-[15px] text-fg-secondary hover:text-fg max-sm:font-semibold max-sm:text-fg">
           {p.name}
         </Link>
-        <div className="mt-1 whitespace-nowrap text-[22px] font-semibold leading-tight tabular max-sm:mt-0 max-sm:text-sm max-sm:font-normal max-sm:text-fg-secondary">{first ? (first.from - now < 60_000 ? "Free now" : `Free ${clockDay(new Date(first.from))}`) : "Fully booked"}</div>
+        <div className="mt-1 whitespace-nowrap text-[22px] font-semibold leading-tight tabular max-sm:mt-0 max-sm:text-sm max-sm:font-normal max-sm:text-fg-secondary">{down && !first ? "Down" : first ? (first.from - now < 60_000 ? "Free now" : `Free ${clockDay(new Date(first.from))}`) : "Fully booked"}</div>
         <div className="mt-1.5 truncate text-[13px] text-fg-secondary max-sm:hidden">
-          {mark ? `Maintenance on ${weekday(mark.from)}` : !best ? "No gap of 12 hours or more" : best.open ? (last > now ? `Nothing planned after ${weekday(last)}` : "Nothing planned") : `Longest gap ${long(best.to - best.from)}, from ${new Date(best.from).toLocaleDateString(undefined, { weekday: "short" })}`}
+          {down ? `Maintenance ${untilText(down.to, "until it's back")}` : mark ? `Maintenance on ${weekday(mark.from)}` : !best ? "No gap of 12 hours or more" : best.open ? (last > now ? `Nothing planned after ${weekday(last)}` : "Nothing planned") : `Longest gap ${long(best.to - best.from)}, from ${new Date(best.from).toLocaleDateString(undefined, { weekday: "short" })}`}
         </div>
       </div>
       <div className="relative" ref={measure}>
@@ -177,6 +180,13 @@ function LaneRow({ lane: p, now, until, x, width, pick, show, measure }: { lane:
               {g.open && px(g.from, g.to) > 150 ? "Free, nothing planned" : px(g.from, g.to) > 88 ? long(g.to - g.from) : px(g.from, g.to) > 40 ? `${Math.floor((g.to - g.from) / 3600_000)} h` : ""}
             </button>
           ))}
+          {p.away
+            .filter((a) => Date.parse(a.from) < until)
+            .map((a) => (
+              <span key={a.from} className="absolute inset-y-0 grid place-items-center overflow-hidden rounded-lg border border-dashed border-edge-strong text-xs font-semibold text-fg-secondary" style={{ left: `calc(${x(Date.parse(a.from))}% + 2px)`, width: `calc(${x(Date.parse(a.to)) - x(Date.parse(a.from))}% - 4px)` }}>
+                {px(Date.parse(a.from), Date.parse(a.to)) > 44 && "Away"}
+              </span>
+            ))}
           {p.printing && <span className="absolute inset-y-0 rounded-md filament-edge opacity-80" style={{ left: `${x(p.printing.startedAt ? Date.parse(p.printing.startedAt) : now)}%`, width: `calc(${Math.max(0.5, x(Date.parse(p.freeAt)) - x(p.printing.startedAt ? Date.parse(p.printing.startedAt) : now))}% - 1px)`, background: paint(p.printing), opacity: pick && p.printing.projectId !== pick ? 0.2 : 1 }} title={`${p.printing.project}, plate ${p.printing.seq}, printing now`} />}
           {p.outside && <span className="absolute inset-y-0 rounded-md bg-surface-selected filament-edge" style={{ left: `${x(now)}%`, width: `calc(${Math.max(0.5, x(Date.parse(p.freeAt)) - x(now))}% - 1px)`, opacity: pick ? 0.2 : 1 }} title={`${outsideName(p.outside)}, printing now`} />}
           {slots.map((s) => (
@@ -193,9 +203,9 @@ function LaneRow({ lane: p, now, until, x, width, pick, show, measure }: { lane:
           {p.blocks
             .filter((b) => Date.parse(b.from) < until)
             .map((b) => (
-              <button key={b.id} type="button" className="absolute inset-y-0 flex items-center justify-center gap-1.5 overflow-hidden rounded-lg bg-surface-selected text-xs font-semibold hover:brightness-110" style={{ left: `calc(${x(Date.parse(b.from))}% + 2px)`, width: `calc(${x(Date.parse(b.to)) - x(Date.parse(b.from))}% - 4px)` }} onClick={(e) => show({ at: e.currentTarget, what: { block: b, lane: p } })} aria-label={`${p.name}: maintenance, ${atWhen(b.from)}`}>
+              <button key={b.id} type="button" className="absolute inset-y-0 flex items-center justify-center gap-1.5 overflow-hidden rounded-lg bg-surface-selected text-xs font-semibold hover:brightness-110" style={{ left: `calc(${x(Date.parse(b.from))}% + 2px)`, width: `calc(${x(endOf(b)) - x(Date.parse(b.from))}% - 4px)` }} onClick={(e) => show({ at: e.currentTarget, what: { block: b, lane: p } })} aria-label={`${p.name}: maintenance, ${atWhen(b.from)}`}>
                 <Icon name="wrench" className="h-3.5 w-3.5 shrink-0" />
-                {px(Date.parse(b.from), Date.parse(b.to)) > 108 && "Maintenance"}
+                {px(Date.parse(b.from), endOf(b)) > 108 && "Maintenance"}
               </button>
             ))}
           <span className="pointer-events-none absolute -inset-y-1.5 w-0.5 -translate-x-1/2 rounded bg-accent-ginger" style={{ left: `${x(now)}%` }} />
@@ -211,6 +221,7 @@ const WHY: Record<ScheduleSlot["why"], string> = {
   loaded: "it uses the filament already loaded",
   "common print": "it's a common print you asked for next",
   focus: "it's in the color this printer is sticking to",
+  away: "you're away after it starts, and it's the longest its project has",
 };
 
 /** Why a plate is where it is, and when: what pressing it opens. */
@@ -254,38 +265,6 @@ function SlotDetails({ s }: { s: ScheduleSlot }) {
 
 // ---------- blocking time out ----------
 
-/** Blocks and unblocks time, and says how many plates had to move. */
-function useBlocks() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const refresh = async () => {
-    await Promise.all([["schedule"], ["today"], ["workspace"]].map((queryKey) => qc.invalidateQueries({ queryKey })));
-  };
-  const starts = () => new Map((qc.getQueryData<ScheduleView>(["schedule", 14, true])?.printers ?? []).flatMap((p) => p.slots.map((s) => [s.id, Date.parse(s.start)] as const)));
-  const unblock = useMutation({
-    mutationFn: (blocks: { printerId: number; id: number }[]) => Promise.all(blocks.map((b) => api(`/api/printers/${b.printerId}/blocks/${b.id}`, { method: "DELETE" }))),
-    onSuccess: async () => {
-      await refresh();
-      toast({ text: "That time is free for prints again.", tone: "good" });
-    },
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  const block = useMutation({
-    mutationFn: async (v: { printerIds: number[]; from: number; to: number }) => {
-      const before = starts();
-      const r = await api<{ blocks: { id: number; printerId: number }[] }>("/api/printer-blocks", { method: "POST", json: { printerIds: v.printerIds, from: new Date(v.from).toISOString(), to: new Date(v.to).toISOString() } });
-      await refresh();
-      const after = starts();
-      const moved = [...before].filter(([id, at]) => Math.abs((after.get(id) ?? Infinity) - at) > 30 * 60_000).length;
-      return { blocks: r.blocks, moved };
-    },
-    onSuccess: ({ blocks, moved }, v) =>
-      toast({ text: `${weekday(v.from)} is blocked out. ${moved ? `${moved} ${moved === 1 ? "plate" : "plates"} moved to make room.` : "Nothing had to move."}`, tone: "good", action: { label: "Undo", run: async () => void (await unblock.mutateAsync(blocks)) } }, 15_000),
-    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
-  });
-  return { block, unblock };
-}
-
 function BlockDetails({ lane, block, close }: { lane: Lane; block: Lane["blocks"][number]; close: () => void }) {
   const { unblock } = useBlocks();
   return (
@@ -293,13 +272,18 @@ function BlockDetails({ lane, block, close }: { lane: Lane; block: Lane["blocks"
       <div>
         <div className="font-semibold">Maintenance on {lane.name}</div>
         <div className="text-fg-secondary tabular">
-          {clockDay(new Date(block.from))} to {clockDay(new Date(block.to))}. No prints are planned over it.
+          {isDown(block, Date.now()) ? `Down ${untilText(block.to)}` : `${clockDay(new Date(block.from))} ${block.to ? `to ${clockDay(new Date(block.to))}` : untilText(null)}`}. {block.moved ? "Its plates moved to your other printers." : "No prints are planned over it."}
         </div>
+        {block.note && <div className="mt-1 break-words text-fg-secondary">{block.note}</div>}
       </div>
       {lane.access === "owner" && (
-        <button type="button" className="btn-ghost btn-sm" disabled={unblock.isPending} onClick={() => unblock.mutate([{ printerId: lane.id, id: block.id }], { onSuccess: close })}>
-          Free it for prints
-        </button>
+        isDown(block, Date.now()) ? (
+          <BackButton printerId={lane.id} blockId={block.id} className="btn-ghost btn-sm" onDone={close} />
+        ) : (
+          <button type="button" className="btn-ghost btn-sm" disabled={unblock.isPending} onClick={() => unblock.mutate([{ printerId: lane.id, id: block.id }], { onSuccess: close })}>
+            Free it for prints
+          </button>
+        )
       )}
     </div>
   );
@@ -323,47 +307,8 @@ function GapDetails({ lane, gap, now, close }: { lane: Lane; gap: { from: number
           Block it out for maintenance
         </button>
       )}
-      {picking && <BlockDialog printers={[lane]} chosen={[lane.id]} from={Math.max(gap.from, now)} to={gap.open ? Math.max(gap.from, now) + 4 * 3600_000 : Math.min(gap.to, gap.from + DAY)} onClose={close} />}
+      {picking && <DownDialog printers={[lane]} chosen={[lane.id]} from={Math.max(gap.from, now)} to={gap.open ? Math.max(gap.from, now) + 4 * 3600_000 : Math.min(gap.to, gap.from + DAY)} onClose={close} />}
     </div>
-  );
-}
-
-const local = (t: number) => {
-  const d = new Date(t - (t % 60_000));
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-};
-
-function BlockDialog({ printers, chosen, from, to, onClose }: { printers: Lane[]; chosen: number[]; from: number; to: number; onClose: () => void }) {
-  const { block } = useBlocks();
-  const [ids, setIds] = useState(chosen);
-  const [a, setA] = useState(local(from));
-  const [b, setB] = useState(local(to));
-  const [start, stop] = [new Date(a).getTime(), new Date(b).getTime()];
-  const wrong = !ids.length ? "Pick a printer." : !(stop > start) ? "The end has to be after the start." : stop - start > 14 * DAY ? "Two weeks at most." : null;
-  return (
-    <Dialog title="Block out time" sub={`${BRAND.name} plans prints around it.`} width="sm" busy={block.isPending} onClose={onClose}>
-      {printers.length > 1 && (
-        <div className="space-y-2">
-          {printers.map((p) => (
-            <Check key={p.id} checked={ids.includes(p.id)} onChange={(on) => setIds((v) => (on ? [...v, p.id] : v.filter((x) => x !== p.id)))} label={p.name} />
-          ))}
-        </div>
-      )}
-      <Field label="From">
-        <input type="datetime-local" className="input" value={a} onChange={(e) => setA(e.target.value)} />
-      </Field>
-      <Field label="Until">
-        <input type="datetime-local" className="input" value={b} onChange={(e) => setB(e.target.value)} />
-      </Field>
-      <DialogActions note={wrong ?? undefined}>
-        <button type="button" className="btn-ghost" onClick={onClose}>
-          Cancel
-        </button>
-        <button type="button" className="btn-primary" disabled={!!wrong || block.isPending} onClick={() => block.mutate({ printerIds: ids, from: start, to: stop }, { onSuccess: onClose })}>
-          Block it out
-        </button>
-      </DialogActions>
-    </Dialog>
   );
 }
 
@@ -383,33 +328,38 @@ function Maintenance({ sched, printers, now }: { sched: ScheduleView; printers: 
     },
     onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
   });
-  const quiet = useMemo(() => quietDay(printers.map((p) => busyOf(p, now)), now, 14), [printers, now]);
+  const quiet = useMemo(() => quietDay(printers.map((p) => takenOf(p, now)), now, 14), [printers, now]);
   const blocks = printers.flatMap((p) => p.blocks.map((b) => ({ ...b, printerId: p.id }))).sort((a, b) => a.from.localeCompare(b.from));
   const [set] = blocks;
   const same = set ? blocks.filter((b) => b.from === set.from && b.to === set.to) : [];
+  const off = printers.filter((p) => same.some((b) => b.printerId === p.id)).map((p) => p.name).join(" and ");
   const all = printers.length === 1 ? printers[0].name : printers.length === 2 ? "both printers" : `all ${count(printers.length)}`;
   const day = quiet && dayWord(quiet.from, now);
   const manage = can("printers.manage");
   return (
     <section className="rounded-[28px] bg-surface-raised p-6" aria-label="Maintenance">
-      <h2 className="section">{set ? `${dayWord(Date.parse(set.from), now)} is blocked out` : day ? <span className="xl:hidden">{day} suits maintenance</span> : null}{!set && <span className={day ? "max-xl:hidden" : ""}>Good times for maintenance</span>}</h2>
+      <h2 className="section">{set ? (isDown(set, now) ? `${same.length === printers.length && printers.length > 1 ? (printers.length === 2 ? "Both printers are" : `All ${count(printers.length)} printers are`) : `${off} ${same.length === 1 ? "is" : "are"}`} down for maintenance` : `${dayWord(Date.parse(set.from), now)} is blocked out`) : day ? <span className="xl:hidden">{day} suits maintenance</span> : null}{!set && <span className={day ? "max-xl:hidden" : ""}>Good times for maintenance</span>}</h2>
       <p className="mt-1 text-[15px] text-fg-secondary">
         {set
-          ? `${same.length === printers.length ? (printers.length === 1 ? "No prints will be planned then." : `No prints will be planned on ${printers.length === 2 ? "either printer" : "any printer"}.`) : `No prints on ${printers.filter((p) => same.some((b) => b.printerId === p.id)).map((p) => p.name).join(" or ")} from ${clockDay(new Date(set.from))} to ${clockDay(new Date(set.to))}.`}`
+          ? isDown(set, now) || !set.to || set.moved
+            ? `${isDown(set, now) ? "No prints are planned there" : `No prints on ${off} from ${clockDay(new Date(set.from))}`} ${untilText(set.to)}.${set.moved ? " Its plates moved to your other printers." : ""}`
+            : `${same.length === printers.length ? (printers.length === 1 ? "No prints will be planned then." : `No prints will be planned on ${printers.length === 2 ? "either printer" : "any printer"}.`) : `No prints on ${off} from ${clockDay(new Date(set.from))} to ${clockDay(new Date(set.to))}.`}`
           : day
             ? `${day} suits ${all}.${manage ? ` Block out the time and ${BRAND.name} plans prints around it.` : ""}`
             : `No day in the next two weeks is free on ${all}.${manage ? ` Block one out and ${BRAND.name} makes room for it.` : ""}`}
       </p>
+      {set?.note && <p className="mt-1 break-words text-sm text-fg-muted">{set.note}</p>}
       <ul className="mt-4 divide-y divide-edge border-t border-edge max-xl:hidden">
         {printers.map((p) => {
           const g = [...gapsOf(p, now, now + 14 * DAY)].sort((a, b) => Number(b.open) - Number(a.open) || b.to - b.from - (a.to - a.from))[0];
+          const down = p.blocks.find((b) => isDown(b, now));
           return (
             <li key={p.id} className="py-3.5">
               <div className="flex items-baseline justify-between gap-3">
                 <span className="truncate text-[15px] font-semibold">{p.name}</span>
-                <span className={`shrink-0 text-[15px] font-medium ${g ? "text-status-good" : "text-fg-muted"}`}>{g ? (g.open ? "Open" : long(g.to - g.from)) : "Busy"}</span>
+                <span className={`shrink-0 text-[15px] font-medium ${g ? "text-status-good" : "text-fg-muted"}`}>{g ? (g.open ? "Open" : long(g.to - g.from)) : down ? "Down" : "Busy"}</span>
               </div>
-              <div className="text-sm text-fg-secondary tabular">{!g ? `No gap of ${GAP / 3600_000} hours or more` : g.open ? `From ${g.from - now < 60_000 ? "now" : clockDay(new Date(g.from))}` : `${clockDay(new Date(g.from))} to ${clockDay(new Date(g.to))}`}</div>
+              <div className="text-sm text-fg-secondary tabular">{!g && down ? (down.to ? `Until ${clockDay(new Date(down.to))}` : "Until it's back") : !g ? `No gap of ${GAP / 3600_000} hours or more` : g.open ? `From ${g.from - now < 60_000 ? "now" : clockDay(new Date(g.from))}` : `${clockDay(new Date(g.from))} to ${clockDay(new Date(g.to))}`}</div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-fg-muted tabular">{p.cleaned ? `${Math.round(p.cleaned.hours)} hours since its last clean` : "No clean noted yet"}</span>
                 {manage && (
@@ -426,8 +376,8 @@ function Maintenance({ sched, printers, now }: { sched: ScheduleView; printers: 
         <div className="mt-4 flex flex-wrap items-center gap-2 xl:mt-2">
           {set ? (
             <button type="button" className="btn-ghost" disabled={unblock.isPending} onClick={() => unblock.mutate(same)}>
-              <Icon name="undo" className="h-4 w-4" />
-              Free it for prints
+              <Icon name={isDown(set, now) ? "check" : "undo"} className="h-4 w-4" />
+              {isDown(set, now) ? (same.length === 1 ? "It's back" : "They're back") : "Free it for prints"}
             </button>
           ) : quiet ? (
             <button type="button" className="btn-primary" disabled={block.isPending} onClick={() => block.mutate({ printerIds: printers.map((p) => p.id), from: quiet.from, to: quiet.to })}>
@@ -436,11 +386,11 @@ function Maintenance({ sched, printers, now }: { sched: ScheduleView; printers: 
             </button>
           ) : null}
           <button type="button" className={quiet || set ? "btn-quiet" : "btn-primary"} onClick={() => setPicking(true)}>
-            {quiet || set ? "Another time" : "Block out a time"}
+            {set ? "Another printer or time" : quiet ? "Another time" : "Block out a time"}
           </button>
         </div>
       )}
-      {picking && <BlockDialog printers={sched.printers.filter((p) => p.access === "owner")} chosen={printers.length === 1 ? [printers[0].id] : []} from={dayAt(now, 1).from + 9 * 3600_000} to={dayAt(now, 1).from + 12 * 3600_000} onClose={() => setPicking(false)} />}
+      {picking && <DownDialog printers={sched.printers.filter((p) => p.access === "owner")} chosen={printers.length === 1 ? [printers[0].id] : []} from={dayAt(now, 1).from + 9 * 3600_000} to={dayAt(now, 1).from + 12 * 3600_000} onClose={() => setPicking(false)} />}
     </section>
   );
 }
@@ -457,13 +407,14 @@ function DayByDay({ sched, days, now, pick, filter }: { sched: ScheduleView; day
   const list = Array.from({ length: days }, (_, i) => {
     const d = dayAt(now, i);
     const from = i === 0 ? now : d.from;
-    const blocked = sched.printers.filter((p) => p.blocks.some((b) => Date.parse(b.from) < d.to && Date.parse(b.to) > from));
+    const blocked = sched.printers.filter((p) => p.blocks.some((b) => Date.parse(b.from) < d.to && endOf(b) > from));
+    const away = sched.away.find((a) => Date.parse(a.from) < d.to && Date.parse(a.to) > from);
     const printing = sched.printers.filter((p, k) => busy[k].some((b) => b.start < d.to && b.end > from) && !blocked.includes(p));
-    return { i, from, to: d.to, rows: rows.filter((r) => r.at >= (i === 0 ? 0 : d.from) && r.at < d.to), blocked, printing };
+    return { i, from, to: d.to, rows: rows.filter((r) => r.at >= (i === 0 ? 0 : d.from) && r.at < d.to), blocked, printing, away };
   });
   // Once everything is printed, the empty days at the end are one line.
   let end = list.length;
-  while (end > 1 && !list[end - 1].rows.length && !list[end - 1].blocked.length && !list[end - 1].printing.length) end--;
+  while (end > 1 && !list[end - 1].rows.length && !list[end - 1].blocked.length && !list[end - 1].printing.length && !list[end - 1].away) end--;
   const tail = end < list.length && sched.printers.every((p) => p.slots.length >= p.queued) ? list.length - end : 0;
   const shown = tail > 1 ? list.slice(0, end) : list;
   const task = (id: number) => today.data?.todo.find((t) => t.printer.id === id);
@@ -487,7 +438,12 @@ function DayByDay({ sched, days, now, pick, filter }: { sched: ScheduleView; day
                   Maintenance on {d.blocked.length === printers ? (printers === 1 ? d.blocked[0].name : `${printers === 2 ? "both" : `all ${count(printers)}`} printers`) : d.blocked.map((p) => p.name).join(" and ")}.{d.rows.length ? "" : " No prints will be planned."}
                 </Said>
               )}
-              {!d.rows.length && !d.blocked.length && (
+              {d.away && (
+                <Said icon="door" tone="text-fg">
+                  {[Date.parse(d.away.from) > d.from && `You leave at ${clock(d.away.from)}.`, Date.parse(d.away.to) < d.to && `You're back at ${clock(d.away.to)}.`].filter(Boolean).join(" ") || "You're away."}
+                </Said>
+              )}
+              {!d.rows.length && !d.blocked.length && (!d.away || d.printing.length > 0) && (
                 <Said icon={d.printing.length ? "clock" : "check"} tone={d.printing.length ? "text-fg-secondary" : "text-status-good"}>
                   {d.printing.length ? `Nothing to start. ${d.printing.map((p) => p.name).join(" and ")} ${d.printing.length === 1 ? "keeps" : "keep"} printing.` : `Nothing planned. ${printers === 1 ? "The printer is" : printers === 2 ? "Both printers are" : `All ${count(printers)} printers are`} free.`}
                 </Said>
@@ -548,7 +504,7 @@ function DayByDay({ sched, days, now, pick, filter }: { sched: ScheduleView; day
   );
 }
 
-function Said({ icon, tone, children }: { icon: "check" | "clock" | "wrench"; tone: string; children: ReactNode }) {
+function Said({ icon, tone, children }: { icon: "check" | "clock" | "door" | "wrench"; tone: string; children: ReactNode }) {
   return (
     <p className={`flex min-h-[44px] items-center gap-2.5 text-[15px] ${tone}`}>
       <Icon name={icon} className="h-[18px] w-[18px] shrink-0" />

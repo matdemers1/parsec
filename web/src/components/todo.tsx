@@ -224,6 +224,7 @@ export function useCards(live: PrinterLive[] | undefined, snooze: (id: string) =
         about: `${p.project}, on ${name}`,
       };
     const onBed = !!t.off || !!t.outside;
+    const last = p.away ? ". It's the longest left, for while you're away" : "";
     const first = onBed ? "Clear the bed, then " : load ? `Load ${load}, then ` : "";
     return {
       pill: `${name}, now`,
@@ -235,7 +236,7 @@ export function useCards(live: PrinterLive[] | undefined, snooze: (id: string) =
       steps: [
         ...(t.off ? [{ title: checks.length ? (checks.length > 1 ? `Lift off ${checks.length} plates and check them` : `Lift off plate ${t.off.seq} and check it`) : "Lift off the last plate", sub: `${t.off.project}, ${pieces(t.off.pieces)}` }] : t.outside ? [{ title: "Lift off the last print", sub: t.outside }] : []),
         spool,
-        app ? { title: `Start plate ${p.seq}`, sub: done } : { title: `Get plate ${p.seq} and print it`, sub: `From Bambu Studio, ${hours(p.hours)}` },
+        app ? { title: `Start plate ${p.seq}`, sub: `${done}${last}` } : { title: `Get plate ${p.seq} and print it`, sub: `From Bambu Studio, ${hours(p.hours)}${last}` },
       ],
       icon: app ? "play" : "download",
       primary: onBed ? (app ? `It's clear, start plate ${p.seq}` : "It's clear, get the 3MF") : app ? `Start plate ${p.seq}` : "Get the 3MF",

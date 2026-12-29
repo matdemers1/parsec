@@ -193,11 +193,13 @@ async function loadedFilaments(sql: Sql, projectId: number, printerIds: number[]
 
 /**
  * Plates a re-plan leaves alone (PARSEC-T-8.3): printing, done, pinned, or holding a pinned part. Also one whose file
- * was just taken, as it's probably being printed from Bambu Studio, and one put off to save a trip (PARSEC-P-39).
+ * was just taken, as it's probably being printed from Bambu Studio, one put off to save a trip (PARSEC-P-39), and one
+ * that stays on a printer that's going down for maintenance (away.ts).
  * Never null: it's used under `not` too, and `not null` would leave every plate in place beside its replacement.
  */
 const KEPT = (projectId: number, tx: Sql) => tx`
   p.project_id = ${projectId} and (p.status <> 'queued' or p.pinned or coalesce(p.downloaded_at > now() - interval '3 hours', false) or coalesce(p.hold_until > now(), false)
+    or exists (select 1 from printer_blocks b where b.printer_id = p.printer_id and (b.to_at is null or b.to_at > now()) and p.id = any(b.stays))
     or exists (select 1 from plate_items i join parts pt on pt.project_id = i.project_id and pt.elem = i.elem where i.plate_id = p.id and pt.pinned))`;
 
 export interface ReplanResult {
@@ -292,7 +294,11 @@ async function planKept(t: Sql, projectId: number, s: Settings, printers: Printe
   // is queued, and nothing is called too big either: the parts are waiting, not homeless.
   // A printer whose nozzle can't take the project's filament (PARSEC-T-22.3) sits out like a paused one.
   const [{ material }] = await t<{ material: Material }[]>`select material from projects where id = ${projectId}`;
-  const active = printers.filter((p) => !p.paused && !cannotPrint(sliceSeedDir(), p, material));
+  // So does one that's down for maintenance and whose plates were moved, unless there's no other.
+  const able = printers.filter((p) => !p.paused && !cannotPrint(sliceSeedDir(), p, material));
+  const down = new Set((await t<{ id: number }[]>`select printer_id as id from printer_blocks where printer_id = any(${able.map((p) => p.id)}::int[]) and stays is not null and (to_at is null or to_at > now())`).map((r) => r.id));
+  const up = able.filter((p) => !down.has(p.id));
+  const active = up.length ? up : able;
   const loaded = await loadedFilaments(t, projectId, active.map((p) => p.id));
   const result = active.length
     ? await offThread("plan", null, { parts, colourMap: map, settings: s, printers: active, locked, startHours, loaded })
@@ -728,7 +734,7 @@ async function overviewBasis(sql: Sql, projectIds: number[]) {
           gramsDone,
           gramsTotal: t.grams.mix,
         },
-        eta: { days: etaDays, date: new Date(Date.now() + etaDays * 86400_000).toISOString(), utilisation: util.value, learned: util.learned, remainingPrinterHours: remHours, handsOn: false as boolean, /** The date counts plates whose filament isn't here yet. */ needsFilament: false as boolean },
+        eta: { days: etaDays, date: new Date(Date.now() + etaDays * 86400_000).toISOString(), utilisation: util.value, learned: util.learned, remainingPrinterHours: remHours, handsOn: false as boolean, /** The date counts plates whose filament isn't here yet. */ needsFilament: false as boolean, /** A printer with plates of it that nobody knows the return of: the date leaves those out. */ needsPrinter: null as string | null },
         printers: pr,
         needsSplit: parts.filter((p) => p.fit.needsSplit).map((p) => ({ elem: p.elem, colour: p.colour, qty: p.qty, size: p.size.map((v) => v * s.scale) })),
       };
