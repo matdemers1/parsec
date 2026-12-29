@@ -22,6 +22,7 @@ import { attachOutlines, colourMap, projectModel, replan, reprintPieces, seedFil
 import { SEED_DIR } from "../routes/api.ts";
 import { readPending, reconcileJobs, syncCard } from "../domain/printerArchive.ts";
 import { summarizeJob } from "../domain/history.ts";
+import { scrubArchive } from "../domain/rawScrub.ts";
 import { backupEnv, backupLoop, listBackups, restoreBackup, takeBackup, backupSettings } from "../ops/backups.ts";
 import { resetTotp } from "../auth/login.ts";
 import { audit } from "../auth/rbac.ts";
@@ -53,6 +54,8 @@ const USAGE = `parsec <command>      (PARSEC_PROJECT=<slug> picks the project; d
                               don't run both at once), read its print files and rebuild jobs
   history rebuild [printer id]     read copied print files and rebuild jobs from the card copy (no printer needed)
   history summarize [job id]       work out job summaries again from their readings
+  history scrub [printer id] [--fix]   count the raw printer messages on file that hold an access code, camera key or
+                              signed link; --fix rewrites those day files without them (today's waits until tomorrow)
   backup run                  take a backup now (BACKUP_DIR; encrypted with restic when BACKUP_PASSWORD is set)
   backup loop                 the backup service: takes backups on the schedule set in Admin, and Back up now
   backup list                 the backups there are, newest first
@@ -226,6 +229,20 @@ async function main() {
       break;
     case "history": {
       const [sub, a1, a2] = args;
+      if (sub === "scrub") {
+        const rest = args.slice(1);
+        const fix = rest.includes("--fix");
+        const ids = rest.filter((a) => a !== "--fix");
+        if (ids.length > 1 || ids.some((a) => !/^\d+$/.test(a))) throw new Error("usage: history scrub [printer id] [--fix]");
+        const r = await scrubArchive(join(config.dataDir, "printer-history"), { fix, printerId: ids[0] === undefined ? undefined : Number(ids[0]) });
+        const hit = r.files.filter((f) => f.changed);
+        for (const f of hit) console.log(`printer ${f.printerId} ${f.file}: ${f.changed} of ${f.lines} messages ${fix ? "scrubbed" : "to scrub"}`);
+        for (const f of r.skipped) console.log(`printer ${f.printerId} ${f.file}: skipped, the server may still be writing it; run this again tomorrow (UTC)`);
+        for (const f of r.failed) console.error(`printer ${f.printerId} ${f.file}: left as it was: ${f.error}`);
+        console.log(`${hit.length} of ${r.files.length} files ${fix ? "rewritten" : "need it; nothing was changed, add --fix to rewrite them"}`);
+        if (r.failed.length) process.exitCode = 1;
+        break;
+      }
       const ids = a1 ? [Number(a1)] : (await sql<{ id: number }[]>`select id from printers order by id`).map((r) => r.id);
       if (sub === "sync") {
         if (!a1) throw new Error("history sync <printer id> [MB]");
@@ -242,7 +259,7 @@ async function main() {
         const jobs = a1 ? [{ id: Number(a1) }] : await sql<{ id: number }[]>`select id from printer_jobs where source = 'watcher' and ended_at is not null order by id`;
         for (const j of jobs) await summarizeJob(sql, j.id);
         console.log(`${jobs.length} jobs summarized`);
-      } else throw new Error("history sync|rebuild|summarize");
+      } else throw new Error("history sync|rebuild|summarize|scrub");
       break;
     }
     case "backup": {

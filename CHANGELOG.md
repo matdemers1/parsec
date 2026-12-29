@@ -30,6 +30,18 @@ better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). W
 - Prints started from MakerWorld or Bambu Handy were sometimes listed twice in Stats.
 - Stats › Prints failed to open when a print was known only from your Bambu account.
 
+## 1.27.2 — 2026-12-29
+
+### Fixed
+
+- **Printer message files no longer hold secrets.** The day-by-day files a printer's owner can download included its
+  access code, camera keys and signed file links when the printer sent them. New messages are saved without them;
+  everything else in them stays.
+
+### Behind the scenes
+
+- `parsec history scrub` counts the saved messages that still hold a secret, and `--fix` takes them out of the files.
+
 ## 1.27.1 — 2026-12-27
 
 ### Fixed
