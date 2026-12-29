@@ -7,6 +7,18 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.27.2 — 2026-12-29
+
+### Fixed
+
+- **Printer message files no longer hold secrets.** The day-by-day files a printer's owner can download included its
+  access code, camera keys and signed file links when the printer sent them. New messages are saved without them;
+  everything else in them stays.
+
+### Behind the scenes
+
+- `parsec history scrub` counts the saved messages that still hold a secret, and `--fix` takes them out of the files.
+
 ## 1.27.1 — 2026-12-27
 
 ### Fixed

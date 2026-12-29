@@ -6,13 +6,15 @@ import type { Sql } from "../db/index.ts";
 import type { Telemetry } from "../shared/telemetry.ts";
 import type { JobSummary } from "../shared/stats.ts";
 import { measureEnergy } from "./power.ts";
+import { scrubMessage } from "./rawScrub.ts";
 export type { JobSummary };
 
 /**
  * Printer history (PARSEC-P-20): everything a watched printer says, kept three ways.
  *
  * 1. Every message as it arrived, one JSON line each, in a file per printer per day under the data dir
- *    (printer-history/<id>/raw/2026-12-11.ndjson; gzipped once the day is over). Nothing is dropped or summarised.
+ *    (printer-history/<id>/raw/2026-12-11.ndjson; gzipped once the day is over). Nothing is dropped or summarised,
+ *    but access codes, camera keys and the signature on file links are taken out first (rawScrub.ts).
  * 2. Readings over time (printer_samples): temperatures, fans, speed, progress, Wi-Fi, AMS humidity and spools, every
  *    10 s while a job runs, every minute otherwise, and whenever the state, stage or active spool changes.
  * 3. Changes worth naming (printer_log): state and stage, errors appearing and clearing, spools in and out, filament
@@ -277,7 +279,7 @@ export class RawArchive {
       s.ws.on("error", () => this.streams.delete(printerId));
       this.streams.set(printerId, s);
     }
-    s.ws.write(`${JSON.stringify({ t: at.toISOString(), m: msg })}\n`);
+    s.ws.write(`${JSON.stringify({ t: at.toISOString(), m: scrubMessage(msg) })}\n`);
   }
 
   /** Gzip every finished day's file for a printer (not today's). */

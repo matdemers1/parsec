@@ -323,7 +323,7 @@ export function startWatcher(
     port?: number;
     log?: (s: string) => void;
     /** Tests: dial this instead of the saved host. */ host?: string;
-    /** Every message, as it arrived (PARSEC-P-20). */ raw?: RawArchive;
+    /** Every message, without its secrets (PARSEC-P-20). */ raw?: RawArchive;
     /** Tests: where Bambu's cloud broker is. */ cloud?: CloudTarget;
     /** Tests: how long to wait before reconnecting. */ backoff?: (attempt: number, capMs: number) => number;
   } = {},
@@ -409,7 +409,7 @@ export function startWatcher(
 
   /** A message from the printer: merge it, publish it, and apply it in order. */
   function feedMessage(f: Feed, msg: { print?: unknown; info?: { command?: string; module?: unknown } }) {
-    // Everything, as it arrived, before anything is picked out of it (PARSEC-P-20).
+    // Everything, before anything is picked out of it (PARSEC-P-20). The archive takes secrets out of its own copy.
     try {
       opts.raw?.write(f.printerId, msg);
     } catch (e) {

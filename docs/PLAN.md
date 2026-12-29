@@ -353,7 +353,7 @@ beyond "add a spool by hand".
   (X1C) has one with print files from February 2026 and timelapses back to November 2024; Gonk (H2S) has none, so its
   history starts when Parsec began watching (2026-12-05).
   - **What's kept.** Every MQTT message is written raw to `printer-history/<id>/raw/<day>.ndjson`, gzipped after the
-    day ends. Readings go to `printer_samples` (every 10 s while printing, every minute otherwise) and changes to
+    day ends. Access codes, camera keys and link signatures are taken out first (`src/domain/rawScrub.ts`, 1.27.2). Readings go to `printer_samples` (every 10 s while printing, every minute otherwise) and changes to
     `printer_log`: state, stage, HMS errors, trays, spools, speed, lights, door, firmware, hour counter, care
     counters. `printer_jobs` also gets the task id, file, layers and progress, and a summary once a job ends (warm-up,
     pauses, swaps, temperatures, Wi-Fi, AMS).

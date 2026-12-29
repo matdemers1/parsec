@@ -268,6 +268,9 @@ no entry.
   token) adds its prefix to `PATH_SECRETS` in `src/obs/redact.ts`, with a case in `test/diag.test.ts`. A new column
   holding a sealed secret (`encryptSecret`) is added to `SEALED_COLUMNS` in `src/auth/reseal.ts`, or a key change
   leaves it behind. Sealed values are `kid.iv.ciphertext.tag`; three-part values are from before key ids and still open.
+- **The raw printer archive holds no secrets.** `RawArchive.write` passes each message through `scrubMessage`
+  (`src/domain/rawScrub.ts`); live handling keeps the real one. A newly seen secret field goes in `SECRET_NAMES` there,
+  with a case in `test/rawScrub.test.ts`. Don't use `scrub` from `src/obs/redact.ts` on it: that blanks HMS codes.
 - **Every route is in the route table (PARSEC-P-35).** `src/auth/routes.ts` lists each `/api` route with the
   permission it needs (`needs`) and the audit action it writes (`log`), or `quiet` for a write that isn't worth one;
   `src/auth/guard.ts` checks the permission and writes the entry, so handlers don't. `test/routes.test.ts` fails on a
