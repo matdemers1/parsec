@@ -82,9 +82,22 @@ function useMark() {
   });
 }
 
+/** Says what another print of a finished plate was for. */
+function useAgain() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: ({ slug, jobId, answer }: { slug: string; jobId: number; answer: "more" | "replace" | "extra"; say: string }) => api(`/api/p/${slug}/runs/${jobId}/answer`, { method: "POST", json: { answer } }),
+    onSuccess: (_r, { say }) => toast({ text: say, tone: "good" }),
+    onError: (e) => toast({ text: (e as Error).message, tone: "bad" }),
+    onSettled: () => qc.invalidateQueries(),
+  });
+}
+
 export function useCards(live: PrinterLive[] | undefined, snooze: (id: string) => void): (t: TodayTask) => Card {
   const flow = useFlow();
   const mark = useMark();
+  const again = useAgain();
   return (t) => {
     const name = t.printer.name;
     const no = { label: "Not now", act: () => snooze(t.id) };
@@ -126,6 +139,34 @@ export function useCards(live: PrinterLive[] | undefined, snooze: (id: string) =
         hex: o.hex ?? "#888888",
         short: `Is plate ${o.seq} on ${name} finished?`,
         about: o.project,
+      };
+    }
+    if (t.kind === "again" && t.off && t.run) {
+      const o = t.off, run = t.run;
+      const answer = (what: "more" | "replace" | "extra", say: string) => () => again.mutate({ slug: o.slug, jobId: run.jobId, answer: what, say });
+      const more = { label: "I needed more", act: answer("more", `Counted. ${o.project} has ${pieces(o.pieces)} more.`) };
+      const replace = { label: "It replaces a bad one", act: answer("replace", run.reprint ? `Good. ${cap(pieces(run.reprint))} won't print again.` : "Good. Nothing changed.") };
+      // Pieces are waiting to print again: this was most likely them.
+      const [first, second] = run.reprint ? [replace, more] : [more, replace];
+      return {
+        pill: `Printed again on ${name}`,
+        tone: "warn",
+        title: `What was plate ${o.seq} printed again for?`,
+        now: `Plate ${o.seq} again`,
+        under: `${o.project}, say what it was for`,
+        line: `${o.project}, ${pieces(o.pieces)}. It was printed already, and no plate like it is waiting.`,
+        steps: [
+          { title: `Plate ${o.seq} was printed already`, sub: `${o.project}, ${pieces(o.pieces)}. No plate like it is waiting` },
+          { title: "Say what the copy is for", sub: "Its filament is off the shelf's count either way" },
+        ],
+        icon: "check",
+        primary: first.label,
+        act: first.act,
+        others: [{ ...second, ghost: true }, { label: "Just an extra", act: answer("extra", "Good. Nothing changed."), ghost: true }, no],
+        plate: o,
+        hex: o.hex ?? "#888888",
+        short: `What was plate ${o.seq} printed again for?`,
+        about: `${o.project}, on ${name}`,
       };
     }
     const checks = flow.pending.filter((p) => t.checks.includes(p.id)).map((p) => ({ id: p.id, slug: p.slug, seq: p.seq, project: p.project, printer: p.printerName, pieces: p.pieces, doneAt: p.doneAt }));
@@ -182,26 +223,27 @@ export function useCards(live: PrinterLive[] | undefined, snooze: (id: string) =
         short: `Print plate ${p.seq} from Bambu Studio`,
         about: `${p.project}, on ${name}`,
       };
-    const first = t.off ? "Clear the bed, then " : load ? `Load ${load}, then ` : "";
+    const onBed = !!t.off || !!t.outside;
+    const first = onBed ? "Clear the bed, then " : load ? `Load ${load}, then ` : "";
     return {
       pill: `${name}, now`,
       tone: "warn",
       title: cap(`${first}start plate ${p.seq}`),
-      now: t.off ? "Clear the bed" : load ? `Load ${load}` : `Start plate ${p.seq}`,
-      under: t.off ? `${t.off.project}, plate ${t.off.seq} is done` : `${p.project}, ${hours(p.hours)}`,
+      now: onBed ? "Clear the bed" : load ? `Load ${load}` : `Start plate ${p.seq}`,
+      under: t.off ? `${t.off.project}, plate ${t.off.seq} is done` : t.outside ? `${t.outside} is done` : `${p.project}, ${hours(p.hours)}`,
       line: `${load ? `Load ${load}.` : l.state === "in" ? `${p.filament} is already loaded.` : ""} Done ${atWhen(new Date(Date.now() + p.hours * HOUR))}.`.trim(),
       steps: [
-        ...(t.off ? [{ title: checks.length ? (checks.length > 1 ? `Lift off ${checks.length} plates and check them` : `Lift off plate ${t.off.seq} and check it`) : "Lift off the last plate", sub: `${t.off.project}, ${pieces(t.off.pieces)}` }] : []),
+        ...(t.off ? [{ title: checks.length ? (checks.length > 1 ? `Lift off ${checks.length} plates and check them` : `Lift off plate ${t.off.seq} and check it`) : "Lift off the last plate", sub: `${t.off.project}, ${pieces(t.off.pieces)}` }] : t.outside ? [{ title: "Lift off the last print", sub: t.outside }] : []),
         spool,
         app ? { title: `Start plate ${p.seq}`, sub: done } : { title: `Get plate ${p.seq} and print it`, sub: `From Bambu Studio, ${hours(p.hours)}` },
       ],
       icon: app ? "play" : "download",
-      primary: t.off ? (app ? `It's clear, start plate ${p.seq}` : "It's clear, get the 3MF") : app ? `Start plate ${p.seq}` : "Get the 3MF",
+      primary: onBed ? (app ? `It's clear, start plate ${p.seq}` : "It's clear, get the 3MF") : app ? `Start plate ${p.seq}` : "Get the 3MF",
       act: () => (checks.length ? flow.check(checks, next) : flow.go(next, { bedClear: false })),
       others: [no],
       plate: p,
       hex: p.hex,
-      short: t.off ? `Clear ${name}, then start plate ${p.seq}` : load ? `Load ${load} in ${name} and start plate ${p.seq}` : `Start plate ${p.seq} on ${name}`,
+      short: onBed ? `Clear ${name}, then start plate ${p.seq}` : load ? `Load ${load} in ${name} and start plate ${p.seq}` : `Start plate ${p.seq} on ${name}`,
       about: `${p.project}, ${hours(p.hours)}`,
     };
   };

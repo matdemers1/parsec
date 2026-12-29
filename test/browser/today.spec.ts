@@ -109,3 +109,57 @@ test("printing from here: the setting changes the button, and starting a plate a
   expect(wrong).toEqual([]);
   await context.close();
 });
+
+test("print again at the printer: the copy is asked about once, and a print from elsewhere shows under its own name", async ({ browser, baseURL }) => {
+  const context = await owner(browser, baseURL!);
+  const page = await context.newPage();
+  const wrong = problems(page);
+  await page.goto("/");
+  await putOff(page);
+  const ws = (await (await page.request.get("/api/workspace")).json()) as { printers: { id: number; name: string; ref: string }[]; projects: { slug: string }[] };
+  const printer = ws.printers.find((p) => p.name === "Big H2S")!;
+
+  await printerSays(baseURL!, printer.id, { gcode_state: "RUNNING", subtask_name: "Tube release tool", mc_percent: 40, mc_remaining_time: 50, layer_num: 20, total_layer_num: 80 });
+  await page.goto("/printers");
+  const column = page.getByRole("region", { name: "Big H2S" });
+  await expect(column).toContainText("Tube release tool");
+  expect((await todo(page, "Big H2S"))?.kind).not.toBe("start");
+  await printerSays(baseURL!, printer.id, { gcode_state: "FINISH", subtask_name: "Tube release tool", mc_percent: 100, mc_remaining_time: 0 });
+
+  // A plate that's done, on this printer, whose file is printed once more.
+  let done: { id: number; seq: number; slug: string; code: string } | undefined;
+  for (const { slug } of ws.projects) {
+    const q = (await (await page.request.get(`/api/p/${slug}/queues`)).json()) as { printers: { id: number; code: string; recent: { id: number; seq: number; status: string }[] }[] };
+    const pr = q.printers?.find((p) => p.id === printer.id);
+    const p = pr?.recent.find((x) => x.status === "done");
+    if (pr && p) done ??= { id: p.id, seq: p.seq, slug, code: pr.code };
+  }
+  const job = `parsec-${done!.slug}-${done!.code.toUpperCase()}-${String(done!.seq).padStart(4, "0")}-gray`;
+  const asked = async () => ((await (await page.request.get("/api/today")).json()) as { todo: { id: string; kind: string }[] }).todo.filter((t) => t.kind === "again");
+  const waiting = async () => ((await (await page.request.get(`/api/p/${done!.slug}/queues`)).json()) as { printers: { id: number; queued: unknown[] }[] }).printers.find((p) => p.id === printer.id)!.queued.length;
+  // Plates just like it that are waiting are counted first, one a run; then nothing is left to count for, and it asks.
+  let left = await waiting();
+  for (let i = 0; i < 5 && !(await asked()).length; i++) {
+    await printerSays(baseURL!, printer.id, { gcode_state: "RUNNING", subtask_name: job, mc_percent: 2, mc_remaining_time: 60 });
+    await printerSays(baseURL!, printer.id, { gcode_state: "FINISH", subtask_name: job, mc_percent: 100, mc_remaining_time: 0 });
+    const n = await waiting();
+    expect(n).toBe((await asked()).length ? left : left - 1);
+    left = n;
+  }
+  expect(await asked()).toHaveLength(1);
+
+  // Everything before it is put off until its card is the one on top.
+  await page.goto("/");
+  await putOff(page);
+  const now = page.getByRole("region", { name: "Now" });
+  await expect(now).toBeVisible();
+  const title = now.getByRole("heading", { name: `What was plate ${done!.seq} printed again for?` });
+  for (let i = 0; i < 6 && !(await title.isVisible()); i++) await now.getByRole("button", { name: /^(Not now|Still printing)$/ }).click();
+  await expect(title).toBeVisible();
+  await now.getByRole("button", { name: "Just an extra" }).click();
+  await expect.poll(async () => (await asked()).length).toBe(0);
+  await page.goto("/stats?tab=prints");
+  await expect(page.getByRole("main")).toContainText("Tube release tool");
+  expect(wrong).toEqual([]);
+  await context.close();
+});

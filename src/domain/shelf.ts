@@ -401,13 +401,27 @@ export async function chargePlate(tx: Sql, plateId: number) {
   if (!plate) return;
   const owner = await shelfOwner(tx, plate.project_id);
   if (!owner || !(await shelfStarted(tx, owner))) return;
-  await tx`delete from spool_charges where plate_id = ${plateId}`;
-  // Each filament of the plate from its own spools (PARSEC-T-22.5).
-  for (const use of await tx<{ code: string; grams: number }[]>`select u.code, u.grams from plates p cross join lateral ${PLATE_USE(tx)} where p.id = ${plateId}`)
-    await chargeFilament(tx, plateId, owner, use);
+  await unchargePlate(tx, plateId);
+  await chargeUse(tx, plateId, owner, null);
 }
 
-async function chargeFilament(tx: Sql, plateId: number, owner: string, p: { code: string; grams: number }) {
+/** A finished plate's file was printed again: its grams once more, kept apart from the plate's own charge by the job. */
+export async function chargeRun(tx: Sql, plateId: number, jobId: number) {
+  const [plate] = await tx<{ project_id: number }[]>`select project_id from plates where id = ${plateId}`;
+  if (!plate) return;
+  const owner = await shelfOwner(tx, plate.project_id);
+  if (!owner || !(await shelfStarted(tx, owner))) return;
+  await tx`delete from spool_charges where job_id = ${jobId}`;
+  await chargeUse(tx, plateId, owner, jobId);
+}
+
+/** Each filament of the plate from its own spools (PARSEC-T-22.5). */
+async function chargeUse(tx: Sql, plateId: number, owner: string, jobId: number | null) {
+  for (const use of await tx<{ code: string; grams: number }[]>`select u.code, u.grams from plates p cross join lateral ${PLATE_USE(tx)} where p.id = ${plateId}`)
+    await chargeFilament(tx, plateId, owner, use, jobId);
+}
+
+async function chargeFilament(tx: Sql, plateId: number, owner: string, p: { code: string; grams: number }, jobId: number | null) {
   const spools = await tx<{ id: number; status: SpoolStatus; left: number }[]>`
     select s.id, s.status, s.grams - coalesce((select sum(c.grams) from spool_charges c where c.spool_id = s.id and c.at >= s.weighed_at), 0) as left
     from spools s where s.owner_id = ${owner} and s.code = ${p.code} and s.status <> 'empty'
@@ -419,16 +433,16 @@ async function chargeFilament(tx: Sql, plateId: number, owner: string, p: { code
     if (need <= 0) break;
     const take = Math.min(need, Math.max(0, s.left));
     if (take <= 0) continue;
-    await tx`insert into spool_charges (plate_id, owner_id, code, spool_id, grams) values (${plateId}, ${owner}, ${p.code}, ${s.id}, ${take})`;
+    await tx`insert into spool_charges (plate_id, owner_id, code, spool_id, grams, job_id) values (${plateId}, ${owner}, ${p.code}, ${s.id}, ${take}, ${jobId})`;
     if (s.status === "sealed") await tx`update spools set status = 'open' where id = ${s.id}`;
     need -= take;
   }
-  if (need > 1e-6) await tx`insert into spool_charges (plate_id, owner_id, code, spool_id, grams) values (${plateId}, ${owner}, ${p.code}, ${null}, ${need})`;
+  if (need > 1e-6) await tx`insert into spool_charges (plate_id, owner_id, code, spool_id, grams, job_id) values (${plateId}, ${owner}, ${p.code}, ${null}, ${need}, ${jobId})`;
 }
 
 /** A done plate isn't done any more (undo): its grams go back on the shelf. */
 export async function unchargePlate(tx: Sql, plateId: number) {
-  await tx`delete from spool_charges where plate_id = ${plateId}`;
+  await tx`delete from spool_charges where plate_id = ${plateId} and job_id is null`;
 }
 
 // ---------- scanning (PARSEC-T-14.2) ----------

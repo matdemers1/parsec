@@ -3,7 +3,7 @@
  * Parsec's own records. Times are ISO strings in UTC; the page shows them in local time.
  */
 
-export type JobSource = "watcher" | "timelapse" | "card" | "manual";
+export type JobSource = "watcher" | "timelapse" | "card" | "manual" | "cloud";
 export type JobResult = "finished" | "failed" | "stopped" | "unknown" | null;
 
 export interface StatsJob {

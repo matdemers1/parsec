@@ -27,7 +27,7 @@ async function jobsFor(sql: Sql, userId: string, opts: { printerIds?: number[]; 
       pl.started_at as pl_started, pl.done_at as pl_done, f.name as pl_filament, f.hex as pl_hex,
       case when ${see} then pj.slug else '' end as pj_slug,
       case when pj.id is null or ${see} then pj.name else 'Someone else''s project' end as pj_name,
-      (select sum(c.grams) from spool_charges c where c.plate_id = pl.id) as pl_charged
+      (select sum(c.grams) from spool_charges c where c.plate_id = pl.id and c.job_id is null) as pl_charged
     from printer_jobs j join printers pr on pr.id = j.printer_id left join printer_lan l on l.printer_id = pr.id left join printer_cloud pc on pc.printer_id = pr.id
       left join printer_files pf on pf.id = j.file_id
       left join plates pl on pl.id = j.plate_id left join projects pj on pj.id = pl.project_id left join filaments f on f.code = pl.filament_code

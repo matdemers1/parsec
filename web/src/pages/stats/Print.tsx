@@ -19,6 +19,7 @@ export const SOURCE: Record<StatsJob["source"], { label: string; note: string }>
   timelapse: { label: "From a timelapse", note: "Worked out from a timelapse on the printer's card: it starts by its name and ends when it was written" },
   card: { label: "From the card", note: "Worked out from a print file on the printer's card: printed at least once, around when it was put there" },
   manual: { label: "By hand", note: "Someone noted it" },
+  cloud: { label: "From Bambu", note: `From your Bambu account's print history: ${BRAND.name} wasn't watching at the time` },
 };
 
 /** The plate it was, the picture in its file, or its color. */

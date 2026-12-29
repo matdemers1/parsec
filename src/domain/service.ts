@@ -6,13 +6,13 @@ import type { Sql } from "../db/index.ts";
 import { proposeMapping, spoolsFor, type Filament } from "./colours.ts";
 import { buildParts, loadParts, partRows, totals, type PartView } from "./model.ts";
 import { filamentSwaps, type LayoutItem } from "./planner.ts";
-import { chargePlate, unchargePlate } from "./shelf.ts";
+import { chargePlate, chargeRun, unchargePlate } from "./shelf.ts";
 import { getSettings, printersOf, projectPrinters, withDefaults, type Preset, type PrinterProfile, type Settings } from "./settings.ts";
 import { ensureSlices, sliceSeedDir } from "./slicing.ts";
 import { cannotPrint } from "./bambuProfiles.ts";
 import { colourDistance } from "../shared/colour.ts";
 import type { Poly } from "../shared/geom.ts";
-import { attachNeeds, stageReport } from "./steps.ts";
+import { addQuantity, attachNeeds, stageReport } from "./steps.ts";
 import { stlPath } from "./assets.ts";
 import { offThread } from "../work/offThread.ts";
 import { footprintCached } from "./footprintCache.ts";
@@ -350,7 +350,6 @@ export async function plateAction(sql: Sql, projectId: number, id: number, actio
   return sql.begin(async (tx) => {
     const [p] = await tx<PlateRow[]>`select * from plates where id = ${id} and project_id = ${projectId} for update`;
     if (!p) throw new ConflictError("no such plate");
-    const before = snapshot(p);
     if (action === "start") {
       if (p.status !== "queued") throw new ConflictError(`plate is ${p.status}`);
       // A printer prints one plate at a time, whichever project it's for.
@@ -360,10 +359,7 @@ export async function plateAction(sql: Sql, projectId: number, id: number, actio
       await tx`update plates set status = 'printing', started_at = now(), hold_until = null where id = ${id}`;
     } else if (action === "done") {
       if (p.status === "done") throw new ConflictError("plate is already done");
-      // A fresh plate off the bed: the check-in asks how it went (PARSEC: print check-in).
-      await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now(), checked_at = null, outcome = null, failed_at = null, fail_reason = null where id = ${id}`;
-      await chargePlate(tx as unknown as Sql, id);
-      await endFocus(tx as unknown as Sql, projectId, p.printer_id);
+      return finishPlate(tx as unknown as Sql, p, userId);
     } else {
       if (p.status !== "printing") throw new ConflictError("only a printing plate can fail");
       // Back to the front of the same queue.
@@ -371,12 +367,142 @@ export async function plateAction(sql: Sql, projectId: number, id: number, actio
         select min(position)::float as front from plates where project_id = ${projectId} and printer_id = ${p.printer_id} and status = 'queued'`;
       await tx`update plates set status = 'queued', started_at = null, downloaded_at = null, fail_count = fail_count + 1, position = ${(front ?? p.position) - 1} where id = ${id}`;
     }
-    const [after] = await tx<PlateRow[]>`select * from plates where id = ${id}`;
-    const [ev] = await tx<{ id: number }[]>`
-      insert into events (user_id, project_id, action, plate_id, before, after)
-      values (${userId}, ${projectId}, ${action}, ${id}, ${tx.json(before as never)}, ${tx.json(snapshot(after) as never)}) returning id`;
-    return { plate: after, eventId: ev.id };
+    return logPlate(tx as unknown as Sql, p, action, userId);
   });
+}
+
+/** What happened to a plate, in the event log: `p` is the plate as it was. */
+async function logPlate(tx: Sql, p: PlateRow, action: string, userId: string | null) {
+  const [after] = await tx<PlateRow[]>`select * from plates where id = ${p.id}`;
+  const [ev] = await tx<{ id: number }[]>`
+    insert into events (user_id, project_id, action, plate_id, before, after)
+    values (${userId}, ${p.project_id}, ${action}, ${p.id}, ${tx.json(snapshot(p) as never)}, ${tx.json(snapshot(after) as never)}) returning id`;
+  return { plate: after, eventId: ev.id };
+}
+
+async function finishPlate(tx: Sql, p: PlateRow, userId: string | null) {
+  // A fresh plate off the bed: the check-in asks how it went (PARSEC: print check-in).
+  await tx`update plates set status = 'done', started_at = coalesce(started_at, now()), done_at = now(), checked_at = null, outcome = null, failed_at = null, fail_reason = null where id = ${p.id}`;
+  await chargePlate(tx, p.id);
+  await endFocus(tx, p.project_id, p.printer_id);
+  return logPlate(tx, p, "done", userId);
+}
+
+/** Two plates with the same pieces in the same filament: a file printed twice makes either of them. */
+const SAME_PLATE = (a: number, tx: Sql) => tx`exists (select 1 from plates a where a.id = ${a} and a.project_id = p.project_id and a.printer_id = p.printer_id and a.id <> p.id
+  and a.filament_code = p.filament_code and a.filaments is not distinct from p.filaments and a.preset = p.preset and a.scale = p.scale and a.pieces = p.pieces
+  and not exists (select elem, count from plate_items where plate_id = a.id except select elem, count from plate_items where plate_id = p.id)
+  and not exists (select elem, count from plate_items where plate_id = p.id except select elem, count from plate_items where plate_id = a.id))`;
+
+/**
+ * The printer began a job from this plate's file: which plate the run counts for. A bed holds one print, so whatever
+ * else Parsec had printing there isn't.
+ * - The plate itself, when it's waiting.
+ * - Printed already (someone pressed print again at the printer): an identical plate that's printing in Parsec's books,
+ *   else the next identical one waiting on this printer.
+ * - None waiting: the plate it's a copy of. The run is kept as `again`, and Parsec asks what it was for once it's done.
+ */
+export async function startRun(sql: Sql, printerId: number, plateId: number, jobId: number): Promise<PlateRow | null> {
+  return sql.begin(async (t) => {
+    const tx = t as unknown as Sql;
+    const [p] = await tx<PlateRow[]>`select * from plates where id = ${plateId} and printer_id = ${printerId} for update`;
+    if (!p) return null;
+    const count = async (id: number, again: string | null = null) => {
+      await tx`update printer_jobs set plate_id = ${id}, again = ${again} where id = ${jobId}`;
+      const [plate] = await tx<PlateRow[]>`select * from plates where id = ${id}`;
+      return plate;
+    };
+    if (p.status === "printing") return count(p.id);
+    const [other] = await tx<(PlateRow & { same: boolean })[]>`select p.*, ${SAME_PLATE(p.id, tx)} as same from plates p where p.printer_id = ${printerId} and p.status = 'printing' for update of p`;
+    if (other?.same && p.status === "done") return count(other.id);
+    if (other) await leaveBed(tx, other, jobId);
+    const [target] = p.status === "queued" ? [p] : await tx<PlateRow[]>`select p.* from plates p where p.status = 'queued' and ${SAME_PLATE(p.id, tx)} order by p.position limit 1 for update of p`;
+    if (!target) return count(p.id, "ask");
+    await tx`update plates set status = 'printing', started_at = now(), hold_until = null where id = ${target.id}`;
+    await logPlate(tx, target, "start", null);
+    return count(target.id);
+  });
+}
+
+/**
+ * A plate Parsec had printing, on a printer that has begun something else. If a print as long as it ran there since,
+ * its own or one Parsec didn't know, it's done and the check-in asks how it went. If not, it never printed: someone
+ * marked it started by hand, and it goes back in line where it was.
+ */
+async function leaveBed(tx: Sql, p: PlateRow, jobId: number) {
+  const [ran] = await tx`select 1 from printer_jobs where printer_id = ${p.printer_id} and id <> ${jobId} and source = 'watcher' and (plate_id = ${p.id} or plate_id is null)
+    and result in ('finished', 'unknown') and started_at >= ${p.started_at}::timestamptz - interval '15 minutes'
+    and extract(epoch from ended_at - started_at) >= ${p.seconds * 0.8} limit 1`;
+  if (ran) {
+    await finishPlate(tx, p, null);
+    return;
+  }
+  await tx`update plates set status = 'queued', started_at = null where id = ${p.id}`;
+  await tx`update printer_status set prompt = null, prompt_plate_id = null where prompt_plate_id = ${p.id}`;
+  await logPlate(tx, p, "not_started", null);
+}
+
+export const AGAIN_ANSWERS = ["more", "replace", "extra"] as const;
+export type AgainAnswer = (typeof AGAIN_ANSWERS)[number];
+
+/** A run nobody has explained, once it's done: what the shelf lost is taken now, whatever it was for. */
+export async function finishRun(sql: Sql, jobId: number) {
+  await sql.begin(async (tx) => {
+    const [j] = await tx<{ plate_id: number }[]>`select plate_id from printer_jobs where id = ${jobId} and again = 'ask' and result = 'finished' and plate_id is not null for update`;
+    if (j) await chargeRun(tx as unknown as Sql, j.plate_id, jobId);
+  });
+}
+
+/** Runs of a finished plate's file that nobody has explained, on plates this person can edit (14 days back). */
+export async function pendingRuns(sql: Sql, userId: string) {
+  return sql<{ jobId: number; id: number; seq: number; slug: string; project: string; printerId: number; pieces: number; filament: string; hex: string; reprint: number }[]>`
+    select j.id::int as "jobId", p.id, p.seq, pj.slug, pj.name as project, j.printer_id as "printerId", p.pieces, coalesce(f.name, p.filament_code) as filament, coalesce(f.hex, '#888888') as hex,
+      (select coalesce(sum(i.scrapped), 0)::int from plate_items i where i.plate_id = p.id) as reprint
+    from printer_jobs j join plates p on p.id = j.plate_id join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code
+      join project_access a on a.project_id = pj.id and a.user_id = ${userId} and a.role in ('owner', 'edit')
+    where j.again = 'ask' and j.result = 'finished' and j.ended_at > now() - make_interval(days => ${CHECK_IN_DAYS}) and pj.archived_at is null
+    order by j.ended_at desc limit 50`;
+}
+
+/**
+ * What a run of a finished plate's file was for.
+ * - more: they needed more of them. The project's counts go up by what's on the plate, and the copy is a done plate of
+ *   its own, with its check-in.
+ * - replace: the first one came out bad. Nothing more is needed, so pieces waiting to print again are taken back.
+ * - extra: nothing changes; the filament is already taken.
+ */
+export async function answerRun(sql: Sql, projectId: number, jobId: number, answer: AgainAnswer, userId: string | null) {
+  const label = await sql.begin(async (t) => {
+    const tx = t as unknown as Sql;
+    await tx`select pg_advisory_xact_lock(4242, ${projectId})`;
+    const [j] = await tx<{ plate_id: number; started_at: Date; ended_at: Date }[]>`
+      select j.plate_id, j.started_at, j.ended_at from printer_jobs j join plates p on p.id = j.plate_id
+      where j.id = ${jobId} and p.project_id = ${projectId} and j.again = 'ask' and j.result = 'finished' for update of j`;
+    if (!j) throw new ConflictError("that print has an answer already");
+    const [p] = await tx<PlateRow[]>`select * from plates where id = ${j.plate_id} for update`;
+    await tx`update printer_jobs set again = ${answer} where id = ${jobId}`;
+    // No plate_id, like a check-in: it isn't a change to the plate to undo.
+    await tx`insert into events (user_id, project_id, action, after) values (${userId}, ${projectId}, 'printed_again', ${tx.json({ plateId: p.id, plate: p.seq, answer })})`;
+    const items = await tx<{ elem: string; count: number }[]>`select elem, count from plate_items where plate_id = ${p.id} order by elem`;
+    if (answer === "extra") return null;
+    if (answer === "replace") {
+      await tx`update plates set checked_at = now(), outcome = 'good', failed_at = null, fail_reason = null where id = ${p.id}`;
+      return markReprints(tx, projectId, p.id, items.map((i) => ({ elem: i.elem, count: 0 })), userId);
+    }
+    const [copy] = await tx<{ id: number }[]>`
+      insert into plates (project_id, printer_id, filament_code, lego_colours, preset, position, seq, scale, grams, seconds, min_page, pieces, layout, step_id, filaments, filament_grams, status, started_at, done_at)
+      select project_id, printer_id, filament_code, lego_colours, preset, position,
+        (select max(seq) + 1 from plates where project_id = ${projectId} and printer_id = ${p.printer_id}), scale, grams, seconds, min_page, pieces, layout, step_id, filaments, filament_grams,
+        'done', ${j.started_at}, ${j.ended_at} from plates where id = ${p.id} returning id`;
+    for (const i of items) {
+      await tx`insert into plate_items (plate_id, project_id, elem, count) values (${copy.id}, ${projectId}, ${i.elem}, ${i.count})`;
+      await addQuantity(tx, projectId, i.elem, i.count, userId);
+    }
+    await tx`update spool_charges set plate_id = ${copy.id}, job_id = null where job_id = ${jobId}`;
+    await tx`update printer_jobs set plate_id = ${copy.id} where id = ${jobId}`;
+    return `plate ${p.seq} printed again: ${p.pieces} more`;
+  });
+  return { answer, replan: label ? await replan(sql, projectId, userId, label) : null };
 }
 
 export const UNDO_WINDOW_MS = 10 * 60 * 1000;

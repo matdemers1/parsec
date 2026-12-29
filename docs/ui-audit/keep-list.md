@@ -175,6 +175,7 @@ The old page that did it, and the screen that does it now. "New" came with the r
 | ✓ | `POST /api/plates/:id/send`: sent a plate of {project} to the printer | Common prints, Plate, Printers, Account | On more than six pages |
 | ✓ | `POST /api/plates/:id/reprint`: asked for pieces of {project} to print again | Plate | Project › Plate |
 | ✓ | `POST /api/plates/:id/check-in`: said how a plate of {project} went | On more than six pages | On more than six pages |
+| ✓ | `POST /api/runs/:id/answer`: said what another print of a plate of {project} was for | New | Today, Printers |
 | ✓ | `POST /api/plates/:id/hold`: changed a plate of {project} | New | Today |
 | ✓ | `POST /api/plates/:id/dismiss`: changed a plate of {project} | Plate, Project plates, Project settings | Project › Plates |
 | ✓ | `PUT /api/plates/:id/layout`: changed a plate of {project} | Plate | Project › Arrange a plate |

@@ -1,8 +1,10 @@
+import { printName } from "../shared/format.ts";
+import { jobName } from "./telemetry.ts";
 import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type Slot } from "./dispatch.ts";
 import { DEFAULT_HANDS_ON, handsOn, type HandsOn } from "./handsOn.ts";
 import { listProjects } from "./projects.ts";
-import { pendingCheckIns } from "./service.ts";
+import { pendingCheckIns, pendingRuns } from "./service.ts";
 import { listOrders } from "./shelf.ts";
 import type { PlanDay, PlanEvent, PlanJob, PlanPlate, PlanVisit, Today, TodayTask, Trip } from "../shared/today.ts";
 import { health, printerRef, settleFinish, timelines, type Health, type Timeline } from "./workspace.ts";
@@ -183,9 +185,13 @@ const DAYS = 3;
 const TAKEN = 12 * HOUR;
 
 type CheckIn = Awaited<ReturnType<typeof pendingCheckIns>>[number];
+type Run = Awaited<ReturnType<typeof pendingRuns>>[number];
+
+/** What's still on the bed when no plate says so: the printer's last print is done and nothing has started since. */
+const leftOn = (t: Timeline) => (t.live?.connected && t.live.state === "FINISH" && t.live.job ? printName(jobName(t.live.job)!) : null);
 
 /** What needs someone right now, most pressing first. */
-export function tasksNow(now: number, tl: Timeline[], checks: CheckIn[], asked: Map<number, TodayTask["off"]>): TodayTask[] {
+export function tasksNow(now: number, tl: Timeline[], checks: CheckIn[], asked: Map<number, TodayTask["off"]>, runs: Run[] = []): TodayTask[] {
   const out: TodayTask[] = [];
   const placed = new Set<number>();
   for (const t of tl) {
@@ -196,13 +202,13 @@ export function tasksNow(now: number, tl: Timeline[], checks: CheckIn[], asked: 
     const first = dispatch({ ...t.input, horizonHours: 72, maxPlates: 1 }).slots[0];
     const next = first && first.start <= now + 2 * MIN ? planPlate(first) : null;
     const ask = asked.get(t.printer.id);
-    if (ask) out.push({ id: `ask-${ask.id}`, kind: "ask", printer, off: ask, checks: [], next: null, taken: false });
+    if (ask) out.push({ id: `ask-${ask.id}`, kind: "ask", printer, off: ask, outside: null, run: null, checks: [], next: null, taken: false });
     else if (t.printing?.overdue) {
       const p = t.printing;
-      out.push({ id: `mark-${p.id}`, kind: "mark", printer, off: { id: p.id, seq: p.seq, slug: p.slug, project: p.project, pieces: p.pieces, filament: p.filament, hex: p.hex }, checks: [], next, taken: false });
-    } else if (!t.printing && next) {
+      out.push({ id: `mark-${p.id}`, kind: "mark", printer, off: { id: p.id, seq: p.seq, slug: p.slug, project: p.project, pieces: p.pieces, filament: p.filament, hex: p.hex }, outside: null, run: null, checks: [], next, taken: false });
+    } else if (!t.printing && !t.outside && next) {
       const taken = !!next.downloadedAt && now - Date.parse(next.downloadedAt) < TAKEN;
-      out.push({ id: `start-${next.id}`, kind: "start", printer, off: off(mine[0]), checks: mine.map((c) => c.id), next, taken });
+      out.push({ id: `start-${next.id}`, kind: "start", printer, off: off(mine[0]), outside: mine[0] ? null : leftOn(t), run: null, checks: mine.map((c) => c.id), next, taken });
       for (const c of mine) placed.add(c.id);
     }
   }
@@ -216,13 +222,30 @@ export function tasksNow(now: number, tl: Timeline[], checks: CheckIn[], asked: 
       kind: "check",
       printer: { id, ref: t ? printerRef(t.printer) : mine[0].printer, name: mine[0].printerName, model: t?.printer.model ?? "", watched: !!t?.live, connected: t?.live?.connected ?? false },
       off: { id: mine[0].id, seq: mine[0].seq, slug: mine[0].slug, project: mine[0].project, pieces: mine[0].pieces, filament: null, hex: null },
+      outside: null,
+      run: null,
       checks: mine.map((c) => c.id),
       next: null,
       taken: false,
     });
   }
+  for (const r of runs) {
+    const t = tl.find((x) => x.printer.id === r.printerId);
+    if (!t) continue;
+    out.push({
+      id: `again-${r.jobId}`,
+      kind: "again",
+      printer: { id: t.printer.id, ref: printerRef(t.printer), name: t.printer.name, model: t.printer.model, watched: !!t.live, connected: t.live?.connected ?? false },
+      off: { id: r.id, seq: r.seq, slug: r.slug, project: r.project, pieces: r.pieces, filament: r.filament, hex: r.hex },
+      outside: null,
+      run: { jobId: r.jobId, reprint: r.reprint },
+      checks: [],
+      next: null,
+      taken: false,
+    });
+  }
   // Waiting on you to print something beats plates already being printed from Bambu Studio.
-  const rank = (t: TodayTask) => (t.kind === "ask" ? 0 : t.kind === "start" && !t.taken ? 1 : t.kind === "mark" ? 2 : t.kind === "check" ? 3 : 4);
+  const rank = (t: TodayTask) => (t.kind === "ask" ? 0 : t.kind === "start" && !t.taken ? 1 : t.kind === "mark" ? 2 : t.kind === "check" || t.kind === "again" ? 3 : 4);
   return out.map((t, i) => ({ t, i })).sort((a, b) => rank(a.t) - rank(b.t) || a.i - b.i).map((x) => x.t);
 }
 
@@ -248,7 +271,7 @@ export async function today(sql: Sql, userId: string): Promise<Today> {
       from plates p join projects pj on pj.id = p.project_id left join filaments f on f.code = p.filament_code where p.id = ${t.live!.prompt_plate_id}`;
     if (p) asked.set(t.printer.id, p);
   }
-  const todo = tasksNow(now, tl, checks, asked);
+  const todo = tasksNow(now, tl, checks, asked, await pendingRuns(sql, userId));
 
   // ---------- the days ahead ----------
   const mine = tl.filter((t) => t.printer.access === "owner");
@@ -260,7 +283,7 @@ export async function today(sql: Sql, userId: string): Promise<Today> {
     // Runs of something: what's on the bed, then each plate; a printer that ends one with nobody around says so.
     const runs = [...(t.printing?.finishAt && !t.printing.overdue ? [{ end: Date.parse(t.printing.finishAt), project: t.printing.project, seq: t.printing.seq }] : []), ...slots.map((s) => ({ end: s.end, project: s.project, seq: s.plate.seq }))];
     slots.forEach((s, i) => {
-      if (!startingNow.has(s.plate.id)) jobs.push(job(t.printer, s, i > 0 || !!t.printing));
+      if (!startingNow.has(s.plate.id)) jobs.push(job(t.printer, s, i > 0 || !!(t.printing ?? t.outside)));
     });
     for (const r of runs) {
       const next = slots.find((s) => s.start >= r.end - MIN);
@@ -296,7 +319,7 @@ export async function today(sql: Sql, userId: string): Promise<Today> {
   const trip = saveATrip(mine.map((t) => ({ id: t.printer.id, name: t.printer.name, input: t.input })), days, due);
 
   const soonest = all[0]?.at ?? null;
-  const printing = mine.filter((t) => t.printing && !t.printing.overdue);
+  const printing = mine.filter((t) => t.outside || (t.printing && !t.printing.overdue));
   return {
     now: iso(now),
     tz: hours.tz,

@@ -50,11 +50,13 @@ function Printer({ p, lane, shelf }: { p: PrinterLive; lane: Lane | undefined; s
   const trays = loadedTrays(p);
   const plates = useMemo(() => lane?.slots.filter((s) => !s.waits) ?? [], [lane]);
   const next = plates[0];
-  const want = p.access === "owner" ? wanted(plates.slice(0, 6), p, !lane?.printing) : null;
+  const want = p.access === "owner" ? wanted(plates.slice(0, 6), p, !lane?.printing && !lane?.outside) : null;
   const have = want ? shelf.filaments.find((f) => f.name === want.name && plates.some((x) => x.filamentCode === f.code || x.slots?.some((y) => y.code === f.code))) : undefined;
   const printing = lane?.printing;
   const line = printing
     ? `Printing in ${soft(printing.filament)}`
+    : lane?.outside
+      ? "Printing something else now"
     : !next
       ? "Nothing planned for it"
       : want && !want.at
@@ -68,7 +70,7 @@ function Printer({ p, lane, shelf }: { p: PrinterLive; lane: Lane | undefined; s
             {p.name}
           </Link>
         </h2>
-        <p className={`truncate text-sm ${want && !want.at && !printing ? "text-status-warn" : "text-fg-secondary"}`} title={line}>
+        <p className={`truncate text-sm ${want && !want.at && !printing && !lane?.outside ? "text-status-warn" : "text-fg-secondary"}`} title={line}>
           {line}
         </p>
         {!seen && <p className="truncate text-[13px] text-fg-muted">{p.watched ? "Not connected" : "Not watched"}</p>}

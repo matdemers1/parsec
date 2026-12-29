@@ -81,6 +81,7 @@ export const ROUTES: Record<string, RouteRule> = {
   "POST /api/plates/:id/send": on("printers.control", "plate.sent"),
   "POST /api/plates/:id/reprint": on("projects.edit", "plate.reprint"),
   "POST /api/plates/:id/check-in": on("projects.edit", "plate.checked_in"),
+  "POST /api/runs/:id/answer": on("projects.edit", "plate.printed_again"),
   "POST /api/plates/:id/hold": on("projects.edit", "plate.changed"),
   "POST /api/plates/:id/dismiss": on("projects.edit", "plate.changed"),
   "PUT /api/plates/:id/layout": on("projects.edit", "plate.changed"),

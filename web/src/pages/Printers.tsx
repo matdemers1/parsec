@@ -118,9 +118,9 @@ export function problems(t: Telemetry): string[] {
 
 /** The big words on a printer: what it's doing, or what it wants from you. */
 function words(c: PrinterCard, job: Card | undefined, lane: Lane | undefined): { big: string; line: string; tone: "" | "warn" | "bad" | "off" } {
-  const plate = c.plate ? `${c.plate.project}, plate ${c.plate.seq}` : null;
+  const plate = c.outside ?? (c.plate ? `${c.plate.project}, plate ${c.plate.seq}` : null);
   const trouble = c.live?.telemetry && c.live.connected ? problems(c.live.telemetry)[0] : undefined;
-  if (c.state === "print") return { big: c.minutesLeft !== null ? left(c.minutesLeft) : "Printing", line: plate ?? c.live?.telemetry?.job.name ?? `A job ${BRAND.name} didn't send`, tone: "" };
+  if (c.state === "print") return { big: c.minutesLeft !== null ? left(c.minutesLeft) : "Printing", line: plate ?? `A job ${BRAND.name} didn't send`, tone: "" };
   if (c.state === "heat") return { big: "Getting ready", line: [c.live?.telemetry?.stage?.label, plate].filter(Boolean).join(". ") || "Starting a print", tone: "" };
   if (c.state === "pause") return { big: "Paused", line: trouble ?? plate ?? "Resume it when you're ready", tone: "warn" };
   if (job) return { big: job.now, line: job.under, tone: job.tone === "bad" ? "bad" : "warn" };
@@ -142,7 +142,7 @@ function Column({ card: c, job, first, lane, now }: { card: PrinterCard; job: Ca
   const want = c.printer.access === "owner" ? wanted(plates.slice(0, 3), c.live, !running) : null;
   const trouble = c.live?.connected && c.live.telemetry ? problems(c.live.telemetry) : [];
   const free = gap ? (gap.from - now < 60_000 ? "Free now" : `Free ${clockDay(new Date(gap.from))}`) : null;
-  const picture = c.plate ?? (job?.plate && { ...job.plate, hex: job.plate.hex ?? undefined }) ?? plates[0] ?? null;
+  const picture = c.plate ?? (job?.plate && { ...job.plate, hex: job.plate.hex ?? undefined }) ?? (c.outside ? null : plates[0]) ?? null;
   const button: ReactNode = running ? (
     c.state === "pause" && steer ? (
       <button type="button" className="btn-primary max-sm:w-full" disabled={cmd.isPending} onClick={() => cmd.mutate({ kind: "resume" })}>

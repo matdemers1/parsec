@@ -142,7 +142,7 @@ function Now({ printer, live: l, card, mine }: { printer: WorkspacePrinter; live
           <div className="p-6 max-sm:p-4">
             {running ? (
               <>
-                <div className="text-[15px] text-fg-secondary">{plate ? `${plate.project}, plate ${plate.seq}` : (t?.job.name ?? `A job ${BRAND.name} didn't send`)}</div>
+                <div className="text-[15px] text-fg-secondary">{plate ? `${plate.project}, plate ${plate.seq}` : (card.outside ?? `A job ${BRAND.name} didn't send`)}</div>
                 <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
                   <div className={`text-[34px] font-semibold leading-tight tracking-[-0.01em] tabular ${card.state === "pause" ? "text-status-warn" : ""}`}>{card.state === "pause" ? "Paused" : card.state === "heat" ? "Getting ready" : card.minutesLeft !== null ? left(card.minutesLeft) : "Printing"}</div>
                   <div className="text-right max-sm:text-left">

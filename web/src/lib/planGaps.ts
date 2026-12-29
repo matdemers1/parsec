@@ -7,6 +7,7 @@ export type Lane = ScheduleView["printers"][number];
 export function busyOf(p: Lane, now: number, waiting = true): Busy[] {
   return [
     ...(p.printing ? [{ start: p.printing.startedAt ? Date.parse(p.printing.startedAt) : now, end: Math.max(now, Date.parse(p.freeAt)) }] : []),
+    ...(p.outside ? [{ start: now, end: Math.max(now, Date.parse(p.freeAt)) }] : []),
     ...p.slots.filter((s) => waiting || !s.waits).map((s) => ({ start: Date.parse(s.start), end: Date.parse(s.end) })),
     ...p.blocks.map((b) => ({ start: Date.parse(b.from), end: Date.parse(b.to) })),
   ];

@@ -760,6 +760,8 @@ export interface WorkspacePrinter {
   watched: boolean;
   connected: boolean;
   printing: (PlateBrief & { startedAt: string | null; finishAt: string | null; progress: number | null; overdue: boolean }) | null;
+  /** On the bed with no plate to stand for it: a print started elsewhere (`name`), or a finished plate's file once more (`plate`). */
+  outside: { name: string | null; plate: PlateBrief | null; finishAt: string; percent: number | null } | null;
   next: ScheduleSlot[];
   /** The colours it sticks to until they're finished, one a project that asked for it; `plates` and `grams` are what's left. */
   focus: { slug: string; project: string; name: string; hex: string; plates: number; grams: number }[];
@@ -823,6 +825,7 @@ export interface ScheduleView {
     name: string;
     watched: boolean;
     printing: WorkspacePrinter["printing"];
+    outside: WorkspacePrinter["outside"];
     freeAt: string;
     queued: number;
     slots: ScheduleSlot[];

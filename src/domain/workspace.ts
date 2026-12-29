@@ -1,3 +1,4 @@
+import { jobName } from "./telemetry.ts";
 import { focusCovered, IN_FOCUS } from "./focus.ts";
 import type { Sql } from "../db/index.ts";
 import { dispatch, type DispatchInput, type DPlate, type Lane, type Slot } from "./dispatch.ts";
@@ -8,7 +9,7 @@ import { listProjects, projectFaces } from "./projects.ts";
 import { userPrinters } from "./printers.ts";
 import { glances, overview, pendingCheckIns } from "./service.ts";
 import { projectStocks, type StockRow } from "./shelf.ts";
-import { hours, plateNo } from "../shared/format.ts";
+import { hours, plateNo, printName } from "../shared/format.ts";
 
 /**
  * The workshop at a glance (PARSEC-T-16.3) and its shared printer queues (PARSEC-T-16.5): every project a user
@@ -92,6 +93,11 @@ type Glance = Awaited<ReturnType<typeof glances>> extends Map<number, infer G> ?
 export type Health = Awaited<ReturnType<typeof health>>;
 
 const brief = (p: PlateRow) => ({ id: p.id, seq: p.seq, projectId: p.projectId, slug: p.slug, project: p.project, filamentCode: p.filamentCode, filament: p.filament, hex: p.hex, slots: p.slots, pieces: p.pieces, grams: p.grams, hours: p.seconds / 3600 });
+/** gcode_state while something is on the bed being made. */
+const RUNNING = ["PREPARE", "SLICING", "RUNNING", "PAUSE"];
+/** A print that hasn't said how long it takes. */
+const NO_IDEA_MS = 60 * 60_000;
+
 const slotView = (s: Slot) => ({
   id: s.plate.id,
   seq: s.plate.seq,
@@ -138,11 +144,13 @@ async function readQueues(sql: Sql, userId: string, h: Health) {
     plates(
       sql,
       sql`p.printer_id = any(${ids}::int[]) and (p.status = 'printing' or (p.status = 'queued' and pj.id = any(${projectIds}::int[])
-        and not exists (select 1 from project_printers pp where pp.project_id = p.project_id and pp.printer_id = p.printer_id and pp.paused)))`,
+        and not exists (select 1 from project_printers pp where pp.project_id = p.project_id and pp.printer_id = p.printer_id and pp.paused))
+        -- A finished plate whose file is on the printer again.
+        or (p.status = 'done' and exists (select 1 from printer_status s where s.printer_id = p.printer_id and s.plate_id = p.id and s.state = any(${RUNNING}))))`,
       sql`p.printer_id, p.project_id, p.position`,
     ),
-    sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; state: string | null; updated_at: Date }[]>`
-      select s.printer_id, s.connected, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.state, s.updated_at from printer_status s
+    sql<{ printer_id: number; connected: boolean; percent: number | null; remaining_min: number | null; prompt: string | null; prompt_plate_id: number | null; state: string | null; job: string | null; plate_id: number | null; updated_at: Date }[]>`
+      select s.printer_id, s.connected, s.percent, s.remaining_min, s.prompt, s.prompt_plate_id, s.state, s.job, s.plate_id, s.updated_at from printer_status s
       where s.printer_id = any(${ids}::int[]) and exists (select 1 from printers w where w.id = s.printer_id and w.connection <> 'none')`,
     // What's loaded: the plate on the bed, else the last one printed here, from any project.
     sql<{ printer_id: number; filament_code: string; project_id: number; material: string; name: string; hex: string }[]>`
@@ -159,6 +167,7 @@ async function readQueues(sql: Sql, userId: string, h: Health) {
     guests,
     owners: new Set(owners.map((r) => `${r.project_id}:${r.user_id}`)),
     printing: rows.filter((r) => r.status === "printing"),
+    again: rows.filter((r) => r.status === "done"),
     queued: Map.groupBy(rows.filter((r) => r.status === "queued"), (r) => r.printerId),
     liveBy: new Map(live.map((l) => [l.printer_id, l])),
     lastBy: new Map(lasts.map((l) => [l.printer_id, l])),
@@ -186,7 +195,7 @@ function queuesFor(sql: Sql, userId: string, h: Health) {
  * once for each, so don't change plates between two calls with the same one.
  */
 export async function timelines(sql: Sql, userId: string, h: Health, opts: { horizonHours: number; maxPlates: number; countWaiting?: boolean; ignoreShort?: boolean }) {
-  const { printers, blocks, startableBy, guests, owners, printing, queued: queues, liveBy, lastBy, covered: coveredBy } = await queuesFor(sql, userId, h);
+  const { printers, blocks, startableBy, guests, owners, printing, again, queued: queues, liveBy, lastBy, covered: coveredBy } = await queuesFor(sql, userId, h);
   const now = Date.now();
   const all: Health = guests.size ? new Map([...h, ...guests]) : h;
   const ownedBy = (projectId: number, userId: string) => owners.has(`${projectId}:${userId}`);
@@ -199,7 +208,17 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
     let finishAt: number | null = null;
     if (now_) finishAt = l?.connected && l.remaining_min !== null ? l.updated_at.getTime() + l.remaining_min * 60_000 : now_.startedAt ? now_.startedAt.getTime() + now_.seconds * 1000 : null;
     const overdue = !!now_ && finishAt !== null && finishAt < now - 10 * 60_000 && !l?.connected;
-    const startAt = Math.max(now, finishAt ?? now);
+    const mayName = (projectId: number) => all.has(projectId) && (!!all.get(projectId)!.p.role || all.get(projectId)!.p.public || pr.access === "owner");
+    const unnamed = { slug: "", project: "Someone else's project" };
+    // Something no plate stands for: a print started elsewhere, or a finished plate's file once more. It has the bed until
+    // it's done. From a printer that dropped off mid-print, until it said it would be.
+    const copy = again.find((p) => p.printerId === pr.id && p.id === l?.plate_id) ?? null;
+    const left = l?.remaining_min ? l.remaining_min * 60_000 : l?.connected ? NO_IDEA_MS : 0;
+    const outsideEnd = !now_ && l?.state && RUNNING.includes(l.state) ? Math.max(l.updated_at.getTime() + left, l.connected ? now + 60_000 : 0) : null;
+    const outside = outsideEnd !== null && outsideEnd > now
+      ? { name: !l!.plate_id && l!.job ? printName(jobName(l!.job)!) : null, plate: copy ? { ...brief(copy), ...(mayName(copy.projectId) ? {} : unnamed) } : null, finishAt: new Date(outsideEnd).toISOString(), percent: l!.percent }
+      : null;
+    const startAt = Math.max(now, finishAt ?? outsideEnd ?? now);
     const last = lastBy.get(pr.id);
     const queued = queues.get(pr.id) ?? [];
     const lanes: Lane[] = [];
@@ -254,7 +273,8 @@ export async function timelines(sql: Sql, userId: string, h: Health, opts: { hor
       blocks: (blocks.get(pr.id) ?? []).map((b) => ({ id: b.id, from: b.from.toISOString(), to: b.to.toISOString(), note: b.note })),
       /** What the plan takes to be loaded: what printed here last. */
       loaded: last ? { name: last.name, hex: last.hex } : null,
-      printing: now_ ? { ...brief(now_), ...(all.has(now_.projectId) && (all.get(now_.projectId)!.p.role || all.get(now_.projectId)!.p.public || pr.access === "owner") ? {} : { slug: "", project: "Someone else's project" }), startedAt: now_.startedAt, finishAt: finishAt ? new Date(finishAt).toISOString() : null, progress, overdue } : null,
+      printing: now_ ? { ...brief(now_), ...(mayName(now_.projectId) ? {} : unnamed), startedAt: now_.startedAt, finishAt: finishAt ? new Date(finishAt).toISOString() : null, progress, overdue } : null,
+      outside,
       freeAt: new Date(startAt).toISOString(),
       slots: d.slots.map(slotView),
       waiting: d.waiting.map((w) => ({ id: w.plate.id, seq: w.plate.seq, projectId: w.projectId, slug: w.slug, project: w.project, filament: w.plate.filament, hex: w.plate.hex, hours: w.plate.seconds / 3600 })),
@@ -334,7 +354,7 @@ function jobs(tl: Timeline[], withinHours: number) {
     for (const s of t.slots) {
       const at = s.start;
       if (new Date(at).getTime() > until) break;
-      const onBed = first ? t.printing !== null : true;
+      const onBed = first ? !!(t.printing ?? t.outside) : true;
       const kind = s.materialChange ? "material" : s.swap ? "swap" : onBed ? "clear" : "start";
       const what = `${s.project} ${plateNo(s.seq)}`;
       const title =
@@ -413,6 +433,7 @@ export async function workspace(sql: Sql, userId: string) {
     watched: !!t.live,
     connected: t.live?.connected ?? false,
     printing: t.printing,
+    outside: t.outside,
     next: t.slots.slice(0, 3),
     focus: [] as { slug: string; project: string; name: string; hex: string; plates: number; grams: number }[],
     pausedFor: [] as { id: number; slug: string; name: string }[],
@@ -546,6 +567,7 @@ export async function schedule(sql: Sql, userId: string, days = 7, countWaiting 
       name: t.printer.name,
       watched: !!t.live,
       printing: t.printing,
+      outside: t.outside,
       freeAt: t.freeAt,
       queued: t.queued,
       slots: t.slots,

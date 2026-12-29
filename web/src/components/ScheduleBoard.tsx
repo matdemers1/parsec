@@ -12,7 +12,7 @@ import { useToast } from "../lib/toast.tsx";
 import { PlateLink, PlatePicture } from "./bits.tsx";
 import { Check, Dialog, DialogActions, Field, Popover } from "./dialog.tsx";
 import { Icon } from "./icons.tsx";
-import { clockDay } from "./PrinterCards.tsx";
+import { clockDay, outsideName } from "./PrinterCards.tsx";
 import { clock, FilterSelect, Segmented } from "./ui.tsx";
 
 /**
@@ -178,6 +178,7 @@ function LaneRow({ lane: p, now, until, x, width, pick, show, measure }: { lane:
             </button>
           ))}
           {p.printing && <span className="absolute inset-y-0 rounded-md filament-edge opacity-80" style={{ left: `${x(p.printing.startedAt ? Date.parse(p.printing.startedAt) : now)}%`, width: `calc(${Math.max(0.5, x(Date.parse(p.freeAt)) - x(p.printing.startedAt ? Date.parse(p.printing.startedAt) : now))}% - 1px)`, background: paint(p.printing), opacity: pick && p.printing.projectId !== pick ? 0.2 : 1 }} title={`${p.printing.project}, plate ${p.printing.seq}, printing now`} />}
+          {p.outside && <span className="absolute inset-y-0 rounded-md bg-surface-selected filament-edge" style={{ left: `${x(now)}%`, width: `calc(${Math.max(0.5, x(Date.parse(p.freeAt)) - x(now))}% - 1px)`, opacity: pick ? 0.2 : 1 }} title={`${outsideName(p.outside)}, printing now`} />}
           {slots.map((s) => (
             <button
               key={s.id}

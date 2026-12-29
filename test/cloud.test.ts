@@ -77,6 +77,7 @@ let owner = "";
 let ownerId = "";
 let r2d2 = 0;
 let watch: ReturnType<typeof startWatcher> | null = null;
+const quiet: [number, number] = [1e9, 1e9];
 const waitFor = async <T>(f: () => Promise<T | undefined | null | false>, ms = 8000): Promise<T> => {
   const end = Date.now() + ms;
   for (;;) {
@@ -182,7 +183,7 @@ describe("watching through the cloud", () => {
     a1 = (await sql<{ id: number }[]>`select id from printers where name = 'A1 one'`)[0].id;
     const addr = server.address() as { port: number };
     // LAN dials go to a port nothing listens on: R2D2's real address is never tried.
-    watch = startWatcher(sql, config.secretKey, { pollMs: 200, host: "127.0.0.1", port: 1, cloud: { host: "127.0.0.1", port: addr.port, ca }, backoff: () => 200, log: (s) => process.env.DEBUG_WATCH && console.error(s) });
+    watch = startWatcher(sql, config.secretKey, { pollMs: 200, host: "127.0.0.1", port: 1, cloud: { host: "127.0.0.1", port: addr.port, ca }, backoff: () => 200, quietMs: quiet, log: (s) => process.env.DEBUG_WATCH && console.error(s) });
     setWatcher(watch);
   });
 
@@ -271,6 +272,44 @@ describe("watching through the cloud", () => {
     expect(JSON.stringify(me)).not.toContain(TOKEN.slice(0, 20));
     expect(me.printerList.find((p: { id: number }) => p.id === a1)).toMatchObject({ connection: "cloud", connected: true });
     expect(me.openReports).toBe(1);
+  });
+
+  it("a printer that's switched off is offline within moments, and back when it reports", async () => {
+    const event = (e: object) => new Promise<void>((done, fail) => broker.publish({ cmd: "publish", topic: `device/${A1}/report`, payload: Buffer.from(JSON.stringify({ event: e })), qos: 0, retain: false, dup: false }, (e) => (e ? fail(e) : done())));
+    const status = async () => (await sql<{ connected: boolean; error: string | null }[]>`select connected, error from printer_status where printer_id = ${a1}`)[0];
+    await report(A1, { gcode_state: "RUNNING", subtask_name: "benchy", mc_percent: 62 });
+    await waitFor(async () => (await status()).connected);
+    const t = Date.now();
+    await event({ event: "client.disconnected", disconnected_at: String(t) });
+    await waitFor(async () => !(await status()).connected);
+    expect((await status()).error).toBe("Bambu says the printer is offline");
+    await event({ event: "client.connected", connected_at: String(t + 1000) });
+    await report(A1, { gcode_state: "RUNNING", subtask_name: "benchy", mc_percent: 63 });
+    await waitFor(async () => (await status()).connected);
+    // The end of the last connection, arriving late, isn't news.
+    await event({ event: "client.disconnected", disconnected_at: String(t + 500) });
+    await new Promise((r) => setTimeout(r, 400));
+    expect((await status()).connected).toBe(true);
+    // No word from it mid-print: asked first, then taken to be gone.
+    const asked = fromParsec.length;
+    quiet[0] = 300;
+    await waitFor(async () => fromParsec.slice(asked).some((m) => m.topic === `device/${A1}/request` && m.payload.includes("pushall")));
+    quiet[1] = 600;
+    await waitFor(async () => !(await status()).connected);
+    expect((await status()).error).toMatch(/stopped reporting/);
+    quiet[0] = quiet[1] = 1e9;
+    await report(A1, { gcode_state: "RUNNING", subtask_name: "benchy", mc_percent: 64 });
+    await waitFor(async () => (await status()).connected);
+    // Bambu's list says it's off, and it hasn't said anything for a while.
+    online = false;
+    await syncCloud(sql, config.secretKey);
+    expect((await status()).connected).toBe(true);
+    await sql`update printer_status set updated_at = now() - interval '10 minutes' where printer_id = ${a1}`;
+    await syncCloud(sql, config.secretKey);
+    expect((await status()).connected).toBe(false);
+    online = true;
+    await report(A1, { gcode_state: "RUNNING", subtask_name: "benchy", mc_percent: 65 });
+    await waitFor(async () => (await status()).connected);
   });
 
   it("a turned-off account's cloud printers stop being watched, and come back when it's on", async () => {

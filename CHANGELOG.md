@@ -7,6 +7,29 @@ hours live (see the README's "Branches: canary and main").
 Sections: **New** (something you can do that you couldn't before), **Better** (something that already worked, working
 better), **Fixed** (a bug), **Behind the scenes** (nothing on screen changes). Write for the person at the printer.
 
+## 1.28.0 — 2026-12-29
+
+### New
+
+- **Pressing print again at the printer counts.** When a plate's file runs once more, it's counted for the next plate
+  with the same pieces on that printer: that one starts, finishes, comes off your filament and asks how it came out.
+- **If no plate like it is waiting, you're asked what the copy was for.** Say you needed more, it replaces a bad one, or
+  it's just an extra. The filament it used comes off your shelf either way.
+
+### Better
+
+- **A print you started somewhere else keeps its printer busy.** Today, Schedule and finish dates wait for it to end, and
+  the next plate says to clear the bed first. It shows under its own name, not with the next plate's picture.
+- **A cloud printer that's switched off says so within moments.** One that goes quiet in the middle of a print is shown
+  as offline after five minutes.
+
+### Fixed
+
+- **A plate marked as started no longer blocks its printer when something else is printing there.** It goes back in line
+  if it never printed, or is done if it did.
+- Prints started from MakerWorld or Bambu Handy were sometimes listed twice in Stats.
+- Stats › Prints failed to open when a print was known only from your Bambu account.
+
 ## 1.27.1 — 2026-12-27
 
 ### Fixed

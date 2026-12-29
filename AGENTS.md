@@ -149,7 +149,7 @@ no entry.
 - `src/domain/storage.ts` what printer data costs to keep per printer-day (Admin → Server,
   `parsec storage`); `src/domain/installPing.ts` the opt-in install count. Never make the ping send more than its
   README section lists, and never turn it on by default.
-- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–069 so far).
+- `src/db/migrations/NNN_name.sql` numbered SQL migrations (001–071 so far).
 - `src/domain/focus.ts` a printer sticking to one color for a project until it's finished
   (`project_printers.focus_filament`; `printers.focus_filament` is unread): read by the planner (`printer.focus`), the
   shared queue (dispatch rule 11) and the stock hold (`focusCovered`). Change all three together.
@@ -373,6 +373,13 @@ no entry.
 - **Print check-in:** a `done` plate with `plates.checked_at` null is waiting for "how did it go?"; `plateAction`
   "done" clears it, so a plate done again is asked again. Its events carry no `plate_id` (like reprints), or they'd
   block undoing the plate's "done". Settings in `UNPLANNED_SETTINGS` (`checkIn`) save without a re-plan.
+- **What's on a printer isn't always the plate its file is named after.** When a job begins, `startRun` (`service.ts`)
+  decides which plate the run counts for and writes it to `printer_jobs.plate_id`; ask `plateOnPrinter` (`watcher.ts`),
+  not `plateForJob`, for a job under way. A run with no identical plate waiting is `printer_jobs.again = 'ask'`, and its
+  filament is in `spool_charges` with a `job_id`, apart from the plate's own. In a timeline (`workspace.ts`) `outside` is
+  a print no plate stands for: check it beside `printing` wherever a printer's being busy matters.
+- **Bambu's cloud says when a printer comes or goes** (`event` messages, `presence` in `watcher.ts`), not how it stands
+  when Parsec connects. Its first report of a cloud print has task id "0"; the real one follows seconds later.
 - **Postgres arrays:** `update … set arr[1] = x` on a NULL array makes `{x}`, and `case … else null` assigned to
   `arr[1]` makes `{NULL}`; rebuild the array (`array_cat(array[x]::text[], arr[2:])`) and keep NULL as NULL. A
   `{NULL}` palette once unpinned plates in a re-plan.

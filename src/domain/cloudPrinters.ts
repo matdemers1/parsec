@@ -9,7 +9,7 @@ import { addPrinter, printerLibrary, setConnection, type LibraryPrinter } from "
 import { Forbidden, NotFound } from "./projects.ts";
 import { jobName } from "./telemetry.ts";
 import { MODEL_CODES } from "../lan/bambu.ts";
-import { plateForJob } from "./watcher.ts";
+import { CLOUD_OFFLINE, plateForJob, printerEvents } from "./watcher.ts";
 import { BRAND } from "../brand.ts";
 
 /**
@@ -204,8 +204,13 @@ export async function syncCloud(sql: Sql, secretKey: string) {
         await sql`update printer_cloud set online = ${online}, device_name = coalesce(${d?.name ?? null}, device_name), updated_at = now() where printer_id = ${p.printer_id}`;
         if (p.connection === "cloud" && p.online !== online && p.online !== null)
           void diag(sql, online ? "cloud.online" : "cloud.offline", { level: online ? "info" : "warn", printerId: p.printer_id, bambuAccountId: a.id, userId: null, requestId: null, message: d ? `Bambu says the printer is ${online ? "online" : "offline"}` : "the printer is no longer on this Bambu account" });
-        // The broker can't say whether the printer is there; Bambu's list can.
-        if (p.connection === "cloud" && online === false) await sql`update printer_status set error = 'Bambu says the printer is offline' where printer_id = ${p.printer_id} and not connected`;
+        // A printer that lost its power says nothing; Bambu's list knows. One heard from just now is there, whatever the
+        // list says: it can be a few minutes behind.
+        if (p.connection === "cloud" && online === false) {
+          const off = await sql`update printer_status set connected = false, error = ${CLOUD_OFFLINE}
+            where printer_id = ${p.printer_id} and (not connected or updated_at < now() - interval '3 minutes')`;
+          if (off.count) printerEvents.emit("status", p.printer_id);
+        }
         if (p.connection === "cloud" && !d) await sql`update printer_status set connected = false, error = 'this printer is no longer on your Bambu account' where printer_id = ${p.printer_id}`;
       }
       const tasks = await bambu.tasks(a.region, token, { limit: 50 });

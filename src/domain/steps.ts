@@ -235,6 +235,16 @@ export async function removeUnassigned(sql: Sql, projectId: number, elem: string
  * plates holding it stop being kept, so the caller's re-plan takes the pieces out. The v1 booklet says how many its
  * build needs, so that project only goes up, and back down to the booklet's count.
  */
+/** More of a part than was asked for: `n` on top of what it is now, on its last step. */
+export async function addQuantity(tx: Sql, projectId: number, elem: string, n: number, userId: string | null = null) {
+  const [part] = await tx<{ qty: number }[]>`update parts set qty = qty + ${n} where project_id = ${projectId} and elem = ${elem} returning qty`;
+  if (!part) return;
+  await tx`update step_parts set qty = qty + ${n} where project_id = ${projectId} and elem = ${elem} and step_id = (
+    select sp.step_id from step_parts sp join build_steps b on b.id = sp.step_id join sections s on s.id = b.section_id
+    where sp.project_id = ${projectId} and sp.elem = ${elem} order by s.position desc, b.position desc, b.id desc limit 1)`;
+  await tx`insert into events (user_id, project_id, action, before, after) values (${userId}, ${projectId}, 'part_qty', ${tx.json({ qty: part.qty - n })}, ${tx.json({ elem, qty: part.qty })})`;
+}
+
 export async function setQuantity(sql: Sql, projectId: number, elem: string, qty: number, falcon: boolean): Promise<{ from: number }> {
   return sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(4242, ${projectId})`;

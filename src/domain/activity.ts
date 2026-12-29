@@ -7,7 +7,7 @@ import { UNDO_WINDOW_MS } from "./service.ts";
 /** A project's activity in plain words (PARSEC-T-41.5): what printed, what people wrote, what they changed. */
 
 /** What a plate went through. Everything else that isn't bookkeeping is a change someone made. */
-const PRINTS = ["start", "done", "failed", "reprint", "runout_print", "runout_cancel"];
+const PRINTS = ["start", "done", "failed", "not_started", "printed_again", "reprint", "runout_print", "runout_cancel"];
 /** Left out: said by another line (a post, a check on its plate), or the planner's own notes. */
 const QUIET = ["replan", "undo", "post", "check_in"];
 
@@ -42,6 +42,10 @@ export function sentence(r: Pick<Row, "action" | "after" | "before" | "printer" 
       return { title: `${plate} finished${on}`, detail: r.plate ? `${pieces(r.plate.pieces)}${r.plate.outcome === "good" ? ", all good" : r.plate.outcome === "some" ? ", some failed" : ""}` : "" };
     case "failed":
       return { title: `${plate} failed${on}`, detail: "It went back to the front of the line" };
+    case "not_started":
+      return { title: `${plate} went back in line`, detail: `${r.printer ?? "The printer"} began another print, so this one wasn't on it` };
+    case "printed_again":
+      return { title: `Plate ${str("plate")} was printed again`, detail: str("answer") === "more" ? "More were needed, so the copy counts" : str("answer") === "replace" ? "In place of one that came out bad" : "Just an extra" };
     case "reprint":
       return { title: `${pieces(Number(a["to"] ?? 0))} of ${name(str("elem"))} to print again`, detail: `From plate ${Number(/#0*(\d+)/.exec(str("plate"))?.[1] ?? 0) || str("plate")}` };
     case "runout_print":

@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import mqtt, { type MqttClient } from "mqtt";
 import { decryptSecret } from "../auth/totp.ts";
 import type { Sql } from "../db/index.ts";
-import { ConflictError, plateAction, type PlateRow } from "./service.ts";
+import { ConflictError, plateAction, type PlateRow, finishRun, startRun } from "./service.ts";
 import { familyPrefix, jobName, mergeReport, parseTelemetry } from "./telemetry.ts";
 import { alertsFor, type AlertState } from "./alerts.ts";
 import { newRecorderState, record, summarizeJob, type RawArchive, type RecorderState } from "./history.ts";
@@ -51,6 +51,8 @@ export interface Seen {
   plateId: number | null;
   /** The printer_jobs row of the job running now, once recorded (PARSEC-P-20). */
   jobId?: number | null;
+  /** The printer dropped off while this job ran, and hasn't said how it stands since. */
+  lost?: boolean;
 }
 
 export type Act = { kind: "start"; plateId: number } | { kind: "done"; plateId: number } | { kind: "ask-failed"; plateId: number } | { kind: "clear-ask" };
@@ -118,12 +120,32 @@ export async function plateForJob(sql: Sql, printerId: number, job: string | nul
 }
 
 /**
+ * The plate on the printer: the one this run was counted for (service.ts startRun), which for a file printed again isn't
+ * the one it's named after. A run that's only starting goes by its name.
+ */
+async function plateOnPrinter(sql: Sql, printerId: number, r: PrintReport): Promise<PlateRow | null> {
+  const name = jobName(r.subtask_name ?? null);
+  if (!name) return null;
+  const [run] = await sql<(PlateRow & { job: string; over: boolean })[]>`
+    select p.*, j.name as job, j.ended_at is not null as over from (select * from printer_jobs where printer_id = ${printerId} and source = 'watcher' order by id desc limit 1) j
+    join plates p on p.id = j.plate_id`;
+  if (run && run.job === name && !(run.over && ACTIVE.has(r.gcode_state ?? ""))) return run;
+  return plateForJob(sql, printerId, name);
+}
+
+/** Bambu's id for a task; a print from its cloud says "0" for its first seconds. */
+const taskId = (v: string | undefined) => (v && v !== "0" ? v : null);
+
+/**
  * Where a finished job's check-in is (PARSEC: print check-in): the plate's page, when the job is one of our plates and
  * its project asks how prints went. Path only; null otherwise.
  */
 export async function checkInPath(sql: Sql, printerId: number, job: string): Promise<string | null> {
-  const plate = await plateForJob(sql, printerId, job);
+  const plate = await plateOnPrinter(sql, printerId, { subtask_name: job });
   if (!plate) return null;
+  // A copy nobody asked for has a question of its own on Today, not another check-in.
+  const [again] = await sql`select 1 from printer_jobs where printer_id = ${printerId} and plate_id = ${plate.id} and again = 'ask' and id = (select max(id) from printer_jobs where printer_id = ${printerId} and source = 'watcher')`;
+  if (again) return "/";
   const [pj] = await sql<{ slug: string; ask: boolean }[]>`select slug, coalesce((settings->>'checkIn')::boolean, true) as ask from projects where id = ${plate.project_id}`;
   return pj?.ask ? `/p/${pj.slug}/plates/${plate.id}` : null;
 }
@@ -131,35 +153,36 @@ export async function checkInPath(sql: Sql, printerId: number, job: string): Pro
 /**
  * The printer's job history (PARSEC-T-17.5): a job opens when the printer starts one and closes when it finishes, fails
  * or goes back to idle mid-print (stopped). Watching again after a restart finds the open row instead of adding one.
- * Returns the open job's id (null once none is), and the id of a job this report closed, for its summary (PARSEC-P-20).
+ * Returns the open job's id (null once none is), whether it's new, and the id of a job this report closed, for its
+ * summary (PARSEC-P-20).
  */
-export async function recordJob(sql: Sql, printerId: number, prev: Seen, next: Seen, printError: number | null, r: PrintReport = {}): Promise<{ open: number | null; closed: number | null }> {
+export async function recordJob(sql: Sql, printerId: number, prev: Seen, next: Seen, printError: number | null, r: PrintReport = {}): Promise<{ open: number | null; closed: number | null; isNew?: boolean }> {
   const active = (s: string | null) => !!s && ACTIVE.has(s);
   const name = jobName(next.job);
   const [open] = await sql<{ id: number; name: string }[]>`select id, name from printer_jobs where printer_id = ${printerId} and source = 'watcher' and ended_at is null order by id desc limit 1`;
   if (active(next.state) && name) {
     if (open?.name === name) {
-      await sql`update printer_jobs set plate_id = coalesce(plate_id, ${next.plateId}), task_id = coalesce(task_id, ${r.task_id ?? null}),
-          subtask_id = coalesce(subtask_id, ${r.subtask_id ?? null}), gcode_file = coalesce(gcode_file, ${r.gcode_file ?? null}), print_type = coalesce(print_type, ${r.print_type ?? null})
+      await sql`update printer_jobs set plate_id = coalesce(plate_id, ${next.plateId}), task_id = coalesce(task_id, ${taskId(r.task_id)}),
+          subtask_id = coalesce(subtask_id, ${taskId(r.subtask_id)}), gcode_file = coalesce(gcode_file, ${r.gcode_file ?? null}), print_type = coalesce(print_type, ${r.print_type ?? null})
         where id = ${open.id}`;
       return { open: open.id, closed: null };
     }
     // A different job while one was open: the printer moved on without Parsec seeing the end.
     if (open) await sql`update printer_jobs set ended_at = now(), result = 'unknown', ended_inferred = true where id = ${open.id}`;
     const [row] = await sql<{ id: number }[]>`insert into printer_jobs (printer_id, name, plate_id, task_id, subtask_id, gcode_file, print_type, layers)
-      values (${printerId}, ${name}, ${next.plateId}, ${r.task_id ?? null}, ${r.subtask_id ?? null}, ${r.gcode_file ?? null}, ${r.print_type ?? null}, ${r.total_layer_num || null}) returning id`;
-    return { open: row.id, closed: open ? open.id : null };
+      values (${printerId}, ${name}, ${next.plateId}, ${taskId(r.task_id)}, ${taskId(r.subtask_id)}, ${r.gcode_file ?? null}, ${r.print_type ?? null}, ${r.total_layer_num || null}) returning id`;
+    return { open: row.id, closed: open ? open.id : null, isNew: true };
   }
-  const result = next.state === "FINISH" ? "finished" : next.state === "FAILED" ? "failed" : next.state === "IDLE" && active(prev.state) ? "stopped" : null;
+  const result = next.state === "FINISH" ? "finished" : next.state === "FAILED" ? "failed" : next.state === "IDLE" ? (active(prev.state) && !prev.lost ? "stopped" : "unknown") : null;
   if (!result || !open) return { open: open && active(next.state) ? open.id : null, closed: null };
-  await sql`update printer_jobs set ended_at = now(), result = ${result}, print_error = ${result === "failed" ? printError : null} where id = ${open.id}`;
+  await sql`update printer_jobs set ended_at = now(), result = ${result}, print_error = ${result === "failed" ? printError : null}, ended_inferred = ${result === "unknown"} where id = ${open.id}`;
   return { open: null, closed: open.id };
 }
 
 /** Apply a merged report: record it, and act on the plate when the state or job changed. */
 export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: PrintReport, log = console.log, full?: Record<string, unknown>): Promise<Seen> {
-  const plate = await plateForJob(sql, printerId, r.subtask_name ?? null);
-  const next: Seen = { state: r.gcode_state ?? null, job: r.subtask_name ?? null, plateId: plate?.id ?? null, jobId: prev.jobId ?? null };
+  let plate = await plateOnPrinter(sql, printerId, r);
+  const next: Seen = { state: r.gcode_state ?? null, job: r.subtask_name ?? null, plateId: plate?.id ?? null, jobId: prev.jobId ?? null, ...(prev.lost && ACTIVE.has(r.gcode_state ?? "") ? { lost: true } : {}) };
   // The job row: on a change, and on the first report after connecting (to pick up a job that was already running).
   if (prev.state !== next.state || prev.job !== next.job || prev.jobId === undefined) {
     const ids = await recordJob(sql, printerId, prev, next, r.print_error ?? null, r).catch((e) => {
@@ -168,8 +191,22 @@ export async function applyReport(sql: Sql, printerId: number, prev: Seen, r: Pr
     });
     if (ids) {
       next.jobId = ids.open;
+      if (ids.isNew && ids.open && plate) {
+        // A run began: the plate it counts for starts, and may be another than the file's own.
+        const file = plate;
+        const run = await startRun(sql, printerId, file.id, ids.open).catch((e) => {
+          log(`[watch] printer ${printerId}: plate ${file.seq}: ${(e as Error).message}`);
+          return null;
+        });
+        if (run) {
+          plate = run;
+          next.plateId = run.id;
+          log(`[watch] printer ${printerId}: plate ${run.seq} ${run.status === "printing" ? "started" : "printing again"}${run.id === file.id ? "" : ` from plate ${file.seq}'s file`} (${next.state})`);
+        }
+      }
       if (ids.closed) {
         const closed = ids.closed;
+        await finishRun(sql, closed);
         // The summary reads the job's samples; the card copy brings its print file and timelapse (PARSEC-P-20).
         setTimeout(() => void summarizeJob(sql, closed).catch((e) => log(`[watch] printer ${printerId}: job summary: ${(e as Error).message}`)), 2_000);
         syncCardSoon(printerId);
@@ -245,6 +282,9 @@ interface Feed {
   rec: RecorderState;
   /** When this connection last came up, for how long it lasted (PARSEC-T-21.2). */
   upAt: number | null;
+  /** When it last said anything (ms), and whether it was asked since, for one that goes quiet mid-print. */
+  heardAt: number;
+  asked: boolean;
 }
 
 interface LanConn {
@@ -282,6 +322,8 @@ interface CloudConn {
   feeds: Map<string, Feed>;
   /** Per printer: name|model|serial, to notice a rename or a different printer attached. */
   feedVersions: Map<string, string>;
+  /** By serial: when the printer last came or went, by Bambu's clock (ms). */
+  presenceAt: Map<string, number>;
   upAt: number | null;
 }
 
@@ -293,6 +335,19 @@ export const printerEvents = new EventEmitter();
 printerEvents.setMaxListeners(200);
 export const latestReports = new Map<number, { report: Record<string, unknown>; at: Date }>();
 const SAVE_EVERY_MS = 15_000;
+
+export const CLOUD_OFFLINE = "Bambu says the printer is offline";
+/** A printer that's printing reports every few seconds: this long without a word, it's asked, then taken to be gone. */
+const QUIET_ASK_MS = 2 * 60_000;
+const QUIET_GONE_MS = 5 * 60_000;
+
+/** What Bambu's broker says about the printer itself, and when that was (ms): true came online, false went. */
+export function presence(msg: Record<string, unknown>): { online: boolean; at: number | null } | null {
+  const e = msg.event as { event?: unknown; connected_at?: unknown; disconnected_at?: unknown } | undefined;
+  if (e?.event !== "client.connected" && e?.event !== "client.disconnected") return null;
+  const online = e.event === "client.connected";
+  return { online, at: Number(online ? e.connected_at : e.disconnected_at) || null };
+}
 
 export { lanError };
 
@@ -326,6 +381,7 @@ export function startWatcher(
     /** Every message, as it arrived (PARSEC-P-20). */ raw?: RawArchive;
     /** Tests: where Bambu's cloud broker is. */ cloud?: CloudTarget;
     /** Tests: how long to wait before reconnecting. */ backoff?: (attempt: number, capMs: number) => number;
+    /** Tests: how long a printing printer may say nothing before it's asked, and before it's taken to be gone. */ quietMs?: [number, number];
   } = {},
 ) {
   const log = opts.log ?? console.log;
@@ -369,7 +425,7 @@ export function startWatcher(
   }
 
   function newFeed(f: Pick<Feed, "printerId" | "printerName" | "model" | "serial" | "transport" | "via" | "bambuAccountId">): Feed {
-    return { ...f, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null, rec: newRecorderState(), upAt: null };
+    return { ...f, seen: { state: null, job: null, plateId: null }, report: {}, queue: Promise.resolve(), savedAt: 0, savedState: undefined, alert: null, rec: newRecorderState(), upAt: null, heardAt: 0, asked: false };
   }
 
   const where = (f: Feed) => (f.transport === "lan" ? `over LAN to ${f.via}` : f.transport === "relay" ? `through the relay ${f.via}` : `through Bambu's cloud (${f.via})`);
@@ -407,14 +463,45 @@ export function startWatcher(
     }
   }
 
+  /** The connection is fine and the printer isn't there: switched off, or off the network. */
+  function printerGone(f: Feed, reason: string) {
+    f.seen = { ...f.seen, lost: true };
+    // After the reports already waiting: each one says connected.
+    f.queue = f.queue.then(async () => {
+      if (f.upAt !== null) feedDown(f, reason);
+      f.seen = { ...f.seen, lost: true };
+      await setStatus(f.printerId, false, reason);
+    });
+  }
+
+  /** Printers that were printing and have gone quiet, which on a cloud connection nothing else would notice. */
+  function checkQuiet() {
+    const [ask, gone] = opts.quietMs ?? [QUIET_ASK_MS, QUIET_GONE_MS];
+    for (const c of clouds.values()) {
+      if (!c.client.connected) continue;
+      for (const f of c.feeds.values()) {
+        if (f.upAt === null || !ACTIVE.has(String(f.report.gcode_state))) continue;
+        const quiet = Date.now() - f.heardAt;
+        if (quiet > gone) printerGone(f, `the printer stopped reporting: it may be off, or off the network`);
+        else if (quiet > ask && !f.asked) {
+          f.asked = true;
+          askForEverything(c.client, f.serial);
+        }
+      }
+    }
+  }
+
   /** A message from the printer: merge it, publish it, and apply it in order. */
   function feedMessage(f: Feed, msg: { print?: unknown; info?: { command?: string; module?: unknown } }) {
+    f.heardAt = Date.now();
+    f.asked = false;
     // Everything, as it arrived, before anything is picked out of it (PARSEC-P-20).
     try {
       opts.raw?.write(f.printerId, msg);
     } catch (e) {
       log(`[watch] printer ${f.printerId}: raw archive: ${(e as Error).message}`);
     }
+    let said = false;
     if (msg.info?.command === "get_version" && Array.isArray(msg.info.module)) {
       // Firmware versions and AMS units, kept beside the report as `_modules` (names, products, versions only).
       const modules = (msg.info.module as Record<string, unknown>[]).map((m) => ({ name: m.name, product_name: m.product_name, sw_ver: m.sw_ver }));
@@ -422,6 +509,7 @@ export function startWatcher(
     } else if (msg.print && typeof msg.print === "object" && !Array.isArray(msg.print)) {
       // Commands the printer echoes back aren't status.
       const { command: _command, sequence_id: _seq, msg: _m, ...rest } = msg.print as Record<string, unknown>;
+      said = rest.gcode_state !== undefined;
       f.report = mergeReport(f.report, rest);
     } else return;
     const snapshot = f.report;
@@ -442,6 +530,8 @@ export function startWatcher(
     f.queue = f.queue
       .then(async () => {
         f.seen = await applyReport(sql, f.printerId, f.seen, snapshot as PrintReport, log, save ? snapshot : undefined);
+        // Back, and it says itself how the job stands: from here on what it reports was seen.
+        if (f.seen.lost && said) f.seen = { ...f.seen, lost: false };
         // History (PARSEC-P-20): readings and changes, once the full report is in.
         if (telemetry) await record(sql, f.printerId, f.rec, snapshot, telemetry, f.seen.jobId ?? null).catch((e) => log(`[watch] printer ${f.printerId}: history: ${(e as Error).message}`));
       })
@@ -528,7 +618,7 @@ export function startWatcher(
       connectTimeout: 20_000,
       protocolVersion: 4,
     });
-    const c: CloudConn = { client, accountId: a.id, version: `${a.id}|${a.updated_at.getTime()}`, ended: false, feeds: new Map(), feedVersions: new Map(), upAt: null };
+    const c: CloudConn = { client, accountId: a.id, version: `${a.id}|${a.updated_at.getTime()}`, ended: false, feeds: new Map(), feedVersions: new Map(), presenceAt: new Map(), upAt: null };
     const label = maskEmail(a.email);
     keepTrying(client, () => c.ended, 5 * 60_000);
     syncCloudFeeds(c, a, label);
@@ -539,7 +629,7 @@ export function startWatcher(
       for (const f of c.feeds.values()) {
         client.subscribe(`device/${f.serial}/report`, { qos: 0 });
         askForEverything(client, f.serial);
-        // Up until a report says otherwise: the broker doesn't say whether the printer itself is online.
+        // Not there until it says something: the broker only tells when a printer comes or goes, not how it stands.
         void setStatus(f.printerId, false, null);
       }
     });
@@ -549,6 +639,21 @@ export function startWatcher(
       if (!f) return;
       const msg = parse(payload);
       if (!msg) return;
+      const p = presence(msg);
+      if (p) {
+        try {
+          opts.raw?.write(f.printerId, msg);
+        } catch (e) {
+          log(`[watch] printer ${f.printerId}: raw archive: ${(e as Error).message}`);
+        }
+        // They can arrive out of order when a printer reconnects: the end of its last connection isn't news then.
+        const at = p.at ?? Date.now();
+        if (at < (c.presenceAt.get(f.serial) ?? 0)) return;
+        c.presenceAt.set(f.serial, at);
+        if (p.online) askForEverything(client, f.serial);
+        else printerGone(f, CLOUD_OFFLINE);
+        return;
+      }
       if (f.upAt === null) feedUp(f);
       feedMessage(f, msg);
     });
@@ -681,6 +786,7 @@ export function startWatcher(
 
   async function sync() {
     if (stopped) return;
+    checkQuiet();
     // Hosted Parsec (PARSEC-T-23.1) opens no LAN or cloud connections, whatever the printers say.
     const caps = capabilities();
     const rows = caps.lan ? await sql<LanRow[]>`select l.*, p.name as printer_name, p.model from printer_lan l join printers p on p.id = l.printer_id where p.connection = 'lan'` : [];

@@ -129,6 +129,7 @@ export const AUDIT_ACTIONS: Record<string, { group: AuditGroup; text: string }> 
   "plate.changed": a("projects", "changed a plate of {project}"),
   "plate.reprint": a("projects", "asked for pieces of {project} to print again"),
   "plate.checked_in": a("projects", "said how a plate of {project} went"),
+  "plate.printed_again": a("projects", "said what another print of a plate of {project} was for"),
   "plate.undone": a("projects", "undid a change in {project}"),
   "part.changed": a("projects", "changed a part of {project}"),
   "part.deleted": a("projects", "deleted a part of {project}"),

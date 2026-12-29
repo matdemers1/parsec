@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import type { PendingCheckIn, WorkspacePrinter } from "../lib/api.ts";
+import { BRAND } from "../lib/brand.ts";
 import { usePrintersLive, type PrinterLive } from "../lib/printers.ts";
 import { useWorkspace } from "../lib/workspace.ts";
+import { printName } from "../lib/format.ts";
 import { Bar, PlatePicture } from "./bits.tsx";
 import { useCheckIns } from "./CheckIn.tsx";
 import { Icon } from "./icons.tsx";
@@ -24,6 +26,8 @@ export interface PrinterCard {
   /** "Done 12:02 AM", "Clear bed", "Offline". */
   text: string;
   percent: number | null;
+  /** A print on the bed that isn't a plate of a project's: what to call it. */
+  outside: string | null;
   /** What's on the bed. */
   plate: { id: number; slug: string; hex?: string; seq: number; project: string; pieces: number; filament?: string } | null;
   finishAt: Date | null;
@@ -40,18 +44,24 @@ export function clockDay(d: Date) {
   return `${days > 0 && days < 7 ? d.toLocaleDateString(undefined, { weekday: "short" }) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${at}`;
 }
 
+/** What to call a print no plate stands for: its file's name, or the finished plate it's another copy of. */
+export const outsideName = (o: NonNullable<WorkspacePrinter["outside"]>) => (o.plate ? `${o.plate.project}, plate ${o.plate.seq} again` : (o.name ?? "Someone else's print"));
+
 export function cardOf(printer: WorkspacePrinter, live: PrinterLive | undefined, pending: PendingCheckIn[] = []): PrinterCard {
   const base = { id: printer.id, ref: printer.ref, name: printer.name, printer, live };
+  const out = printer.outside;
   const waiting = pending.find((p) => p.printerId === printer.id);
   const done = waiting && { id: waiting.id, slug: waiting.slug, seq: waiting.seq, project: waiting.project, pieces: waiting.pieces };
   const on = printer.printing;
-  const card = (state: CardState, text: string, more: Partial<PrinterCard> = {}): PrinterCard => ({ ...base, state, text, percent: null, plate: on, finishAt: null, minutesLeft: null, ...more });
+  const card = (state: CardState, text: string, more: Partial<PrinterCard> = {}): PrinterCard => ({ ...base, state, text, percent: null, outside: null, plate: on, finishAt: null, minutesLeft: null, ...more });
   const t = live?.watched && live.connected ? live.telemetry : null;
   if (printer.watched && live && (!live.connected || !live.watched)) return card("off", "Offline");
   const percent = t?.job.percent ?? (on?.progress != null ? Math.round(on.progress * 100) : null);
   const left = t ? t.job.remainingMin : null;
   const finishAt = left !== null ? new Date(new Date(live!.updatedAt ?? Date.now()).getTime() + left * 60_000) : on?.finishAt ? new Date(on.finishAt) : null;
-  const going = { percent, finishAt, minutesLeft: left ?? (finishAt ? Math.max(0, Math.round((finishAt.getTime() - Date.now()) / 60_000)) : null) };
+  // Started somewhere else: the printer says so before the plan does.
+  const outside = on ? null : out ? outsideName(out) : t?.job.name ? printName(t.job.name) : null;
+  const going = { outside, plate: on ?? (out?.plate?.slug ? out.plate : null), percent, finishAt, minutesLeft: left ?? (finishAt ? Math.max(0, Math.round((finishAt.getTime() - Date.now()) / 60_000)) : null) };
   switch (t?.state) {
     case "RUNNING":
       return card("print", finishAt ? `Done ${clockDay(finishAt)}` : `${percent ?? 0}%`, going);
@@ -64,7 +74,7 @@ export function cardOf(printer: WorkspacePrinter, live: PrinterLive | undefined,
     case "FAILED":
       return card("fail", `Stopped${percent !== null ? `, ${percent}%` : ""}`, going);
     case "FINISH":
-      return card("clear", "Clear bed", { plate: done ?? on });
+      return card("clear", "Clear bed", { plate: done ?? on, outside: done || on ? null : outside });
   }
   // From the plan: a printer nobody watches, or one that reports nothing in particular.
   if (on && on.overdue) return card("clear", "Should be done", going);
@@ -275,18 +285,16 @@ function Closer({ card: c }: { card: PrinterCard }) {
   const steer = !cantControl(c.live);
   return (
     <div className="space-y-3.5">
-      <PlatePicture plate={c.plate ?? next} bed className="h-32 w-full rounded-2xl" dim={c.state === "off"} />
+      <PlatePicture plate={c.plate ?? (c.outside ? null : next)} bed className="h-32 w-full rounded-2xl" dim={c.state === "off"} />
       <div className="flex items-center justify-between gap-3">
         <span className="truncate text-base font-semibold">{c.name}</span>
         <span className={`shrink-0 text-[13px] font-semibold ${tone}`}>{word}</span>
       </div>
-      {c.plate ? (
+      {c.plate || c.outside ? (
         <div>
-          <div className="text-sm font-medium">
-            {c.plate.project}, plate {c.plate.seq}
-          </div>
+          <div className="line-clamp-2 break-words text-sm font-medium">{c.outside ?? `${c.plate!.project}, plate ${c.plate!.seq}`}</div>
           <div className="text-[13px] text-fg-secondary">
-            {c.state === "clear" && next ? `Next: ${next.project}, plate ${next.seq}, in ${next.filament}` : [c.plate.filament, t?.job.layer && t.job.layers ? `layer ${t.job.layer} of ${t.job.layers}` : null].filter(Boolean).join(", ")}
+            {c.state === "clear" && next ? `Next: ${next.project}, plate ${next.seq}, in ${next.filament}` : [c.plate?.filament ?? (c.outside ? `Not from ${BRAND.name}` : null), t?.job.layer && t.job.layers ? `layer ${t.job.layer} of ${t.job.layers}` : null].filter(Boolean).join(", ")}
           </div>
         </div>
       ) : (
@@ -302,7 +310,7 @@ function Closer({ card: c }: { card: PrinterCard }) {
         </div>
       )}
       <div className="flex items-center gap-1">
-        {c.state === "clear" || (c.state === "idle" && next) ? (
+        {(c.state === "clear" && (next || !c.outside)) || (c.state === "idle" && next) ? (
           <Link to="/" className="btn-white">
             {c.state === "clear" ? "Clear it" : "Start the next plate"}
           </Link>

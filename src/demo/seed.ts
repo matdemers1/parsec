@@ -597,6 +597,7 @@ async function writeJobs(
     return [{ type, colour: f ? `${f.hex.replace(/^#/, "").toUpperCase()}FF` : null, grams: Math.round(j.grams * 100) / 100, metres: Math.round(j.grams * (type === "PLA" ? 0.335 : 0.317) * 100) / 100, profile: type === "PLA" ? "Bambu PLA Basic" : "Bambu PETG HF" }];
   };
   const ids: number[] = [];
+  let fromBambu = false;
   const sorted = [...jobs].sort((a, b) => a.start - b.start);
   const recent = new Set(sorted.filter((j) => j.end === 0 || j.end > now - 4 * DAY).map((j) => j));
   for (const j of sorted) {
@@ -612,6 +613,11 @@ async function writeJobs(
     const f = fil.find((x) => x.code === j.filament);
     await sql`update printer_jobs set cost = ${Math.round(((j.grams * (f?.cost_per_kg ?? 20)) / 1000) * 100) / 100} where id = ${row.id}`;
     ids.push(row.id);
+    // One from before the printer was watched, known from Bambu's own history.
+    if (j.plateId === null && j.result === "finished" && !running && !fromBambu) {
+      fromBambu = true;
+      await sql`update printer_jobs set source = 'cloud' where id = ${row.id}`;
+    }
     if (j.plateId) await sql`insert into printer_sends (printer_id, plate_id, status, file, created_at, updated_at) values (${j.printerId}, ${j.plateId}, 'sent', ${`${j.name}.3mf`}, ${new Date(j.start - 2 * MIN)}, ${new Date(j.start - MIN)})`;
     await sql`insert into printer_log (printer_id, at, job_id, kind, detail) values (${j.printerId}, ${new Date(j.start)}, ${row.id}, 'job_start', ${sql.json({ name: j.name } as never)})`;
     if (!running) await sql`insert into printer_log (printer_id, at, job_id, kind, detail) values (${j.printerId}, ${new Date(j.end)}, ${row.id}, 'job_end', ${sql.json({ name: j.name, result: j.result } as never)})`;

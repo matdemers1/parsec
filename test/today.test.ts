@@ -120,6 +120,14 @@ describe("what needs you now", () => {
     expect(t.at(-1)!.taken).toBe(true);
   });
 
+  it("waits for a print from elsewhere, then says to lift it off first", () => {
+    const busy = { outside: { name: "Benchy", plate: null, finishAt: new Date(now + H).toISOString(), percent: 40 } };
+    expect(tasksNow(now, [timeline(1, busy)], [], new Map())).toEqual([]);
+    const done = { live: { connected: true, state: "FINISH", job: "Benchy.gcode.3mf" } };
+    expect(tasksNow(now, [timeline(1, done)], [], new Map())[0]).toMatchObject({ kind: "start", off: null, outside: "Benchy" });
+    expect(tasksNow(now, [timeline(1, done)], [check(903, 1)], new Map())[0].outside).toBeNull();
+  });
+
   it("leaves other people's printers out", () => {
     expect(tasksNow(now, [timeline(1, { printer: { id: 1, name: "Theirs", code: "c1", model: "x1c", access: "use" } })], [], new Map())).toEqual([]);
   });

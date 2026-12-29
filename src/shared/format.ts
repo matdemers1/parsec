@@ -10,3 +10,6 @@ export const hours = (h: number) => {
 export const pieces = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "piece" : "pieces"}`;
 /** A plate's number where its printer is already clear, e.g. 'plate 42'. Numbers run per printer. */
 export const plateNo = (seq: number) => `plate ${seq}`;
+
+/** A print's name as its file has it, without the file part: "Benchy.gcode.3mf" is "Benchy". The printer's own runs say what they are. */
+export const printName = (name: string) => (/^auto_cali/i.test(name) ? "Calibration" : name.replace(/(\.gcode)?(\.3mf)?$/i, "") || name);

@@ -28,8 +28,7 @@ import {
   undo,
   UNDO_WINDOW_MS,
   type PlateAction,
-  type PlateRow,
-} from "../domain/service.ts";
+  type PlateRow, AGAIN_ANSWERS, answerRun } from "../domain/service.ts";
 import { DEFAULT_SETTINGS, projectPrinters, fitBed, reachOf, saveSettings, towerSpot, UNPLANNED_SETTINGS, type Rect } from "../domain/settings.ts";
 import { shownName, visitorPlate, visitorPrinter, visitorStock } from "../domain/publicPage.ts";
 import { projectActivity } from "../domain/activity.ts";
@@ -578,6 +577,13 @@ function projectRoutes() {
       .safeParse(await c.req.json().catch(() => null));
     if (!b.success) return c.json({ error: "send outcome (good or some) and, for some, failed: [{elem, count}]" }, 400);
     return c.json(await checkInPlate(sql, pid(c), Number(param(c, "id")), b.data.outcome, b.data.failed, uid(c), { at: b.data.at, reason: b.data.reason }));
+  });
+
+  /** What another print of a finished plate's file was for: needed more of them, replaces a bad one, or just an extra. */
+  r.post("/runs/:id/answer", edit, async (c) => {
+    const b = z.object({ answer: z.enum(AGAIN_ANSWERS) }).safeParse(await c.req.json().catch(() => null));
+    if (!b.success) return c.json({ error: "send answer: more, replace or extra" }, 400);
+    return c.json(await answerRun(sql, pid(c), Number(param(c, "id")), b.data.answer, uid(c)));
   });
 
   /** Don't start this plate before `until` (within two days), so it joins the next visit; null takes it back (PARSEC-T-39.1). */

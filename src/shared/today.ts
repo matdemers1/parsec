@@ -79,12 +79,17 @@ export interface TodayTask {
   id: string;
   /**
    * ask: it stopped early, did the plate fail? · start: the printer is free and a plate is next · mark: a printer that
-   * isn't watched should be done by now · check: a plate came off and nobody has said how it went.
+   * isn't watched should be done by now · check: a plate came off and nobody has said how it went · again: a finished
+   * plate's file was printed once more and nobody has said what for.
    */
-  kind: "ask" | "start" | "mark" | "check";
+  kind: "ask" | "start" | "mark" | "check" | "again";
   printer: { id: number; ref: string; name: string; model: string; watched: boolean; connected: boolean };
   /** The plate that comes off the bed, or is asked about. */
   off: { id: number; seq: number; slug: string; project: string; pieces: number; filament: string | null; hex: string | null } | null;
+  /** A finished print that isn't a plate, still on the bed: its name. */
+  outside: string | null;
+  /** For `again`: the run asked about, and how many of the plate's pieces are waiting to print again. */
+  run: { jobId: number; reprint: number } | null;
   /** Finished plates from this printer nobody has checked, newest first. */
   checks: number[];
   /** What to start. */
